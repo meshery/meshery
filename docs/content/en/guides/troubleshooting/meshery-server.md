@@ -36,6 +36,8 @@ If a Kubernetes installation fails before Meshery starts, check whether `meshery
 
 ## mesheryctl system start
 
+On Kubernetes, `mesheryctl system start` leaves a `meshery` or `meshery-operator` Helm release that is already deployed as it is, says so, and installs only what is missing. It does not upgrade a running release; to change its version or values, run `mesheryctl system update`. A release whose latest revision failed is still installed again, and Helm's error is reported.
+
 ### Resources already exist and cannot be imported into the Helm release
 
 **Error:**
