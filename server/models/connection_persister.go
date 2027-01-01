@@ -21,6 +21,10 @@ import (
 	"gorm.io/gorm"
 )
 
+// ConnectionSortColumns are the connections columns a caller may sort on: one
+// for each sortable column of the Connections table.
+var ConnectionSortColumns = []string{"created_at", "updated_at", "name", "kind", "type", "sub_type", "status", "id"}
+
 // ConnectionPersister is the persister for persisting
 // connections on the database
 type ConnectionPersister struct {
@@ -29,7 +33,7 @@ type ConnectionPersister struct {
 
 // GetConnections returns all of the connections
 func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSize int, filter string, status []string, kind []string, connType []string, name string) (*connections.ConnectionPage, error) {
-	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	order = SanitizeOrderInput(order, ConnectionSortColumns)
 
 	if order == "" {
 		order = defaultOrderUpdatedAtDesc

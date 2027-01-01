@@ -667,7 +667,7 @@ func getAllConnections(req *http.Request, provider models.Provider, userID, sear
 // order parameter, falling back to its updated_at desc default and breaking
 // ties on id.
 func sortConnections(conns []*connections.Connection, order string) {
-	order = models.SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	order = models.SanitizeOrderInput(order, models.ConnectionSortColumns)
 	if order == "" {
 		order = "updated_at desc"
 	}
@@ -685,6 +685,26 @@ func sortConnections(conns []*connections.Connection, order string) {
 		case "created_at":
 			if !a.CreatedAt.Equal(b.CreatedAt) {
 				return a.CreatedAt.Before(b.CreatedAt)
+			}
+		case "kind":
+			if a.Kind != b.Kind {
+				return a.Kind < b.Kind
+			}
+		case "type":
+			if a.ConnectionType != b.ConnectionType {
+				return a.ConnectionType < b.ConnectionType
+			}
+		case "sub_type":
+			if a.SubType != b.SubType {
+				return a.SubType < b.SubType
+			}
+		case "status":
+			if a.Status != b.Status {
+				return a.Status < b.Status
+			}
+		case "id":
+			if a.ID.String() != b.ID.String() {
+				return a.ID.String() < b.ID.String()
 			}
 		default:
 			if !a.UpdatedAt.Equal(b.UpdatedAt) {
