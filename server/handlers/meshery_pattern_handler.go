@@ -870,7 +870,7 @@ func (h *Handler) GetMesheryPatternsHandler(
 		if h.log != nil {
 			h.log.Error(ErrFetchPattern(err))
 		}
-		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -918,7 +918,7 @@ func (h *Handler) GetCatalogMesheryPatternsHandler(
 		if h.log != nil {
 			h.log.Error(ErrFetchPattern(err))
 		}
-		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -984,7 +984,7 @@ func (h *Handler) DeleteMesheryPatternHandler(
 			"error": errPatternDelete,
 		}).WithDescription("Error: Could not delete design.").Build()
 		h.persistAndPublish(provider, token, userID, event)
-		writeMeshkitError(rw, errPatternDelete, providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(errPatternDelete, err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1563,9 +1563,15 @@ func (h *Handler) CloneMesheryPatternHandler(
 	}
 
 	var parsedBody *models.MesheryClonePatternRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&parsedBody); err != nil {
+	body, status, err := readBoundedBody(rw, r, maxCatalogPatternPayloadSize)
+	if err == nil {
+		if err = json.Unmarshal(body, &parsedBody); err != nil {
+			status = http.StatusBadRequest
+		}
+	}
+	if err != nil {
 		h.log.Error(ErrRequestBody(err))
-		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(rw, ErrRequestBody(err), status)
 		return
 	}
 
@@ -1584,10 +1590,11 @@ func (h *Handler) CloneMesheryPatternHandler(
 		}).WithDescription(fmt.Sprintf("Failed to fetch meshery pattern \"%s\" with id: %s.", parsedBody.Name, patternID)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		// Answer with the provider's status (403, 429 with its Retry-After, 5xx)
-		// when it reported one. The local provider reports none for a missing
-		// design, so 404 stays the fallback.
-		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), httputil.StatusForProviderError(err, http.StatusNotFound))
+		// Answer with the provider's status (401, 403, 404 from local
+		// ErrResultNotFound or remote 404, 429 with its Retry-After, 5xx) when
+		// it reported one, and fall back to 500 for untagged failures such as
+		// local database errors.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1730,7 +1737,13 @@ func (h *Handler) PublishCatalogPatternHandler(
 	}
 
 	var parsedBody *models.MesheryCatalogPatternRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&parsedBody); err != nil {
+	body, status, err := readBoundedBody(rw, r, maxCatalogPatternPayloadSize)
+	if err == nil {
+		if err = json.Unmarshal(body, &parsedBody); err != nil {
+			status = http.StatusBadRequest
+		}
+	}
+	if err != nil {
 		h.log.Error(ErrRequestBody(err))
 		e := eventBuilder.WithSeverity(events.Error).
 			WithMetadata(map[string]interface{}{
@@ -1738,7 +1751,7 @@ func (h *Handler) PublishCatalogPatternHandler(
 			}).
 			WithDescription("Error parsing design payload.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(rw, ErrRequestBody(err), status)
 		return
 	}
 
@@ -1833,7 +1846,13 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 	}
 
 	var parsedBody *models.MesheryCatalogPatternRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&parsedBody); err != nil {
+	body, status, err := readBoundedBody(rw, r, maxCatalogPatternPayloadSize)
+	if err == nil {
+		if err = json.Unmarshal(body, &parsedBody); err != nil {
+			status = http.StatusBadRequest
+		}
+	}
+	if err != nil {
 		h.log.Error(ErrRequestBody(err))
 		e := eventBuilder.WithSeverity(events.Error).
 			WithMetadata(map[string]interface{}{
@@ -1841,7 +1860,7 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 			}).
 			WithDescription("Error parsing design payload.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(rw, ErrRequestBody(err), status)
 		return
 	}
 
@@ -1896,6 +1915,9 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 // for multi-pattern deletion requests, preventing unbounded memory allocation and denial-of-service
 // vulnerabilities via oversized payloads.
 const maxPatternDeletePayloadSize = 4 << 20 // 4MB
+
+// maxCatalogPatternPayloadSize bounds the clone, publish and unpublish request bodies.
+const maxCatalogPatternPayloadSize = 4 << 20 // 4 MiB
 
 func (h *Handler) DeleteMultiMesheryPatternsHandler(
 	rw http.ResponseWriter,
@@ -1990,7 +2012,7 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 		if h != nil && h.log != nil {
 			h.log.Error(ErrDeletePattern(err))
 		}
-		writeMeshkitError(rw, ErrDeletePattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrDeletePattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 	rw.Header().Set("Content-Type", "application/json")

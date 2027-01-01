@@ -42,7 +42,7 @@ import (
 // `connection create` be the single Kubernetes-connect implementation. Any fix
 // to the connect flow must be made in the connections package (and mirrored here
 // only if the deprecated command must keep working).
-func getContexts(configFile string) ([]string, error) {
+func getContexts(configFile string) ([]configContext, error) {
 
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
@@ -83,16 +83,29 @@ func getContexts(configFile string) ([]string, error) {
 		return nil, ErrUnmarshallConfig(fmt.Errorf("context info is nil, check %s file", configFile))
 	}
 
-	var contextNames []string
+	var contexts []configContext
 	for _, ctx := range results {
 		ctxname, ok := ctx["name"].(string)
 		if !ok {
 			return nil, ErrUnmarshallConfig(fmt.Errorf("invalid context name: context name should be a string"))
 		}
-		contextNames = append(contextNames, ctxname)
+		// The id selects the context for import; the server imports every
+		// context of the kubeconfig when none is selected.
+		id, ok := ctx["id"].(string)
+		if !ok || id == "" {
+			return nil, ErrUnmarshallConfig(fmt.Errorf("context %q has no id in the server's response", ctxname))
+		}
+		contexts = append(contexts, configContext{ID: id, Name: ctxname})
 	}
-	utils.Log.Debugf("Available contexts: %s", contextNames)
-	return contextNames, nil
+	utils.Log.Debugf("Available contexts: %v", contexts)
+	return contexts, nil
+}
+
+// configContext is a context of the uploaded kubeconfig as the server
+// discovered it: the id selects it for import, the name is shown to the user.
+type configContext struct {
+	ID   string
+	Name string
 }
 
 // k8sContextImportOutcome is the subset of a server K8sContext entry that
@@ -166,8 +179,9 @@ func contextImportError(response k8sContextImportResponse, cname string) error {
 	return fmt.Errorf("the server did not report context %q as registered or connected", cname)
 }
 
-func setContext(configFile, cname string) error {
-	body, err := setContextResponse(configFile, cname)
+func setContext(configFile string, kctx configContext) error {
+	cname := kctx.Name
+	body, err := setContextResponse(configFile, kctx)
 	if err != nil {
 		return err
 	}
@@ -181,9 +195,16 @@ func setContext(configFile, cname string) error {
 	return contextImportError(response, cname)
 }
 
-func setContextResponse(configFile, cname string) ([]byte, error) {
+func setContextResponse(configFile string, kctx configContext) ([]byte, error) {
+	// The server reads the contexts to import from selectedContexts, by the
+	// id it gave each one in discovery. Without it every context of the
+	// kubeconfig is imported, not only the one the user chose.
+	selected, err := json.Marshal([]string{kctx.ID})
+	if err != nil {
+		return nil, utils.ErrMarshal(err)
+	}
 	extraParams1 := map[string]string{
-		"contextName": cname,
+		"selectedContexts": string(selected),
 	}
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
@@ -304,8 +325,8 @@ mesheryctl system config aks
 	},
 }
 
-// createEKSConnection delegates the deprecated command to the shared EKS
-// connection workflow while preserving its existing prompts and registration.
+// createEKSConnection keeps the deprecated command's prompts and delegates
+// the upload decision to connections.RegisterEKSContext.
 var createEKSConnection = func(ctx context.Context) error {
 	utils.Log.Info("Configuring Meshery to access EKS...")
 
@@ -341,7 +362,7 @@ var createEKSConnection = func(ctx context.Context) error {
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if requestedContext, err := utils.ProvisionEKSCluster(
+	if provisioned, err := utils.ProvisionEKSForRegistration(
 		ctx,
 		regionName,
 		clusterName,
@@ -355,7 +376,7 @@ var createEKSConnection = func(ctx context.Context) error {
 		)
 	} else {
 		utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
-		_, err := connections.RegisterEKSContext(utils.ConfigPath, requestedContext)
+		_, err := connections.RegisterEKSContext(utils.ConfigPath, provisioned)
 		return err
 	}
 
@@ -519,35 +540,35 @@ func chooseContextIndex(choice, numContexts int) (int, error) {
 	return choice - 1, nil
 }
 
-func selectContext() (string, error) {
+func selectContext() (configContext, error) {
 	utils.Log.Debugf("Token path: %s", utils.TokenFlag)
 	contexts, err := getContexts(utils.ConfigPath)
 	if err != nil {
-		return "", ErrGetCurrentContext(err)
+		return configContext{}, ErrGetCurrentContext(err)
 	}
 	if len(contexts) < 1 {
-		return "", ErrGetCurrentContext(fmt.Errorf("no contexts found"))
+		return configContext{}, ErrGetCurrentContext(fmt.Errorf("no contexts found"))
 	}
 	choosenCtx := contexts[0]
 	if len(contexts) > 1 {
 		fmt.Println("List of available contexts: ")
 		for i, ctx := range contexts {
-			fmt.Printf("(%d) %s \n", i+1, ctx)
+			fmt.Printf("(%d) %s \n", i+1, ctx.Name)
 		}
 		var choice int
 		fmt.Print("Enter choice (number): ")
 		_, err = fmt.Scanf("%d", &choice)
 		if err != nil {
-			return "", ErrSetCurrentContext(fmt.Errorf("error reading input: %s", err.Error()))
+			return configContext{}, ErrSetCurrentContext(fmt.Errorf("error reading input: %s", err.Error()))
 		}
 		idx, err := chooseContextIndex(choice, len(contexts))
 		if err != nil {
-			return "", ErrSetCurrentContext(err)
+			return configContext{}, ErrSetCurrentContext(err)
 		}
 		choosenCtx = contexts[idx]
 	}
 
-	utils.Log.Debugf("Chosen context : %s out of the %d available contexts", choosenCtx, len(contexts))
+	utils.Log.Debugf("Chosen context : %s out of the %d available contexts", choosenCtx.Name, len(contexts))
 	return choosenCtx, nil
 }
 
@@ -573,7 +594,7 @@ func setMinikubeToken() (bool, error) {
 	if err != nil {
 		return false, ErrSetCurrentContext(fmt.Errorf("error setting context: %s", err.Error()))
 	}
-	registered, err := classifyMinikubeContextOutcome(body, choosenCtx)
+	registered, err := classifyMinikubeContextOutcome(body, choosenCtx.Name)
 	if err != nil {
 		return false, ErrSetCurrentContext(fmt.Errorf("error setting context: %s", err.Error()))
 	}

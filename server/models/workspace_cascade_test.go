@@ -76,6 +76,9 @@ func TestWorkspaceRemoveDesignDeletesStoredDuplicates(t *testing.T) {
 
 	wsID, designID := mustUUID(t), mustUUID(t)
 
+	if err := db.Exec("DROP INDEX IF EXISTS idx_ws_design_mappings_active_unique").Error; err != nil {
+		t.Fatalf("drop active unique index: %v", err)
+	}
 	insert := "INSERT INTO workspaces_designs_mappings (id, workspace_id, design_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
 	for i := 1; i <= 2; i++ {
 		if err := db.Exec(insert, mustUUID(t), wsID, designID, time.Now(), time.Now()).Error; err != nil {

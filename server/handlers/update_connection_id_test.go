@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -141,6 +142,11 @@ func TestUpdateConnectionByIDExistingIsUpdated(t *testing.T) {
 	rec := putConnection(h, provider, saved.ID.String())
 
 	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	var body struct{ ID, Name string }
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, saved.ID.String(), body.ID)
+	assert.Equal(t, "renamed", body.Name, "the response carries the updated connection")
 	got, err := provider.ConnectionPersister.GetConnection(saved.ID, "")
 	require.NoError(t, err)
 	assert.Equal(t, "renamed", got.Name)

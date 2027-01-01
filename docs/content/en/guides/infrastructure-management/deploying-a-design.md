@@ -51,7 +51,7 @@ For the full rules, see the [Deployment Engine]({{< ref "concepts/architecture/d
 
 ## Check a design without deploying it
 
-From the design's actions, click **Validate Design** to run only the schema check, or **Dry Run** to run only the dry run against the clusters you select. Neither changes your clusters.
+From the design's actions, click **Validate Design** to run only the schema check, or **Dry Run** to try the design against your clusters without deploying it. **Dry Run** opens a wizard with the first three steps of the deploy flow: **Validate Design**, **Identify Environments** (select at least one cluster), and **Dry Run**. To try other clusters, click **Back**, change the selection, and click **Next**: the new dry run starts when you return to the **Dry Run** step, replacing any that is still pending. Click **Finish** to close it. Neither action changes your clusters.
 
 ## Undeploy a design
 

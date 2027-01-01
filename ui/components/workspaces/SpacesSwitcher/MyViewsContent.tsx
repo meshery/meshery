@@ -1,6 +1,6 @@
 import { useGetLoggedInUserQuery } from '@/rtk-query/user';
 import { Box, Grid2, PromptComponent, useTheme } from '@sistent/sistent';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useFetchViewsQuery } from '@/rtk-query/view';
 import { RESOURCE_TYPE, VISIBILITY } from '@/utils/Enum';
 import MainViewsContent from './MainViewsContent';
@@ -85,13 +85,20 @@ const MyViewsContent = () => {
   const { handleDelete } = useContentDelete(modalRef);
   const { handleViewDownload } = useContentDownload();
 
-  // Refetch function to reset the page to 0 and refetch the views
+  // Committed page for `refetch`, which runs after a request finishes. Deliberately a passive
+  // effect: `refetchViews()` re-sends the query hook's last request, also updated in one. A layout
+  // effect would run first, so a request finishing in between would append the old page again.
+  const pageRef = useRef(filters.page);
+  useEffect(() => {
+    pageRef.current = filters.page;
+  }, [filters.page]);
+
+  // Reload the list from the first page. Past it, the page change alone triggers
+  // the fetch; refetching as well would append the current page a second time.
   const refetch = useCallback(() => {
-    if (filters.page > 0) {
-      setPage(0);
-    }
-    refetchViews();
-  }, [filters.page, refetchViews, setPage]);
+    if (pageRef.current > 0) setPage(0);
+    else refetchViews();
+  }, [refetchViews, setPage]);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>

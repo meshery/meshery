@@ -4,7 +4,7 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ include "meshery.persistenceClaimName" . }}
+  name: {{ include "meshery.persistenceClaimName" . | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "meshery.labels" . | nindent 4 }}

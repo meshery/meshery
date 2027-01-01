@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	perfprofile "github.com/meshery/schemas/models/v1beta3/performance_profile"
 )
 
@@ -84,7 +85,7 @@ func (h *Handler) UserTestPreferenceStore(w http.ResponseWriter, req *http.Reque
 		if h.log != nil {
 			h.log.Error(ErrFailToSave(err, obj))
 		}
-		writeMeshkitError(w, ErrFailToSave(err, obj), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrFailToSave(err, obj), err), providerStatusOrInternal(err))
 		return
 	}
 	writeJSONMessage(w, map[string]string{"test_uuid": tid}, http.StatusOK)
@@ -114,7 +115,7 @@ func (h *Handler) UserTestPreferenceGet(w http.ResponseWriter, req *http.Request
 			if h.log != nil {
 				h.log.Error(ErrTestConfigs)
 			}
-			writeMeshkitError(w, ErrTestConfigs, http.StatusInternalServerError)
+			writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrTestConfigs, err), providerStatusOrInternal(err))
 			return
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -125,7 +126,7 @@ func (h *Handler) UserTestPreferenceGet(w http.ResponseWriter, req *http.Request
 			if h.log != nil {
 				h.log.Error(ErrTestConfigs)
 			}
-			writeMeshkitError(w, ErrTestConfigs, http.StatusInternalServerError)
+			writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrTestConfigs, err), providerStatusOrInternal(err))
 			return
 		}
 		if testObj == nil {
@@ -156,7 +157,7 @@ func (h *Handler) UserTestPreferenceDelete(w http.ResponseWriter, req *http.Requ
 		if h.log != nil {
 			h.log.Error(ErrFailToDelete(err, obj))
 		}
-		writeMeshkitError(w, ErrFailToDelete(err, obj), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrFailToDelete(err, obj), err), providerStatusOrInternal(err))
 		return
 	}
 

@@ -111,6 +111,9 @@ func seedWorkspaceEnvironmentIndexFixture(t *testing.T) *workspaceEnvironmentInd
 	if err := db.Exec("DROP INDEX IF EXISTS " + workspaceEnvironmentMappingIndex).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Exec("DROP INDEX IF EXISTS idx_ws_env_mappings_active_unique").Error; err != nil {
+		t.Fatal(err)
+	}
 	f := &workspaceEnvironmentIndexFixture{
 		db:        db,
 		wp:        &WorkspacePersister{DB: db},
@@ -126,7 +129,7 @@ func seedWorkspaceEnvironmentIndexFixture(t *testing.T) *workspaceEnvironmentInd
 	f.zetaDeletedEnv = saveIndexTestEnvironment(t, db, "zeta deleted environment", &softDeleted)
 
 	insertIndexTestMapping(t, db, f.workspace, f.alphaAssigned, nil)
-	// Legacy duplicate active mapping, permissible because the index is not unique.
+	// Legacy duplicate active mapping, permissible because this fixture drops both mapping indexes to model the pre-index schema.
 	insertIndexTestMapping(t, db, f.workspace, f.betaAssigned, nil)
 	insertIndexTestMapping(t, db, f.workspace, f.betaAssigned, nil)
 	insertIndexTestMapping(t, db, f.workspace, f.deltaSoftDel, &softDeleted)
@@ -190,11 +193,17 @@ func TestWorkspaceEnvironmentMappingIndexMigration(t *testing.T) {
 		t.Fatalf("mappings after upgrade: count=%d err=%v", count, err)
 	}
 	if err := f.db.Table("workspaces_environments_mappings").
-		Where("workspace_id = ? AND deleted_at IS NOT NULL", f.workspace).Count(&count).Error; err != nil || count != 1 {
-		t.Fatalf("soft-deleted mapping after upgrade: count=%d err=%v", count, err)
+		Where("workspace_id = ? AND deleted_at IS NOT NULL", f.workspace).Count(&count).Error; err != nil || count != 2 {
+		t.Fatalf("soft-deleted mappings after upgrade: count=%d err=%v", count, err)
 	}
-	// The non-unique index still accepts another duplicate mapping row.
-	insertIndexTestMapping(t, f.db, f.workspace, f.betaAssigned, nil)
+	// The partial unique index rejects a second active mapping row for the same pair.
+	err := f.db.Exec(
+		"INSERT INTO workspaces_environments_mappings (id, workspace_id, environment_id, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, NULL)",
+		mustUUID(t), f.workspace, f.betaAssigned, time.Now(), time.Now(),
+	).Error
+	if err == nil || !isUniqueViolation(err) {
+		t.Fatalf("duplicate active insert error = %v, want unique violation", err)
+	}
 
 	// Both database reset paths drop every table and re-migrate through AutoMigrateSystemTables.
 	tables, err := f.db.Migrator().GetTables()

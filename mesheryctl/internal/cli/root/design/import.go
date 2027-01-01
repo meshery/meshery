@@ -271,7 +271,7 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 
 	resp, err := utils.MakeRequest(req)
 	if err != nil {
-		return nil, utils.ErrRequestResponse(err)
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
