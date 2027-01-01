@@ -64,7 +64,7 @@ Using Meshery CLI, you can get a copy of your authentication token by executing 
 
 {{< code code="mesheryctl system login" >}}
 
-With a remote provider, this command opens your web browser so that you can sign in. With the Local provider (`mesheryctl system login -p Local`), it does not need a browser. To use a remote provider on a machine that has no browser, see [Log in from a machine without a browser]({{< ref "guides/mesheryctl/authenticate-with-meshery-via-cli/index.md#log-in-from-a-machine-without-a-browser" >}}).
+With a remote provider, this command opens your web browser so that you can sign in. With the Local provider (`mesheryctl system login -p Local`), it does not need a browser. To use Meshery Cloud on a machine that has no browser, see [Log in from a machine without a browser]({{< ref "guides/mesheryctl/authenticate-with-meshery-via-cli/index.md#log-in-from-a-machine-without-a-browser" >}}).
 
 {{% alert color="dark" title="How to use the token for requests to Meshery Rest API using API clients" %}}
 Download your token from Meshery UI and copy the token value from the downloaded file, this will be used for authentication.

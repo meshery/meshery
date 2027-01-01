@@ -65,7 +65,7 @@ Using <a href='{{< ref "reference/mesheryctl/_index.md" >}}'>Meshery CLI</a>, yo
   </pre>
   <br />
   <br />
-  With a remote provider, this command opens your web browser so that you can sign in. With the Local provider (<code>mesheryctl system login -p Local</code>), it does not need a browser. To use a remote provider on a machine that has no browser, see <a href='{{< ref "guides/mesheryctl/authenticate-with-meshery-via-cli/index.md#log-in-from-a-machine-without-a-browser" >}}'>Log in from a machine without a browser</a>.
+  With a remote provider, this command opens your web browser so that you can sign in. With the Local provider (<code>mesheryctl system login -p Local</code>), it does not need a browser. To use Meshery Cloud on a machine that has no browser, see <a href='{{< ref "guides/mesheryctl/authenticate-with-meshery-via-cli/index.md#log-in-from-a-machine-without-a-browser" >}}'>Log in from a machine without a browser</a>.
 
 </details>
 
