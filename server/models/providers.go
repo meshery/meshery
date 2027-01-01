@@ -701,11 +701,6 @@ func probeProviderKeys(ctx context.Context, provider string, supportedProviders 
 	return firstMatchTier(advertised, named)
 }
 
-func VerifyMesheryProvider(provider string, supportedProviders map[string]Provider) bool {
-	_, ok := ResolveProviderKey(provider, supportedProviders)
-	return ok
-}
-
 // SystemEventPersister persists a system-initiated event - one raised outside
 // any user request, such as the registrant summaries and registration failures
 // emitted while models are seeded at boot.
