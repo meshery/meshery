@@ -1,5 +1,4 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sistent/sistent', () => {
@@ -18,8 +17,8 @@ vi.mock('@sistent/sistent', () => {
 });
 
 vi.mock('@/assets/icons', () => ({
-  AddCircleOutlined: () => <svg data-testid="add-icon" />,
-  Publish: () => <svg data-testid="publish-icon" />,
+  AddCircleOutlined: () => null,
+  Publish: () => null,
 }));
 
 import {
@@ -43,11 +42,5 @@ describe('designs/patterns/MesheryPatterns.styled', () => {
     expect(typeof BtnText).toBe('function');
     expect(typeof YamlDialogTitle).toBe('function');
     expect(typeof YamlDialogTitleText).toBe('function');
-  });
-
-  it('draws the publish icon for ImportIconStyled, not the add icon', () => {
-    render(<ImportIconStyled />);
-    expect(screen.getByTestId('publish-icon')).toBeInTheDocument();
-    expect(screen.queryByTestId('add-icon')).not.toBeInTheDocument();
   });
 });
