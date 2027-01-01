@@ -442,3 +442,116 @@ func TestUserTestPreferenceDelete_DeleteError_ReturnsInternalServerError(t *test
 	errBody := decodeErrorBody(t, rec.Body.Bytes())
 	assert.Equal(t, ErrFailToDeleteCode, errBody.Code)
 }
+
+func TestUserTestPreference_NilGuards(t *testing.T) {
+	t.Run("Handler with nil request", func(t *testing.T) {
+		var h *Handler
+		rec := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.UserTestPreferenceHandler(rec, nil, nil, nil, &mockLoadTestPreferencesProvider{})
+		})
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+		assert.Contains(t, rec.Body.String(), "request cannot be nil")
+	})
+
+	t.Run("Store with nil request", func(t *testing.T) {
+		var h *Handler
+		rec := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.UserTestPreferenceStore(rec, nil, nil, nil, &mockLoadTestPreferencesProvider{})
+		})
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+		errBody := decodeErrorBody(t, rec.Body.Bytes())
+		assert.Equal(t, ErrRequestBodyCode, errBody.Code)
+	})
+
+	t.Run("Store with nil request body", func(t *testing.T) {
+		var h *Handler
+		req := &http.Request{Method: http.MethodPost}
+		rec := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.UserTestPreferenceStore(rec, req, nil, nil, &mockLoadTestPreferencesProvider{})
+		})
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+		errBody := decodeErrorBody(t, rec.Body.Bytes())
+		assert.Equal(t, ErrRequestBodyCode, errBody.Code)
+	})
+
+	t.Run("Get with nil request", func(t *testing.T) {
+		var h *Handler
+		rec := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.UserTestPreferenceGet(rec, nil, nil, nil, &mockLoadTestPreferencesProvider{})
+		})
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+		assert.Contains(t, rec.Body.String(), "request cannot be nil")
+	})
+
+	t.Run("Get with nil request URL", func(t *testing.T) {
+		var h *Handler
+		rec := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.UserTestPreferenceGet(rec, &http.Request{Method: http.MethodGet}, nil, nil, &mockLoadTestPreferencesProvider{})
+		})
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+		assert.Contains(t, rec.Body.String(), "request cannot be nil")
+	})
+
+	t.Run("Get with nil handler on fetch error", func(t *testing.T) {
+		var h *Handler
+		provider := &mockLoadTestPreferencesProvider{
+			fetchFunc: func(req *http.Request, page, pageSize, search, order string) ([]byte, error) {
+				return nil, errors.New("fetch failed")
+			},
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/user/prefs/perf", nil)
+		rec := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.UserTestPreferenceGet(rec, req, nil, nil, provider)
+		})
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+		errBody := decodeErrorBody(t, rec.Body.Bytes())
+		assert.Equal(t, ErrTestConfigsCode, errBody.Code)
+	})
+
+	t.Run("Delete with nil request", func(t *testing.T) {
+		var h *Handler
+		rec := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.UserTestPreferenceDelete(rec, nil, nil, nil, &mockLoadTestPreferencesProvider{})
+		})
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+		assert.Contains(t, rec.Body.String(), "request cannot be nil")
+	})
+
+	t.Run("Delete with nil request URL", func(t *testing.T) {
+		var h *Handler
+		rec := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.UserTestPreferenceDelete(rec, &http.Request{Method: http.MethodDelete}, nil, nil, &mockLoadTestPreferencesProvider{})
+		})
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+		assert.Contains(t, rec.Body.String(), "request cannot be nil")
+	})
+
+	t.Run("Delete with nil handler on missing uuid", func(t *testing.T) {
+		var h *Handler
+		req := httptest.NewRequest(http.MethodDelete, "/api/user/prefs/perf", nil)
+		rec := httptest.NewRecorder()
+		assert.NotPanics(t, func() {
+			h.UserTestPreferenceDelete(rec, req, nil, nil, &mockLoadTestPreferencesProvider{})
+		})
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+		errBody := decodeErrorBody(t, rec.Body.Bytes())
+		assert.Equal(t, ErrQueryGetCode, errBody.Code)
+	})
+}
