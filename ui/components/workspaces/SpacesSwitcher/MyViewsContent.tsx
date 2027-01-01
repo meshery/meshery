@@ -1,6 +1,6 @@
 import { useGetLoggedInUserQuery } from '@/rtk-query/user';
 import { Box, Grid2, PromptComponent, useTheme } from '@sistent/sistent';
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useFetchViewsQuery } from '@/rtk-query/view';
 import { RESOURCE_TYPE, VISIBILITY } from '@/utils/Enum';
 import MainViewsContent from './MainViewsContent';
@@ -85,11 +85,11 @@ const MyViewsContent = () => {
   const { handleDelete } = useContentDelete(modalRef);
   const { handleViewDownload } = useContentDownload();
 
-  // Track the committed page for `refetch`, which runs after a request finishes.
-  // A passive effect can run after the commit, so a request finishing in between
-  // would still read the previous page.
+  // Committed page for `refetch`, which runs after a request finishes. Deliberately a passive
+  // effect: `refetchViews()` re-sends the query hook's last request, also updated in one. A layout
+  // effect would run first, so a request finishing in between would append the old page again.
   const pageRef = useRef(filters.page);
-  useLayoutEffect(() => {
+  useEffect(() => {
     pageRef.current = filters.page;
   }, [filters.page]);
 
