@@ -2,18 +2,20 @@ package system
 
 import (
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	meshkitutils "github.com/meshery/meshkit/utils"
 )
 
-// TestResolveDockerEndpointReturnsDialableHost verifies that the endpoint
-// system start waits on is a host and port TcpCheck can dial, not a URL with a
-// scheme, which no TCP dial can reach.
-func TestResolveDockerEndpointReturnsDialableHost(t *testing.T) {
+// TestResolveDockerEndpointKeepsDialableHost verifies that the context endpoint
+// system start waits on names the expected host and port, and that only a local
+// or confirmed endpoint is rewritten to localhost.
+func TestResolveDockerEndpointKeepsDialableHost(t *testing.T) {
 	tests := []struct {
 		name         string
 		endpoint     string
@@ -151,17 +153,17 @@ func TestResolveDockerEndpointReturnsDialableHost(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			endpoint, err := resolveDockerEndpoint(mctlCfg, currCtx, host, port)
-			if err != nil {
+			if err := resolveDockerEndpoint(mctlCfg, currCtx, host, port); err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
 
-			wantDial := net.JoinHostPort(tt.wantAddress, strconv.Itoa(int(wantPort)))
-			if endpoint.Address != tt.wantAddress || endpoint.Port != wantPort {
-				t.Errorf("expected endpoint %s, got %s:%d", wantDial, endpoint.Address, endpoint.Port)
+			gotHost, gotPort, err := endpointHostPort(currCtx.GetEndpoint())
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
 			}
-			if !meshkitutils.TcpCheck(&endpoint, &meshkitutils.MockOptions{DesiredEndpoint: wantDial}) {
-				t.Errorf("expected TcpCheck to dial %s, got %s", wantDial, endpoint.String())
+			wantDial := net.JoinHostPort(tt.wantAddress, strconv.Itoa(int(wantPort)))
+			if gotDial := net.JoinHostPort(gotHost, gotPort); gotDial != wantDial {
+				t.Errorf("expected to wait on %s, got %s", wantDial, gotDial)
 			}
 			if got := currCtx.GetEndpoint(); got != tt.wantEndpoint {
 				t.Errorf("expected the context endpoint %s, got %s", tt.wantEndpoint, got)
@@ -214,4 +216,112 @@ func TestEndpointHostPort(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestIsMesheryReady checks that only an HTTP answer from Meshery counts as
+// ready. Docker accepts connections on a published port before the server
+// listens on it, so an open port alone must not.
+func TestIsMesheryReady(t *testing.T) {
+	serve := func(t *testing.T, path string, status int) string {
+		t.Helper()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != path {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			w.WriteHeader(status)
+		}))
+		t.Cleanup(server.Close)
+		return server.URL
+	}
+
+	statuses := []struct {
+		name   string
+		status int
+		want   bool
+	}{
+		{"ready", http.StatusOK, true},
+		{"proxy that requires a login", http.StatusUnauthorized, false},
+		{"proxy that refuses access", http.StatusForbidden, false},
+		{"unrelated service without the route", http.StatusNotFound, false},
+		{"server not ready yet", http.StatusServiceUnavailable, false},
+		{"proxy without a server behind it", http.StatusBadGateway, false},
+	}
+	for _, tt := range statuses {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isMesheryReady(serve(t, "/healthz/ready", tt.status)); got != tt.want {
+				t.Errorf("isMesheryReady() = %t for status %d, want %t", got, tt.status, tt.want)
+			}
+		})
+	}
+
+	t.Run("endpoint stored without a scheme", func(t *testing.T) {
+		endpoint := strings.TrimPrefix(serve(t, "/healthz/ready", http.StatusOK), "http://")
+		if !isMesheryReady(endpoint) {
+			t.Errorf("expected %s to be ready", endpoint)
+		}
+	})
+
+	t.Run("endpoint with a path", func(t *testing.T) {
+		if !isMesheryReady(serve(t, "/meshery/healthz/ready", http.StatusOK) + "/meshery") {
+			t.Error("expected the path of the endpoint to be kept")
+		}
+	})
+
+	t.Run("endpoint with a trailing slash", func(t *testing.T) {
+		for _, suffix := range []string{"/", "/meshery/"} {
+			path := strings.TrimSuffix(suffix, "/") + "/healthz/ready"
+			if !isMesheryReady(serve(t, path, http.StatusOK) + suffix) {
+				t.Errorf("expected an endpoint ending in %s to request %s", suffix, path)
+			}
+		}
+	})
+
+	t.Run("release without the health endpoint", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/provider" {
+				http.Redirect(w, r, "/provider", http.StatusFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+		if !isMesheryReady(server.URL) {
+			t.Error("expected the redirect to the provider page to count as ready")
+		}
+	})
+
+	t.Run("open port that does not answer", func(t *testing.T) {
+		if isMesheryReady(unansweredEndpoint(t)) {
+			t.Error("expected an open port without an HTTP answer not to be ready")
+		}
+	})
+
+	t.Run("closed port", func(t *testing.T) {
+		server := httptest.NewServer(http.NotFoundHandler())
+		server.Close()
+		if isMesheryReady(server.URL) {
+			t.Error("expected a closed port not to be ready")
+		}
+	})
+}
+
+// unansweredEndpoint returns an endpoint that accepts connections and closes
+// them without an answer, as Docker does for a published port while nothing
+// listens on it in the container.
+func unansweredEndpoint(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	return "http://" + listener.Addr().String()
 }
