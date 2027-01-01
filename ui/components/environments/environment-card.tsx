@@ -11,6 +11,7 @@ import {
   useTheme,
   IconButton,
   CustomTooltip,
+  useHasPermission,
 } from '@sistent/sistent';
 import { iconMedium } from '../../css/icons.styles';
 
@@ -86,18 +87,22 @@ const EnvironmentCard = ({
   onAssignConnection,
 }) => {
   const theme = useTheme();
-  const { data: environmentConnections, isError: isEnvironmentConnectionsError } =
-    useGetEnvironmentConnectionsQuery(
-      {
-        environmentId: environmentDetails.id,
-      },
-      { skip: !environmentDetails.id },
-    );
+  const canViewConnections = useHasPermission(Keys.WorkspaceManagementViewConnections);
+  const { data: environmentConnections, isError: queryError } = useGetEnvironmentConnectionsQuery(
+    {
+      environmentId: environmentDetails.id,
+    },
+    { skip: !environmentDetails.id || !canViewConnections },
+  );
+  const isEnvironmentConnectionsError = canViewConnections && queryError;
   const hasEnvironmentConnectionsCount =
-    !isEnvironmentConnectionsError && typeof environmentConnections?.totalCount === 'number';
-  const environmentConnectionsCount = hasEnvironmentConnectionsCount
-    ? environmentConnections.totalCount
-    : '—';
+    !canViewConnections ||
+    (!isEnvironmentConnectionsError && typeof environmentConnections?.totalCount === 'number');
+  const environmentConnectionsCount = !canViewConnections
+    ? 0
+    : hasEnvironmentConnectionsCount
+      ? environmentConnections.totalCount
+      : '—';
 
   // this allows to handle cases when deletedAt is:
   // - null or undefined (not deleted)
