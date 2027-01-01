@@ -62,6 +62,7 @@ const MyViewsContent = () => {
     data: viewsData,
     isLoading,
     isFetching,
+    originalArgs: requestedArgs,
     refetch: refetchViews,
   } = useFetchViewsQuery(
     {
@@ -85,20 +86,25 @@ const MyViewsContent = () => {
   const { handleDelete } = useContentDelete(modalRef);
   const { handleViewDownload } = useContentDownload();
 
-  // Committed page for `refetch`, which runs after a request finishes. Deliberately a passive
-  // effect: `refetchViews()` re-sends the query hook's last request, also updated in one. A layout
-  // effect would run first, so a request finishing in between would append the old page again.
-  const pageRef = useRef(filters.page);
-  useEffect(() => {
-    pageRef.current = filters.page;
-  }, [filters.page]);
+  const [reloadDue, setReloadDue] = useState(false);
+  const refetch = useCallback(() => setReloadDue(true), []);
 
-  // Reload the list from the first page. Past it, the page change alone triggers
-  // the fetch; refetching as well would append the current page a second time.
-  const refetch = useCallback(() => {
-    if (pageRef.current > 0) setPage(0);
-    else refetchViews();
-  }, [refetchViews, setPage]);
+  // All pages share one cache entry, and RTK Query drops a request made while that entry is
+  // loading. So wait until nothing is loading, then reload from the first page if a reload is due,
+  // or send the current page again if its request was dropped. If the page change has just started
+  // that request itself, `refetchViews` is the one that is dropped, so nothing loads twice.
+  useEffect(() => {
+    if (isFetching || !requestedArgs) return;
+    if (reloadDue && filters.page > 0) {
+      setPage(0);
+    } else if (reloadDue) {
+      setReloadDue(false);
+      refetchViews();
+    } else if (requestedArgs.page !== filters.page) {
+      // Leaves `reloadDue` alone: a change may have set it since this render.
+      refetchViews();
+    }
+  }, [reloadDue, isFetching, requestedArgs, filters.page, refetchViews, setPage]);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -147,7 +153,8 @@ const MyViewsContent = () => {
         key={'my-views'}
         page={filters.page}
         hasMore={hasMore}
-        isFetching={isFetching}
+        // Also while a reload is due, so that scrolling does not ask for another page first.
+        isFetching={isFetching || reloadDue}
         isLoading={isLoading}
         setPage={setPage}
         views={views}
