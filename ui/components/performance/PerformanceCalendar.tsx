@@ -134,12 +134,9 @@ function generateCalendarEventsFromResults(results) {
  */
 function generateDateRange(from, to) {
   if (from && to) {
-    // One day either side: a run that began the evening before still shows on
-    // the first day, and the last day is covered whether a provider reads `to`
-    // as inclusive or exclusive.
     return {
-      start: moment(from).subtract(1, 'day').format('YYYY-MM-DD'),
-      end: moment(to).add(1, 'day').format('YYYY-MM-DD'),
+      start: moment(from).format('YYYY-MM-DD'),
+      end: moment(to).format('YYYY-MM-DD'),
     };
   }
 
@@ -157,16 +154,6 @@ function generateDateRange(from, to) {
  * }} props
  * @returns
  */
-/**
- * visibleRange reads the first and last visible day from react-big-calendar's
- * onRangeChange payload: an array of days in day and week view, and
- * { start, end } in month view.
- */
-function visibleRange(range) {
-  if (Array.isArray(range)) return [range[0], range[range.length - 1]];
-  return [range?.start, range?.end];
-}
-
 function PerformanceCalendar({ style }) {
   const [time, setTime] = useState(generateDateRange());
   const [results, setResults] = useState([]);
@@ -256,7 +243,8 @@ function PerformanceCalendar({ style }) {
         defaultDate={new Date()}
         localizer={localizer}
         style={{ height: '100%' }}
-        onRangeChange={(range) => setTime(generateDateRange(...visibleRange(range)))}
+        // @ts-ignore
+        onRangeChange={(range) => setTime(generateDateRange(range.start, range.end))}
         onSelectEvent={(results) => handleEventClick(results)}
       />
 
