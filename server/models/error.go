@@ -195,7 +195,7 @@ const (
 	ErrNilPatternCode                     = "meshery-server-1535"
 	ErrConnectionKindConflictCode         = "meshery-server-1539"
 	ErrDesignChangedCode                  = "meshery-server-1551"
-	ErrResultsDateBoundCode               = "meshery-server-1552"
+	ErrResultsDateBoundCode               = "meshery-server-1553"
 )
 
 const ErrWorkspaceEnvironmentMappingIndexCode = "meshery-server-1543"
