@@ -225,11 +225,11 @@ Using CSV | fa fa-list
 <p>After successful generation, <code>mesheryctl</code> writes your model's files to the repository's <code>models/</code> directory, or to the directory you pass with <code>-o</code>. With the default output, find them at <code>meshery/models/[YOUR_MODEL_NAME]/</code>. Take time to review these generated files to ensure they accurately reflect your intended model structure.</p>
 
 <h4>5. Troubleshooting</h4>
-<p>If you encounter issues during the generation process, you can use these diagnostic approaches to identify and resolve problems:</p>
+<p>If <code>mesheryctl registry generate --directory</code> fails while reading the directory, check the CSV files before changing the model definition.</p>
 <ul>
-  <li>Examine the detailed error logs at <code>~/.meshery/logs/registry/</code> to understand specific generation issues.</li>
-  <li>Review your CSV files for proper formatting, ensuring all required columns are present and correctly populated.</li>
-  <li>Confirm you're executing the command from the root of your forked Meshery repository.</li>
+  <li><strong>Missing model or component CSV:</strong> Point <code>--directory</code> at the folder containing both files. The generator skips subdirectories and files without a lowercase <code>.csv</code> extension. It identifies each file by its contents, so renaming a file alone may not help. Check for <code>modelDisplayName</code> in the models file and <code>component</code> in the components file within the first two CSV records of each.</li>
+  <li><strong>Error reading the second row:</strong> Check for empty or header-only exports. If you have a relationships file, rerun the same command with <code>--skip-relationships</code> to isolate it. If CSV discovery succeeds, check the <code>kind</code> header and relationship rows, then retry without the flag to include relationships.</li>
+  <li><strong>Zero models generated:</strong> Compare <code>--model</code> with the <code>model</code> column in <code>Models.csv</code>. Check the generation summary for the number of models written and the log directory (by default, <code>~/.meshery/logs/registry/</code>).</li>
 </ul>
 
 <!-- tab -->
