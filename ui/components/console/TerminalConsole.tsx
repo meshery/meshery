@@ -29,9 +29,9 @@ const encoder = new TextEncoder();
  * An interactive shell in the target container.
  *
  * The socket is opened once per (connection, target) pair and closed when the
- * pane unmounts or goes inactive. There is no reconnect: the remote shell dies
- * with its socket, and quietly replacing it would give the user a fresh shell
- * still showing the dead one's scrollback.
+ * pane unmounts or goes inactive. There is no reconnect: a shell cannot be
+ * reattached once its socket closes, and quietly replacing it would give the
+ * user a fresh shell still showing the old one's scrollback.
  */
 const TerminalConsole: React.FC<TerminalConsoleProps> = (props) => {
   const {
