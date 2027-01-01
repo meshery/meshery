@@ -71,8 +71,12 @@ describe('controller pings with an unknown status', () => {
     );
   });
 
-  it('reports an unknown Meshery Operator as an error', async () => {
-    operatorStatus.mockReturnValue(resolves({ status: 'UNKOWN' }));
+  it.each([
+    ['UNKOWN', 'UNKOWN'],
+    ['UNKNOWN', 'UNKNOWN'],
+    ['Unknown', 'UNKNOWN'],
+  ])('reports a Meshery Operator status of %s as an error', async (wire, shown) => {
+    operatorStatus.mockReturnValue(resolves({ status: wire }));
     const { result } = renderHook(() => useMesheryOperator());
 
     await act(async () => {
@@ -81,7 +85,7 @@ describe('controller pings with an unknown status', () => {
 
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'Meshery Operator status: UNKOWN',
+        message: `Meshery Operator status: ${shown}`,
         event_type: EVENT_TYPES.ERROR,
       }),
     );

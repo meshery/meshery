@@ -109,10 +109,10 @@ export function useMesheryOperator() {
         [CONTROLLER_STATES.DEPLOYED]: 'success',
         [CONTROLLER_STATES.DEPLOYING]: 'info',
         [CONTROLLER_STATES.NOTDEPLOYED]: 'error',
-        [CONTROLLER_STATES.UNKNOWN]: 'error',
-        [CONTROLLER_STATES.UNKOWN]: 'error',
       };
-      const variant = statusToVariantMap[status] || 'warning';
+      const variant = isUnknownControllerStatus(status)
+        ? 'error'
+        : statusToVariantMap[status] || 'warning';
 
       handleSuccess(`Meshery Operator status: ${status}`, variant);
     } catch (err) {
