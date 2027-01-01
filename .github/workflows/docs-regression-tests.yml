@@ -31,6 +31,9 @@ on:
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
       - "docs/layouts/compatibility-matrix/single.html"
+      - "docs/layouts/models/single.html"
+      - "docs/layouts/partials/models/icon-url.html"
+      - "docs/tests/test_model_icons.py"
       - "docs/layouts/shortcodes/integration-tests.html"
       - "docs/tests/integration-tests-a11y.test.js"
       - "docs/layouts/shortcodes/vulnerabilities-table.html"
@@ -90,6 +93,9 @@ on:
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
       - "docs/layouts/compatibility-matrix/single.html"
+      - "docs/layouts/models/single.html"
+      - "docs/layouts/partials/models/icon-url.html"
+      - "docs/tests/test_model_icons.py"
       - "docs/layouts/shortcodes/integration-tests.html"
       - "docs/tests/integration-tests-a11y.test.js"
       - "docs/layouts/shortcodes/vulnerabilities-table.html"
@@ -152,6 +158,7 @@ jobs:
             docs/data/errorref
             docs/layouts/_default
             docs/layouts/compatibility-matrix
+            docs/layouts/models
             docs/layouts/partials
             docs/layouts/releases
             docs/layouts/shortcodes
@@ -213,6 +220,9 @@ jobs:
 
       - name: Test integration channel selection
         run: python3 -m unittest docs/tests/test_integration_channels.py -v
+
+      - name: Test model icon URLs
+        run: python3 docs/tests/test_model_icons.py
 
       - name: Run pagination tests
         run: python3 docs/tests/test_pagination.py
