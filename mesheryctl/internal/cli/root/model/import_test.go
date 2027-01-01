@@ -514,6 +514,11 @@ func TestBuildDescription(t *testing.T) {
 			want:  "",
 		},
 		{
+			name:  "missing description",
+			input: nil,
+			want:  "",
+		},
+		{
 			name:  "item that is not a string",
 			input: []interface{}{"first", 42, nil, "second"},
 			want:  "first second",
@@ -548,6 +553,11 @@ func TestBuildDescriptionList(t *testing.T) {
 		{
 			name:  "empty list",
 			input: []interface{}{},
+			want:  "",
+		},
+		{
+			name:  "missing description",
+			input: nil,
 			want:  "",
 		},
 		{
