@@ -112,8 +112,14 @@ vi.mock('@meshery/schemas/mesheryApi', () => ({
 }));
 
 vi.mock('./ConnectionChip', () => ({
-  TooltipWrappedConnectionChip: ({ title, handlePing, disabled, iconSrc }) => (
-    <button disabled={disabled} onClick={handlePing} data-icon-src={iconSrc || ''} type="button">
+  TooltipWrappedConnectionChip: ({ title, handlePing, disabled, iconSrc, tooltip }) => (
+    <button
+      disabled={disabled}
+      onClick={handlePing}
+      data-icon-src={iconSrc || ''}
+      data-tooltip={tooltip}
+      type="button"
+    >
       {String(title)}
     </button>
   ),
@@ -304,6 +310,33 @@ describe('FormatConnectionMetadata', () => {
       kind: 'logs',
       target: { resource: 'statefulset', namespace: 'meshery', name: 'meshery-nats' },
     });
+  });
+
+  it('labels the broker chip Not Available when the broker is disabled', () => {
+    getControllerStatesByConnectionID.mockReturnValue({
+      operatorState: 'DEPLOYED',
+      meshSyncState: 'CONNECTED',
+      natsState: 'DISABLED',
+    });
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+
+    expect(screen.getByRole('button', { name: 'BROKER' })).toHaveAttribute(
+      'data-tooltip',
+      'Not Available',
+    );
+  });
+
+  it('offers to reconnect a running broker', () => {
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+
+    expect(screen.getByRole('button', { name: 'BROKER' })).toHaveAttribute(
+      'data-tooltip',
+      'Reconnect NATS',
+    );
   });
 
   it('offers no controller logs for a controller that is not deployed', () => {

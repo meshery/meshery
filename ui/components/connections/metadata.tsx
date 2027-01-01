@@ -391,7 +391,7 @@ const KubernetesMetadataFormatter = ({
                     <List>
                       <ListItem>
                         <TooltipWrappedConnectionChip
-                          tooltip={natsState === 'Not Active' ? 'Not Available' : `Reconnect NATS`}
+                          tooltip={natsState !== DISABLED ? `Reconnect NATS` : 'Not Available'}
                           title={'BROKER'}
                           status={natsState}
                           handlePing={handleNATSClick}
