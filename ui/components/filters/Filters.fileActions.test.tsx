@@ -1,6 +1,6 @@
 /* eslint-disable max-lines */
 import { importFilterSchema } from '@sistent/sistent';
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 
 const updateProgress = vi.fn();
 const downloadContent = vi.fn();
@@ -335,9 +335,26 @@ describe('createUploadHandler', () => {
 
 describe('createHandleImportFilter', () => {
   // Use the field names the real form submits, so a rename in the schema fails here.
-  const [{ then: fileBranch, else: urlBranch }] = importFilterSchema.allOf as any[];
-  const [fileField] = fileBranch.required;
-  const [urlField] = urlBranch.required;
+  let fileField: string;
+  let urlField: string;
+
+  beforeAll(() => {
+    expect(
+      importFilterSchema,
+      'importFilterSchema changed shape: expected "File Upload" (then) and "URL Upload" (else) branches, each requiring one field',
+    ).toMatchObject({
+      allOf: [
+        {
+          if: { properties: { uploadType: { const: 'File Upload' } } },
+          then: { required: [expect.any(String)] },
+          else: { required: [expect.any(String)] },
+        },
+      ],
+    });
+    const [{ then: fileBranch, else: urlBranch }] = importFilterSchema.allOf as any[];
+    [fileField] = fileBranch.required;
+    [urlField] = urlBranch.required;
+  });
 
   it('imports a File Upload payload and refreshes filters on success', async () => {
     const updateFilterFile = vi.fn(() => wrap());
