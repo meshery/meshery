@@ -111,16 +111,19 @@ func TestWriteResultFallsBackToSaveTimeWithoutRunnerStartTime(t *testing.T) {
 	}
 }
 
-// The performance calendar asks for one month of results with from and to. The
-// start times below are stored in different offsets; the range and the order
-// compare the instants.
+// The performance calendar asks for a range of days with from and to, and shows
+// each run on the date it was recorded on. The start times below are stored in
+// different offsets: the range compares the recorded dates, both ends included,
+// and the order compares the instants.
 func TestGetAllResultsFiltersByDateRangeNewestFirst(t *testing.T) {
 	persister := newMesheryResultsPersisterForTest(t)
 	for name, start := range map[string]time.Time{
-		"nov":      time.Date(2026, time.November, 15, 12, 0, 0, 0, time.UTC),
-		"dec-mid":  time.Date(2026, time.December, 10, 12, 0, 0, 0, time.FixedZone("UTC-5", -5*60*60)),
-		"dec-late": time.Date(2026, time.December, 31, 23, 30, 0, 0, time.FixedZone("UTC+7", 7*60*60)),
-		"jan":      time.Date(2027, time.January, 10, 8, 0, 0, 0, time.UTC),
+		"nov":       time.Date(2026, time.November, 15, 12, 0, 0, 0, time.UTC),
+		"dec-mid":   time.Date(2026, time.December, 10, 12, 0, 0, 0, time.FixedZone("UTC-5", -5*60*60)),
+		"dec-late":  time.Date(2026, time.December, 31, 23, 30, 0, 0, time.FixedZone("UTC+7", 7*60*60)),
+		"dec-west":  time.Date(2026, time.December, 31, 20, 0, 0, 0, time.FixedZone("UTC-5", -5*60*60)),
+		"jan-first": time.Date(2027, time.January, 1, 3, 0, 0, 0, time.FixedZone("UTC+5:30", 5*60*60+30*60)),
+		"jan":       time.Date(2027, time.January, 10, 8, 0, 0, 0, time.UTC),
 	} {
 		writeAndReadMesheryResult(t, persister, &MesheryResult{Name: name, TestStartTime: &start})
 	}
@@ -131,12 +134,14 @@ func TestGetAllResultsFiltersByDateRangeNewestFirst(t *testing.T) {
 		want           []string
 		total          int
 	}{
-		{"no range", "", "", 0, 10, []string{"jan", "dec-late", "dec-mid", "nov"}, 4},
-		{"december", "2026-12-01", "2027-01-01", 0, 10, []string{"dec-late", "dec-mid"}, 2},
-		{"from only", "2026-12-01", "", 0, 10, []string{"jan", "dec-late", "dec-mid"}, 3},
-		{"to is exclusive", "", "2026-12-10", 0, 10, []string{"nov"}, 1},
-		{"malformed from is not applied", "2026-13-01", "2027-01-01", 0, 10, []string{"dec-late", "dec-mid", "nov"}, 3},
-		{"second page", "", "", 1, 1, []string{"dec-late"}, 4},
+		{"no range", "", "", 0, 10, []string{"jan", "dec-west", "jan-first", "dec-late", "dec-mid", "nov"}, 6},
+		{"december", "2026-12-01", "2026-12-31", 0, 10, []string{"dec-west", "dec-late", "dec-mid"}, 3},
+		{"january", "2027-01-01", "2027-01-31", 0, 10, []string{"jan", "jan-first"}, 2},
+		{"from only", "2026-12-01", "", 0, 10, []string{"jan", "dec-west", "jan-first", "dec-late", "dec-mid"}, 5},
+		{"to is inclusive", "", "2026-12-10", 0, 10, []string{"dec-mid", "nov"}, 2},
+		{"malformed from is not applied", "2026-13-01", "2026-12-31", 0, 10, []string{"dec-west", "dec-late", "dec-mid", "nov"}, 4},
+		{"malformed to is not applied", "2027-01-01", "2027-02-30", 0, 10, []string{"jan", "jan-first"}, 2},
+		{"second page", "", "", 1, 1, []string{"dec-west"}, 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, err := persister.GetAllResults(tc.page, tc.size, tc.from, tc.to, nil)

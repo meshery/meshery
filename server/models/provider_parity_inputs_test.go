@@ -624,7 +624,8 @@ func TestProviderParity_FilterInputs(t *testing.T) {
 
 // TestProviderParity_ResultsRemote covers the performance and SMI results and
 // the saved test configs. Only the remote side is asserted: the local provider
-// drops every input of these lists but the paging and the profile ID.
+// drops every input of these lists but the paging, the profile ID, and the from
+// and to of FetchAllResults, which both providers handle.
 func TestProviderParity_ResultsRemote(t *testing.T) {
 	want := url.Values{"page": {"1"}, "pagesize": {"2"}, "search": {"bet"}, "order": {"name asc"}}
 	inRange := url.Values{"page": {"1"}, "pagesize": {"2"}, "search": {"bet"}, "order": {"name asc"}, "from": {"2021-01-01"}, "to": {"2022-01-01"}}

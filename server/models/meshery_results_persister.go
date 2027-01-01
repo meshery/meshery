@@ -57,23 +57,23 @@ func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, profileID 
 }
 
 // GetAllResults returns a page of results, newest test first. from and to are
-// YYYY-MM-DD dates bounding the test start time: from is inclusive and to is
-// exclusive, matching the month range the performance calendar requests. A
-// bound that is empty or not a valid date is not applied.
+// YYYY-MM-DD dates, both inclusive, compared against the date each test was
+// recorded on in its own offset, which is the date the performance calendar
+// displays it on. A bound that is empty or not a valid date is not applied.
 func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, from, to string, log logger.Handler) ([]byte, error) {
 	var res []*localMesheryResultDBRepresentation
 	var count int64
 	query := mrp.DB.Table("meshery_results")
 
-	// test_start_time is stored with the offset it was recorded in, so compare
-	// instants with unixepoch rather than the stored text.
-	if day, ok := resultsDateBound(from); ok {
-		query = query.Where("unixepoch(test_start_time) >= unixepoch(?)", day)
+	// test_start_time is stored as text in the offset it was recorded in: its
+	// first ten characters are the recorded date, and unixepoch is the instant.
+	if _, err := time.Parse(time.DateOnly, from); err == nil {
+		query = query.Where("substr(test_start_time, 1, 10) >= ?", from)
 	}
-	if day, ok := resultsDateBound(to); ok {
-		query = query.Where("unixepoch(test_start_time) < unixepoch(?)", day)
+	if _, err := time.Parse(time.DateOnly, to); err == nil {
+		query = query.Where("substr(test_start_time, 1, 10) <= ?", to)
 	}
-	query = query.Order("test_start_time IS NULL").Order("unixepoch(test_start_time) desc").Order("id asc")
+	query = query.Order("unixepoch(test_start_time) desc").Order("id asc")
 
 	err := query.Count(&count).Error
 	if err != nil {
@@ -184,14 +184,4 @@ func convertMesheryResultToLocalRepresentation(mr *MesheryResult) *localMesheryR
 	}
 
 	return res
-}
-
-// resultsDateBound reports whether value is a YYYY-MM-DD date, and returns it
-// in the form SQLite's unixepoch reads as midnight UTC.
-func resultsDateBound(value string) (string, bool) {
-	day, err := time.Parse(time.DateOnly, value)
-	if err != nil {
-		return "", false
-	}
-	return day.Format(time.DateOnly), true
 }
