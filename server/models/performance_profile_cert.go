@@ -60,22 +60,64 @@ func redactPerformanceProfileObject(profile map[string]interface{}) bool {
 	return false
 }
 
-func sensitiveJSONKey(key string) string {
-	switch {
-	case strings.EqualFold(key, "metadata"):
-		return "metadata"
-	case strings.EqualFold(key, "profiles"):
-		return "profiles"
-	case strings.EqualFold(key, "ca_certificate"):
-		return "ca_certificate"
-	case strings.EqualFold(key, "file"):
-		return "file"
-	default:
-		return ""
+type performanceProfileJSONRole int
+
+const (
+	performanceProfileJSONTop performanceProfileJSONRole = iota
+	performanceProfileJSONProfiles
+	performanceProfileJSONProfile
+	performanceProfileJSONMetadata
+	performanceProfileJSONCACertificate
+	performanceProfileJSONOther
+)
+
+func sensitiveJSONKey(role performanceProfileJSONRole, key string) string {
+	switch role {
+	case performanceProfileJSONTop:
+		switch {
+		case strings.EqualFold(key, "profiles"):
+			return "profiles"
+		case strings.EqualFold(key, "metadata"):
+			return "metadata"
+		}
+	case performanceProfileJSONProfile:
+		if strings.EqualFold(key, "metadata") {
+			return "metadata"
+		}
+	case performanceProfileJSONMetadata:
+		if strings.EqualFold(key, "ca_certificate") {
+			return "ca_certificate"
+		}
+	case performanceProfileJSONCACertificate:
+		if strings.EqualFold(key, "file") {
+			return "file"
+		}
 	}
+	return ""
 }
 
-func decodePerformanceProfileJSONValue(dec *json.Decoder) (interface{}, error) {
+func childJSONRole(role performanceProfileJSONRole, key string) performanceProfileJSONRole {
+	switch role {
+	case performanceProfileJSONTop:
+		switch {
+		case strings.EqualFold(key, "profiles"):
+			return performanceProfileJSONProfiles
+		case strings.EqualFold(key, "metadata"):
+			return performanceProfileJSONMetadata
+		}
+	case performanceProfileJSONProfile:
+		if strings.EqualFold(key, "metadata") {
+			return performanceProfileJSONMetadata
+		}
+	case performanceProfileJSONMetadata:
+		if strings.EqualFold(key, "ca_certificate") {
+			return performanceProfileJSONCACertificate
+		}
+	}
+	return performanceProfileJSONOther
+}
+
+func decodePerformanceProfileJSONValue(dec *json.Decoder, role performanceProfileJSONRole) (interface{}, error) {
 	token, err := dec.Token()
 	if err != nil {
 		return nil, err
@@ -88,7 +130,6 @@ func decodePerformanceProfileJSONValue(dec *json.Decoder) (interface{}, error) {
 	switch delim {
 	case '{':
 		object := make(map[string]interface{})
-		seenKeys := make(map[string]struct{})
 		seenSensitiveKeys := make(map[string]string)
 		for dec.More() {
 			keyToken, err := dec.Token()
@@ -99,18 +140,14 @@ func decodePerformanceProfileJSONValue(dec *json.Decoder) (interface{}, error) {
 			if !ok {
 				return nil, fmt.Errorf("expected JSON object key, got %T", keyToken)
 			}
-			if _, exists := seenKeys[key]; exists {
-				return nil, fmt.Errorf("duplicate JSON object key %q", key)
-			}
-			seenKeys[key] = struct{}{}
-			if sensitiveKey := sensitiveJSONKey(key); sensitiveKey != "" {
+			if sensitiveKey := sensitiveJSONKey(role, key); sensitiveKey != "" {
 				if previous, exists := seenSensitiveKeys[sensitiveKey]; exists {
 					return nil, fmt.Errorf("duplicate case-insensitive JSON object key %q (conflicts with %q)", key, previous)
 				}
 				seenSensitiveKeys[sensitiveKey] = key
 			}
 
-			value, err := decodePerformanceProfileJSONValue(dec)
+			value, err := decodePerformanceProfileJSONValue(dec, childJSONRole(role, key))
 			if err != nil {
 				return nil, err
 			}
@@ -126,8 +163,12 @@ func decodePerformanceProfileJSONValue(dec *json.Decoder) (interface{}, error) {
 		return object, nil
 	case '[':
 		array := make([]interface{}, 0)
+		itemRole := performanceProfileJSONOther
+		if role == performanceProfileJSONProfiles {
+			itemRole = performanceProfileJSONProfile
+		}
 		for dec.More() {
-			value, err := decodePerformanceProfileJSONValue(dec)
+			value, err := decodePerformanceProfileJSONValue(dec, itemRole)
 			if err != nil {
 				return nil, err
 			}
@@ -148,13 +189,13 @@ func decodePerformanceProfileJSONValue(dec *json.Decoder) (interface{}, error) {
 
 // SanitizePerformanceProfileCertData removes metadata.ca_certificate.file from
 // single profile objects and paginated {profiles: [...]} objects. It rejects
-// malformed JSON, trailing values, and duplicate
-// keys. Certificate names and unrelated fields, including 64-bit numbers via
-// UseNumber, are preserved.
+// malformed JSON, trailing values, and duplicate sensitive keys on the profile
+// certificate redaction path. Certificate names and unrelated fields, including
+// 64-bit numbers via UseNumber, are preserved.
 func SanitizePerformanceProfileCertData(raw []byte) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	doc, err := decodePerformanceProfileJSONValue(dec)
+	doc, err := decodePerformanceProfileJSONValue(dec, performanceProfileJSONTop)
 	if err != nil {
 		return nil, err
 	}

@@ -173,12 +173,6 @@ func (h *Handler) GetPerformanceProfilesHandler(
 		return
 	}
 
-	resp, err = models.SanitizePerformanceProfileCertData(resp)
-	if err != nil {
-		writeMeshkitError(rw, ErrFailToDelete(err, "performance profile"), http.StatusInternalServerError)
-		return
-	}
-
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
 		if h != nil && h.log != nil {
@@ -234,6 +228,16 @@ func (h *Handler) DeletePerformanceProfileHandler(
 		// back to 500 only when the failure carries none, as the other delete
 		// handlers do.
 		writeMeshkitError(rw, ErrFailToDelete(err, obj), providerStatusOrInternal(err))
+		return
+	}
+
+	resp, err = models.SanitizePerformanceProfileCertData(resp)
+	if err != nil {
+		deleteErr := ErrFailToDelete(err, "performance profile")
+		if h != nil && h.log != nil {
+			h.log.Error(deleteErr)
+		}
+		writeMeshkitError(rw, deleteErr, http.StatusInternalServerError)
 		return
 	}
 

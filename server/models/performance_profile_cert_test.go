@@ -92,16 +92,54 @@ func TestSanitizePerformanceProfileCertDataRejectsDuplicateKeys(t *testing.T) {
 			name: "case-insensitive duplicate metadata key",
 			raw:  `{"metadata":{"ca_certificate":{"file":"SECRET-CERT-DATA"}},"Metadata":{}}`,
 		},
-		{
-			name: "nested duplicate key",
-			raw:  `{"metadata":{"ca_certificate":{"file":"SECRET","nested":{"x":1,"x":2}}}}`,
-		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if _, err := SanitizePerformanceProfileCertData([]byte(tt.raw)); err == nil {
 				t.Fatal("expected duplicate JSON keys to be rejected")
+			}
+		})
+	}
+}
+
+func TestSanitizePerformanceProfileCertDataPreservesUnrelatedDuplicateKeys(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "case-variant duplicate keys in custom metadata",
+			raw:  `{"id":"p","metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"},"custom":{"file":1,"FILE":2}}}`,
+		},
+		{
+			name: "exact duplicate keys in custom metadata",
+			raw:  `{"id":"p","metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"},"custom":{"x":1,"x":2}}}`,
+		},
+		{
+			name: "duplicate keys nested below ca_certificate",
+			raw:  `{"metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET","nested":{"x":1,"x":2}}}}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sanitized, err := SanitizePerformanceProfileCertData([]byte(tt.raw))
+			if err != nil {
+				t.Fatalf("SanitizePerformanceProfileCertData: %v", err)
+			}
+			if strings.Contains(string(sanitized), "SECRET") {
+				t.Fatalf("sanitized JSON leaked certificate data: %s", sanitized)
+			}
+			if !strings.Contains(string(sanitized), "ca.crt") {
+				t.Fatalf("sanitized JSON lost certificate name: %s", sanitized)
+			}
+			if !strings.Contains(string(sanitized), `"custom"`) && tt.name != "duplicate keys nested below ca_certificate" {
+				t.Fatalf("sanitized JSON lost unrelated metadata: %s", sanitized)
+			}
+			var decoded interface{}
+			if err := json.Unmarshal(sanitized, &decoded); err != nil {
+				t.Fatalf("sanitized JSON is invalid: %v", err)
 			}
 		})
 	}
