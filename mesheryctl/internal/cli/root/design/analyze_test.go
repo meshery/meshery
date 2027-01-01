@@ -645,7 +645,7 @@ func TestDesignAnalyzeEvaluate(t *testing.T) {
 		assert.Contains(t, offlineBuf.String(), "No security findings.")
 		assert.Zero(t, calls.Load())
 
-		// --evaluate catches SEC-NET-001 with clean JSON stdout (no spinner output).
+		// --evaluate catches SEC-NET-001 and renders a valid JSON report.
 		var evalBuf bytes.Buffer
 		err := executeAnalyzeWithOptions(&evalBuf, path, "json", true)
 		require.Error(t, err)
@@ -653,7 +653,7 @@ func TestDesignAnalyzeEvaluate(t *testing.T) {
 		assert.Equal(t, int32(1), calls.Load())
 
 		var report security.Report
-		require.NoError(t, json.Unmarshal(evalBuf.Bytes(), &report), "stdout must be valid JSON without spinner noise: %q", evalBuf.String())
+		require.NoError(t, json.Unmarshal(evalBuf.Bytes(), &report), "report must be valid JSON: %q", evalBuf.String())
 		require.Len(t, report.Findings, 1)
 		assert.Equal(t, security.RuleNetUnrestrictedIngress, report.Findings[0].RuleID)
 		assert.Equal(t, []string{"Ingress/web-ing", "Service/web-svc", "Deployment/web"}, report.Findings[0].Path)
@@ -706,6 +706,28 @@ func TestDesignAnalyzeEvaluate(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, ErrInvalidDesignFileCode, meshkiterrors.GetCode(err))
 		assert.Zero(t, calls.Load())
+	})
+
+	t.Run("missing config returns actionable error", func(t *testing.T) {
+		prevCfg := utils.CfgFile
+		prevDefault := utils.DefaultConfigPath
+		prevToken := utils.TokenFlag
+		viper.Reset()
+		t.Cleanup(func() {
+			viper.Reset()
+			utils.CfgFile = prevCfg
+			utils.DefaultConfigPath = prevDefault
+			utils.TokenFlag = prevToken
+		})
+
+		path := writeTempDesign(t, "clean.yaml", cleanDesignYAML)
+		var buf bytes.Buffer
+		err := executeAnalyzeWithOptions(&buf, path, "table", true)
+		require.Error(t, err)
+		assert.Equal(t, utils.ErrLoadConfigCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), "design analyze --evaluate")
+		assert.Contains(t, err.Error(), "mesheryctl system context create")
+		assert.Empty(t, buf.String())
 	})
 
 	t.Run("round-trip bridge preserves analyze input", func(t *testing.T) {
@@ -810,6 +832,7 @@ relationships: []
 					ComponentIDs: []string{"svc-1", "dep-1"},
 					Path:         []string{"Service/web-svc", "Deployment/web"},
 					BlastRadius:  1,
+					TargetID:     "dep-1",
 				},
 				{
 					RuleID:       security.RuleRBACWildcard,
@@ -818,6 +841,7 @@ relationships: []
 					ComponentIDs: []string{"role-1"},
 					Path:         []string{"ClusterRole/admin"},
 					BlastRadius:  1,
+					TargetID:     "role-1",
 				},
 				{
 					RuleID:       security.RuleSecretShared,
@@ -826,6 +850,7 @@ relationships: []
 					ComponentIDs: []string{"sec-1", "a", "b"},
 					Path:         []string{"Secret/db", "Deployment/a", "Deployment/b"},
 					BlastRadius:  2,
+					TargetID:     "sec-1",
 				},
 			},
 		}
@@ -841,6 +866,7 @@ relationships: []
 					ComponentIDs: []string{"dep-1", "ing-1", "svc-1"},
 					Path:         []string{"Ingress/web-ing", "Service/web-svc", "Deployment/web"},
 					BlastRadius:  1,
+					TargetID:     "dep-1",
 				},
 				// Identical RBAC finding: must not be duplicated.
 				{
@@ -850,6 +876,7 @@ relationships: []
 					ComponentIDs: []string{"role-1"},
 					Path:         []string{"ClusterRole/admin"},
 					BlastRadius:  1,
+					TargetID:     "role-1",
 				},
 			},
 		}
@@ -866,5 +893,68 @@ relationships: []
 		assert.Equal(t, []string{"Ingress/web-ing", "Service/web-svc", "Deployment/web"}, got.Findings[1].Path)
 		// Offline-only secret finding preserved.
 		assert.Equal(t, security.RuleSecretShared, got.Findings[2].RuleID)
+	})
+
+	t.Run("same-named components with different target IDs stay distinct", func(t *testing.T) {
+		orig := security.Report{
+			Findings: []security.Finding{
+				{
+					RuleID:       security.RuleNetUnrestrictedIngress,
+					Severity:     security.SeverityHigh,
+					Scope:        "namespace:prod",
+					ComponentIDs: []string{"svc-1", "dep-1"},
+					Path:         []string{"Service/web-svc", "Deployment/web"},
+					BlastRadius:  1,
+					TargetID:     "dep-1",
+				},
+				{
+					RuleID:       security.RuleNetUnrestrictedIngress,
+					Severity:     security.SeverityHigh,
+					Scope:        "namespace:prod",
+					ComponentIDs: []string{"svc-1", "dep-2"},
+					Path:         []string{"Service/web-svc", "Deployment/web"},
+					BlastRadius:  1,
+					TargetID:     "dep-2",
+				},
+			},
+		}
+
+		got := mergeAnalysisReports(orig, security.Report{})
+		require.Len(t, got.Findings, 2)
+		targets := []string{got.Findings[0].TargetID, got.Findings[1].TargetID}
+		assert.ElementsMatch(t, []string{"dep-1", "dep-2"}, targets)
+	})
+
+	t.Run("scope change during evaluation deduplicates the same target", func(t *testing.T) {
+		orig := security.Report{
+			Findings: []security.Finding{
+				{
+					RuleID:       security.RuleNetUnrestrictedIngress,
+					Severity:     security.SeverityHigh,
+					Scope:        "namespace:default",
+					ComponentIDs: []string{"svc-1", "dep-1"},
+					Path:         []string{"Service/web-svc", "Deployment/web"},
+					BlastRadius:  1,
+					TargetID:     "dep-1",
+				},
+			},
+		}
+		eval := security.Report{
+			Findings: []security.Finding{
+				{
+					RuleID:       security.RuleNetUnrestrictedIngress,
+					Severity:     security.SeverityHigh,
+					Scope:        "namespace:prod",
+					ComponentIDs: []string{"dep-1", "ing-1", "svc-1"},
+					Path:         []string{"Service/web-svc", "Deployment/web"},
+					BlastRadius:  1,
+					TargetID:     "dep-1",
+				},
+			},
+		}
+
+		got := mergeAnalysisReports(orig, eval)
+		require.Len(t, got.Findings, 1)
+		assert.Equal(t, "namespace:prod", got.Findings[0].Scope)
 	})
 }

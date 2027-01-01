@@ -178,8 +178,16 @@ func executeAnalyzeWithOptions(out io.Writer, rawFilePath, rawFormat string, eva
 // evaluatePatternInMemory calls Meshery Server's relationship evaluation endpoint
 // and returns the evaluated v1beta3 design without writing anything to disk.
 func evaluatePatternInMemory(pf *designv1beta3.PatternFile) (*designv1beta3.PatternFile, error) {
-	if _, err := config.GetMesheryCtl(viper.GetViper()); err != nil {
-		return nil, err
+	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		return nil, evaluateConfigError(err)
+	}
+	currentContext, err := mctlCfg.CheckIfCurrentContextIsValid()
+	if err != nil {
+		return nil, evaluateConfigError(err)
+	}
+	if strings.TrimSpace(currentContext.GetEndpoint()) == "" {
+		return nil, evaluateConfigError(errors.New("current context has no Meshery server endpoint"))
 	}
 
 	v1, err := patternutils.PatternV1beta3ToV1beta1(pf)
@@ -205,12 +213,19 @@ func evaluatePatternInMemory(pf *designv1beta3.PatternFile) (*designv1beta3.Patt
 	return evaluated, nil
 }
 
+// evaluateConfigError wraps configuration errors with the command's requirement
+// so users see how to configure a Meshery context instead of a raw config error.
+func evaluateConfigError(err error) error {
+	return utils.ErrLoadConfig(fmt.Errorf("`design analyze --evaluate` needs a usable mesheryctl context with a Meshery Server endpoint (run `mesheryctl system context create <name> --url <server-url> --set` or pass `--config`): %w", err))
+}
+
 // mergeAnalysisReports combines findings from the original and evaluated designs,
-// deduplicating findings for the same rule/scope/target so relationship cleanup
-// (e.g., edge-non-binding-network-duixv.json removing matchLabels) cannot drop
-// an offline finding. When both reports flag the same target, the stronger
-// finding (higher severity, larger blast radius, longer witness path, then
-// evaluated over original) is kept.
+// deduplicating findings for the same rule and target component UUID so
+// relationship cleanup (e.g., edge-non-binding-network-duixv.json removing
+// matchLabels) cannot drop an offline finding, and scope changes during
+// evaluation do not double-count the same target. When both reports flag the
+// same target, the stronger finding (higher severity, larger blast radius,
+// longer witness path, then evaluated over original) is kept.
 func mergeAnalysisReports(orig, eval security.Report) security.Report {
 	merged := make(map[string]security.Finding, len(orig.Findings)+len(eval.Findings))
 	for _, f := range orig.Findings {
@@ -250,21 +265,24 @@ func mergeAnalysisReports(orig, eval security.Report) security.Report {
 }
 
 func findingDedupKey(f security.Finding) string {
-	var target string
-	if len(f.Path) > 0 {
-		switch f.RuleID {
-		case security.RuleRBACWildcard, security.RuleSecretShared:
-			target = f.Path[0]
-		case security.RuleNetUnrestrictedIngress:
-			target = f.Path[len(f.Path)-1]
+	target := f.TargetID
+	if target == "" {
+		// Fallback for findings constructed without the target UUID.
+		if len(f.Path) > 0 {
+			switch f.RuleID {
+			case security.RuleRBACWildcard, security.RuleSecretShared:
+				target = f.Path[0]
+			case security.RuleNetUnrestrictedIngress:
+				target = f.Path[len(f.Path)-1]
+			}
+		}
+		if target == "" {
+			ids := slices.Clone(f.ComponentIDs)
+			sort.Strings(ids)
+			target = strings.Join(ids, ",")
 		}
 	}
-	if target == "" {
-		ids := slices.Clone(f.ComponentIDs)
-		sort.Strings(ids)
-		target = strings.Join(ids, ",")
-	}
-	return f.RuleID + "\x00" + f.Scope + "\x00" + target
+	return f.RuleID + "\x00" + target
 }
 
 func severityRank(s security.Severity) int {

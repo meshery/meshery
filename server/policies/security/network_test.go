@@ -64,9 +64,10 @@ func TestAnalyze_NetworkExposureAndPolicyTypes(t *testing.T) {
 	np2ID := "00000000-0000-4000-8000-000000000105"
 
 	cases := []struct {
-		name     string
-		comps    []*component.ComponentDefinition
-		wantPath []string
+		name         string
+		comps        []*component.ComponentDefinition
+		wantPath     []string
+		wantTargetID string
 	}{
 		{
 			name:  "internal ClusterIP without Ingress is not exposed",
@@ -330,7 +331,8 @@ func TestAnalyze_NetworkExposureAndPolicyTypes(t *testing.T) {
 					},
 				}, false),
 			},
-			wantPath: []string{"Service/backend-svc", "Deployment/backend"},
+			wantPath:     []string{"Service/backend-svc", "Deployment/backend"},
+			wantTargetID: "00000000-0000-4000-8000-000000000106",
 		},
 		{
 			name: "annotation-only Ingress is ignored",
@@ -350,8 +352,12 @@ func TestAnalyze_NetworkExposureAndPolicyTypes(t *testing.T) {
 				}
 				return
 			}
-			if len(got.Findings) != 1 || got.Findings[0].RuleID != RuleNetUnrestrictedIngress || got.Findings[0].Severity != SeverityHigh || !reflect.DeepEqual(got.Findings[0].Path, tc.wantPath) {
-				t.Fatalf("got %+v, want rule=%s severity=%s path=%v", got.Findings, RuleNetUnrestrictedIngress, SeverityHigh, tc.wantPath)
+			wantTargetID := tc.wantTargetID
+			if wantTargetID == "" {
+				wantTargetID = wID
+			}
+			if len(got.Findings) != 1 || got.Findings[0].RuleID != RuleNetUnrestrictedIngress || got.Findings[0].Severity != SeverityHigh || got.Findings[0].TargetID != wantTargetID || !reflect.DeepEqual(got.Findings[0].Path, tc.wantPath) {
+				t.Fatalf("got %+v, want rule=%s severity=%s target=%s path=%v", got.Findings, RuleNetUnrestrictedIngress, SeverityHigh, wantTargetID, tc.wantPath)
 			}
 		})
 	}
