@@ -158,11 +158,11 @@ jobs:
               core.info(`Successfully approved PR #${prNumber}`);
             } catch (error) {
               core.warning(`Failed to approve PR: ${error.message}`);
-              // Don't fail the workflow if approval fails, still try to merge
+              // Don't fail the workflow if approval fails; still try queue enrollment.
             }
 
-      # Merge the PR using merge commit
-      - name: 🚀 Auto-Merge PR
+      # Enroll the PR in the repository merge queue
+      - name: 🚀 Add PR to Auto-Merge Queue
         if: steps.validate.outputs.is_valid == 'true'
         uses: actions/github-script@v8
         with:
@@ -171,10 +171,10 @@ jobs:
             const { owner, repo } = context.repo;
             const prNumber = ${{ steps.validate.outputs.pr_number }};
             
-            core.info(`Attempting to merge PR #${prNumber}`);
+            core.info(`Enabling auto-merge for PR #${prNumber}`);
             
             try {
-              // First, check if the PR is mergeable
+              // Check the PR state before enabling merge queue enrollment.
               const { data: pr } = await github.rest.pulls.get({
                 owner,
                 repo,
@@ -191,25 +191,36 @@ jobs:
                 return;
               }
               
-              // Merge the PR using squash merge
-              const result = await github.rest.pulls.merge({
-                owner,
-                repo,
-                pull_number: prNumber,
-                merge_method: 'merge',
-                commit_title: `[Docs] Auto-merge meeting minutes (#${prNumber})`,
-                commit_message: `Auto-merged meeting minutes update.\n\nThis PR contained only changes to \`docs/meetings/\` and was auto-merged by the community manager workflow.`
-              });
+              // Use GitHub's merge queue API instead of the direct merge REST
+              // endpoint, which repository rules reject.
+              const result = await github.graphql(
+                `mutation EnableAutoMerge($pullRequestId: ID!, $expectedHeadOid: GitObjectID!) {
+                  enablePullRequestAutoMerge(input: {
+                    pullRequestId: $pullRequestId,
+                    mergeMethod: MERGE,
+                    expectedHeadOid: $expectedHeadOid
+                  }) {
+                    pullRequest {
+                      isInMergeQueue
+                      mergeStateStatus
+                    }
+                  }
+                }`,
+                {
+                  pullRequestId: pr.node_id,
+                  expectedHeadOid: pr.head.sha
+                }
+              );
               
-              core.info(`Successfully merged PR #${prNumber}`);
-              core.info(`Merge SHA: ${result.data.sha}`);
+              core.info(`Auto-merge enabled for PR #${prNumber}`);
+              core.info(`Merge queue status: ${result.enablePullRequestAutoMerge.pullRequest.mergeStateStatus}`);
               
             } catch (error) {
-              core.setFailed(`Failed to merge PR: ${error.message}`);
+              core.setFailed(`Failed to enable auto-merge for PR: ${error.message}`);
             }
 
-      # Post status comment on successful merge
-      - name: 📢 Post Success Comment
+      # Post status comment after enabling merge queue enrollment
+      - name: 📢 Post Queue Success Comment
         if: steps.validate.outputs.is_valid == 'true' && success()
         uses: actions/github-script@v8
         with:
@@ -219,13 +230,13 @@ jobs:
             const prNumber = ${{ steps.validate.outputs.pr_number }};
             const filesCount = ${{ steps.validate.outputs.files_count }};
             
-            const body = `### ✅ Meeting Minutes Auto-Merged 🗓️
+            const body = `### ✅ Meeting Minutes Added to the Merge Queue 🗓️
             
-            This pull request has been automatically merged because it contains **only** changes to meeting minutes in \`docs/meetings/\`.
+            This pull request has been enabled for auto-merge because it contains **only** changes to meeting minutes in \`docs/meetings/\`.
             
             **Summary:**
             - Files modified: ${filesCount}
-            - Merged by: @meshery-ci (Community Manager Bot)
+            - Queued by: @meshery-ci (Community Manager Bot)
             
             Thank you for keeping our meeting records up to date! 📝`;
             
