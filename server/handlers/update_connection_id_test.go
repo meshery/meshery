@@ -14,10 +14,11 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
-	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	modelv1beta2 "github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -398,7 +399,7 @@ func TestUpdateConnectionByIDPreservesV1beta3Fields(t *testing.T) {
 	h, provider := newDeleteConnectionFixture(t)
 	desc := "Production Prometheus Monitoring Instance"
 	targetURL := "http://prometheus.monitoring:9090"
-	modelRef := &modelv1beta1.ModelReference{Name: "prometheus-model"}
+	modelRef := patternutils.ModelReferenceV1beta2ToV1beta1(modelv1beta2.ModelReference{Name: "prometheus-model"})
 	connSchema := core.Map{"type": "object", "title": "PromConn"}
 	credSchema := core.Map{"type": "object", "title": "PromCred"}
 
@@ -410,7 +411,7 @@ func TestUpdateConnectionByIDPreservesV1beta3Fields(t *testing.T) {
 		Status:           connections.DISCOVERED,
 		Description:      &desc,
 		Url:              &targetURL,
-		ModelReference:   modelRef,
+		ModelReference:   &modelRef,
 		ConnectionSchema: connSchema,
 		CredentialSchema: credSchema,
 	})
@@ -432,7 +433,7 @@ func TestUpdateConnectionByIDPreservesV1beta3Fields(t *testing.T) {
 	if assert.NotNil(t, respConnection.Url, "response body must carry url") {
 		assert.Equal(t, targetURL, *respConnection.Url)
 	}
-	assert.Equal(t, modelRef, respConnection.ModelReference, "response body must carry model reference")
+	assert.Equal(t, &modelRef, respConnection.ModelReference, "response body must carry model reference")
 	assert.Equal(t, connSchema, respConnection.ConnectionSchema, "response body must carry connection schema")
 	assert.Equal(t, credSchema, respConnection.CredentialSchema, "response body must carry credential schema")
 
@@ -445,7 +446,7 @@ func TestUpdateConnectionByIDPreservesV1beta3Fields(t *testing.T) {
 	if assert.NotNil(t, got.Url, "url must survive partial status update") {
 		assert.Equal(t, targetURL, *got.Url)
 	}
-	assert.Equal(t, modelRef, got.ModelReference, "model reference must survive partial status update")
+	assert.Equal(t, &modelRef, got.ModelReference, "model reference must survive partial status update")
 	assert.Equal(t, connSchema, got.ConnectionSchema, "connection schema must survive partial status update")
 	assert.Equal(t, credSchema, got.CredentialSchema, "credential schema must survive partial status update")
 
@@ -462,7 +463,7 @@ func TestUpdateConnectionByIDPreservesV1beta3Fields(t *testing.T) {
 	if assert.NotNil(t, updated.Url, "returned url must match") {
 		assert.Equal(t, targetURL, *updated.Url)
 	}
-	assert.Equal(t, modelRef, updated.ModelReference, "returned model reference must match")
+	assert.Equal(t, &modelRef, updated.ModelReference, "returned model reference must match")
 	assert.Equal(t, connSchema, updated.ConnectionSchema, "returned connection schema must match")
 	assert.Equal(t, credSchema, updated.CredentialSchema, "returned credential schema must match")
 
@@ -484,7 +485,7 @@ func TestUpdateConnectionByIDPreservesV1beta3Fields(t *testing.T) {
 	if assert.NotNil(t, gotIgnored.Url, "a body url must not become the stored url") {
 		assert.Equal(t, targetURL, *gotIgnored.Url)
 	}
-	assert.Equal(t, modelRef, gotIgnored.ModelReference, "a body model reference must not become the stored model reference")
+	assert.Equal(t, &modelRef, gotIgnored.ModelReference, "a body model reference must not become the stored model reference")
 	assert.Equal(t, connSchema, gotIgnored.ConnectionSchema, "a body connection schema must not become the stored connection schema")
 	assert.Equal(t, credSchema, gotIgnored.CredentialSchema, "a body credential schema must not become the stored credential schema")
 }
