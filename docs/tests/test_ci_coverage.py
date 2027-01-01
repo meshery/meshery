@@ -33,6 +33,24 @@ class CICoverageTest(unittest.TestCase):
             "such as in .github/workflows/docs-regression-tests.yml",
         )
 
+    def test_commands_count_as_running_a_test(self):
+        workflow = """
+        run: node --test docs/tests/a.test.js docs/tests/b.test.js
+        run: python3 -m unittest docs/tests/test_c.py -v
+        run: |
+          node --test \\
+            docs/tests/d.test.js
+        """
+        self.assertEqual({"a.test.js", "b.test.js", "test_c.py", "d.test.js"}, tests_run_by(workflow))
+
+    def test_comments_and_path_filters_do_not_count(self):
+        workflow = """
+        paths:
+          - "docs/tests/a.test.js"
+        # run: node --test docs/tests/b.test.js
+        """
+        self.assertEqual(set(), tests_run_by(workflow))
+
 
 if __name__ == "__main__":
     unittest.main()
