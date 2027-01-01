@@ -261,3 +261,62 @@ func TestGetDataPlanes_ConcurrentWithDataLoader(t *testing.T) {
 	close(start)
 	wg.Wait()
 }
+
+func TestGetDataPlanes_AllMeshFilterExpandsSelectors(t *testing.T) {
+	db := setupResolverTestDB(t)
+	t.Cleanup(func() {
+		_ = db.DBClose()
+	})
+
+	specBytes, err := encoding.Marshal(corev1.PodSpec{
+		Containers: []corev1.Container{
+			{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0"},
+		},
+	})
+	require.NoError(t, err)
+
+	started := true
+	statusBytes, err := encoding.Marshal(corev1.PodStatus{
+		ContainerStatuses: []corev1.ContainerStatus{
+			{
+				Name:    "istio-proxy",
+				Image:   "docker.io/istio/proxyv2:1.20.0",
+				Started: &started,
+				Ready:   true,
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, db.Create(&meshsyncmodel.KubernetesResource{
+		ID:        "pod-all-mesh-1",
+		Kind:      "Pod",
+		ClusterID: "cluster-all-mesh",
+		KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+			ID:        "pod-all-mesh-1",
+			Name:      "ingressgateway-abc",
+			Namespace: "istio-system",
+			UID:       "uid-all-mesh-1",
+			ClusterID: "cluster-all-mesh",
+		},
+		Spec:   &meshsyncmodel.KubernetesResourceSpec{ID: "pod-all-mesh-1", Attribute: string(specBytes)},
+		Status: &meshsyncmodel.KubernetesResourceStatus{ID: "pod-all-mesh-1", Attribute: string(statusBytes)},
+	}).Error)
+
+	provider := &mockResolverProvider{dbHandler: db}
+	r := &Resolver{}
+
+	resWithoutType, err := r.getDataPlanes(context.Background(), provider, &model.ServiceMeshFilter{
+		K8sClusterIDs: []string{"cluster-all-mesh"},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, resWithoutType)
+
+	allMesh := model.MeshTypeAllMesh
+	resWithAllMesh, err := r.getDataPlanes(context.Background(), provider, &model.ServiceMeshFilter{
+		Type:          &allMesh,
+		K8sClusterIDs: []string{"cluster-all-mesh"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, resWithoutType, resWithAllMesh)
+}
