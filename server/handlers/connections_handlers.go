@@ -163,6 +163,14 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 						}
 						// Already linked to the same connection_id - idempotent, proceed.
 					}
+				} else if k8scontext.ConnectionID != connectionRegisterPayload.ID.String() {
+					// Refuse registration when the context is already owned by a
+					// different connection, preventing a second state machine from
+					// running against another connection's Kubernetes context.
+					_err := ErrUpdateConnection(fmt.Errorf("k8s context %s is already linked to connection %s; refusing to overwrite with %s", k8scontext.ID, k8scontext.ConnectionID, connectionRegisterPayload.ID))
+					h.log.Error(_err)
+					writeMeshkitError(w, _err, http.StatusConflict)
+					return
 				}
 
 				var operatorTracker *models.OperatorTracker
