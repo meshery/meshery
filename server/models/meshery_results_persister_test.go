@@ -110,3 +110,45 @@ func TestWriteResultFallsBackToSaveTimeWithoutRunnerStartTime(t *testing.T) {
 		})
 	}
 }
+
+// The performance calendar asks for one month of results with from and to. The
+// start times below are stored in different offsets; the range and the order
+// compare the instants.
+func TestGetAllResultsFiltersByDateRangeNewestFirst(t *testing.T) {
+	persister := newMesheryResultsPersisterForTest(t)
+	for name, start := range map[string]time.Time{
+		"nov":      time.Date(2026, time.November, 15, 12, 0, 0, 0, time.UTC),
+		"dec-mid":  time.Date(2026, time.December, 10, 12, 0, 0, 0, time.FixedZone("UTC-5", -5*60*60)),
+		"dec-late": time.Date(2026, time.December, 31, 23, 30, 0, 0, time.FixedZone("UTC+7", 7*60*60)),
+		"jan":      time.Date(2027, time.January, 10, 8, 0, 0, 0, time.UTC),
+	} {
+		writeAndReadMesheryResult(t, persister, &MesheryResult{Name: name, TestStartTime: &start})
+	}
+
+	for _, tc := range []struct {
+		name, from, to string
+		page, size     uint64
+		want           []string
+		total          int
+	}{
+		{"no range", "", "", 0, 10, []string{"jan", "dec-late", "dec-mid", "nov"}, 4},
+		{"december", "2026-12-01", "2027-01-01", 0, 10, []string{"dec-late", "dec-mid"}, 2},
+		{"from only", "2026-12-01", "", 0, 10, []string{"jan", "dec-late", "dec-mid"}, 3},
+		{"to is exclusive", "", "2026-12-10", 0, 10, []string{"nov"}, 1},
+		{"malformed from is not applied", "2026-13-01", "2027-01-01", 0, 10, []string{"dec-late", "dec-mid", "nov"}, 3},
+		{"second page", "", "", 1, 1, []string{"dec-late"}, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := persister.GetAllResults(tc.page, tc.size, tc.from, tc.to, nil)
+			require.NoError(t, err)
+			var got MesheryResultPage
+			require.NoError(t, json.Unmarshal(b, &got))
+			var names []string
+			for _, r := range got.Results {
+				names = append(names, r.Name)
+			}
+			require.Equal(t, tc.want, names)
+			require.Equal(t, tc.total, got.TotalCount)
+		})
+	}
+}
