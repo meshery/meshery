@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/meshery/meshery/server/models"
@@ -32,13 +34,15 @@ func TestListHandlers_PreserveProviderErrorMetadata(t *testing.T) {
 	base := &models.DefaultLocalProvider{}
 
 	endpoints := []struct {
-		name string
-		path string
-		fn   func(http.ResponseWriter, *http.Request, *models.Preference, *models.User, models.Provider)
+		name        string
+		path        string
+		wantErrCode string
+		wantErrMsg  string
+		fn          func(http.ResponseWriter, *http.Request, *models.Preference, *models.User, models.Provider)
 	}{
-		{"GetEnvironments", "/api/environments?orgId=org-1", h.GetEnvironments},
-		{"GetOrganizations", "/api/identity/orgs", h.GetOrganizations},
-		{"GetWorkspacesHandler", "/api/workspaces?orgId=org-1", h.GetWorkspacesHandler},
+		{"GetEnvironments", "/api/environments?orgId=org-1", ErrGetEnvironmentsCode, "Unable to fetch environments", h.GetEnvironments},
+		{"GetOrganizations", "/api/identity/orgs", ErrGetOrganizationsCode, "Unable to fetch organizations", h.GetOrganizations},
+		{"GetWorkspacesHandler", "/api/workspaces?orgId=org-1", ErrGetWorkspacesCode, "Unable to fetch workspaces", h.GetWorkspacesHandler},
 	}
 
 	cases := []struct {
@@ -85,6 +89,19 @@ func TestListHandlers_PreserveProviderErrorMetadata(t *testing.T) {
 				}
 				if got := rec.Header().Get("Retry-After"); got != tc.wantRetryAfter {
 					t.Errorf("Retry-After = %q, want %q", got, tc.wantRetryAfter)
+				}
+				var body struct {
+					Code  string `json:"code"`
+					Error string `json:"error"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+					t.Fatalf("decode error body: %v (body: %s)", err, rec.Body.String())
+				}
+				if body.Code != ep.wantErrCode {
+					t.Errorf("body.code = %q, want %q (body: %s)", body.Code, ep.wantErrCode, rec.Body.String())
+				}
+				if !strings.Contains(body.Error, ep.wantErrMsg) {
+					t.Errorf("body.error = %q, want substring %q", body.Error, ep.wantErrMsg)
 				}
 			})
 		}
