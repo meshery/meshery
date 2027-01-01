@@ -95,6 +95,7 @@ const MesheryPerformanceComponent_ = (props) => {
   const latestUrlRef = useRef(urlState);
   latestUrlRef.current = urlState;
   const additionalOptionsEditVersionRef = useRef(0);
+  const caCertificateEditVersionRef = useRef(0);
   const [testUUIDState, setTestUUID] = useState(generateUUID());
   const [selectedMeshState, setSelectedMesh] = useState('');
   const [metadataState, setMetadata] = useState({
@@ -153,6 +154,11 @@ const MesheryPerformanceComponent_ = (props) => {
     },
     isAdditionalOptionsEditCurrent: (version) =>
       additionalOptionsEditVersionRef.current === version,
+    beginCaCertificateEdit: () => {
+      caCertificateEditVersionRef.current += 1;
+      return caCertificateEditVersionRef.current;
+    },
+    isCaCertificateEditCurrent: (version) => caCertificateEditVersionRef.current === version,
   });
 
   const handleDurationChange = (event, newValue) => {
@@ -218,6 +224,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
   const handleAbort = () => {
     additionalOptionsEditVersionRef.current += 1;
+    caCertificateEditVersionRef.current += 1;
     setTError('');
     setProfileName('');
     setLoadGenerator('fortio');
@@ -507,7 +514,6 @@ const MesheryPerformanceComponent_ = (props) => {
       const newMetadata = {
         ...metadataState,
         ca_certificate: {
-          ...metadataState?.ca_certificate,
           name: file.name,
         },
       };

@@ -54,6 +54,10 @@ interface PerformanceFormProps {
   handleCertificateUpload: (event: any) => void;
 }
 
+const resetFileSelection = (event: React.MouseEvent<HTMLInputElement>) => {
+  event.currentTarget.value = '';
+};
+
 /**
  * PerformanceForm renders the full performance-test configuration form: the
  * basic fields (name/mesh/url/concurrency/qps/duration), the Advanced Options
@@ -339,6 +343,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                         name="upload-button"
                         hidden
                         data-cy="additional-options-upload-button"
+                        onClick={resetFileSelection}
                       />
                       Browse
                     </Button>
@@ -357,7 +362,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                     fullWidth
                     label={caCertificate?.name || 'Upload SSL Certificate e.g. .crt file'}
                     style={{ width: '100%', margin: '0.5rem 0' }}
-                    value={metadata?.ca_certificate.name}
+                    value={metadata?.ca_certificate?.name || ''}
                   />
                 </Grid2>
                 <Grid2 size={{ xs: 6 }}>
@@ -379,6 +384,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                         name="upload-button"
                         hidden
                         data-cy="cacertificate-upload-button"
+                        onClick={resetFileSelection}
                         onChange={handleCertificateUpload}
                       />
                       Browse
