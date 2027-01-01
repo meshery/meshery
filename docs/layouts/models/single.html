@@ -16,14 +16,16 @@
         <section class="componentsSection">
             {{ range .Params.components }}
             {{ if .name }}
+            {{ $colorIcon := partial "models/icon-url.html" (dict "page" $ "icon" .colorIcon) }}
+            {{ $whiteIcon := partial "models/icon-url.html" (dict "page" $ "icon" .whiteIcon) }}
             <div class="maincontainer">
                 <div class="componentimg">
                     <img class="logo-dark-light"
-                        src="{{ strings.TrimPrefix "/" .colorIcon | relURL }}"
+                        src="{{ $colorIcon }}"
                         alt="{{ .name }}"
                         onerror="handleImageError(this)"
-                        data-logo-for-dark="{{ strings.TrimPrefix "/" .whiteIcon | relURL }}"
-                        data-logo-for-light="{{ strings.TrimPrefix "/" .colorIcon | relURL }}" />
+                        data-logo-for-dark="{{ $whiteIcon }}"
+                        data-logo-for-light="{{ $colorIcon }}" />
                 </div>
                 <p class="Compitems">{{ .name }}</p>
             </div>
