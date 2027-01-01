@@ -7,6 +7,7 @@ on:
     paths:
       - "docs/tests/terminal.test.js"
       - "docs/tests/terminal-container.test.js"
+      - "docs/tests/terminal-progress.test.js"
       - "docs/static/js/terminal.js"
       - "docs/layouts/shortcodes/adapters-table.html"
       - "docs/layouts/shortcodes/network-ports.html"
@@ -65,6 +66,7 @@ on:
     paths:
       - "docs/tests/terminal.test.js"
       - "docs/tests/terminal-container.test.js"
+      - "docs/tests/terminal-progress.test.js"
       - "docs/static/js/terminal.js"
       - "docs/layouts/shortcodes/adapters-table.html"
       - "docs/layouts/shortcodes/network-ports.html"
