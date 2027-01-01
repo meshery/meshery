@@ -34,7 +34,6 @@ import { KUBERNETES } from '@/constants/common';
 
 import { ColumnWrapper, ContentContainer, OperationButton, FormatterWrapper } from './styles';
 
-const DISABLED = 'DISABLED';
 const MESHERY = 'meshery';
 
 const customIdFormatter = (title, id) => (
@@ -371,7 +370,9 @@ const KubernetesMetadataFormatter = ({
                     <List>
                       <ListItem>
                         <TooltipWrappedConnectionChip
-                          tooltip={meshSyncState !== DISABLED ? `Ping MeshSync` : 'Not Available'}
+                          tooltip={
+                            isControllerAbsent(meshSyncState) ? 'Not Available' : `Ping MeshSync`
+                          }
                           title={'MeshSync'}
                           status={meshSyncState}
                           handlePing={handleMeshSyncClick}
