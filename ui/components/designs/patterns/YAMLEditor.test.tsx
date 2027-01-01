@@ -122,6 +122,23 @@ describe('YAMLEditor', () => {
     });
   });
 
+  it('saves twice in a row while it stays open', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue({ updatedAt: 't2' });
+    render(
+      <YAMLEditor
+        pattern={{ ...pattern, updatedAt: 't1' }}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Update' }));
+    await user.click(screen.getByRole('button', { name: 'Update' }));
+
+    expect(onSubmit.mock.calls.map(([payload]) => payload.expectedUpdatedAt)).toEqual(['t1', 't2']);
+  });
+
   it('hides Save and Delete buttons in read-only mode', () => {
     render(<YAMLEditor pattern={pattern} onClose={vi.fn()} onSubmit={vi.fn()} isReadOnly />);
     expect(screen.queryByRole('button', { name: 'Update' })).not.toBeInTheDocument();

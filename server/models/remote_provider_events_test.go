@@ -403,3 +403,50 @@ func TestRemoteProviderGetEventsReturnsEmptySlicesForNullOrMissing(t *testing.T)
 		})
 	}
 }
+
+// A provider that stops answering must not block the save forever.
+func TestRemoteProviderPersistEventTimesOut(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sendStatus bool
+		wantLocal  int64
+	}{
+		"no answer":               {sendStatus: false, wantLocal: 1},
+		"body stalls after a 201": {sendStatus: true, wantLocal: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			release := make(chan struct{})
+			provider := newEventsRemoteProvider(t, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if tc.sendStatus {
+					w.WriteHeader(http.StatusCreated)
+					w.(http.Flusher).Flush()
+				}
+				<-release
+			})
+			// Runs before the server closes, which waits for the handler.
+			t.Cleanup(func() { close(release) })
+			provider.saveConnectionTimeout = 50 * time.Millisecond
+
+			event := events.NewEvent().FromOwner(mustUUID(t)).WithCategory("design").WithAction("save").
+				WithSeverity(events.Informational).WithDescription("saved").Build()
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := provider.PersistEvent(*event, "token")
+				done <- err
+			}()
+
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("PersistEvent: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("PersistEvent is still waiting for the remote provider")
+			}
+			if n := localEventCount(t, provider); n != tc.wantLocal {
+				t.Fatalf("local events = %d, want %d", n, tc.wantLocal)
+			}
+		})
+	}
+}

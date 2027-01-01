@@ -97,8 +97,24 @@ Name of the PersistentVolumeClaim that holds the Server database.
 {{- define "meshery.persistenceClaimName" -}}
 {{- if .Values.persistence.existingClaim -}}
 {{- .Values.persistence.existingClaim -}}
+{{- else if .Values.persistence.claimName -}}
+{{- .Values.persistence.claimName -}}
 {{- else -}}
-{{- printf "%s-config" (include "meshery.fullname" . | trunc 56 | trimSuffix "-") -}}
+{{- $fullname := include "meshery.fullname" . -}}
+{{- $legacy := printf "%s-config" ($fullname | trunc 56 | trimSuffix "-") -}}
+{{- if le (len $fullname) 56 -}}
+{{- $legacy -}}
+{{- else -}}
+{{- /* An older install or a retained claim can already hold this release's database. */ -}}
+{{- $claim := lookup "v1" "PersistentVolumeClaim" .Release.Namespace $legacy -}}
+{{- $owner := dig "metadata" "annotations" (dict) (default (dict) $claim) -}}
+{{- if and (eq (get $owner "meta.helm.sh/release-name") .Release.Name) (eq (get $owner "meta.helm.sh/release-namespace") .Release.Namespace) -}}
+{{- $legacy -}}
+{{- else -}}
+{{- /* 43 prefix characters + "-config-" + 12 hash characters = 63. */ -}}
+{{- printf "%s-config-%s" ($fullname | trunc 43 | trimAll ".-") ($fullname | sha256sum | trunc 12) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 

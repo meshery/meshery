@@ -335,3 +335,28 @@ describe('dry-run error deep links', () => {
     expect(error).toHaveAttribute('data-clickable', 'false');
   });
 });
+
+describe('dry-run error heading', () => {
+  it.each([
+    ['web', 'web.settings.spec.replicas', 'Field Value Invalid: spec > replicas'],
+    ['web', 'web.labels', 'Field Value Invalid: labels'],
+    ['web', 'web.name', 'Field Value Invalid: name'],
+    ['foos.example.com', 'foos.example.com.labels', 'Field Value Invalid: labels'],
+    ['web', 'unknown', 'Field Value Invalid:'],
+  ])('for component %s and field path %s shows "%s"', (compName, FieldPath, heading) => {
+    render(
+      <FormatDryRunResponse
+        dryRunErrors={[
+          {
+            type: 'ComponentError',
+            compName,
+            errors: [{ Type: 'FieldValueInvalid', FieldPath, Message: 'bad' }],
+          },
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByText(compName));
+
+    expect(screen.getByText(/^Field Value Invalid:/).textContent.trim()).toBe(heading);
+  });
+});

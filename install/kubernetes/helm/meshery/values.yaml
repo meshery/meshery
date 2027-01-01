@@ -19,6 +19,9 @@ env:
   KEYS_PATH: "../../server/permissions/keys.csv"
   MESHERY_SERVER_CALLBACK_URL: ""
   MESHSYNC_DEFAULT_DEPLOYMENT_MODE: "embedded"
+  # OTEL_CONFIG: uncomment and set a YAML block with service_name and endpoint
+  # to enable distributed tracing. Tracing is disabled when unset.
+  # OTEL_CONFIG: ""
 
 probe:
   # Liveness probe checks if the Meshery server is alive and responsive
@@ -76,6 +79,8 @@ persistence:
   enabled: false
   # -- Use this existing PersistentVolumeClaim in the release namespace instead of creating one.
   existingClaim: ""
+  # -- Name of the chart-managed database claim. Empty generates a name.
+  claimName: ""
   # -- StorageClass of the created claim. Empty uses the cluster's default.
   storageClass: ""
   # -- Access modes of the created claim.

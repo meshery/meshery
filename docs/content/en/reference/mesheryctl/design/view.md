@@ -39,12 +39,23 @@ mesheryctl design view [design-name | ID]
 </div>
 </pre> 
 
+fetch a design directly by UUID
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design view --id 3817ec9a-1d83-4f6f-9154-0fd4408ba9f0
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
   -a, --all                    (optional) view all designs available
   -h, --help                   help for view
+      --id string              Fetch a design directly by its full UUID without listing designs
   -o, --output-format string   (optional) format to display in [json|yaml] (default "yaml")
 
 </div>

@@ -36,3 +36,16 @@ func TestGetFileNameFromResponse(t *testing.T) {
 		})
 	}
 }
+
+// A URL import names the file after the URL path alone, so a query string or
+// fragment never reaches the extension check.
+func TestGetFileNameFromResponseDropsQueryAndFragment(t *testing.T) {
+	resp := &http.Response{Header: http.Header{}}
+	got := getFileNameFromResponse(resp, "https://example.com/designs/A.YAML?token=abc&v=2#top")
+	if got != "A.YAML" {
+		t.Fatalf("file name %q, want %q", got, "A.YAML")
+	}
+	if lowered := lowerFileExtension(got); lowered != "A.yaml" {
+		t.Fatalf("lowerFileExtension(%q) = %q, want %q", got, lowered, "A.yaml")
+	}
+}

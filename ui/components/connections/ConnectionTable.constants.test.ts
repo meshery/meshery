@@ -44,6 +44,11 @@ describe('toServerSortOrder', () => {
     expect(toServerSortOrder('updatedAt desc')).toBe('updated_at desc');
   });
 
+  it('maps the ID column to the id sort column', () => {
+    expect(toServerSortOrder('ConnectionID asc')).toBe('id asc');
+    expect(toUiSortOrder('id desc')).toBe('ConnectionID desc');
+  });
+
   it('passes through fields the server already understands', () => {
     expect(toServerSortOrder('name asc')).toBe('name asc');
     // Older bookmarked URLs may still carry the snake_case form.

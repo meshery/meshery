@@ -83,6 +83,46 @@ tokens:
 	assert.Equal(t, original, string(after), "whitespace-only create must leave the meshconfig unchanged")
 }
 
+func TestTokenCreateWhitespaceFilepathLeavesConfigUnchanged(t *testing.T) {
+	for _, path := range []string{" ", "   ", " \t\n "} {
+		t.Run(path, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "config.yaml")
+			original := `contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+current-context: local
+tokens:
+  - location: auth.json
+    name: default
+`
+			require.NoError(t, os.WriteFile(configPath, []byte(original), 0o644))
+
+			originalCfgFile := utils.CfgFile
+			originalDefaultConfigPath := utils.DefaultConfigPath
+			t.Cleanup(func() {
+				utils.CfgFile = originalCfgFile
+				utils.DefaultConfigPath = originalDefaultConfigPath
+				tokenPath = ""
+				viper.Reset()
+				BreakupFunc()
+			})
+
+			utils.SetupCustomContextEnv(t, configPath)
+
+			SystemCmd.SetOut(utils.SetupMeshkitLoggerTesting(t, false))
+			SystemCmd.SetArgs([]string{"token", "create", "my-token", "-f", path})
+			err := SystemCmd.Execute()
+			require.Error(t, err)
+			assert.Equal(t, utils.ErrInvalidArgumentCode, meshkiterrors.GetCode(err))
+
+			after, readErr := os.ReadFile(configPath)
+			require.NoError(t, readErr)
+			assert.Equal(t, original, string(after), "a whitespace-only path must leave the meshconfig unchanged")
+		})
+	}
+}
+
 func TestTokenCreateCmd(t *testing.T) {
 	// get current directory
 	_, filename, _, ok := runtime.Caller(0)

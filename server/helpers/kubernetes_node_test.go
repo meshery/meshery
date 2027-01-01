@@ -17,6 +17,7 @@ func TestFetchKubernetesNodesKubeProxyVersion(t *testing.T) {
     {
       "metadata": { "name": "node-with-proxy-version" },
       "status": {
+            "allocatable": {"memory": "16384000Ki"},
         "addresses": [{ "type": "Hostname", "address": "node-with-proxy-version" }],
         "nodeInfo": {
           "kubeletVersion": "v1.31.2",
@@ -74,14 +75,16 @@ users:
 	}
 
 	want := []struct {
-		hostName         string
-		kubeletVersion   string
-		kubeProxyVersion string
+		hostName          string
+		kubeletVersion    string
+		kubeProxyVersion  string
+		allocatableMemory string
 	}{
 		{
-			hostName:         "node-with-proxy-version",
-			kubeletVersion:   "v1.31.2",
-			kubeProxyVersion: "v1.30.9",
+			hostName:          "node-with-proxy-version",
+			kubeletVersion:    "v1.31.2",
+			kubeProxyVersion:  "v1.30.9",
+			allocatableMemory: "16000Mi",
 		},
 		{
 			hostName:         "node-without-proxy-version",
@@ -100,6 +103,9 @@ users:
 		}
 		if got.KubeletVersion != w.kubeletVersion {
 			t.Errorf("nodes[%d].KubeletVersion = %q, want %q", i, got.KubeletVersion, w.kubeletVersion)
+		}
+		if got.AllocatableMemory != w.allocatableMemory {
+			t.Errorf("nodes[%d].AllocatableMemory = %q, want %q", i, got.AllocatableMemory, w.allocatableMemory)
 		}
 		if got.KubeProxyVersion != w.kubeProxyVersion {
 			t.Errorf("nodes[%d].KubeProxyVersion = %q, want %q", i, got.KubeProxyVersion, w.kubeProxyVersion)

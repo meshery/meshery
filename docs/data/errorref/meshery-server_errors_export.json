@@ -4804,6 +4804,24 @@
         "short_description": "The connection's health check failed",
         "probable_cause": "The URL is incorrect or not reachable from Meshery\nThe service rejected the linked credential",
         "suggested_remediation": "Check the connection's URL and credential, register the connection again with the corrected details, then connect it"
+      },
+      "1548": {
+        "name": "ErrTelemetryConnectionNotConnectedCode",
+        "code": "1548",
+        "severity": "Alert",
+        "long_description": "Telemetry requires a connected connection.",
+        "short_description": "Connection is not connected",
+        "probable_cause": "The connection has not been connected yet, is disconnected, or is in maintenance.",
+        "suggested_remediation": "Connect the connection from the Connections page, wait for it to reach the connected state, then retry."
+      },
+      "1549": {
+        "name": "ErrProviderNotFoundCode",
+        "code": "1549",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to retrieve provider from context",
+        "probable_cause": "Provider is not set or is nil in the execution context.",
+        "suggested_remediation": "Ensure a valid provider is attached to the context before running the state machine action."
       }
     }
   }

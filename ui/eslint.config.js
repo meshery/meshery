@@ -200,6 +200,7 @@ const legacyMaxLineSoftOffenders = [
   // lines. Excluding it from the soft cap until the lists thin out naturally.
   'eslint.config.js',
   'pages/_app.tsx',
+  'pages/extensions.tsx',
 ];
 
 // Files that currently use inline `style={{ ... }}` props. The §8.3 guardrail

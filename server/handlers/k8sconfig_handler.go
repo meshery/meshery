@@ -4,6 +4,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,9 +14,11 @@ import (
 	"github.com/meshery/meshery/server/machines"
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/machines/kubernetes"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/httputil"
 	mcore "github.com/meshery/meshery/server/models/meshmodel/core"
 
 	// for GKE kube API authentication
@@ -30,6 +33,7 @@ import (
 	"github.com/meshery/meshkit/utils"
 	"github.com/pkg/errors"
 	"github.com/spf13/viper"
+	"gorm.io/gorm"
 )
 
 const MeshsyncDeploymentModeFormKey = "meshsync_deployment_mode"
@@ -650,7 +654,13 @@ func (h *Handler) KubernetesPingHandler(w http.ResponseWriter, req *http.Request
 		// Get the context associated with this ID
 		k8sContext, err := provider.GetK8sContext(token, connectionID)
 		if err != nil {
-			writeMeshkitError(w, ErrInvalidKubeContext(err, connectionID), http.StatusNotFound)
+			status := providerStatusOrInternal(err)
+			if stderrors.Is(err, gorm.ErrRecordNotFound) || meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode {
+				status = http.StatusNotFound
+			}
+			kubeErr := httputil.PreserveProviderResponseMetadata(ErrInvalidKubeContext(err, connectionID), err)
+			log.Error(kubeErr)
+			writeMeshkitError(w, kubeErr, status)
 			return
 		}
 

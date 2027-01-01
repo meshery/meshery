@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gofrs/uuid"
 	"github.com/manifoldco/promptui"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
@@ -48,6 +49,7 @@ const designSearchMaxPages = 50
 type designViewFlags struct {
 	OutputFormat string
 	All          bool
+	ID           string
 }
 
 var designViewFlagsProvided designViewFlags
@@ -67,7 +69,17 @@ var viewCmd = &cobra.Command{
 	For a single design, component and relationship counts go to stderr when available.
 	Redirect stdout to save the original JSON or YAML output.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/view`,
-	Args: func(_ *cobra.Command, args []string) error {
+	Args: func(cmd *cobra.Command, args []string) error {
+		if cmd.Flags().Changed("id") {
+			if len(args) != 0 || designViewFlagsProvided.All {
+				return utils.ErrInvalidArgument(errors.New("--id cannot be combined with a positional argument or --all"))
+			}
+			id, err := uuid.FromString(designViewFlagsProvided.ID)
+			if err != nil || id == uuid.Nil {
+				return utils.ErrInvalidUUID(errors.New("--id requires a full, non-zero design UUID"))
+			}
+			return nil
+		}
 		if len(args) > 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", args[1:], designViewUsageMsg))
 		}
@@ -77,11 +89,19 @@ var viewCmd = &cobra.Command{
 		if (len(args) == 0 || strings.TrimSpace(args[0]) == "") && !designViewFlagsProvided.All {
 			return ErrDesignNameOrIDNotSpecified()
 		}
+		if len(args) > 0 {
+			if id, err := uuid.FromString(args[0]); err == nil && id == uuid.Nil {
+				return utils.ErrInvalidUUID(errors.New("design UUID cannot be all zeros"))
+			}
+		}
 		return nil
 	},
 	Example: `
 // view a design
 mesheryctl design view [design-name | ID]
+
+// fetch a design directly by UUID
+mesheryctl design view --id 3817ec9a-1d83-4f6f-9154-0fd4408ba9f0
 	`,
 	Annotations: linkDocPatternView,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -99,11 +119,17 @@ mesheryctl design view [design-name | ID]
 			return err
 		}
 
-		design := ""
-		isID := false
-
-		if len(args) > 0 { // if design name or ID is provided
-			design, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), args[0], "pattern")
+		design := designViewFlagsProvided.ID
+		if len(args) > 0 {
+			design = args[0]
+		}
+		// Only names and prefixes need a list request to resolve the design.
+		id, parseErr := uuid.FromString(design)
+		isID := parseErr == nil
+		if isID {
+			design = id.String()
+		} else if len(args) > 0 {
+			design, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), design, "pattern")
 			if err != nil {
 				return utils.ErrInvalidNameOrID(err)
 			}
@@ -402,6 +428,7 @@ func selectDesignByName(designs []map[string]interface{}, name string) (map[stri
 }
 
 func init() {
+	viewCmd.Flags().StringVar(&designViewFlagsProvided.ID, "id", "", "Fetch a design directly by its full UUID without listing designs")
 	viewCmd.Flags().BoolVarP(&designViewFlagsProvided.All, "all", "a", false, "(optional) view all designs available")
 	viewCmd.Flags().StringVarP(&designViewFlagsProvided.OutputFormat, "output-format", "o", "yaml", "(optional) format to display in [json|yaml]")
 }

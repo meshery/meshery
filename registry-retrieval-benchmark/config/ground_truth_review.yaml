@@ -158,9 +158,10 @@ intents:
         why: endpoint of the expected NetworkPolicy -> Pod relationship
     reviewer_questions:
       - >-
-        The snapshot also has an eligible Pod -> Pod firewall relationship mediated by a NetworkPolicy
-        (edge-binding-firewall-kllzw), which expresses the "which pods may talk" side. Should it be an
-        additional expected relationship, an accepted alternative, or stay out of scope?
+        The snapshot also has a Pod -> Pod firewall relationship mediated by a NetworkPolicy
+        (edge-binding-firewall-kllzw) for the "which pods may talk" side, but it is typed non-binding, so
+        the engine never reads its match refs and it is ineligible at the pin. Keep NetworkPolicy -> Pod
+        as the only expected relationship?
 
   mrb-007:
     proposed_change: none

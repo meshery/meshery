@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/database"
@@ -429,8 +430,20 @@ func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
 	t.Run("linked archive members", func(t *testing.T) {
 		checkOriginalOCIExportImportRoundtrip(t, linkedOCIArchive(t, archive))
 	})
+	sparse := sparseOCIArchive(t, archive)
 	t.Run("GNU sparse archive members", func(t *testing.T) {
-		checkOriginalOCIExportImportRoundtrip(t, sparseOCIArchive(t, archive))
+		checkOriginalOCIExportImportRoundtrip(t, sparse)
+	})
+	data, ok := fileInTar(archive, "manifest.json")
+	require.True(t, ok)
+	var manifest tarball.Manifest
+	require.NoError(t, json.Unmarshal([]byte(data), &manifest))
+	require.Len(t, manifest, 1)
+	t.Run("unreferenced hard link to config", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, appendOCIHardLink(t, archive, "config-alias", manifest[0].Config))
+	})
+	t.Run("hard link to GNU sparse config", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, appendOCIHardLink(t, sparse, "config-alias", manifest[0].Config))
 	})
 }
 

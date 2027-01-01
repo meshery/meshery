@@ -151,7 +151,32 @@ describe('CustomToolbarSelect', () => {
     await user.click(compareButton!);
 
     expect(screen.getByTestId('chart-dialog')).toBeInTheDocument();
-    expect(screen.getByTestId('meshery-chart')).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId('meshery-chart').textContent!)).toEqual([
+      {
+        StartTime: '2023-01-01T00:00:00Z',
+        ActualDuration: 1000000,
+        Labels: 'env=prod',
+      },
+    ]);
+  });
+
+  it('explains when a legacy run has no load-generator results', async () => {
+    mockResultsSelection = {
+      k1: { k2: { meshery_id: 'meshery-abc', name: 'profile-1' } },
+    };
+    const user = userEvent.setup();
+    render(<CustomToolbarSelect setSelectedRows={vi.fn()} />);
+
+    await user.click(screen.getByTestId('styled-icon-button-compare selected'));
+
+    expect(screen.getByTestId('chart-dialog')).toHaveTextContent(
+      'Select runs with load-generator results to compare.',
+    );
+    expect(screen.queryByTestId('meshery-chart')).not.toBeInTheDocument();
+    expect(screen.getByTestId('styled-icon-button-download')).toHaveAttribute(
+      'href',
+      '/api/perf/profile/result/meshery-abc',
+    );
   });
 
   it('skips undefined entries when iterating results_selection', () => {

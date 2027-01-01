@@ -24,11 +24,7 @@ import { useGetLoadTestPrefsQuery, useUpdateLoadTestPrefsMutation } from '@/rtk-
 import { useSelector, useDispatch } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { updateLoadTestPref } from '@/store/slices/prefTest';
-import {
-  isValidLoadTestDuration,
-  isZeroLoadTestDuration,
-  normalizeLoadTestPrefs,
-} from '../../lib/load-test-prefs';
+import { isRunnableLoadTestDuration, normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
 
 const loadGenerators = ['fortio'];
 
@@ -114,9 +110,11 @@ const MesherySettingsPerformanceComponent = () => {
       setTError('error-autocomplete-value');
       return;
     }
-    const unchangedStoredZero =
-      !durationEdited && t === storedDuration && isZeroLoadTestDuration(t);
-    if (!isValidLoadTestDuration(t) && !unchangedStoredZero) {
+    // An unchanged stored duration (e.g. a compound 1h30m saved before this
+    // check existed, or a stored zero) must not block saving other changes;
+    // only a newly entered duration has to be runnable.
+    const unchangedStoredDuration = !durationEdited && t === storedDuration;
+    if (!isRunnableLoadTestDuration(t) && !unchangedStoredDuration) {
       setTError('error-autocomplete-value');
       return;
     }
@@ -125,7 +123,10 @@ const MesherySettingsPerformanceComponent = () => {
   };
 
   const submitPerfPreference = async () => {
-    const loadTestPrefs = { qps, c, t, gen };
+    // The server only parses lowercase units, so normalize an accepted
+    // uppercase duration (e.g. 24H) before saving it.
+    const duration = isRunnableLoadTestDuration(t) ? t.toLowerCase() : t;
+    const loadTestPrefs = { qps, c, t: duration, gen };
     updateProgress({ showProgress: true });
 
     try {
@@ -134,11 +135,13 @@ const MesherySettingsPerformanceComponent = () => {
         loadTestPrefs,
       }).unwrap();
 
-      setStoredDuration(t);
+      setT(duration);
+      setTValue(duration);
+      setStoredDuration(duration);
       setDurationEdited(false);
 
       notify({ message: 'Preferences saved', event_type: EVENT_TYPES.SUCCESS });
-      dispatch(updateLoadTestPref({ loadTestPref: { qps, c, t, gen } }));
+      dispatch(updateLoadTestPref({ loadTestPref: { qps, c, t: duration, gen } }));
     } catch (error) {
       handleError('There was an error saving your preferences')(error);
     } finally {
@@ -224,7 +227,9 @@ const MesherySettingsPerformanceComponent = () => {
                       variant="outlined"
                       error={!!tError}
                       helperText={
-                        tError ? 'Use lowercase h, m or s, for example 24h or 1h30m.' : ''
+                        tError
+                          ? 'Use a whole number with h, m or s, for example 90s, 5m or 2h.'
+                          : ''
                       }
                     />
                   )}
