@@ -361,7 +361,28 @@ describe('Navigator', () => {
       releaseChannel: 'stable',
     };
     render(<Navigator />);
-    expect(await screen.findByText(/stable-v0\.8\.120/)).toBeInTheDocument();
+    const footer = screen.getByTestId('sidebar-footer');
+    expect(await within(footer).findByText(/stable-v0\.8\.120/)).toBeInTheDocument();
+    expect(
+      footer.querySelector('a[href="https://docs.meshery.io/project/releases/v0.8.120"]'),
+    ).not.toBeNull();
+  });
+
+  it('shows the build, not edge-latest, for an outdated edge build', async () => {
+    versionMock.data = {
+      build: 'v0.8.118',
+      latest: 'v0.8.120',
+      outdated: true,
+      commitsha: 'abc',
+      releaseChannel: 'edge',
+    };
+    render(<Navigator />);
+    const footer = screen.getByTestId('sidebar-footer');
+    expect(await within(footer).findByText(/v0\.8\.118/)).toBeInTheDocument();
+    expect(within(footer).queryByText(/edge-latest/)).toBeNull();
+    expect(
+      footer.querySelector('a[href="https://docs.meshery.io/project/releases/v0.8.120"]'),
+    ).not.toBeNull();
   });
 
   it('shows edge-latest and links the release list for an up-to-date edge build', async () => {
