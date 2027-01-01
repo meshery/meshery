@@ -88,6 +88,10 @@ Choose another category or model at any time to add components from it to the sa
 
 Return to **Configuration** > **Designs** and find the saved design. In table view, open its row action menu. In grid view, use the card's **Action** control. Choose **Validate Design**. This requires the **Validate Design** permission and checks component configuration against available schemas. You can save and validate without a connected Kubernetes cluster.
 
+## Editing a design from its card
+
+In grid view you can edit a design's YAML on its card. An edit you have not saved stays with the card while you search, change pages or switch to table view, and it is there again when the card is shown. Save it before you leave the Designs page or reload it, because unsaved edits are not kept after that. If the design was changed by someone else after you started editing, Meshery does not save over it.
+
 ## Editing YAML directly
 
 The YAML editor sits next to the component forms. To write or paste a design by hand, edit the YAML in that editor. It must follow the design schema in [Meshery Schemas](https://github.com/meshery/schemas). Your edits update the design, and changes from the forms appear in the editor.

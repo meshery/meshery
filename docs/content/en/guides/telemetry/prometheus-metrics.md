@@ -66,9 +66,11 @@ and `${name${__interval}}` produce the literal label value `${name15s}`.
 Writing the leading dollar as `$$` gives the same label value.
 
 Pass the exact name in the `label` query parameter of the telemetry
-`label_values` endpoint. Meshery looks up unambiguous legacy names such as
-`job` and `U__6a_ob` directly. When the spelling depends on the backend’s
-decoder, Meshery checks its build information.
+`label_values` endpoint. Meshery trims surrounding whitespace and returns
+HTTP 400 when `label` is missing or blank, before connection lookup. Meshery
+looks up unambiguous legacy names such as `job` and `U__6a_ob` directly. When
+the spelling depends on the backend’s decoder, Meshery checks its build
+information.
 
 - If the backend reports a Prometheus compatibility version older than 3.0.1,
   Meshery looks up names such as `service.tier` and `service-tier` literally.
