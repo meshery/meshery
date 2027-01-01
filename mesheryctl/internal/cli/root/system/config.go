@@ -325,8 +325,8 @@ mesheryctl system config aks
 	},
 }
 
-// createEKSConnection delegates the deprecated command to the shared EKS
-// connection workflow while preserving its existing prompts and registration.
+// createEKSConnection keeps the deprecated command's prompts and delegates
+// the upload decision to connections.RegisterEKSContext.
 var createEKSConnection = func(ctx context.Context) error {
 	utils.Log.Info("Configuring Meshery to access EKS...")
 
@@ -362,7 +362,7 @@ var createEKSConnection = func(ctx context.Context) error {
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if requestedContext, err := utils.ProvisionEKSCluster(
+	if provisioned, err := utils.ProvisionEKSForRegistration(
 		ctx,
 		regionName,
 		clusterName,
@@ -376,7 +376,7 @@ var createEKSConnection = func(ctx context.Context) error {
 		)
 	} else {
 		utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
-		_, err := connections.RegisterEKSContext(utils.ConfigPath, requestedContext)
+		_, err := connections.RegisterEKSContext(utils.ConfigPath, provisioned)
 		return err
 	}
 
