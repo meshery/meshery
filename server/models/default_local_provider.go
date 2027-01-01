@@ -2785,17 +2785,31 @@ func (l *DefaultLocalProvider) MarkAllEventsRead(ctx context.Context, _ string, 
 }
 
 func (l *DefaultLocalProvider) DeleteEvent(token string, eventID core.Uuid) error {
-	err := l.EventsPersister.DB.Delete(&events.Event{ID: eventID}).Error
-	if err != nil {
-		return err
+	result := l.EventsPersister.DB.Delete(&events.Event{ID: eventID})
+	if result.Error != nil {
+		return result.Error
+	}
+	// A DELETE that matches no rows is not a database error, so a missing event
+	// has to be detected from the affected row count.
+	if result.RowsAffected == 0 {
+		return ErrResultNotFound(fmt.Errorf("event with id %s not found", eventID))
 	}
 	return nil
 }
 
+// BulkDeleteEvent is best-effort for a partly stale list: it deletes the events
+// that exist and succeeds as long as at least one ID matched. It reports not
+// found only when none of the IDs matched an event.
 func (l *DefaultLocalProvider) BulkDeleteEvent(token string, eventIDs []*core.Uuid) error {
-	err := l.EventsPersister.DB.Where("id IN ?", eventIDs).Delete(&events.Event{}).Error
-	if err != nil {
-		return err
+	if len(eventIDs) == 0 {
+		return ErrInvalidEventData()
+	}
+	result := l.EventsPersister.DB.Where("id IN ?", eventIDs).Delete(&events.Event{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrResultNotFound(fmt.Errorf("none of the %d events were found", len(eventIDs)))
 	}
 	return nil
 }
