@@ -107,7 +107,7 @@ var resultCmd = &cobra.Command{
 	Long: `List all the available test results of a performance profile.
 	Duration is the runner's measured elapsed time in seconds, rounded to the nearest millisecond. A missing or zero measurement displays as N/A.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/perf/result`,
-	Args: cobra.MinimumNArgs(0),
+	Args: validatePerfProfileArgs,
 	Example: `
 // List Test results (maximum 25 results)
 mesheryctl perf result saturday-profile
@@ -144,12 +144,7 @@ mesheryctl perf result saturday-profile --view
 			return err
 		}
 
-		// Throw error if a profile name is not provided
-		if len(args) == 0 {
-			return ErrNoProfileName()
-		}
-
-		rawProfileName := strings.Join(args, " ")
+		rawProfileName := strings.TrimSpace(strings.Join(args, " "))
 
 		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), rawProfileName)
 		if err != nil {

@@ -16,6 +16,7 @@ package perf
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/pkg/errors"
@@ -66,6 +67,21 @@ mesheryctl perf profile -o yaml
 		}
 		return nil
 	},
+}
+
+// validatePerfProfileArgs enforces a single non-blank profile-name positional argument
+// upfront in Cobra Args before PreRunE or RunE runs.
+func validatePerfProfileArgs(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return errNoProfileName(cmd.Name())
+	}
+	if len(args) > 1 {
+		return errorArgumentOverflow(cmd.Name())
+	}
+	if strings.TrimSpace(args[0]) == "" {
+		return errNoProfileName(cmd.Name())
+	}
+	return nil
 }
 
 func init() {
