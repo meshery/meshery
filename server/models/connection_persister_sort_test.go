@@ -2,11 +2,12 @@ package models
 
 import (
 	"slices"
-	"sort"
 	"testing"
 	"time"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/schemas/models/core"
 )
 
 // connectionSortRows are saved oldest first, so the updated_at desc fallback
@@ -32,17 +33,22 @@ var connectionSortCases = []struct {
 	{"status asc", []string{"cluster", "prom", "grafana"}},
 }
 
+// connectionSortIDs are fixed so that id asc (prom, grafana, cluster) differs
+// from the updated_at desc fallback (grafana, prom, cluster).
+var connectionSortIDs = []string{
+	"00000000-0000-0000-0000-000000000003",
+	"00000000-0000-0000-0000-000000000001",
+	"00000000-0000-0000-0000-000000000002",
+}
+
 func TestGetConnectionsSortsByTableColumns(t *testing.T) {
 	db := newMigratedDB(t)
 	cp := &ConnectionPersister{DB: db}
 	base := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
-	byID := map[string]string{}
 	for i, c := range connectionSortRows {
 		stamp := base.Add(time.Duration(i) * time.Minute)
-		id := mustUUID(t)
-		byID[id.String()] = c.name
 		if _, err := cp.SaveConnection(&connections.Connection{
-			ID:             id,
+			ID:             core.Uuid(uuid.Must(uuid.FromString(connectionSortIDs[i]))),
 			Name:           c.name,
 			Kind:           c.kind,
 			ConnectionType: c.connType,
@@ -54,20 +60,28 @@ func TestGetConnectionsSortsByTableColumns(t *testing.T) {
 			t.Fatalf("save %s: %v", c.name, err)
 		}
 	}
-	ids := make([]string, 0, len(byID))
-	for id := range byID {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	var byIDAsc []string
-	for _, id := range ids {
-		byIDAsc = append(byIDAsc, byID[id])
-	}
 
-	cases := append(slices.Clone(connectionSortCases), struct {
-		order string
-		want  []string
-	}{"id asc", byIDAsc})
+	fallback := []string{"grafana", "prom", "cluster"}
+	cases := append(slices.Clone(connectionSortCases),
+		struct {
+			order string
+			want  []string
+		}{"id asc", []string{"prom", "grafana", "cluster"}},
+		// Orders outside ConnectionSortColumns, or malformed ones, must not
+		// reach the query: they fall back to updated_at desc.
+		struct {
+			order string
+			want  []string
+		}{"user_id asc", fallback},
+		struct {
+			order string
+			want  []string
+		}{"kind", fallback},
+		struct {
+			order string
+			want  []string
+		}{"name; drop table connections", fallback},
+	)
 	for _, tc := range cases {
 		t.Run(tc.order, func(t *testing.T) {
 			page, err := cp.GetConnections("", tc.order, 0, 10, "", nil, nil, nil, "")

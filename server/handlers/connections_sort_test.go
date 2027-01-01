@@ -55,6 +55,9 @@ func TestSortConnectionsByTableColumns(t *testing.T) {
 		{"status asc", []string{"cluster", "prom", "grafana"}},
 		{"id asc", []string{"prom", "grafana", "cluster"}},
 		{"", []string{"grafana", "prom", "cluster"}},
+		// Outside the allow-list or malformed: updated_at desc.
+		{"user_id asc", []string{"grafana", "prom", "cluster"}},
+		{"kind", []string{"grafana", "prom", "cluster"}},
 	} {
 		t.Run(tc.order, func(t *testing.T) {
 			conns := build()
