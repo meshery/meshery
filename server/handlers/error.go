@@ -260,6 +260,7 @@ const (
 	ErrRelationshipModelNotRegisteredCode = "meshery-server-1536"
 	ErrRegisterRelationshipCode           = "meshery-server-1537"
 	ErrExportModelEntityTypeCode          = "meshery-server-1538"
+	ErrInvalidEnvironmentPurposeCode      = "meshery-server-1552"
 )
 
 var (
@@ -1508,5 +1509,16 @@ func ErrRegisterRelationship() error {
 		[]string{"The relationship could not be written to the registry"},
 		[]string{"The registry datastore could not be written"},
 		[]string{"Check that the Meshery datastore is reachable and not locked, then retry", "If the failure persists, check the Meshery server logs for the underlying database error"},
+	)
+}
+
+func ErrInvalidEnvironmentPurpose(err error) error {
+	return errors.New(
+		ErrInvalidEnvironmentPurposeCode,
+		errors.Alert,
+		[]string{"Invalid environment purpose"},
+		[]string{err.Error()},
+		[]string{"The environment payload specified a `purpose` value other than `user`, which clients are not permitted to set."},
+		[]string{"Set `purpose` to `user` or omit the field from the request body, then retry."},
 	)
 }
