@@ -1359,6 +1359,11 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 		if inst != nil {
 			h.ConnectionToStateMachineInstanceTracker.CompareAndDelete(connectionID, inst)
 		} else if preDeleteTracked != nil {
+			// Known narrow tradeoff: if nothing was tracked at the pre-delete snapshot
+			// and a machine registers concurrently while provider.DeleteConnection runs,
+			// it is intentionally left tracked rather than risking evicting a concurrent
+			// re-import. Distinguishing a late registration for the deleted row from a
+			// re-import belongs in a dedicated generation-tracking follow-up.
 			h.ConnectionToStateMachineInstanceTracker.CompareAndDelete(connectionID, preDeleteTracked)
 		}
 	}

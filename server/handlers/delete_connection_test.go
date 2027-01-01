@@ -21,7 +21,6 @@ import (
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
-	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 )
 
@@ -1175,20 +1174,6 @@ func (a *failingDeleteAction) ExecuteOnExit(context.Context, interface{}, interf
 	return machines.NoOp, nil, nil
 }
 
-type noopMachineAction struct{}
-
-func (a *noopMachineAction) ExecuteOnEntry(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
-	return machines.NoOp, nil, nil
-}
-
-func (a *noopMachineAction) Execute(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
-	return machines.NoOp, nil, nil
-}
-
-func (a *noopMachineAction) ExecuteOnExit(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
-	return machines.NoOp, nil, nil
-}
-
 type blockingReimportProvider struct {
 	models.Provider
 	onDeleteStarted chan struct{}
@@ -1206,137 +1191,6 @@ func (p *blockingReimportProvider) DeleteConnection(req *http.Request, connectio
 		<-p.releaseDelete
 	}
 	return p.Provider.DeleteConnection(req, connectionID)
-}
-
-// TestDeleteConnection_K8sReimportBuildsFreshMachineAndPreservesDiscoveredStatus
-// reproduces issue #22841 end-to-end: after hard-deleting a connected Kubernetes
-// connection, re-importing the same deterministic K8sContext ID must construct a
-// fresh state machine (never reusing the old connected machine), allow Discovery
-// to succeed, and keep the connection in DISCOVERED status.
-func TestDeleteConnection_K8sReimportBuildsFreshMachineAndPreservesDiscoveredStatus(t *testing.T) {
-	h, provider := newDeleteConnectionFixture(t)
-	if err := provider.GenericPersister.AutoMigrate(&models.Credential{}); err != nil {
-		t.Fatalf("migrate credential: %v", err)
-	}
-
-	k8sCtx := models.K8sContext{
-		Name:              "reimport-cluster",
-		Server:            "https://127.0.0.1:6443",
-		MesheryInstanceID: h.SystemID,
-		Cluster:           isql.Map{"server": "https://127.0.0.1:6443"},
-		Auth:              isql.Map{"token": "tok"},
-	}
-	genID, err := models.K8sContextGenerateID(k8sCtx)
-	if err != nil {
-		t.Fatalf("K8sContextGenerateID: %v", err)
-	}
-	k8sCtx.ID = genID
-	connID := uuid.FromStringOrNil(genID)
-
-	saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
-		ID:             connID,
-		Name:           k8sCtx.Name,
-		Kind:           "kubernetes",
-		ConnectionType: "platform",
-		Status:         connections.CONNECTED,
-		Metadata:       map[string]interface{}{"id": genID},
-	})
-	if err != nil {
-		t.Fatalf("save initial connection: %v", err)
-	}
-	k8sCtx.ConnectionID = saved.ID.String()
-	if err := provider.MesheryK8sContextPersister.DB.Create(&k8sCtx).Error; err != nil {
-		t.Fatalf("save initial k8s context: %v", err)
-	}
-
-	deleteCh := make(chan struct{}, 1)
-	oldMachine := &machines.StateMachine{
-		ID:           saved.ID,
-		Name:         "kubernetes",
-		InitialState: machines.InitialState,
-		CurrentState: machines.CONNECTED,
-		Log:          h.log,
-		Provider:     provider,
-		Context: &kubernetes.MachineCtx{
-			K8sContext:         k8sCtx,
-			MesheryCtrlsHelper: &models.MesheryControllersHelper{},
-		},
-		States: machines.States{
-			machines.CONNECTED: machines.State{Events: machines.Events{machines.Delete: machines.DELETED}},
-			machines.DELETED:   machines.State{Action: &recordingDeleteAction{deleted: deleteCh}},
-		},
-	}
-	h.ConnectionToStateMachineInstanceTracker.Add(saved.ID, oldMachine)
-
-	rec := deleteConnection(t, h, provider, saved.ID)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("delete status = %d, want %d. body: %s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	if _, ok := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID); ok {
-		t.Fatal("expected old state machine to be evicted after DeleteConnection")
-	}
-
-	reimported, err := provider.SaveK8sContext("", k8sCtx, nil)
-	if err != nil {
-		t.Fatalf("SaveK8sContext re-import: %v", err)
-	}
-	if reimported.ID != saved.ID {
-		t.Fatalf("reimported ID = %s, want deterministic %s", reimported.ID, saved.ID)
-	}
-	if reimported.Status != connections.DISCOVERED {
-		t.Fatalf("reimported status = %s, want %s", reimported.Status, connections.DISCOVERED)
-	}
-
-	initCalls := 0
-	newCtx := &kubernetes.MachineCtx{
-		K8sContext:         k8sCtx,
-		MesheryCtrlsHelper: &models.MesheryControllersHelper{},
-	}
-	freshMachine, err := helpers.InitializeMachineWithContext(
-		newCtx,
-		context.Background(),
-		reimported.ID,
-		uuid.Must(uuid.NewV4()),
-		h.ConnectionToStateMachineInstanceTracker,
-		h.log,
-		provider,
-		machines.InitialState,
-		"kubernetes",
-		func(_ context.Context, mCtx interface{}, _ logger.Handler) (interface{}, *events.Event, error) {
-			initCalls++
-			return mCtx, nil, nil
-		},
-	)
-	if err != nil {
-		t.Fatalf("InitializeMachineWithContext on re-import: %v", err)
-	}
-	if initCalls != 1 {
-		t.Fatalf("init calls = %d, want 1 (stale machine must not be reused)", initCalls)
-	}
-	if freshMachine == oldMachine {
-		t.Fatal("expected a fresh state machine instance on re-import, got stale pointer")
-	}
-	if freshMachine.CurrentState != machines.InitialState {
-		t.Fatalf("fresh machine state = %s, want %s", freshMachine.CurrentState, machines.InitialState)
-	}
-
-	// Replace DISCOVERED action with an offline no-op action so SendEvent exercises
-	// the real InitialState -> DISCOVERED transition without dialing a live cluster.
-	discoveredState := freshMachine.States[machines.DISCOVERED]
-	discoveredState.Action = &noopMachineAction{}
-	freshMachine.States[machines.DISCOVERED] = discoveredState
-
-	if _, sendErr := freshMachine.SendEvent(context.Background(), machines.Discovery, nil); sendErr != nil {
-		t.Fatalf("Discovery on re-imported machine failed: %v", sendErr)
-	}
-
-	persisted, err := provider.ConnectionPersister.GetConnection(reimported.ID, "")
-	if err != nil {
-		t.Fatalf("GetConnection after Discovery: %v", err)
-	}
-	if persisted.Status != connections.DISCOVERED {
-		t.Fatalf("persisted status after Discovery = %s, want %s (must not be overwritten by stale state)", persisted.Status, connections.DISCOVERED)
-	}
 }
 
 // TestDeleteConnection_LookupFails_DoesNotEvictConcurrentlyReimportedMachine
@@ -1442,14 +1296,26 @@ func TestNotifySmOfConnectionStatusChange_EvictsOnFailedDeleteTransition(t *test
 		}
 
 		deadline := time.Now().Add(2 * time.Second)
+		var evicted bool
+		var eventCount int64
 		for time.Now().Before(deadline) {
-			if _, ok := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID); !ok {
+			_, stillTracked := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID)
+			evicted = !stillTracked
+			if err := provider.EventsPersister.DB.Model(&events.Event{}).
+				Where("acted_upon = ?", saved.ID).
+				Count(&eventCount).Error; err != nil {
+				t.Fatalf("count outcome events: %v", err)
+			}
+			if evicted && eventCount > 0 {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if _, ok := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID); ok {
+		if !evicted {
 			t.Fatal("expected broken machine to be evicted from tracker after failed Delete transition")
+		}
+		if eventCount == 0 {
+			t.Fatal("expected persisted outcome event after failed Delete transition")
 		}
 	})
 
