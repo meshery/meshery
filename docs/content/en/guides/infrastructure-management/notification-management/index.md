@@ -44,10 +44,6 @@ A problem that keeps happening, such as a Kubernetes connection Meshery cannot r
 
 Type in **Filter Notifications** to search, or filter by **severity**, **status**, **action**, and **category**. Meshery builds the action and category options from the events your server has received.
 
-<a href="./images/notification-filter.gif">
-  <img src="./images/notification-filter.gif" alt="Filtering notifications" style="max-width: 600px; width: 100%; height: auto; margin-top: 10px;" />
-</a>
-
 | Severity | Filter value | Use it for |
 |---|---|---|
 | Info | `informational` | General updates. |
