@@ -29,6 +29,7 @@ import (
 	"testing"
 
 	"github.com/ghodss/yaml"
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
@@ -602,6 +603,15 @@ tokens:
 	utils.SetupCustomContextEnv(t, cfgPath)
 }
 
+func TestFindingDedupKey_ZeroTargetIDFallsBackToPath(t *testing.T) {
+	roleA := security.Finding{RuleID: security.RuleRBACWildcard, TargetID: uuid.Nil.String(), Path: []string{"Role/role-a"}}
+	roleB := security.Finding{RuleID: security.RuleRBACWildcard, TargetID: uuid.Nil.String(), Path: []string{"Role/role-b"}}
+	assert.NotEqual(t, findingDedupKey(roleA), findingDedupKey(roleB))
+	assert.Equal(t, findingDedupKey(roleA), findingDedupKey(security.Finding{
+		RuleID: security.RuleRBACWildcard, Path: []string{"Role/role-a"},
+	}))
+}
+
 func TestDesignAnalyzeEvaluate(t *testing.T) {
 	t.Run("detects finding introduced by evaluation without modifying file", func(t *testing.T) {
 		var calls atomic.Int32
@@ -956,5 +966,65 @@ relationships: []
 		got := mergeAnalysisReports(orig, eval)
 		require.Len(t, got.Findings, 1)
 		assert.Equal(t, "namespace:prod", got.Findings[0].Scope)
+	})
+
+	t.Run("components without IDs stay distinct through evaluation", func(t *testing.T) {
+		const missingIDsYAML = `name: missing-id-roles
+schemaVersion: designs.meshery.io/v1beta3
+version: 0.0.1
+components:
+  - schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: role-a
+    component:
+      kind: Role
+      version: rbac.authorization.k8s.io/v1
+    metadata: {}
+    configuration:
+      metadata:
+        name: role-a
+        namespace: prod
+      rules:
+        - apiGroups: [""]
+          resources: ["secrets"]
+          verbs: ["*"]
+  - schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: role-b
+    component:
+      kind: Role
+      version: rbac.authorization.k8s.io/v1
+    metadata: {}
+    configuration:
+      metadata:
+        name: role-b
+        namespace: prod
+      rules:
+        - apiGroups: [""]
+          resources: ["configmaps"]
+          verbs: ["*"]
+relationships: []
+`
+		setupAnalyzeEvalServer(t, func(w http.ResponseWriter, r *http.Request) {
+			var req pattern.EvaluationRequest
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+			require.Len(t, req.Design.Components, 2)
+			w.Header().Set("Content-Type", "application/json")
+			require.NoError(t, json.NewEncoder(w).Encode(pattern.EvaluationResponse{Design: req.Design}))
+		})
+
+		path := writeTempDesign(t, "missing-ids.yaml", missingIDsYAML)
+		var evalBuf bytes.Buffer
+		err := executeAnalyzeWithOptions(&evalBuf, path, "json", true)
+		require.Error(t, err)
+		utils.AssertMeshkitErrorsEqual(t, err, ErrDesignAnalysisFindings(2))
+
+		var report security.Report
+		require.NoError(t, json.Unmarshal(evalBuf.Bytes(), &report))
+		require.Len(t, report.Findings, 2)
+		assert.ElementsMatch(t, []string{"Role/role-a", "Role/role-b"}, []string{
+			report.Findings[0].Path[0],
+			report.Findings[1].Path[0],
+		})
 	})
 }

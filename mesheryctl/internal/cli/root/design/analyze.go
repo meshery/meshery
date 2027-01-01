@@ -26,6 +26,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -153,6 +154,7 @@ func executeAnalyzeWithOptions(out io.Writer, rawFilePath, rawFormat string, eva
 	if pf == nil || !hasAnalyzableComponent(pf.Components) {
 		return ErrInvalidDesignFile(errors.New("design contains no components; expected a Meshery design file with at least one component"))
 	}
+	assignMissingComponentIDs(pf)
 
 	report := security.Analyze(*pf)
 	if evaluate {
@@ -173,6 +175,20 @@ func executeAnalyzeWithOptions(out io.Writer, rawFilePath, rawFormat string, eva
 		return ErrDesignAnalysisFindings(len(report.Findings))
 	}
 	return nil
+}
+
+// assignMissingComponentIDs gives components without an ID a unique UUID once,
+// in memory, so findings from the original and evaluated designs can be matched
+// by target component UUID without changing the design file on disk.
+func assignMissingComponentIDs(pf *designv1beta3.PatternFile) {
+	if pf == nil {
+		return
+	}
+	for _, c := range pf.Components {
+		if c != nil && c.ID == uuid.Nil {
+			c.ID = uuid.Must(uuid.NewV4())
+		}
+	}
 }
 
 // evaluatePatternInMemory calls Meshery Server's relationship evaluation endpoint
@@ -266,7 +282,7 @@ func mergeAnalysisReports(orig, eval security.Report) security.Report {
 
 func findingDedupKey(f security.Finding) string {
 	target := f.TargetID
-	if target == "" {
+	if target == "" || target == uuid.Nil.String() {
 		// Fallback for findings constructed without the target UUID.
 		if len(f.Path) > 0 {
 			switch f.RuleID {
