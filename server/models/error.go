@@ -195,6 +195,7 @@ const (
 	ErrNilPatternCode                     = "meshery-server-1535"
 	ErrConnectionKindConflictCode         = "meshery-server-1539"
 	ErrDesignChangedCode                  = "meshery-server-1551"
+	ErrResultsDateBoundCode               = "meshery-server-1553"
 )
 
 const ErrWorkspaceEnvironmentMappingIndexCode = "meshery-server-1543"
@@ -1281,5 +1282,18 @@ func ErrUnsafeKubeCredential(fields []string) error {
 		[]string{fmt.Sprintf("The credential sets: %s", strings.Join(fields, ", "))},
 		[]string{"exec plugins, auth-providers and certificate, key or token file paths are executed or read on the machine running Meshery Server, so only the server's own kubeconfig may use them"},
 		[]string{"Replace the credential with embedded data (client-certificate-data, client-key-data, certificate-authority-data, token) and save it again"},
+	)
+}
+
+// ErrResultsDateBound reports a performance results from or to bound that is
+// not a YYYY-MM-DD date. The bound is ignored, so the list is not narrowed.
+func ErrResultsDateBound(name, value string, err error) error {
+	return errors.New(
+		ErrResultsDateBoundCode,
+		errors.Alert,
+		[]string{"Ignoring an invalid performance results date"},
+		[]string{fmt.Sprintf("The %s value %q is not a YYYY-MM-DD date: %v", name, value, err)},
+		[]string{"The caller sent a date in another format, such as a full timestamp or a locale date"},
+		[]string{"Send from and to as dates in YYYY-MM-DD form, for example 2027-01-31"},
 	)
 }

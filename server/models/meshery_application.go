@@ -15,22 +15,6 @@ type ApplicationTypeResponse struct {
 	SupportedExtensions []string        `json:"supportedExtensions"`
 }
 
-func GetApplicationTypes() (r []DesignTypeResponse) {
-	r = append(r, DesignTypeResponse{
-		Type:                HelmChart,
-		SupportedExtensions: []string{".tgz"},
-	},
-		DesignTypeResponse{
-			Type:                DockerCompose,
-			SupportedExtensions: []string{".yaml", ".yml"},
-		},
-		DesignTypeResponse{
-			Type:                K8sManifest,
-			SupportedExtensions: []string{".yaml", ".yml"},
-		})
-	return
-}
-
 // MesheryApplication represents the applications that needs to be saved
 type MesheryApplication struct {
 	ID *core.Uuid `json:"id,omitempty"`
