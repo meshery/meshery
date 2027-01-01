@@ -870,7 +870,7 @@ func (h *Handler) GetMesheryPatternsHandler(
 		if h.log != nil {
 			h.log.Error(ErrFetchPattern(err))
 		}
-		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -918,7 +918,7 @@ func (h *Handler) GetCatalogMesheryPatternsHandler(
 		if h.log != nil {
 			h.log.Error(ErrFetchPattern(err))
 		}
-		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -984,7 +984,7 @@ func (h *Handler) DeleteMesheryPatternHandler(
 			"error": errPatternDelete,
 		}).WithDescription("Error: Could not delete design.").Build()
 		h.persistAndPublish(provider, token, userID, event)
-		writeMeshkitError(rw, errPatternDelete, providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(errPatternDelete, err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1584,10 +1584,11 @@ func (h *Handler) CloneMesheryPatternHandler(
 		}).WithDescription(fmt.Sprintf("Failed to fetch meshery pattern \"%s\" with id: %s.", parsedBody.Name, patternID)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		// Answer with the provider's status (403, 429 with its Retry-After, 5xx)
-		// when it reported one. The local provider reports none for a missing
-		// design, so 404 stays the fallback.
-		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), httputil.StatusForProviderError(err, http.StatusNotFound))
+		// Answer with the provider's status (401, 403, 404 from local
+		// ErrResultNotFound or remote 404, 429 with its Retry-After, 5xx) when
+		// it reported one, and fall back to 500 for untagged failures such as
+		// local database errors.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1990,7 +1991,7 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 		if h != nil && h.log != nil {
 			h.log.Error(ErrDeletePattern(err))
 		}
-		writeMeshkitError(rw, ErrDeletePattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrDeletePattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 	rw.Header().Set("Content-Type", "application/json")

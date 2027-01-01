@@ -37,6 +37,8 @@ import (
 // reading could block a write indefinitely.
 const loadTestStreamWriteTimeout = 30 * time.Second
 
+const maxLoadTestPayloadSize = 4 << 20 // 4 MiB
+
 type loadTestTarget struct {
 	clientIndex int
 	options     *models.LoadTestOptions
@@ -54,12 +56,13 @@ func (h *Handler) LoadTestUsingSMPHandler(w http.ResponseWriter, req *http.Reque
 	}
 
 	// Read the SMP File
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxLoadTestPayloadSize)
 	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
 		if h != nil && h.log != nil {
-			h.log.Error(ErrRequestBody(err))
+			h.log.Error(requestBodyErr)
 		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
@@ -265,12 +268,13 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	defer func() {
 		h.cleanupCertificateFiles(cleanUpFiles)
 	}()
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxLoadTestPayloadSize)
 	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
 		if h != nil && h.log != nil {
-			h.log.Error(ErrRequestBody(err))
+			h.log.Error(requestBodyErr)
 		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
@@ -292,7 +296,7 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	}
 
 	/*
-	 When "cert" query param is set the body contains self-signed certs
+	 When "cert" query param is set the cert comes from the profile metadata; the request body is read and discarded
 	 and not the SMP config, hence we shouldn't use SMP Handler,
 	 if query param is unset/not present presence of body
 	 if values have been passed as body we run test using SMP Handler
