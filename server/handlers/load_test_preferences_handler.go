@@ -3,6 +3,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -73,10 +74,14 @@ func (h *Handler) UserTestPreferenceStore(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	if err = models.PerformanceTestConfigValidator(perfTest); err != nil {
-		if h.log != nil {
-			h.log.Error(ErrRecordPreferences(err))
+		validationErr := ErrRecordPreferences(err)
+		if errors.Is(err, models.ErrNonPositiveTestDuration) {
+			validationErr = ErrSavingUserPreference(err)
 		}
-		writeMeshkitError(w, ErrRecordPreferences(err), http.StatusBadRequest)
+		if h.log != nil {
+			h.log.Error(validationErr)
+		}
+		writeMeshkitError(w, validationErr, http.StatusBadRequest)
 		return
 	}
 	tid, err := provider.SMPTestConfigStore(req, perfTest)

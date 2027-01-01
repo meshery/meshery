@@ -201,6 +201,47 @@ func TestUserTestPreferenceStore_ValidationError_ReturnsBadRequest(t *testing.T)
 	assert.Equal(t, ErrRecordPreferencesCode, errBody.Code)
 }
 
+func TestUserTestPreferenceStore_NonPositiveDuration_ReturnsBadRequest(t *testing.T) {
+	h := &Handler{log: newTestLogger(t)}
+
+	for _, duration := range []string{"0s", "-10s", "-1m"} {
+		t.Run(duration, func(t *testing.T) {
+			stored := false
+			provider := &mockLoadTestPreferencesProvider{
+				storeFunc: func(_ *http.Request, _ *perfprofile.PerformanceTestConfig) (string, error) {
+					stored = true
+					return "should-not-store", nil
+				},
+			}
+			cfg := perfprofile.PerformanceTestConfig{
+				Name:     "Invalid Duration Test",
+				Duration: duration,
+				Clients: []perfprofile.PerformanceTestClient{
+					{
+						Protocol:     "http",
+						EndpointUrls: []string{"https://meshery.io/api/health"},
+					},
+				},
+			}
+			body, err := json.Marshal(cfg)
+			require.NoError(t, err)
+
+			req := httptest.NewRequest(http.MethodPost, "/api/user/prefs/perf", bytes.NewReader(body))
+			rec := httptest.NewRecorder()
+
+			h.UserTestPreferenceStore(rec, req, nil, nil, provider)
+
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.False(t, stored, "SMPTestConfigStore must not be called for non-positive duration %q", duration)
+			assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+			errBody := decodeErrorBody(t, rec.Body.Bytes())
+			assert.Equal(t, ErrSavingUserPreferenceCode, errBody.Code)
+			assert.Contains(t, rec.Body.String(), "test duration must be greater than 0")
+			assert.NotContains(t, rec.Body.String(), "Relogin to Meshery")
+		})
+	}
+}
+
 func TestUserTestPreferenceStore_Success(t *testing.T) {
 	h := &Handler{log: newTestLogger(t)}
 	provider := &mockLoadTestPreferencesProvider{
