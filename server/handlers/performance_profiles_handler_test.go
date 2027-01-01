@@ -853,6 +853,35 @@ func TestPerformanceProfileCertDataGatedByTestRunFlag(t *testing.T) {
 	})
 }
 
+type deletePerfProfileResponseProvider struct {
+	*models.DefaultLocalProvider
+	response []byte
+}
+
+func (p *deletePerfProfileResponseProvider) DeletePerformanceProfile(_ *http.Request, _ string) ([]byte, error) {
+	return p.response, nil
+}
+
+func TestDeletePerformanceProfileHandler_RedactsCertificateFile(t *testing.T) {
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	base := &models.DefaultLocalProvider{}
+	base.Initialize()
+	provider := &deletePerfProfileResponseProvider{
+		DefaultLocalProvider: base,
+		response:             []byte(`{"id":"profile","metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET-CERT-DATA"},"label":"kept"}}`),
+	}
+	id := "abcdefab-abcd-abcd-abcd-abcdefabcdef"
+	req := httptest.NewRequest(http.MethodDelete, "/api/user/performance/profiles/"+id, nil)
+	req = mux.SetURLVars(req, map[string]string{"performanceProfileId": id})
+	rec := httptest.NewRecorder()
+
+	h.DeletePerformanceProfileHandler(rec, req, nil, nil, provider)
+
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "SECRET-CERT-DATA") || !strings.Contains(rec.Body.String(), `"ca.crt"`) || !strings.Contains(rec.Body.String(), `"kept"`) {
+		t.Fatalf("DELETE response was not safely sanitized: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestPerformanceProfileCertSanitizationHelpers(t *testing.T) {
 	t.Run("redactMetadataCertData handles nil metadata and missing file", func(t *testing.T) {
 		if got, changed := models.RedactPerformanceProfileCertMetadata(nil); changed || got != nil {
@@ -864,20 +893,14 @@ func TestPerformanceProfileCertSanitizationHelpers(t *testing.T) {
 		}
 	})
 
-	t.Run("sanitizePerformanceProfileCertData handles arrays, 64-bit numbers, and malformed JSON", func(t *testing.T) {
-		arrayJSON := []byte(`[{"id":"1","qps":9007199254740993,"metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"}}}]`)
-		sanitized, err := models.SanitizePerformanceProfileCertData(arrayJSON)
+	t.Run("sanitizePerformanceProfileCertData preserves 64-bit numbers in page responses", func(t *testing.T) {
+		pageJSON := []byte(`{"profiles":[{"id":"1","qps":9007199254740993,"metadata":{"ca_certificate":{"name":"ca.crt","file":"SECRET"}}}]}`)
+		sanitized, err := models.SanitizePerformanceProfileCertData(pageJSON)
 		if err != nil {
-			t.Fatalf("sanitize array unexpected error: %v", err)
+			t.Fatalf("sanitize page unexpected error: %v", err)
 		}
-		if strings.Contains(string(sanitized), "SECRET") {
-			t.Fatalf("expected SECRET removed from array payload, got %s", sanitized)
-		}
-		if !strings.Contains(string(sanitized), "9007199254740993") {
-			t.Fatalf("expected 64-bit integer precision preserved, got %s", sanitized)
-		}
-		if !strings.Contains(string(sanitized), `"ca.crt"`) {
-			t.Fatalf("expected certificate name preserved in array payload, got %s", sanitized)
+		if strings.Contains(string(sanitized), "SECRET") || !strings.Contains(string(sanitized), "9007199254740993") || !strings.Contains(string(sanitized), `"ca.crt"`) {
+			t.Fatalf("page response did not preserve the public contract: %s", sanitized)
 		}
 
 		if _, err := models.SanitizePerformanceProfileCertData([]byte(`{not-json`)); err == nil {
