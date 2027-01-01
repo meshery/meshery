@@ -430,3 +430,21 @@ func TestLowerFileExtension(t *testing.T) {
 		}
 	}
 }
+
+func TestDesignFileImportHandler_OversizedBody_ReturnsRequestEntityTooLarge(t *testing.T) {
+	h := &Handler{}
+	oversized := bytes.Repeat([]byte("a"), maxDesignImportPayloadSize+1)
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(oversized))
+	rec := httptest.NewRecorder()
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	h.DesignFileImportHandler(rec, req, nil, user, &mockImportProvider{})
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 RequestEntityTooLarge for an oversized body, got %d", rec.Code)
+	}
+	decoded := decodeErrorBody(t, rec.Body.Bytes())
+	if decoded.Code != ErrRequestBodyCode {
+		t.Fatalf("expected error code %s, got %s", ErrRequestBodyCode, decoded.Code)
+	}
+}

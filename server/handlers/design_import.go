@@ -33,6 +33,11 @@ import (
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
 
+// maxDesignImportPayloadSize bounds the import request body. Design files are
+// materialized in memory before the import pipeline runs, so an unbounded
+// decode lets one request pin as much memory as it sends.
+const maxDesignImportPayloadSize = 4 << 20 // 4 MiB
+
 // FileToImport is the internal tuple of bytes + filename that the
 // import pipeline works with after the request-body variant has been
 // resolved. It is not part of the wire contract — see the schemas
@@ -426,7 +431,16 @@ func (h *Handler) DesignFileImportHandler(
 
 	var importBody pattern.MesheryPatternImportRequestBody
 
-	if err := json.NewDecoder(r.Body).Decode(&importBody); err != nil {
+	body, statusCode, err := readBoundedBody(rw, r, maxDesignImportPayloadSize)
+	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
+		if h.log != nil {
+			h.log.Error(requestBodyErr)
+		}
+		writeMeshkitError(rw, requestBodyErr, statusCode)
+		return
+	}
+	if err := json.Unmarshal(body, &importBody); err != nil {
 		h.logErrorParsingRequestBody(rw, provider, err, userID, eventBuilder)
 		return
 	}
