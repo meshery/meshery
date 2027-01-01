@@ -27,6 +27,9 @@ import (
 // https://docs.meshery.io/project/contributing/contributing-error
 // https://github.com/meshery/meshkit/blob/master/errors/errors.go
 const (
+	ErrLogStreamOpenCode                  = "mesheryctl-1308"
+	ErrLogStreamOpenSummaryCode           = "mesheryctl-1309"
+	ErrLogStreamReadCode                  = "mesheryctl-1310"
 	ErrHealthCheckFailedCode              = "mesheryctl-1060"
 	ErrStopMesheryCode                    = "mesheryctl-1062"
 	ErrResetMeshconfigCode                = "mesheryctl-1063"
@@ -827,4 +830,26 @@ func redactEndpoint(endpoint string) string {
 		return "<invalid endpoint>"
 	}
 	return u.Redacted()
+}
+
+func errLogStreamOpen(cause error) error {
+	return errors.New(ErrLogStreamOpenCode, errors.Alert,
+		[]string{"Failed to open Kubernetes container logs"}, []string{cause.Error()},
+		[]string{"The container log request could not be completed"},
+		[]string{"Check the named pod and container status and verify access to pods/log in the Meshery namespace."},
+	).WithCause(cause)
+}
+
+func errLogStreamOpenSummary(cause error) error {
+	return errors.New(ErrLogStreamOpenSummaryCode, errors.Alert, []string{},
+		[]string{"Failed to open one or more Kubernetes log streams"}, []string{}, []string{},
+	).WithCause(cause)
+}
+
+func errLogStreamRead(cause error) error {
+	return errors.New(ErrLogStreamReadCode, errors.Alert,
+		[]string{"Failed to read Kubernetes container logs"}, []string{cause.Error()},
+		[]string{"The Kubernetes API log stream failed while reading container logs."},
+		[]string{"Check connectivity to the Kubernetes API server and retry logs for the named pod and container."},
+	).WithCause(cause)
 }
