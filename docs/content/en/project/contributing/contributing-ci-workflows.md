@@ -133,6 +133,14 @@ The production build CI runs (reproduces `build:production` failures):
 npm ci && npm run build:production
 ```
 
+**Docs regression tests** (the `Docs Regression Tests` workflow) - run the file in `docs/tests/` that covers your change. Most of them need only Node.js or Python:
+
+```bash
+# from the repository root
+node --test docs/tests/terminal.test.js docs/tests/terminal-progress.test.js
+python3 docs/tests/test_version_navigation.py
+```
+
 For end-to-end tests, see the [`mesheryctl` tests]({{< ref "project/contributing/cli/tests/index.md" >}}) and the Meshery Test Plan referenced in [Build &amp; Release (CI)]({{< ref "project/contributing/build-and-release.md" >}}).
 
 ## Automation and scheduled workflows
