@@ -243,6 +243,9 @@ func (m *MachineCtx) retryControllersConfig(
 	read ControllersConfigReadFunc,
 	apply ControllersConfigApplyFunc,
 ) (bool, error) {
+	if m.leftOperatorMode() {
+		return false, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, controllersConfigApplyTimeout)
 	defer cancel()
 

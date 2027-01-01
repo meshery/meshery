@@ -275,6 +275,40 @@ func TestApplyControllersConfig_RetryDoesNotWriteAfterModeTransitionOwnsControll
 	}
 }
 
+func TestRetryControllersConfigRechecksModeAfterAcquiringControllerLock(t *testing.T) {
+	m := &MachineCtx{}
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("logger: %v", err)
+	}
+	helper := models.NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	helper.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+	m.MesheryCtrlsHelper = helper
+
+	readCalled := false
+	applyCalled := false
+	m.controllerLock.Lock()
+	applied, err := m.retryControllersConfig(
+		context.Background(),
+		func() (*controllersconfig.MesheryControllersConfig, error) {
+			readCalled = true
+			return nil, nil
+		},
+		func(context.Context, logger.Handler, *mesherykube.Client, *controllersconfig.MesheryControllersConfig) (*models.ControllersConfigApplyResult, error) {
+			applyCalled = true
+			return &models.ControllersConfigApplyResult{}, nil
+		},
+	)
+	m.controllerLock.Unlock()
+
+	if applied || err != nil {
+		t.Fatalf("retry result = (%t, %v), want skipped without error", applied, err)
+	}
+	if readCalled || applyCalled {
+		t.Fatalf("retry performed stale work: read=%t apply=%t", readCalled, applyCalled)
+	}
+}
+
 // A stop that lands while the first apply is still running must also prevent
 // that apply from scheduling a retry afterwards.
 func TestApplyControllersConfig_StopDuringApplyPreventsRetry(t *testing.T) {
