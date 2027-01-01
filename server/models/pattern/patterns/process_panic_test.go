@@ -107,18 +107,30 @@ func TestProcess_PanicFailsOnlyThatComponentOnThatCluster(t *testing.T) {
 	}
 }
 
-func TestProcess_ComponentWithoutModelIsReported(t *testing.T) {
+func TestProcess_PanicOnComponentWithoutModelIsReportedAsFailed(t *testing.T) {
 	const cluster = "https://cluster.invalid"
-	stubApply(t, func(string, string) error { return nil })
+	stubApply(t, func(_, name string) error {
+		if name == "no-model" {
+			panic("boom")
+		}
+		return nil
+	})
 
 	noModel := testComponent("no-model")
 	noModel.Model = nil
 	reported := process(t, []string{cluster}, noModel, testComponent("next"))
 
-	if _, ok := reported[cluster]["no-model"]; !ok {
-		t.Error("nothing was reported for the component without a model")
+	got, ok := reported[cluster]["no-model"]
+	if !ok {
+		t.Fatalf("nothing was reported for the component without a model: %v", reported)
 	}
-	if got := reported[cluster]["next"]; !got.Success {
-		t.Errorf("the component after it was reported as %+v, want it deployed", got)
+	if got.Success {
+		t.Error("the component without a model that panicked was reported as deployed")
+	}
+	if code := errors.GetCode(got.Error); code != ErrProvisionPanicCode {
+		t.Errorf("error code %q, want %q", code, ErrProvisionPanicCode)
+	}
+	if next := reported[cluster]["next"]; !next.Success {
+		t.Errorf("the component after it was reported as %+v, want it deployed", next)
 	}
 }
