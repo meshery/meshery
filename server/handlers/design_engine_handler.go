@@ -289,6 +289,7 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			opIsDelete: opts.IsDelete,
 		}
 		sap := &serviceActionProvider{
+			ctx:                    opts.Context,
 			token:                  token,
 			log:                    opts.Log,
 			provider:               opts.Provider,
@@ -397,6 +398,7 @@ func (sip *serviceInfoProvider) IsDelete() bool {
 }
 
 type serviceActionProvider struct {
+	ctx      context.Context
 	token    string
 	log      logger.Handler
 	provider models.Provider
@@ -796,10 +798,25 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 	}
 
 	msgs := []patterns.DeploymentMessagePerContext{}
+	ctx := ccp.Context
+	if ctx == nil {
+		ctx = sap.ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	for _, host := range ccp.Hosts {
+		if err := ctx.Err(); err != nil {
+			return msgs, err
+		}
 		// Hack until adapters fix the concurrent client
 		// creation issue: https://github.com/meshery/meshery-adapter-library/issues/32
 		time.Sleep(50 * time.Microsecond)
+		if err := ctx.Err(); err != nil {
+			return msgs, err
+		}
+
 		sap.log.Debug("Execute operations on: ", host.Kind)
 
 		_hostPort, ok := host.Metadata["port"]
@@ -816,10 +833,6 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 				for _, v := range sap.ctxTokubeconfig {
 					kconfigs = append(kconfigs, v)
 				}
-			}
-			ctx := ccp.Context
-			if ctx == nil {
-				ctx = context.TODO()
 			}
 			resp, err := patterns.ProcessWithOptions(
 				ctx,
@@ -855,15 +868,25 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 			return nil, fmt.Errorf("error execute operation on %v: %v", host, err)
 		}
 
-		ctx := ccp.Context
-		if ctx == nil {
-			ctx = context.TODO()
-		}
 		msg, err := sap.provisionOnAdapter(ctx, hostName, hostPort, ccp.Component)
-		if err != nil {
-			return nil, err
+
+		if len(msg.Summary) > 0 {
+			msgs = append(msgs, msg)
 		}
-		msgs = append(msgs, msg)
+
+		// Request cancellation must always stop further provisioning.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return msgs, ctxErr
+		}
+
+		// Errors without a deployment summary indicate a failure before
+		// the adapter RPC was attempted. Preserve the existing error behavior.
+		if err != nil && len(msg.Summary) == 0 {
+			return msgs, err
+		}
+
+		// An adapter RPC failure has a failed deployment summary.
+		// Keep that summary and continue to the next host.
 	}
 
 	return msgs, nil
@@ -873,7 +896,13 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 // on return so hosts do not hold connections open until Provision ends.
 func (sap *serviceActionProvider) provisionOnAdapter(ctx context.Context, hostName string, hostPort int, comp component.ComponentDefinition) (patterns.DeploymentMessagePerContext, error) {
 	if ctx == nil {
-		ctx = context.TODO()
+		ctx = sap.ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return patterns.DeploymentMessagePerContext{}, err
 	}
 	addr := hostName
 	if hostPort != 0 {
@@ -909,7 +938,7 @@ func (sap *serviceActionProvider) provisionOnAdapter(ctx context.Context, hostNa
 		Declarations: []string{compStr},
 	})
 	success := err == nil
-	return patterns.DeploymentMessagePerContext{
+	msg := patterns.DeploymentMessagePerContext{
 		SystemName: hostName,
 		Location:   fmt.Sprintf("%s:%s", hostName, strconv.Itoa(hostPort)),
 		Summary: []patterns.DeploymentMessagePerComp{
@@ -923,7 +952,8 @@ func (sap *serviceActionProvider) provisionOnAdapter(ctx context.Context, hostNa
 				Error:      err,
 			},
 		},
-	}, nil
+	}
+	return msg, err
 }
 
 // func (sap *serviceActionProvider) Persist(name string, svc patterncore.Service, isUpdate bool) error {
