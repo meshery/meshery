@@ -178,7 +178,7 @@ func ErrIncompleteVersion(modelName, versionPath string, failedVersions []string
 	}
 	return errors.New(ErrIncompleteVersionCode, errors.Alert,
 		[]string{"Model version is missing relationships"},
-		[]string{fmt.Sprintf("%s %s is incomplete%s. Once the errors above are resolved, remove %q and rerun to retry", modelName, filepath.Base(versionPath), skipped, versionPath)},
+		[]string{fmt.Sprintf("%s %s is incomplete (%q)%s", modelName, filepath.Base(versionPath), versionPath, skipped)},
 		[]string{"Relationships could not be carried forward to this version, or to an older one generated in the same run"},
-		[]string{"Resolve the errors reported before this one, starting with the oldest version"})
+		[]string{"Resolve the errors reported before this one, starting with the oldest version, then remove the incomplete version directory and rerun the command"})
 }

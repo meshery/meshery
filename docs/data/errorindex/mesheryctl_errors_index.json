@@ -4975,7 +4975,7 @@
         "Relationships could not be carried forward to this version, or to an older one generated in the same run"
       ],
       "suggestedRemediation": [
-        "Resolve the errors reported before this one, starting with the oldest version"
+        "Resolve the errors reported before this one, starting with the oldest version, then remove the incomplete version directory and rerun the command"
       ]
     }
   ],

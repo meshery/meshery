@@ -922,16 +922,22 @@ func TestCarryForwardRelationshipsReportsMeshKitErrors(t *testing.T) {
 			if len(got) != len(tt.want) {
 				t.Fatalf("got %d errors, want %d: %v", len(got), len(tt.want), err)
 			}
-			// The retry guidance is given once for each incomplete version.
+			// Each incomplete version is named once, and the retry guidance is
+			// given once for each of them.
+			incomplete := 0
 			for _, version := range []string{"v1.3.0", "v1.4.0"} {
-				guidance := fmt.Sprintf("remove %q and rerun", filepath.Join(modelPath, version))
+				named := fmt.Sprintf("is incomplete (%q)", filepath.Join(modelPath, version))
 				want := 0
 				if _, err := os.Stat(filepath.Join(modelPath, version)); err == nil {
 					want = 1
 				}
-				if n := strings.Count(err.Error(), guidance); n != want {
-					t.Errorf("retry guidance for %s is given %d times, want %d: %v", version, n, want, err)
+				if n := strings.Count(err.Error(), named); n != want {
+					t.Errorf("%s is named as incomplete %d times, want %d: %v", version, n, want, err)
 				}
+				incomplete += want
+			}
+			if n := strings.Count(err.Error(), "remove the incomplete version directory and rerun"); n != incomplete {
+				t.Errorf("retry guidance is given %d times, want %d: %v", n, incomplete, err)
 			}
 			for i, want := range tt.want {
 				if code := meshkiterrors.GetCode(got[i]); code != want.code {
