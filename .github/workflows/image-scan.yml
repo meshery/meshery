@@ -10,7 +10,7 @@ on:
       - "docs/**"
       - "mesheryctl/**"
       - "*.md"
-      - "*.github/**"
+      - ".github/**"
       - "Makefile"
   push:
     branches:
@@ -18,7 +18,7 @@ on:
     paths-ignore:
       - "docs/**"
       - "*.md"
-      - "*.github/**"
+      - ".github/**"
 
 permissions:
   contents: read
@@ -29,6 +29,7 @@ jobs:
     name: Build & Scan Container Image
     if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout code
@@ -53,11 +54,11 @@ jobs:
       - name: Parse Trivy Results
         id: parse_trivy
         run: |
-          vuln_count=$(jq '[.Results[] | select(.Vulnerabilities != null) | .Vulnerabilities[] 
+          vuln_count=$(jq '[(.Results // [])[] | select(.Vulnerabilities != null) | .Vulnerabilities[] 
             | select(.Severity == "CRITICAL" or .Severity == "HIGH")] | length' trivy-scan-results.json)
           echo "Found $vuln_count critical/high vulnerabilities" > issue_body.txt
           echo '```json' >> issue_body.txt
-          jq '[.Results[] | select(.Vulnerabilities != null) | .Vulnerabilities[] 
+          jq '[(.Results // [])[] | select(.Vulnerabilities != null) | .Vulnerabilities[] 
             | select(.Severity == "CRITICAL" or .Severity == "HIGH")][0:5]' trivy-scan-results.json >> issue_body.txt
           echo '```' >> issue_body.txt
           echo "vuln_count=$vuln_count" >> $GITHUB_OUTPUT
