@@ -43,15 +43,27 @@ while true; do
               end) as $offset
             | [(($ts.time + "Z" | fromdateiso8601) - $offset), ("0" + ($ts.fraction // "") | tonumber)];
 
+        def nonblank: type == "string" and test("\\S");
+        def valid_topic:
+            type == "object" and (.title | nonblank) and (.created_at | nonblank)
+            and (.slug | nonblank) and (.id | type == "number" and . > 0 and . == floor);
+
+        def meeting_title:
+            "(january|february|march|april|may|june|july|august|september|october|november|december)" as $month
+            | test(
+                "^(\\[recap\\][[:space:]-]+)?meshery[[:space:]]+" +
+                "((development|dev)[[:space:]]+meet(ing)?|" +
+                "build[[:space:]]+(and|&)[[:space:]]+release([[:space:]]+(call[[:space:]]+meeting|meeting|call))?)" +
+                "([[:space:]]+minutes([[:space:][:punct:]]|$)|[[:space:]]*[|(:–—-]|[[:space:]]+(\($month)[[:space:]]+)?[0-9])";
+                "i"
+            );
+
         if length != 1 or (.[0].topic_list.topics | type) != "array" then
             error("Expected a Discourse topic_list.topics array")
+        elif any(.[0].topic_list.topics[]; valid_topic | not) then
+            error("Invalid Discourse topic record")
         else
-            [$previous, .[0].topic_list.topics[]
-            | select(.created_at | type == "string")
-            | select((.title // "") | test(
-                "^(\\[recap\\][[:space:]-]+)?meshery[[:space:]]+((development|dev)[[:space:]]+meeting|build[[:space:]]+(and|&)[[:space:]]+release([[:space:]]+(meeting|call))?)([[:space:]]+minutes([[:space:][:punct:]]|$)|[[:space:]]*[|(:–—-]|[[:space:]]+[0-9])";
-                "i"
-            ))]
+            [($previous // empty), (.[0].topic_list.topics[] | select(.title | meeting_title))]
             | max_by(created)
         end
     ' <<< "$TAG_JSON")

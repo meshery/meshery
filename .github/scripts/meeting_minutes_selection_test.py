@@ -81,6 +81,9 @@ class MeetingMinutesSelectionTest(unittest.TestCase):
     def test_recognizes_build_and_release_minutes_and_development_recaps(self):
         titles = [
             "Meshery Build and Release Meeting Minutes | Jan 9th, 2025",
+            "Meshery Development Meet September 24th 2025",
+            "Meshery Development Meeting October 1st",
+            "Meshery Build and Release call Meeting minutes (23rd May 2024)",
             "Meshery Build & Release | March 28th 2024",
             "[Recap] Meshery Development Meeting - August 9th, 2023",
             "Meshery Dev Meeting Minutes (Christmas Eve Edition 2025)",
@@ -94,6 +97,25 @@ class MeetingMinutesSelectionTest(unittest.TestCase):
         for raw in ("", "{", "{}", '{"topic_list":{"topics":{}}}'):
             with self.subTest(raw=raw):
                 self.run_archive([], raw_feed=raw, expect_error=True)
+
+    def test_invalid_records_fail_even_after_a_valid_meeting(self):
+        meeting = topic(1, "Meshery Dev Meeting | May 1", "2026-05-01")
+        undated = {k: v for k, v in meeting.items() if k != "created_at"}
+        for record in (
+            None,
+            undated,
+            {**meeting, "created_at": None},
+            {**meeting, "title": ""},
+            {**meeting, "slug": None},
+            {**meeting, "id": None},
+        ):
+            with self.subTest(record=record):
+                self.run_archive([meeting], second_page={"topics": [record]}, expect_error=True)
+
+    def test_empty_page_is_a_valid_no_match(self):
+        files, urls, stdout = self.run_archive([])
+        self.assertEqual((files, urls), ([], []))
+        self.assertIn("No Meshery development", stdout)
 
     def test_follows_pagination_and_compares_creation_times_across_pages(self):
         older = topic(1, "Meshery Development Meeting | May 1", "2026-05-01")
@@ -120,14 +142,15 @@ class MeetingMinutesSelectionTest(unittest.TestCase):
         ]
         topics = [
             {**topic(i, "Meshery Dev Meeting | May 1", "2026-05-01"), "created_at": stamp}
-            for i, stamp in enumerate(timestamps)
+            for i, stamp in enumerate(timestamps, start=1)
         ]
         files, _, _ = self.run_archive(topics)
-        self.assertEqual(files, ["2026-05-01-2.md"])
+        self.assertEqual(files, ["2026-05-01-3.md"])
 
     def test_does_not_fetch_or_write_when_no_topic_matches(self):
         files, urls, stdout = self.run_archive([
             topic(8402, "Looking for a MeshMate – LFX Mentorship Applicant", "2026-12-01"),
+            topic(4, "Meshery Development Meeting October planning", "2026-10-10"),
             topic(8107, "How to Present an Issue/PR in a Development Meeting: feedback wanted",
                   "2026-10-09"),
         ])
