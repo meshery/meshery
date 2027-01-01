@@ -193,7 +193,8 @@ var (
 // saveLatestAndStartIfStopped saves version "latest" to the context, then
 // starts Meshery if it is not running. The save has to come first: start reads
 // the version from the config file, so starting before the save would deploy
-// the pinned version over the upgrade.
+// the pinned version over the upgrade. If the running check or start fails,
+// keep "latest" in the config so the next start uses the requested version.
 func saveLatestAndStartIfStopped(currCtx *config.Context, contextName string) error {
 	currCtx.SetVersion("latest")
 	if err := config.UpdateContextInConfig(currCtx, contextName); err != nil {

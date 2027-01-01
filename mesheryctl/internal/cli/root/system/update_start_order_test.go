@@ -107,6 +107,17 @@ func TestSaveLatestAndStartIfStopped(t *testing.T) {
 		assert.Equal(t, "latest", savedVersion(t))
 	})
 
+	t.Run("a failed running check keeps the latest version saved", func(t *testing.T) {
+		currCtx, started := setupPinnedKubernetesContext(t, false, nil)
+		checkErr := errors.New("running check failed")
+		areMesheryComponentsRunningFn = func(string) (bool, error) { return false, checkErr }
+
+		require.ErrorIs(t, saveLatestAndStartIfStopped(currCtx, "local"), checkErr)
+
+		assert.Empty(t, *started)
+		assert.Equal(t, "latest", savedVersion(t))
+	})
+
 	t.Run("a failed start is reported as a restart error", func(t *testing.T) {
 		currCtx, _ := setupPinnedKubernetesContext(t, false, errors.New("helm install failed"))
 
@@ -114,5 +125,6 @@ func TestSaveLatestAndStartIfStopped(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Equal(t, ErrRestartMesheryCode, meshkiterrors.GetCode(err))
+		assert.Equal(t, "latest", savedVersion(t))
 	})
 }
