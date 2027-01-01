@@ -167,8 +167,12 @@ generates a new model version with
 [`mesheryctl/internal/cli/root/registry/relationships.go`](https://github.com/meshery/meshery/blob/master/mesheryctl/internal/cli/root/registry/relationships.go)
 carries forward missing relationship definitions (matched by filename) from the
 closest usable older version. Existing definitions generated for the new
-version take precedence, and inherited relationships whose referenced component
-kinds were removed in the new version are skipped.
+version take precedence, and inherited relationships whose `allow` selectors
+reference a component kind that this model removed in the new version are
+skipped (removed kinds referenced from other models are not detected and must
+be checked manually; see
+`MissingKindsFromModel` in
+[`mesheryctl/internal/cli/pkg/relationships/repo.go`](https://github.com/meshery/meshery/blob/master/mesheryctl/internal/cli/pkg/relationships/repo.go)).
 
 The nightly workflow no longer reads relationships from the Integrations
 sheet ([#27828](https://github.com/meshery/meshery/pull/27828)). Relationship
