@@ -15,7 +15,10 @@
 package system
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -63,6 +66,67 @@ func TestCommandsRejectUnsupportedPlatform(t *testing.T) {
 			require.True(t, errors.As(err, &meshkitErr), "expected a MeshKit error, got %v", err)
 			assert.Equal(t, ErrUnsupportedPlatformCode, meshkiterrors.GetCode(meshkitErr))
 			assert.NotContains(t, buf.String(), "not running")
+		})
+	}
+}
+
+// system stop --reset and --force are not a way out of an unsupported platform:
+// a reset keeps the platform of the context. Both return the error, which says
+// how to fix the platform, and leave the meshconfig as it is.
+//
+// This test changes the global viper instance and package-level flags, so it
+// must not run in parallel with other tests.
+func TestStopFlagsKeepMeshconfigForUnsupportedPlatform(t *testing.T) {
+	const meshconfig = `contexts:
+    local:
+        endpoint: http://custom-local:9081
+        token: default
+        platform: podman
+        channel: edge
+        version: v0.8.0
+current-context: local
+tokens:
+    - location: auth.json
+      name: default
+`
+	tests := []struct {
+		name  string
+		reset bool
+		force bool
+	}{
+		{name: "--reset", reset: true},
+		{name: "--force", force: true},
+		{name: "--force --reset", reset: true, force: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configPath, []byte(meshconfig), 0o600))
+
+			oldCfgFile, oldDefaultPath := utils.CfgFile, utils.DefaultConfigPath
+			oldReset, oldSilent, oldForce := utils.ResetFlag, utils.SilentFlag, forceDelete
+			oldTemp, oldLogger := tempContext, utils.Log
+			t.Cleanup(func() {
+				utils.CfgFile, utils.DefaultConfigPath = oldCfgFile, oldDefaultPath
+				utils.ResetFlag, utils.SilentFlag, forceDelete = oldReset, oldSilent, oldForce
+				tempContext, utils.Log = oldTemp, oldLogger
+				viper.Reset()
+			})
+			utils.CfgFile, utils.DefaultConfigPath = configPath, configPath
+			utils.ResetFlag, utils.SilentFlag, forceDelete = tt.reset, true, tt.force
+			tempContext = ""
+			viper.Reset()
+			viper.SetConfigFile(configPath)
+			require.NoError(t, viper.ReadInConfig())
+			utils.SetupMeshkitLoggerTesting(t, false)
+
+			err := stopContext(context.Background())
+			assert.Equal(t, ErrUnsupportedPlatformCode, meshkiterrors.GetCode(err))
+			assert.Contains(t, meshkiterrors.GetRemedy(err), configPath)
+
+			got, err := os.ReadFile(configPath)
+			require.NoError(t, err)
+			assert.Equal(t, meshconfig, string(got))
 		})
 	}
 }

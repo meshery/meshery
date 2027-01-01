@@ -252,7 +252,7 @@ func ErrUnsupportedPlatform(platform string, config string) error {
 		[]string{"Unsupported platform"},
 		[]string{"The provided platform is not supported."},
 		[]string{"The platform is not supported for the deployment of Meshery", fmt.Sprintf(" Platform: %s", platform)},
-		[]string{"Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`", fmt.Sprintf(" Meshconfig: %s", config)})
+		[]string{"Edit your meshconfig and set `platform` to `docker` or `kubernetes` for the context you are using. To see its current value, run `mesheryctl system context view`", fmt.Sprintf(" Meshconfig: %s", config)})
 }
 
 func ErrRetrievingCurrentContext(err error) error {

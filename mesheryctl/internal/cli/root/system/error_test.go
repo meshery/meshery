@@ -19,6 +19,7 @@ func TestErrHealthCheckFailedSeparatesCause(t *testing.T) {
 func TestErrorSentencesAreNotSplit(t *testing.T) {
 	platformErr := ErrUnsupportedPlatform("foo", "/tmp/config.yaml")
 	assert.Equal(t, "The platform is not supported for the deployment of Meshery. Platform: foo", errors.GetCause(platformErr))
+	assert.Contains(t, errors.GetRemedy(platformErr), "set `platform` to `docker` or `kubernetes`")
 	assert.Contains(t, errors.GetRemedy(platformErr), "`mesheryctl system context view`. Meshconfig: /tmp/config.yaml")
 
 	manifestErr := ErrApplyManifest(fmt.Errorf("boom"), false, true)
