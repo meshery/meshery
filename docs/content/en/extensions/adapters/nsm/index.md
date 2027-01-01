@@ -28,7 +28,7 @@ Watch this presentation to see the Hello NSM Application in action:
 
 See on YouTube: [Adopting Network Service Mesh with Meshery](https://www.youtube.com/watch?v=4xKixsDTtdM&list=PL3A-A6hPO2IOpTbdH89qR-4AE0ON13Zie)
 
-#### 2. VPP-ICMP Application
+### 2. VPP-ICMP Application
 
 _A simple example that connects a vpp based Pod to a Network Service using memif._
 
@@ -76,7 +76,7 @@ To see the vpp-icmp-responder example in action, you can run:
  </div></div>
  </pre>
 
-#### 3. ICMP Responder
+### 3. ICMP Responder
 
 The simplest possible case for Network Service Mesh is connecting a Client via a vWire to another Pod that is providing a Network Service. We call this case the ‘icmp-responder’ example, because it allows the client to ping the IP address of the Endpoint over the vWire.
 
@@ -122,7 +122,7 @@ Verification
  </div></div>
  </pre>
 
-### Suggested Topics
+## Suggested Topics
 
 - Examine [Meshery's architecture]({{< ref "concepts/architecture/_index.md" >}}) and how adapters fit in as a component.
 - Learn more about [Meshery Adapters]({{< ref "concepts/architecture/adapters.md" >}}).

@@ -17,12 +17,14 @@ package system
 import (
 	"fmt"
 	"net"
+	"os"
 	"sort"
 	"strings"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -108,11 +110,16 @@ mesheryctl system provider list
 		providers, err := utils.GetProviderInfo(mctlCfg)
 		if err != nil {
 			// A failed request (*url.Error) or a body that stopped arriving
-			// is a net.Error; anything else means the server answered with
-			// something that is not JSON.
+			// is a net.Error. A structured error, such as a status other
+			// than 200, already names its cause. Anything else means the
+			// server answered with something that is not JSON.
 			var netErr net.Error
 			if errors.As(err, &netErr) {
 				return utils.ErrFailRequest(err)
+			}
+			var structured *meshkiterrors.Error
+			if errors.As(err, &structured) {
+				return err
 			}
 			return utils.ErrUnmarshal(err)
 		}
@@ -231,7 +238,15 @@ mesheryctl system provider set [provider]
 	},
 }
 
-var runSwitchRestart = func(cmd *cobra.Command) error {
+// runSwitchRestart restarts Meshery with provider. The provider reaches start
+// through the restart's --provider flag, and start saves it to the context
+// when it begins to start Meshery, before it deploys anything; a later
+// deployment failure keeps it saved. A restart the user declines never gets
+// to start, so it leaves the saved provider as it was.
+var runSwitchRestart = func(cmd *cobra.Command, provider string) error {
+	previous := systemRestartFlags.Provider
+	systemRestartFlags.Provider = provider
+	defer func() { systemRestartFlags.Provider = previous }()
 	return restartCmd.RunE(cmd, nil)
 }
 
@@ -301,16 +316,25 @@ mesheryctl system provider switch [provider]
 			return errors.New("provider switch aborted")
 		}
 
-		err = setProviderCmd.RunE(cmd, []string{provider})
-		if err != nil {
-			return err
+		// Do not save the provider here: the restart asks for confirmation
+		// again on Kubernetes, and a declined restart must keep the provider
+		// the running deployment uses. start saves it after the restart has
+		// stopped Meshery, so make sure now that it can.
+		if err := checkConfigWritable(); err != nil {
+			return ErrWriteConfig(err)
 		}
-		err = runSwitchRestart(cmd)
-		if err != nil {
-			return err
-		}
-		return nil
+		return runSwitchRestart(cmd, provider)
 	},
+}
+
+// checkConfigWritable returns an error if the meshconfig cannot be opened for
+// writing. It does not change the file.
+func checkConfigWritable() error {
+	f, err := os.OpenFile(viper.ConfigFileUsed(), os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // validateProvider returns an error unless provider is one of the providers

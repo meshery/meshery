@@ -2,13 +2,16 @@ package filter
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
@@ -28,7 +31,7 @@ func TestFetchFiltersPreservesUnauthenticatedError(t *testing.T) {
 		utils.TokenFlag = originalTokenFlag
 	})
 
-	_, err := fetchFilters("http://127.0.0.1", "", 25, 0)
+	_, err := fetchFilters("http://127.0.0.1", false, "", 25, 0)
 	if err == nil {
 		t.Fatal("fetchFilters succeeded with an empty token file")
 	}
@@ -139,6 +142,32 @@ func TestListCmdCount(t *testing.T) {
 			ExpectedResponse: "list.filter.count.empty.output.golden",
 			Fixture:          "filter.list.empty.api.response.golden",
 			URL:              "/api/filter",
+			ExpectError:      false,
+		},
+		{
+			// The full query pins the catalog path: without it httpmock would
+			// also answer a request for /api/filter/catalog with extra parameters.
+			Name:             "Fetch Filter List from the catalog",
+			Args:             []string{"list", "--catalog", "--page", "1"},
+			ExpectedResponse: "list.filter.catalog.output.golden",
+			Fixture:          "filter.catalog.list.api.response.golden",
+			URL:              "/api/filter/catalog?pagesize=25&page=0",
+			ExpectError:      false,
+		},
+		{
+			Name:             "Search the catalog for a filter",
+			Args:             []string{"list", "Test", "--catalog", "--page", "1"},
+			ExpectedResponse: "list.filter.catalog.search.output.golden",
+			Fixture:          "filter.catalog.search.api.response.golden",
+			URL:              "/api/filter/catalog?pagesize=25&page=0&search=Test",
+			ExpectError:      false,
+		},
+		{
+			Name:             "Fetch the catalog filter count",
+			Args:             []string{"list", "--catalog", "--count"},
+			ExpectedResponse: "list.filter.catalog.count.output.golden",
+			Fixture:          "filter.catalog.list.api.response.golden",
+			URL:              "/api/filter/catalog?pagesize=25&page=0",
 			ExpectError:      false,
 		},
 		{
@@ -307,5 +336,36 @@ func TestFormatFilterTime(t *testing.T) {
 				t.Errorf("formatFilterTime() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestFetchFiltersPreservesMakeRequestError(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+	})
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	endpoint := testContext.BaseURL + "/api/filter?pagesize=25&page=0"
+	httpmock.Reset()
+	httpmock.RegisterResponder(http.MethodGet, endpoint,
+		httpmock.NewStringResponder(http.StatusInternalServerError, "server boom"))
+
+	_, err := fetchFilters(testContext.BaseURL, false, "", 25, 0)
+	if err == nil {
+		t.Fatal("expected error from fetchFilters")
+	}
+	if strings.Contains(err.Error(), "Unable to create a response from request") {
+		t.Fatalf("fetchFilters wrapped MakeRequest error in ErrRequestResponse: %v", err)
+	}
+	if !strings.Contains(err.Error(), "server boom") {
+		t.Fatalf("fetchFilters error = %q, want it to contain %q", err.Error(), "server boom")
+	}
+	if got := meshkiterrors.GetCode(err); got != utils.ErrMesheryServerInternalErrorCode {
+		t.Fatalf("fetchFilters error code = %q, want %q (error: %v)", got, utils.ErrMesheryServerInternalErrorCode, err)
+	}
+	if count := httpmock.GetCallCountInfo()["GET "+endpoint]; count != 1 {
+		t.Fatalf("GET %s call count = %d, want 1", endpoint, count)
 	}
 }

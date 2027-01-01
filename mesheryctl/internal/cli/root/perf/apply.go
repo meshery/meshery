@@ -128,7 +128,7 @@ func consolidateExistingProfileConfig(profile *perfprofile.PerformanceProfile, h
 		testURL = firstString(profile.Endpoints)
 	}
 
-	// reset profile name without %20
+	// use the matched profile's name
 	// pull test configuration from the profile only if a test configuration is not provided and flag is not set
 	if !hasSMPFile {
 		profileName = profile.Name
@@ -274,6 +274,12 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 			}
 		}
 
+		// Reject bad counts before contacting the server or prompting the user.
+		flagParams := currentFlagParams()
+		if err := flagParams.validateCounts(); err != nil {
+			return err
+		}
+
 		// Validate SMP configuration file early if provided
 		if filePath != "" {
 			if _, err := parseSMPConfigFile(filePath); err != nil {
@@ -292,11 +298,10 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 		}
 
 		profileName = strings.Join(args, " ")
-		searchTerm := strings.ReplaceAll(profileName, " ", "%20")
 
 		// Check if the profile name is valid, if not prompt the user to create a new one
 		utils.Log.Debug("Fetching performance profile")
-		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), searchTerm)
+		profiles, err := fetchAllPerformanceProfiles(mctlCfg.GetBaseMesheryURL(), profileName)
 		if err != nil {
 			return err
 		}
@@ -412,7 +417,7 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 		}
 		utils.Log.Debug(string(data))
 
-		hasSuccess, errMsgs := parseLoadTestEvents(data)
+		hasSuccess, retCodes, errMsgs := parseLoadTestEvents(data)
 		if len(errMsgs) > 0 {
 			return utils.ErrMesheryServerInternalError(fmt.Errorf("%s", strings.Join(errMsgs, "; ")))
 		}
@@ -421,6 +426,9 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 		}
 
 		utils.Log.Info("Test Completed!")
+		if failed, total := countFailedRequests(retCodes); failed > 0 {
+			utils.Log.Warnf("%d of %d requests failed (%s)", failed, total, formatStatusCodes(retCodes))
+		}
 		return nil
 	},
 }
@@ -428,9 +436,16 @@ mesheryctl perf apply meshery-profile-new --url "https://google.com" --header "A
 type loadTestSSEEvent struct {
 	Status  servermodels.LoadTestStatus `json:"status"`
 	Message string                      `json:"message"`
+	Result  struct {
+		RunnerResults struct {
+			RetCodes map[string]int64 `json:"RetCodes"`
+		} `json:"runnerResults"`
+	} `json:"result"`
 }
 
-func parseLoadTestEvents(data []byte) (hasSuccess bool, errMsgs []string) {
+// parseLoadTestEvents reads the server-sent events of a test run. retCodes are
+// the status counts of the finished test, nil when the server sent none.
+func parseLoadTestEvents(data []byte) (hasSuccess bool, retCodes map[string]int64, errMsgs []string) {
 	for _, rawLine := range strings.Split(string(data), "\n") {
 		line := strings.TrimSpace(rawLine)
 		payload, ok := strings.CutPrefix(line, "data:")
@@ -451,6 +466,10 @@ func parseLoadTestEvents(data []byte) (hasSuccess bool, errMsgs []string) {
 		switch event.Status {
 		case servermodels.LoadTestSuccess:
 			hasSuccess = true
+			// A later success event without counts must not hide the ones already seen.
+			if codes := event.Result.RunnerResults.RetCodes; len(codes) > 0 {
+				retCodes = codes
+			}
 		case servermodels.LoadTestError:
 			msg := strings.TrimSpace(event.Message)
 			if msg == "" {
@@ -459,7 +478,7 @@ func parseLoadTestEvents(data []byte) (hasSuccess bool, errMsgs []string) {
 			errMsgs = append(errMsgs, msg)
 		}
 	}
-	return hasSuccess, errMsgs
+	return hasSuccess, retCodes, errMsgs
 }
 
 func init() {
@@ -582,8 +601,14 @@ func createPerformanceProfile(mctlCfg *config.MesheryCtlConfig) (string, string,
 	}
 	params.ApplyToGlobals()
 
-	convReq, _ := strconv.Atoi(concurrentRequests)
-	convQPS, _ := strconv.Atoi(qps)
+	convReq, err := strconv.Atoi(concurrentRequests)
+	if err != nil {
+		return "", "", ErrConvertConcurrentRequest()
+	}
+	convQPS, err := strconv.Atoi(qps)
+	if err != nil {
+		return "", "", ErrConvertQPS()
+	}
 
 	values := map[string]interface{}{
 		"concurrentRequest": convReq,
@@ -799,15 +824,8 @@ func (p *PerformanceTestParams) Validate() error {
 			return err
 		}
 	}
-	if p.QPS != "" {
-		if n, err := strconv.Atoi(p.QPS); err != nil || n < 0 {
-			return ErrConvertQPS()
-		}
-	}
-	if p.ConcurrentRequests != "" {
-		if n, err := strconv.Atoi(p.ConcurrentRequests); err != nil || n < 0 {
-			return ErrConvertConcurrentRequest()
-		}
+	if err := p.validateCounts(); err != nil {
+		return err
 	}
 	if p.Body != "" && !p.bodyLiteral {
 		if _, err := os.Stat(p.Body); err == nil {
@@ -818,6 +836,21 @@ func (p *PerformanceTestParams) Validate() error {
 			}
 			p.Body = string(bodyFile)
 			p.bodyLiteral = true
+		}
+	}
+	return nil
+}
+
+// validateCounts checks that QPS and ConcurrentRequests, when set, are integers of 0 or more.
+func (p *PerformanceTestParams) validateCounts() error {
+	if p.QPS != "" {
+		if n, err := strconv.Atoi(p.QPS); err != nil || n < 0 {
+			return ErrConvertQPS()
+		}
+	}
+	if p.ConcurrentRequests != "" {
+		if n, err := strconv.Atoi(p.ConcurrentRequests); err != nil || n < 0 {
+			return ErrConvertConcurrentRequest()
 		}
 	}
 	return nil

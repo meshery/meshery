@@ -13,7 +13,6 @@ import (
 	"github.com/meshery/meshery/server/helpers"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
-	"github.com/spf13/viper"
 )
 
 func init() {
@@ -77,16 +76,12 @@ func (h *Handler) AdapterPingHandler(w http.ResponseWriter, req *http.Request, p
 	}
 
 	// adapterLoc := req.PostFormValue("adapter")
-	adapterLoc := req.URL.Query().Get("adapter")
+	rawAdapterLoc := req.URL.Query().Get("adapter")
+	adapterLoc := helpers.NormalizeAdapterLocation(rawAdapterLoc)
 	h.log.Debug("Adapter url to ping: ", adapterLoc)
 	//logrus.Debug("Adapter url to ping: ", adapterLoc)
 
-	aID := -1
-	for i, ad := range meshAdapters {
-		if adapterLoc == ad.Location {
-			aID = i
-		}
-	}
+	aID := findAdapterIndex(meshAdapters, rawAdapterLoc)
 	if aID < 0 {
 		h.log.Error(ErrValidAdapter)
 		writeMeshkitError(w, ErrValidAdapter, http.StatusBadRequest)
@@ -333,28 +328,16 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 	// 	return
 	// }
 
-	if provider.GetProviderType() == models.RemoteProviderType {
-		token, err := provider.GetProviderToken(req)
-
-		if err == nil {
-			viper.SetDefault("opt-token", token)
-		}
-	}
-
 	meshAdapters := prefObj.MeshAdapters
 	if meshAdapters == nil {
 		meshAdapters = []*models.Adapter{}
 	}
 
-	adapterLoc := req.PostFormValue("adapter")
+	rawAdapterLoc := req.PostFormValue("adapter")
+	adapterLoc := helpers.NormalizeAdapterLocation(rawAdapterLoc)
 	h.log.Debug("Adapter URL to execute operations on: ", adapterLoc)
 
-	aID := -1
-	for i, ad := range meshAdapters {
-		if adapterLoc == ad.Location {
-			aID = i
-		}
-	}
+	aID := findAdapterIndex(meshAdapters, rawAdapterLoc)
 	if aID < 0 {
 		h.log.Error(ErrValidAdapter)
 		writeMeshkitError(w, ErrValidAdapter, http.StatusBadRequest)
@@ -441,6 +424,22 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 	if err := json.NewEncoder(w).Encode(adapterOperationResponse{OperationID: operationID.String()}); err != nil {
 		h.log.Error(ErrEncodeResponse(err))
 	}
+}
+
+// findAdapterIndex returns the index of the adapter matching rawLoc.
+// It prefers an exact match and falls back to the first normalized match.
+func findAdapterIndex(meshAdapters []*models.Adapter, rawLoc string) int {
+	normalizedTarget := helpers.NormalizeAdapterLocation(rawLoc)
+	normalizedIdx := -1
+	for i, ad := range meshAdapters {
+		if ad.Location == rawLoc {
+			return i
+		}
+		if normalizedIdx < 0 && helpers.NormalizeAdapterLocation(ad.Location) == normalizedTarget {
+			normalizedIdx = i
+		}
+	}
+	return normalizedIdx
 }
 
 // adapterOperationResponse is the response to POST /api/system/adapter/operation.

@@ -24,6 +24,7 @@ jobs:
   auto-merge-meeting-minutes:
     name: Validate and Auto-Merge Meeting Minutes
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     # Only run in the main repository, not forks
     if: github.repository == 'meshery/meshery'
     
@@ -56,7 +57,9 @@ jobs:
         with:
           # Use the PAT to checkout so we can merge
           token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
-          fetch-depth: 0
+          # Only the validation script is needed. A full fetch takes up to an hour.
+          fetch-depth: 1
+          sparse-checkout: .github/scripts
 
       # Core validation step using GitHub Script
       # This validates that ALL files in the PR are strictly within docs/meetings/

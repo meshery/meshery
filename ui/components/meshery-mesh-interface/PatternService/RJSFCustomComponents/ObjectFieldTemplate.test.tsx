@@ -4,25 +4,45 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sistent/sistent', () => ({
   Box: ({ children }: any) => <div>{children}</div>,
-  Grid2: ({ children }: any) => <div>{children}</div>,
+  Grid2: ({ children, container, size, sx }: any) => (
+    <div
+      data-testid={container ? 'grid-container' : 'grid-item'}
+      data-size={size !== undefined ? JSON.stringify(size) : undefined}
+      data-width={sx?.width}
+      data-min-width={sx?.minWidth !== undefined ? String(sx.minWidth) : undefined}
+    >
+      {children}
+    </div>
+  ),
   IconButton: ({
     children,
     onClick,
     className,
     disabled,
+    component,
     'aria-label': ariaLabel,
     'aria-expanded': ariaExpanded,
-  }: any) => (
-    <button
-      aria-label={ariaLabel}
-      aria-expanded={ariaExpanded}
-      data-testid={className || 'icon-button'}
-      onClick={onClick}
-      disabled={!!disabled}
-    >
-      {children}
-    </button>
-  ),
+  }: any) =>
+    component === 'span' ? (
+      <span
+        aria-label={ariaLabel}
+        aria-expanded={ariaExpanded}
+        data-testid={className || 'icon-button'}
+        onClick={onClick}
+      >
+        {children}
+      </span>
+    ) : (
+      <button
+        aria-label={ariaLabel}
+        aria-expanded={ariaExpanded}
+        data-testid={className || 'icon-button'}
+        onClick={onClick}
+        disabled={!!disabled}
+      >
+        {children}
+      </button>
+    ),
   Typography: ({ children }: any) => <span>{children}</span>,
   useTheme: () => ({ palette: { mode: 'light', error: { main: '#f00' } } }),
   CssBaseline: () => null,
@@ -83,7 +103,7 @@ vi.mock('../CustomTextTooltip', () => ({
 vi.mock('../../../../css/icons.styles', () => ({ iconSmall: {}, iconMedium: {} }));
 
 vi.mock('../helper', () => ({
-  calculateGrid: () => ({ xs: 12, md: 12, lg: 6 }),
+  calculateGrid: () => ({ xs: 12, md: 12, lg: 12 }),
   safeStringTitle: (v: any) => (v == null ? '' : String(v)),
 }));
 
@@ -156,6 +176,60 @@ describe('ObjectFieldTemplate', () => {
     expect(screen.getByTestId('error-icon')).toBeInTheDocument();
   });
 
+  it('names the object heading help and error controls after the field and their messages', () => {
+    render(
+      <ObjectFieldTemplate {...(baseProps as any)} errorSchema={{ name: { __errors: ['bad'] } }} />,
+    );
+    expect(
+      screen.getByRole('button', { name: 'Help for Settings: an object' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Validation errors for Settings: bad' }),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the heading help and error controls keyboard-focusable', () => {
+    render(
+      <ObjectFieldTemplate {...(baseProps as any)} errorSchema={{ name: { __errors: ['bad'] } }} />,
+    );
+    const help = screen.getByRole('button', { name: 'Help for Settings: an object' });
+    const error = screen.getByRole('button', { name: 'Validation errors for Settings: bad' });
+
+    help.focus();
+    expect(document.activeElement).toBe(help);
+    error.focus();
+    expect(document.activeElement).toBe(error);
+  });
+
+  it('separates multiple validation errors with semicolons in the accessible name and tooltip', () => {
+    render(
+      <ObjectFieldTemplate
+        {...(baseProps as any)}
+        errorSchema={{ name: { __errors: ['first error', 'second error'] } }}
+      />,
+    );
+    const error = screen.getByRole('button', {
+      name: 'Validation errors for Settings: first error; second error',
+    });
+    expect(error.closest('[data-testid="tooltip"]')).toHaveAttribute(
+      'data-title',
+      'first error; second error',
+    );
+  });
+
+  it('does not expose a validation error control when errors are hidden', () => {
+    render(
+      <ObjectFieldTemplate
+        {...(baseProps as any)}
+        errorSchema={{ name: { __errors: ['bad'] } }}
+        uiSchema={{ 'ui:options': { hideError: true } }}
+      />,
+    );
+    expect(
+      screen.queryByRole('button', { name: /Validation errors for Settings/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it('hides the error icon when ui:options.hideError is true', () => {
     // ui:options.hideError must hide the indicator even though RJSF still
     // passes errorSchema to the template: the caller asked for no error to
@@ -214,5 +288,39 @@ describe('ObjectFieldTemplate', () => {
       />,
     );
     expect(screen.getByText('Value')).toBeInTheDocument();
+  });
+
+  it('renders grid containers at full width with minWidth: 0 and no size="grow"', () => {
+    render(
+      <ObjectFieldTemplate {...(baseProps as any)} uiSchema={{ 'ui:options': { expand: true } }} />,
+    );
+    const containers = screen.getAllByTestId('grid-container');
+    expect(containers.length).toBeGreaterThanOrEqual(2);
+    containers.forEach((container) => {
+      expect(container).toHaveAttribute('data-width', '100%');
+      expect(container).toHaveAttribute('data-min-width', '0');
+      expect(container).not.toHaveAttribute('data-size', '"grow"');
+    });
+
+    const items = screen.getAllByTestId('grid-item');
+    const propItem = items.find(
+      (item) => item.getAttribute('data-size') === JSON.stringify({ xs: 12, md: 12, lg: 12 }),
+    );
+    expect(propItem).toBeDefined();
+    expect(propItem).toHaveAttribute('data-min-width', '0');
+  });
+
+  it('handles missing schema.properties entries safely', () => {
+    expect(() =>
+      render(
+        <ObjectFieldTemplate
+          {...(baseProps as any)}
+          schema={{ properties: {} }}
+          title=""
+          uiSchema={{}}
+        />,
+      ),
+    ).not.toThrow();
+    expect(screen.getByTestId('prop-content')).toBeInTheDocument();
   });
 });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ResponsiveDataTable } from '@sistent/sistent';
+import { ResponsiveDataTable, useHasPermission } from '@sistent/sistent';
+import { Keys } from '@meshery/schemas/permissions';
 import LoadingScreen from '../shared/LoadingState/LoadingComponent';
 import { EVENT_TYPES } from '../../lib/event-types';
 import ConnectionStateTransitionModal from './ConnectionStateTransitionModal';
@@ -128,6 +129,9 @@ const ConnectionTable = ({
   const kindFilter = tableState.filters.kind || null;
 
   const [rowData, setRowData] = useState<RowData | null>(null);
+  // The connection whose menu is open, taken when it opens: the rows can change
+  // while the menu is open, and then the stored row index names another one.
+  const [menuConnectionId, setMenuConnectionId] = useState<string | null>(null);
   const [rowsExpanded, setRowsExpanded] = useState<number[]>([]);
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [selectedFilters, setSelectedFilters] = useState<SelectedFilters>(() => ({
@@ -228,27 +232,37 @@ const ConnectionTable = ({
     },
     undefined,
   );
+  const canViewEnvironments = useHasPermission(Keys.WorkspaceManagementViewEnvironment);
+
   const {
     data: environmentsResponse,
-    isSuccess: isEnvironmentsSuccess,
-    isError: isEnvironmentsError,
+    isSuccess: rawIsEnvironmentsSuccess,
+    isError: rawIsEnvironmentsError,
     error: environmentsError,
   } = useGetEnvironmentsQuery(
     // Without a page size the server returns only its default first page of
     // 10, which would hide every later environment from this select.
     { orgId: organization?.id, pagesize: 'all' },
     {
-      skip: !organization?.id,
+      skip: !organization?.id || !canViewEnvironments,
     },
   );
 
+  // `skip` stops new requests but leaves cached RTK Query data intact, so gate
+  // the derived state on `canViewEnvironments` too in case permission changes
+  // after an earlier fetch.
+  const isEnvironmentsSuccess = canViewEnvironments && rawIsEnvironmentsSuccess;
+  const isEnvironmentsError = canViewEnvironments && rawIsEnvironmentsError;
+
   const environmentOptions = useMemo(
     () =>
-      (environmentsResponse?.environments || []).map((env) => ({
-        label: env.name,
-        value: env.id,
-      })),
-    [environmentsResponse?.environments],
+      canViewEnvironments
+        ? (environmentsResponse?.environments || []).map((env) => ({
+            label: env.name,
+            value: env.id,
+          }))
+        : [],
+    [canViewEnvironments, environmentsResponse?.environments],
   );
 
   useEffect(() => {
@@ -425,6 +439,7 @@ const ConnectionTable = ({
   const handleActionMenuClose = useCallback(() => {
     setAnchorEl(null);
     setRowData(null);
+    setMenuConnectionId(null);
   }, []);
 
   const getConnectionAtRowIndex = useCallback(
@@ -541,10 +556,14 @@ const ConnectionTable = ({
     [filteredConnections, updateConnectionStatus],
   );
 
+  const filteredConnectionsRef = useRef(filteredConnections);
+  filteredConnectionsRef.current = filteredConnections;
+
   const handleActionMenuOpen = useCallback((event, tableMeta: RowData) => {
     event.stopPropagation();
     setAnchorEl(event.currentTarget);
     setRowData(tableMeta);
+    setMenuConnectionId(filteredConnectionsRef.current[tableMeta.rowIndex]?.id ?? null);
   }, []);
 
   // Consolidate multiple useRef hooks into a single object
@@ -563,8 +582,6 @@ const ConnectionTable = ({
   // link could now succeed (data finished loading, user paginated, filter
   // changed). Same-data refetches produce the same key string, so they bail
   // out of the effect via `Object.is` equality on the dep.
-  const filteredConnectionsRef = useRef(filteredConnections);
-  filteredConnectionsRef.current = filteredConnections;
 
   const filteredConnectionsKey = useMemo(
     () => filteredConnections.map((conn) => conn.id).join('|'),
@@ -731,12 +748,7 @@ const ConnectionTable = ({
             : undefined
         }
         onCopyLink={
-          rowData?.rowIndex != null
-            ? () => {
-                const connection = filteredConnections[rowData.rowIndex];
-                if (connection?.id) copyRowDeepLink(connection.id);
-              }
-            : undefined
+          menuConnectionId ? (container) => copyRowDeepLink(menuConnectionId, container) : undefined
         }
       />
 

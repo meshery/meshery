@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
@@ -66,9 +68,7 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 		writeMeshkitError(w, ErrRetrieveUserToken(err), http.StatusInternalServerError)
 		return
 	}
-	err = json.NewDecoder(req.Body).Decode(&registrationEvent)
-	if err != nil {
-		writeMeshkitError(w, models.ErrUnmarshal(err, "connection registration payload"), http.StatusBadRequest)
+	if !h.decodeConnectionJSON(w, req, &registrationEvent, "connection registration payload") {
 		return
 	}
 
@@ -228,7 +228,8 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 
 // registrationEventToConnectionPayload converts the schemas wire event into the
 // internal payload the connection state machines consume
-// (machines/*/register.go casts the event data to connections.ConnectionPayload).
+// (machines.DefaultRegisterAction and machines.HealthCheckedConnectAction cast
+// the event data to connections.ConnectionPayload).
 // The two shapes share the same wire fields; only the Go types differ.
 func registrationEventToConnectionPayload(event *connectionv1beta3.ConnectionRegistrationEvent) connections.ConnectionPayload {
 	payload := connections.ConnectionPayload{
@@ -253,11 +254,7 @@ func registrationEventToConnectionPayload(event *connectionv1beta3.ConnectionReg
 // deprecation note in ProcessConnectionRegistration.
 func (h *Handler) handleProcessTermination(w http.ResponseWriter, req *http.Request) {
 	body := make(map[string]string, 0)
-	err := json.NewDecoder(req.Body).Decode(&body)
-	if err != nil {
-		_err := models.ErrUnmarshal(err, "request body")
-		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusBadRequest)
+	if !h.decodeConnectionJSON(w, req, &body, "request body") {
 		return
 	}
 	smInstancetracker := h.ConnectionToStateMachineInstanceTracker
@@ -271,7 +268,8 @@ func (h *Handler) handleProcessTermination(w http.ResponseWriter, req *http.Requ
 // CancelConnectionRegister discards the in-progress registration state machine
 // tracked by the {registrationId} path parameter
 // (DELETE /api/integrations/connections/register/{registrationId}). Idempotent:
-// unknown ids are ignored. Nothing is persisted for the abandoned process.
+// unknown ids are ignored. It only ends the in-memory process: a connection
+// already registered stays stored, as after a register without connect.
 func (h *Handler) CancelConnectionRegister(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
 	rawID, ok := h.requirePathUUID(w, req, "registrationId")
 	if !ok {
@@ -344,10 +342,81 @@ func (h *Handler) handleRegistrationInitEvent(w http.ResponseWriter, event *conn
 		bootstrap.Credential = credentialDefinition
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	err = json.NewEncoder(w).Encode(&bootstrap)
 	if err != nil {
 		h.log.Error(ErrWriteResponse(err))
 	}
+}
+
+// maxConnectionPayloadSize caps the request bodies of the connection write,
+// registration (including its legacy cancel path), and controllers
+// configuration write endpoints at 4 MiB, matching the other JSON payload
+// handlers in this package.
+const maxConnectionPayloadSize = 4 << 20 // 4 MiB
+
+// readConnectionPayload reads a connection write body. On failure it writes the
+// error response (413 when the body is over the cap, 400 for any other read
+// error) and returns false.
+func (h *Handler) readConnectionPayload(w http.ResponseWriter, req *http.Request) ([]byte, bool) {
+	bd, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxConnectionPayloadSize))
+	if err != nil {
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		status := http.StatusBadRequest
+		var tooLarge *http.MaxBytesError
+		if stderrors.As(err, &tooLarge) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeMeshkitError(w, ErrRequestBody(err), status)
+		return nil, false
+	}
+	return bd, true
+}
+
+// decodeConnectionJSON decodes one JSON value from a connection request body
+// capped at maxConnectionPayloadSize. On failure it writes the error response
+// (413 when the body is over the cap, 400 for any other read or decode error)
+// and returns false. what names the payload in the decode error message.
+func (h *Handler) decodeConnectionJSON(w http.ResponseWriter, req *http.Request, v any, what string) bool {
+	body := http.MaxBytesReader(w, req.Body, maxConnectionPayloadSize)
+	err := decodeBoundedRegistryBody(body, v)
+	if err == nil {
+		return true
+	}
+	var tooLarge *http.MaxBytesError
+	if !stderrors.As(err, &tooLarge) {
+		// The decode failed before the cap was reached (a type mismatch or a
+		// syntax error near the start of the body). Drain the rest so an
+		// oversized body is still answered with 413; a malformed body within
+		// the cap keeps its decode error and a 400.
+		if _, drainErr := io.Copy(io.Discard, body); stderrors.As(drainErr, &tooLarge) {
+			err = drainErr
+		}
+	}
+	status := http.StatusBadRequest
+	respErr := models.ErrUnmarshal(err, what)
+	if tooLarge != nil {
+		status = http.StatusRequestEntityTooLarge
+		respErr = ErrRequestBody(err)
+	}
+	if h.log != nil {
+		h.log.Error(respErr)
+	}
+	writeMeshkitError(w, respErr, status)
+	return false
+}
+
+// isValidConnectionStatus reports whether status is empty (left unchanged or
+// defaulted) or one of the schema's ConnectionStatus values.
+func isValidConnectionStatus(status connections.ConnectionStatus) bool {
+	switch status {
+	case "", connections.DISCOVERED, connections.REGISTERED, connections.CONNECTED, connections.IGNORED,
+		connections.MAINTENANCE, connections.DISCONNECTED, connections.DELETED, connections.NOTFOUND:
+		return true
+	}
+	return false
 }
 
 func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
@@ -363,18 +432,14 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		return
 	}
 
-	bd, err := io.ReadAll(req.Body)
-	userID := user.ID
-	if err != nil {
-		if h.log != nil {
-			h.log.Error(ErrRequestBody(err))
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	bd, ok := h.readConnectionPayload(w, req)
+	if !ok {
 		return
 	}
+	userID := user.ID
 
 	connection := connections.ConnectionPayload{}
-	err = json.Unmarshal(bd, &connection)
+	err := json.Unmarshal(bd, &connection)
 	obj := "connection"
 
 	if err != nil {
@@ -390,6 +455,16 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 			h.log.Error(err)
 		}
 		writeMeshkitError(w, err, http.StatusBadRequest)
+		return
+	}
+
+	connection.Kind = strings.TrimSpace(connection.Kind)
+	if connection.Kind == "" || !isValidConnectionStatus(connection.Status) {
+		invalidErr := ErrInvalidRequestObject("kind is required and status, when set, must be a known connection status")
+		if h.log != nil {
+			h.log.Error(invalidErr)
+		}
+		writeMeshkitError(w, invalidErr, http.StatusBadRequest)
 		return
 	}
 
@@ -416,7 +491,7 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		h.persistAndPublish(provider, token, userID, event)
 
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(_err, err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -505,10 +580,11 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 			h.log.Error(err)
 			h.log.Error(ErrQueryGet(obj))
 		}
-		writeMeshkitError(w, ErrQueryGet(obj), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrQueryGet(obj), err), providerStatusOrInternal(err))
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(connectionsPage); err != nil {
 		if h.log != nil {
 			h.log.Error(models.ErrEncoding(err, obj))
@@ -591,7 +667,7 @@ func getAllConnections(req *http.Request, provider models.Provider, userID, sear
 // order parameter, falling back to its updated_at desc default and breaking
 // ties on id.
 func sortConnections(conns []*connections.Connection, order string) {
-	order = models.SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	order = models.SanitizeOrderInput(order, models.ConnectionSortColumns)
 	if order == "" {
 		order = "updated_at desc"
 	}
@@ -609,6 +685,26 @@ func sortConnections(conns []*connections.Connection, order string) {
 		case "created_at":
 			if !a.CreatedAt.Equal(b.CreatedAt) {
 				return a.CreatedAt.Before(b.CreatedAt)
+			}
+		case "kind":
+			if a.Kind != b.Kind {
+				return a.Kind < b.Kind
+			}
+		case "type":
+			if a.ConnectionType != b.ConnectionType {
+				return a.ConnectionType < b.ConnectionType
+			}
+		case "sub_type":
+			if a.SubType != b.SubType {
+				return a.SubType < b.SubType
+			}
+		case "status":
+			if a.Status != b.Status {
+				return a.Status < b.Status
+			}
+		case "id":
+			if a.ID.String() != b.ID.String() {
+				return a.ID.String() < b.ID.String()
 			}
 		default:
 			if !a.UpdatedAt.Equal(b.UpdatedAt) {
@@ -670,7 +766,7 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 		// metadata.
 		wrappedErr := ErrGetConnections(err)
 		h.log.Error(wrappedErr)
-		writeMeshkitError(w, wrappedErr, http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(wrappedErr, err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -712,6 +808,7 @@ func (h *Handler) GetConnectionByID(w http.ResponseWriter, req *http.Request, _ 
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(connection); err != nil {
 		if h.log != nil {
 			h.log.Error(models.ErrEncoding(err, obj))
@@ -756,12 +853,8 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	}
 	userID := user.ID
 
-	bd, err := io.ReadAll(req.Body)
-	if err != nil {
-		if h.log != nil {
-			h.log.Error(ErrRequestBody(err))
-		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	bd, ok := h.readConnectionPayload(w, req)
+	if !ok {
 		return
 	}
 
@@ -785,6 +878,15 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 			h.log.Error(err)
 		}
 		writeMeshkitError(w, err, http.StatusBadRequest)
+		return
+	}
+
+	if !isValidConnectionStatus(connection.Status) {
+		invalidErr := ErrInvalidRequestObject("status is not a known connection status")
+		if h.log != nil {
+			h.log.Error(invalidErr)
+		}
+		writeMeshkitError(w, invalidErr, http.StatusBadRequest)
 		return
 	}
 
@@ -890,7 +992,11 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	event := eventBuilder.WithSeverity(events.Informational).Build()
 	h.persistAndPublish(provider, token, userID, event)
 	h.log.Info(description)
-	w.WriteHeader(http.StatusOK)
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(updatedConnection); err != nil {
+		h.log.Error(models.ErrEncoding(err, obj))
+	}
 }
 
 func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID core.Uuid, provider models.Provider, token string, connection *connections.ConnectionPayload, kind string) (events.Event, error) {

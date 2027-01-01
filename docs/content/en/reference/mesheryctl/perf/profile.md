@@ -56,14 +56,13 @@ mesheryctl perf profile test --view
 </div>
 </div>
 </pre> 
-The view lists all nonblank endpoints and load generators in API order, separated by commas. Fields with no nonblank values remain empty.
 
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
   -h, --help           help for profile
-  -p, --page int       (optional) List next set of performance results with --page (default = 1) (default 1)
+  -p, --page int       (optional) List next set of performance profiles with --page (default = 1) (default 1)
   -s, --pagesize int   (optional) Number of performance profiles to be displayed per page (default = 25) (default 25)
       --view           (optional) View single performance profile with more info
 

@@ -147,6 +147,119 @@ func TestMeshsyncDeleteEventForUnknownObject(t *testing.T) {
 	}
 }
 
+// TestMeshsyncDeleteEventFreshness verifies that a DELETED event only removes
+// the stored object when it applies to the same incarnation and is not older
+// than the stored resourceVersion.
+func TestMeshsyncDeleteEventFreshness(t *testing.T) {
+	newObj := func(uid, version string) meshsyncmodel.KubernetesResource {
+		obj := configMapObject("web", version)
+		obj.KubernetesResourceMeta.UID = uid
+		return obj
+	}
+
+	cases := []struct {
+		name      string
+		storedUID string
+		storedRV  string
+		deleteUID string
+		deleteRV  string
+		wantKept  bool
+	}{
+		{
+			name:      "delayed delete for old UID with older RV keeps recreated object",
+			storedUID: "uid-new", storedRV: "200",
+			deleteUID: "uid-old", deleteRV: "105",
+			wantKept: true,
+		},
+		{
+			name:      "delayed delete for pre-restore UID with higher RV keeps restored object",
+			storedUID: "uid-restored", storedRV: "10",
+			deleteUID: "uid-pre-restore", deleteRV: "999",
+			wantKept: true,
+		},
+		{
+			name:      "stale delete with same UID and older RV keeps newer object",
+			storedUID: "uid-1", storedRV: "105",
+			deleteUID: "uid-1", deleteRV: "100",
+			wantKept: true,
+		},
+		{
+			name:      "delete with empty UID keeps identified object",
+			storedUID: "uid-1", storedRV: "105",
+			deleteUID: "", deleteRV: "106",
+			wantKept: true,
+		},
+		{
+			name:      "delete with same UID and equal RV removes object",
+			storedUID: "uid-1", storedRV: "105",
+			deleteUID: "uid-1", deleteRV: "105",
+			wantKept: false,
+		},
+		{
+			name:      "delete with same UID and newer RV removes object",
+			storedUID: "uid-1", storedRV: "105",
+			deleteUID: "uid-1", deleteRV: "106",
+			wantKept: false,
+		},
+		{
+			name:      "delete with same UID and incomparable RV removes object",
+			storedUID: "uid-1", storedRV: "105",
+			deleteUID: "uid-1", deleteRV: "opaque",
+			wantKept: false,
+		},
+		{
+			name:      "delete with same UID and uint64-overflow RV removes object",
+			storedUID: "uid-1", storedRV: "18446744073709551615",
+			deleteUID: "uid-1", deleteRV: "18446744073709551616",
+			wantKept: false,
+		},
+		{
+			name:      "delete against stored object without UID removes object",
+			storedUID: "", storedRV: "105",
+			deleteUID: "uid-1", deleteRV: "100",
+			wantKept: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mh := newMeshsyncEventsTestHandler(t)
+			id := configMapID(t, "web")
+
+			stored := newObj(tc.storedUID, tc.storedRV)
+			if err := mh.persistStoreUpdate(&stored); err != nil {
+				t.Fatalf("persistStoreUpdate failed: %v", err)
+			}
+
+			sendMeshsyncEvent(t, mh, meshkitBroker.Delete, newObj(tc.deleteUID, tc.deleteRV))
+
+			if !tc.wantKept {
+				assertMeshSyncRows(t, &mh.dbHandler, id, 0)
+				return
+			}
+
+			got := countMeshSyncRows(t, &mh.dbHandler, id)
+			want := map[string]int64{"resource": 1, "object meta": 1, "spec": 1, "status": 1, "key value": 2}
+			for table, n := range want {
+				if got[table] != n {
+					t.Errorf("%s rows after dropped delete: got %d, want %d", table, got[table], n)
+				}
+			}
+
+			var resource meshsyncmodel.KubernetesResource
+			if err := mh.dbHandler.Preload("KubernetesResourceMeta").
+				Where("id = ?", id).First(&resource).Error; err != nil {
+				t.Fatalf("reading preserved resource: %v", err)
+			}
+			if resource.KubernetesResourceMeta == nil ||
+				resource.KubernetesResourceMeta.UID != tc.storedUID ||
+				resource.KubernetesResourceMeta.ResourceVersion != tc.storedRV {
+				t.Errorf("stored meta = %+v, want uid=%q rv=%q", resource.KubernetesResourceMeta, tc.storedUID, tc.storedRV)
+			}
+		})
+	}
+}
+
 func TestMeshsyncDeleteEventRemovesOrphanedChildRows(t *testing.T) {
 	mh := newMeshsyncEventsTestHandler(t)
 	obj := configMapObject("web", "v1")
@@ -186,4 +299,51 @@ func TestMeshsyncDeleteEventWithoutIdentity(t *testing.T) {
 	if n := countMeshSyncRows(t, &mh.dbHandler, keptID)["resource"]; n != 1 {
 		t.Errorf("resource rows of the stored object: got %d, want 1", n)
 	}
+}
+
+// TestMeshsyncDeleteEventNilMetadataKeepsIdentifiedObject checks that a
+// DELETED event carrying an explicit ID and no metadata does not bypass the
+// UID guard and remove a stored object that has a non-empty UID.
+func TestMeshsyncDeleteEventNilMetadataKeepsIdentifiedObject(t *testing.T) {
+	mh := newMeshsyncEventsTestHandler(t)
+	id := configMapID(t, "web")
+	stored := configMapObject("web", "105")
+	stored.KubernetesResourceMeta.UID = "uid-1"
+	if err := mh.persistStoreUpdate(&stored); err != nil {
+		t.Fatalf("persistStoreUpdate failed: %v", err)
+	}
+
+	err := mh.meshsyncEventsAccumulator(&meshkitBroker.Message{
+		EventType: meshkitBroker.Delete,
+		Object:    map[string]any{"id": id, "apiVersion": "v1", "kind": "ConfigMap"},
+	})
+	if err != nil {
+		t.Fatalf("nil-metadata delete for identified object returned error: %v", err)
+	}
+
+	got := countMeshSyncRows(t, &mh.dbHandler, id)
+	want := map[string]int64{"resource": 1, "object meta": 1, "spec": 1, "status": 1, "key value": 2}
+	for table, n := range want {
+		if got[table] != n {
+			t.Errorf("%s rows after nil-metadata delete: got %d, want %d", table, got[table], n)
+		}
+	}
+}
+
+func TestMeshsyncDeleteEventNilMetadataRemovesUIDlessObject(t *testing.T) {
+	mh := newMeshsyncEventsTestHandler(t)
+	id := configMapID(t, "web")
+	stored := configMapObject("web", "105")
+	if err := mh.persistStoreUpdate(&stored); err != nil {
+		t.Fatalf("persistStoreUpdate failed: %v", err)
+	}
+
+	err := mh.meshsyncEventsAccumulator(&meshkitBroker.Message{
+		EventType: meshkitBroker.Delete,
+		Object:    map[string]any{"id": id, "apiVersion": "v1", "kind": "ConfigMap"},
+	})
+	if err != nil {
+		t.Fatalf("nil-metadata delete for UID-less object returned error: %v", err)
+	}
+	assertMeshSyncRows(t, &mh.dbHandler, id, 0)
 }

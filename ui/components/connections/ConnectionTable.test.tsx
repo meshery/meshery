@@ -1,7 +1,8 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Keys } from '@meshery/schemas/permissions';
 import ConnectionTable from './ConnectionTable';
 
 const notify = vi.fn();
@@ -18,6 +19,10 @@ const saveEnvironmentMutator = vi.fn();
 const refetchConnections = vi.fn();
 const getConnectionsQuery = vi.fn();
 const getEnvironmentsQuery = vi.fn();
+const permissionOverrides = new Map<string, boolean>();
+const useHasPermissionMock = vi.fn(
+  (key?: { id?: string }) => permissionOverrides.get(key?.id ?? '') ?? true,
+);
 const updateVisibleColumns = vi.fn();
 let dataTableProps: any;
 let windowWidth = 1280;
@@ -72,6 +77,7 @@ vi.mock('@sistent/sistent', () => ({
   Box: ({ children }) => <div>{children}</div>,
   SyncAltIcon: () => <svg data-testid="sync-alt-icon" />,
   SettingsIcon: () => <svg data-testid="settings-icon" />,
+  CopyLinkIcon: () => <svg data-testid="copy-link-icon" />,
   MoreVertIcon: () => <svg data-testid="more-vert-icon" />,
   InfoOutlinedIcon: () => <svg data-testid="info-outlined-icon" />,
   IconButton: ({ children, onClick, ...props }) => (
@@ -80,7 +86,7 @@ vi.mock('@sistent/sistent', () => ({
     </button>
   ),
   Typography: ({ children }) => <span>{children}</span>,
-  useHasPermission: () => true,
+  useHasPermission: (...args: [{ id?: string }?]) => useHasPermissionMock(...args),
   Table: ({ children }) => <div>{children}</div>,
   Grid2: ({ children }) => <div>{children}</div>,
   Button: ({ children, onClick, disabled, ...props }) => (
@@ -297,6 +303,11 @@ describe('ConnectionTable', () => {
     saveEnvironmentMutator.mockReset();
     getConnectionsQuery.mockReset();
     getEnvironmentsQuery.mockReset();
+    permissionOverrides.clear();
+    useHasPermissionMock.mockReset();
+    useHasPermissionMock.mockImplementation(
+      (key?: { id?: string }) => permissionOverrides.get(key?.id ?? '') ?? true,
+    );
     updateVisibleColumns.mockReset();
     windowWidth = 1280;
 
@@ -851,6 +862,50 @@ describe('ConnectionTable', () => {
     expect(setRowsExpandedSpy).not.toHaveBeenCalled();
   });
 
+  it('copies the link of the connection whose menu was opened, even if the rows change', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      const { rerender } = render(<ConnectionTable />);
+      await waitFor(() => expect(dataTableProps).toBeDefined());
+
+      // Open the menu on the second row, connection-2.
+      const actionsColumn = dataTableProps.tableCols.find((col) => col.name === 'Actions');
+      const rowData = dataTableProps.tableCols.map((col) =>
+        col.name === 'kind' ? 'kubernetes' : undefined,
+      );
+      const cell = render(
+        <>{actionsColumn.options.customBodyRender(undefined, { rowIndex: 1, rowData })}</>,
+      );
+      fireEvent.click(cell.getByLabelText('more'));
+      cell.unmount();
+
+      // A refetch while the menu is open puts another connection at that index.
+      getConnectionsQuery.mockReturnValue({
+        data: {
+          connections: [
+            makeConnection({ id: 'connection-new', name: 'cluster-new' }),
+            makeConnection({ id: 'connection-other', name: 'cluster-other' }),
+          ],
+          totalCount: 2,
+        },
+        isError: false,
+        error: undefined,
+        refetch: refetchConnections,
+        isLoading: false,
+      });
+      rerender(<ConnectionTable />);
+
+      fireEvent.click(await screen.findByText('Copy link'));
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      expect(writeText.mock.calls[0][0]).toContain('connection-2');
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
+
   it('keeps the ResponsiveDataTable options referentially stable across rerenders', () => {
     const { rerender } = render(<ConnectionTable />);
 
@@ -964,5 +1019,70 @@ describe('ConnectionTable', () => {
     );
     expect(dataTableProps.data[2].kindLogo).toBe('static/img/custom-k8s.svg');
     expect(dataTableProps.data[3].kindLogo).toBeUndefined();
+  });
+
+  it('skips useGetEnvironmentsQuery and renders the connections table when WorkspaceManagementViewEnvironment is denied', async () => {
+    permissionOverrides.set(Keys.WorkspaceManagementViewEnvironment.id, false);
+    getEnvironmentsQuery.mockReturnValue({
+      data: undefined,
+      isSuccess: false,
+      isError: false,
+      error: undefined,
+    });
+
+    render(<ConnectionTable />);
+
+    await waitFor(() => {
+      expect(dataTableProps?.data).toHaveLength(2);
+    });
+
+    expect(getEnvironmentsQuery).toHaveBeenCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: true }),
+    );
+    expect(screen.getByTestId('responsive-data-table')).toBeInTheDocument();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('runs useGetEnvironmentsQuery without skip when WorkspaceManagementViewEnvironment and orgId are present', () => {
+    render(<ConnectionTable />);
+
+    expect(getEnvironmentsQuery).toHaveBeenCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: false }),
+    );
+  });
+
+  it('hides the Environments select and clears cached options when permission is revoked after a successful fetch', () => {
+    getEnvironmentsQuery.mockReturnValue({
+      data: { environments: [{ id: 'env-1', name: 'dev' }] },
+      isSuccess: true,
+      isError: false,
+      error: undefined,
+    });
+
+    const { rerender } = render(<ConnectionTable />);
+
+    const environmentsSelectIsRendered = () => {
+      const envColumn = dataTableProps.tableCols.find((col) => col.name === 'environments');
+      const { container, unmount } = render(
+        <>{envColumn.options.customBodyRender([], { rowData: [] })}</>,
+      );
+      const present = !!container.querySelector('[data-testid="multi-select-wrapper"]');
+      unmount();
+      return present;
+    };
+
+    expect(environmentsSelectIsRendered()).toBe(true);
+
+    // Simulate RTK Query keeping cached data/isSuccess after `skip` turns true.
+    permissionOverrides.set(Keys.WorkspaceManagementViewEnvironment.id, false);
+    rerender(<ConnectionTable />);
+
+    expect(getEnvironmentsQuery).toHaveBeenLastCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: true }),
+    );
+    expect(environmentsSelectIsRendered()).toBe(false);
   });
 });

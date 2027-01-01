@@ -4764,6 +4764,99 @@
         "Fix the reported component configuration, or rerun with --skip-validation to deploy without server-side validation",
         "Check `mesheryctl system logs` if the design configuration is valid, since the server may have failed while deploying it"
       ]
+    },
+    {
+      "code": "mesheryctl-1303",
+      "moniker": "ErrLoginEndpointCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1303",
+      "severity": "alert",
+      "shortDescription": "Unable to reach Meshery Server",
+      "probableCause": [
+        "Meshery Server is not running, the endpoint in the selected context is incorrect, or the TLS connection to it failed"
+      ],
+      "suggestedRemediation": [
+        "If the server is stopped, run `mesheryctl system start`. Verify the endpoint in the selected context and run `mesheryctl system check`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1304",
+      "moniker": "ErrGenerateModelDocsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1304",
+      "severity": "alert",
+      "shortDescription": "Failed to generate the model docs",
+      "probableCause": [
+        "The output path may not exist or may not be writable",
+        "The path may not be resolvable from the current working directory"
+      ],
+      "suggestedRemediation": [
+        "Check the permissions of the output path",
+        "Run the command from the directory the output paths are relative to"
+      ]
+    },
+    {
+      "code": "mesheryctl-1305",
+      "moniker": "ErrWorkspaceDesignCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1305",
+      "severity": "alert",
+      "shortDescription": "Failed to list or change the designs of a workspace",
+      "longDescription": "Meshery Server refused to list, add or remove a design of a workspace",
+      "probableCause": [
+        "The workspace or design does not exist or is not visible to you",
+        "Meshery Server refused the request; its message is shown above"
+      ],
+      "suggestedRemediation": [
+        "Check the IDs with `mesheryctl workspace list --orgId [orgId]` and `mesheryctl design list`",
+        "Act on the server's message and try again"
+      ]
+    },
+    {
+      "code": "mesheryctl-1306",
+      "moniker": "ErrWorkspaceTeamCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1306",
+      "severity": "alert",
+      "shortDescription": "Failed to list or change the teams of a workspace",
+      "longDescription": "Meshery Server refused to list, add or remove a team of a workspace",
+      "probableCause": [
+        "The workspace or team does not exist or is not visible to you",
+        "Meshery Server refused the request; its message is shown above"
+      ],
+      "suggestedRemediation": [
+        "Check the workspace ID with `mesheryctl workspace list --orgId [orgId]` and the team ID with your Remote Provider, which manages teams",
+        "Act on the server's message and try again"
+      ]
+    },
+    {
+      "code": "mesheryctl-1307",
+      "moniker": "ErrDesignAnalysisFindingsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1307",
+      "severity": "alert",
+      "shortDescription": "Design security analysis reported findings",
+      "probableCause": [
+        "One or more components or evaluated relationships in the design matched a pre-deploy security rule"
+      ],
+      "suggestedRemediation": [
+        "Review the reported findings and remediations, update the design, and re-run `mesheryctl design analyze -f <design>`"
+      ]
     }
   ],
   "schemaVersion": 2

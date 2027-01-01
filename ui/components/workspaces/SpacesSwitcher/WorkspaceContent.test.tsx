@@ -70,7 +70,7 @@ vi.mock('@/rtk-query/workspace', () => ({
       refetch: vi.fn(),
     };
   },
-  useGetWorkspacesQuery: () => ({ data: { workspaces: [] } }),
+  useGetWorkspacesForMoveModalQuery: () => ({ data: { workspaces: [] } }),
   useAssignDesignToWorkspaceMutation: () => [vi.fn()],
   useAssignViewToWorkspaceMutation: () => [vi.fn()],
 }));

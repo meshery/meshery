@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -157,19 +158,36 @@ func (h *Handler) GetWorkspaceByIdHandler(w http.ResponseWriter, r *http.Request
 	}
 }
 
+const maxWorkspacePayloadSize = 4 << 20 // 4 MiB
+
+// readWorkspacePayload reads a workspace create or update body. On failure it
+// writes the error response and returns false.
+func (h *Handler) readWorkspacePayload(w http.ResponseWriter, req *http.Request) ([]byte, bool) {
+	bd, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxWorkspacePayloadSize))
+	if err != nil {
+		h.workspaceLogError(ErrRequestBody(err))
+		status := http.StatusBadRequest
+		var tooLarge *http.MaxBytesError
+		if stderrors.As(err, &tooLarge) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeMeshkitError(w, ErrRequestBody(err), status)
+		return nil, false
+	}
+	return bd, true
+}
+
 func (h *Handler) SaveWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	if !h.requireProvider(w, provider) {
 		return
 	}
-	bd, err := io.ReadAll(req.Body)
-	if err != nil {
-		h.workspaceLogError(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	bd, ok := h.readWorkspacePayload(w, req)
+	if !ok {
 		return
 	}
 
 	wire := workspacePayloadWire{}
-	err = json.Unmarshal(bd, &wire)
+	err := json.Unmarshal(bd, &wire)
 	obj := "workspace"
 
 	if err != nil {
@@ -214,7 +232,7 @@ func (h *Handler) DeleteWorkspaceHandler(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	resp, err := provider.DeleteWorkspace(r, workspaceID)
+	_, err := provider.DeleteWorkspace(r, workspaceID)
 	if err != nil {
 		// Deleting an id the provider never issued is "not found", not a
 		// failure to write. The local provider says so with
@@ -230,10 +248,7 @@ func (h *Handler) DeleteWorkspaceHandler(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if _, err := w.Write(resp); err != nil {
-		h.workspaceLogError(err)
-	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) UpdateWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
@@ -244,15 +259,13 @@ func (h *Handler) UpdateWorkspaceHandler(w http.ResponseWriter, req *http.Reques
 	if !ok {
 		return
 	}
-	bd, err := io.ReadAll(req.Body)
-	if err != nil {
-		h.workspaceLogError(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusInternalServerError)
+	bd, ok := h.readWorkspacePayload(w, req)
+	if !ok {
 		return
 	}
 
 	wire := workspaceUpdatePayloadWire{}
-	err = json.Unmarshal(bd, &wire)
+	err := json.Unmarshal(bd, &wire)
 	obj := "workspace"
 
 	if err != nil {

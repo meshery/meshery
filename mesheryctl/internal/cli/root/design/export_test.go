@@ -19,6 +19,7 @@ import (
 	"github.com/meshery/meshkit/files"
 	"github.com/meshery/meshkit/models/oci"
 	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta2/user"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -326,17 +327,28 @@ func TestExportDesignFileExtension(t *testing.T) {
 		{"original Design archive is a tar", "original", string(models.Design), "/Design", "my-design_ef1234567890.tar", "application/x-tar", "my-design_ef1234567890(%d).tar", ""},
 		{"original text design is yaml", "original", "meshery-design", "/meshery-design", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
 		{"original legacy text design is yaml", "original", string(models.Design), "/Design", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
+		{"original of a design created in Meshery is the design yaml", "original", "", "", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
+		{"original of a design whose source type is not valid is the design yaml", "original", string(models.HelmChart), "", "my-design_ef1234567890.yaml", "application/x-yaml", "(%d)my-design_ef1234567890.yaml", ""},
 		{"long original OCI archive can be reimported", "original", "meshery-design", "/meshery-design", longFirst, "application/tar", longRepeated, longName},
 		{"long generated OCI archive can be reimported", "oci", "meshery-design", "?oci=true", longFirst, "application/tar", longRepeated, longName},
 	}
 
+	// The source type is a nullable column, so the server can send a leftover
+	// string with Valid false; such a design has no usable source type.
+	invalidSourceType := map[string]bool{
+		"original of a design whose source type is not valid is the design yaml": true,
+	}
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// Each case registers its own routes, so a route an earlier case
+			// registered cannot answer a request this case should not make.
+			httpmock.Reset()
 			pattern := models.MesheryPattern{Name: "my-design"}
 			if tt.displayName != "" {
 				pattern.Name = tt.displayName
 			}
-			pattern.Type.String, pattern.Type.Valid = tt.sourceType, true
+			pattern.Type.String, pattern.Type.Valid = tt.sourceType, tt.sourceType != "" && !invalidSourceType[tt.name]
 
 			patternBytes, err := json.Marshal(pattern)
 			if err != nil {
@@ -656,5 +668,43 @@ func TestExportCmdRejectsUnknownType(t *testing.T) {
 	}
 	if n := httpmock.GetTotalCallCount(); n != 0 {
 		t.Fatalf("expected no requests before rejecting --type, got %d", n)
+	}
+}
+
+func TestExportOwnerNames(t *testing.T) {
+	ctx := utils.InitTestEnvironment(t)
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	defer utils.StopMockery(t)
+	utils.TokenFlag = utils.GetToken(t)
+
+	joinedID, fallbackID, failedID := uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4()), uuid.Must(uuid.NewV4())
+	blankID := uuid.Must(uuid.NewV4())
+	lastName := "Example"
+	joined := &user.User{FirstName: "Avery", LastName: &lastName}
+	for id, profile := range map[uuid.UUID]struct {
+		status int
+		body   string
+	}{
+		joinedID:   {http.StatusOK, `{"firstName":"Unexpected","lastName":"Profile"}`},
+		fallbackID: {http.StatusOK, `{"firstName":"Casey","lastName":"Example"}`},
+		failedID:   {http.StatusServiceUnavailable, `{}`},
+		blankID:    {http.StatusOK, `{"firstName":"","lastName":""}`},
+	} {
+		httpmock.RegisterResponder("GET", ctx.BaseURL+"/api/user/profile/"+id.String(),
+			httpmock.NewStringResponder(profile.status, profile.body))
+	}
+
+	rows := []models.MesheryPattern{
+		{UserID: &joinedID}, {UserID: &fallbackID, User: &user.User{}}, {UserID: &failedID},
+		{UserID: &joinedID, User: joined}, {UserID: &fallbackID}, {UserID: &failedID},
+		{UserID: &blankID}, {UserID: &blankID},
+		{}, {User: &user.User{FirstName: "Avery"}},
+	}
+	require.Equal(t, []string{
+		"Avery Example", "Casey Example", "N/A", "Avery Example", "Casey Example", "N/A", "N/A", "N/A", "N/A", "Avery",
+	}, exportOwnerNames(rows, ctx.BaseURL))
+	counts := httpmock.GetCallCountInfo()
+	for id, want := range map[uuid.UUID]int{joinedID: 0, fallbackID: 1, failedID: 1, blankID: 1} {
+		require.Equal(t, want, counts["GET "+ctx.BaseURL+"/api/user/profile/"+id.String()])
 	}
 }

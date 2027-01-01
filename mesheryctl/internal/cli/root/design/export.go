@@ -168,6 +168,13 @@ func exportDesign(baseUrl, design, designType string) error {
 	case "oci":
 		url += "?oci=true"
 	case "original":
+		// A design created in Meshery rather than imported has no source type,
+		// and the source route needs one, so the design itself is its original.
+		if !pattern.Type.Valid || pattern.Type.String == "" {
+			utils.Log.Infof("Design %q was not imported from a file, so it is exported as a Meshery design", pattern.Name)
+			designType = "current"
+			break
+		}
 		url += fmt.Sprintf("/%s", pattern.Type.String)
 	}
 
@@ -287,6 +294,47 @@ func getOwnerName(ownerID string, baseURL string) (string, error) {
 	return fmt.Sprintf("%s %s", userProfile.FirstName, userProfile.LastName), nil
 }
 
+// exportOwnerNames shares profile lookups only within this selection prompt.
+func exportOwnerNames(patterns []models.MesheryPattern, baseURL string) []string {
+	names := make([]string, len(patterns))
+	byID := make(map[string]string)
+	for i, pattern := range patterns {
+		if pattern.User == nil {
+			continue
+		}
+		name := pattern.User.FirstName
+		if pattern.User.LastName != nil {
+			name += " " + *pattern.User.LastName
+		}
+		names[i] = strings.TrimSpace(name)
+		if pattern.UserID != nil && names[i] != "" {
+			byID[pattern.UserID.String()] = names[i]
+		}
+	}
+	for i, pattern := range patterns {
+		if names[i] != "" {
+			continue
+		}
+		if pattern.UserID == nil {
+			names[i] = "N/A"
+			continue
+		}
+		id := pattern.UserID.String()
+		name, ok := byID[id]
+		if !ok {
+			var err error
+			name, err = getOwnerName(id, baseURL)
+			name = strings.TrimSpace(name)
+			if err != nil || name == "" {
+				name = "N/A"
+			}
+			byID[id] = name
+		}
+		names[i] = name
+	}
+	return names
+}
+
 func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (models.MesheryPattern, error) {
 	columns := []string{"Design Name", "Created At", "Updated At", "Type", "Owner", "Pattern ID"}
 	widths := []int{20, 20, 20, 20, 20, 10}
@@ -299,16 +347,10 @@ func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (mode
 
 	patternInfos := make([]string, len(patterns)+1)
 	patternInfos[0] = heading
+	owners := exportOwnerNames(patterns, baseURL)
 	for i, pattern := range patterns {
 		createdAt := utils.FormatTime(pattern.CreatedAt, "2006-01-02 15:04:05", "N/A")
 		updatedAt := utils.FormatTime(pattern.UpdatedAt, "2006-01-02 15:04:05", "N/A")
-		owner := "N/A"
-		if pattern.UserID != nil {
-			ownerName, err := getOwnerName(pattern.UserID.String(), baseURL)
-			if err == nil {
-				owner = ownerName
-			}
-		}
 		id := utils.FormatUUID(pattern.ID, "N/A")
 		lastFourID := id
 		if len(id) > 4 {
@@ -320,7 +362,7 @@ func selectPatternPrompt(patterns []models.MesheryPattern, baseURL string) (mode
 			centerAlign(createdAt, widths[1]),
 			centerAlign(updatedAt, widths[2]),
 			centerAlign(pattern.Type.String, widths[3]),
-			centerAlign(owner, widths[4]),
+			centerAlign(owners[i], widths[4]),
 			centerAlign(lastFourID, widths[5]),
 		}
 		patternInfos[i+1] = strings.Join(rowParts, " ")
@@ -397,6 +439,6 @@ func init() {
 		return pflag.NormalizedName(strings.ToLower(name))
 	})
 
-	exportCmd.Flags().StringVarP(&designType, "type", "", "", "Type of export: current (Meshery design YAML), original (the source the design was imported from) or oci (OCI image tarball)")
+	exportCmd.Flags().StringVarP(&designType, "type", "", "", "Type of export: current (Meshery design YAML), original (the source the design was imported from, or the Meshery design YAML for a design created in Meshery) or oci (OCI image tarball)")
 	exportCmd.Flags().StringVarP(&outputDir, "output", "o", "", "Specify the output directory to save the design")
 }

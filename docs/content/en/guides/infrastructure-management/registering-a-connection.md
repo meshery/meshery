@@ -44,12 +44,12 @@ Most Connections follow the same generic flow. Each step is rendered from the co
    - **Reuse an existing credential** - the list is filtered to credentials that match the Connection's kind, or
    - **Create a new credential** - enter the token, API key, or `username:password` and give it a name (it defaults to the Connection's name).
 
-   You may also choose to **skip credential verification**, which registers the Connection without first probing reachability - useful when the target is not reachable yet but you still want it on record. This step is omitted entirely for kinds that do not define a credential (and for Kubernetes, whose kubeconfig _is_ its credential - see below).
+   You may also choose to **skip credential verification**, which moves the Connection to **Connected** without probing reachability - useful when the target is not reachable yet. This step is omitted entirely for kinds that do not define a credential (and for Kubernetes, whose kubeconfig _is_ its credential - see below).
 4. **Review & Create.** Confirm the summary and click **Create Connection**. Meshery registers the Connection and immediately attempts to connect to it.
 5. **Done.** On success, the Connection becomes a first-class resource, listed in the [Connections]({{< ref "concepts/logical/connections/index.md" >}}) table and ready to use.
 
 {{% alert color="info" title="What 'Create' actually does" %}}
-Creating a Connection performs two transitions in sequence: it **registers** the Connection (recording it and its credential) and then **connects** to it (verifying reachability and beginning management). A reachable Connection lands in the [Connected]({{< ref "concepts/logical/connections/index.md#state-connected" >}}) state; if Meshery cannot reach it - or you skipped verification - it remains [Registered]({{< ref "concepts/logical/connections/index.md#state-registered" >}}). You can drive further transitions later from the Connections table.
+Creating a Connection performs two transitions in sequence: it **registers** the Connection (recording it and its credential) and then **connects** to it (verifying reachability and beginning management). A reachable Connection lands in the [Connected]({{< ref "concepts/logical/connections/index.md#state-connected" >}}) state, and so does one you skipped verification for, without a check. If Meshery cannot reach it, it remains [Registered]({{< ref "concepts/logical/connections/index.md#state-registered" >}}); correct its details and create it again. You can drive further transitions later from the Connections table.
 {{% /alert %}}
 
 ### Credentials
@@ -66,7 +66,7 @@ The Kubernetes flow has four steps: **Choose Connection**, **Import Kubeconfig**
 2. **Import Kubeconfig.** Upload a kubeconfig file. Nothing is saved yet. The kubeconfig must embed its certificates, keys and tokens (`*-data`, `token`); one that names files by path (`certificate-authority`, `client-certificate`, `client-key`, `tokenFile`) is rejected, because the Meshery Server cannot read files from your machine. Create an embedded copy with `kubectl config view --minify --flatten --raw`. Meshery reads the file and tells you which of these it found:
    - A file that cannot be parsed is reported as an error.
    - A valid kubeconfig that lists no contexts says that the file does not contain any contexts.
-   - Contexts whose authentication method is unsupported (an exec plugin or an auth-provider, for example), or whose credentials cannot be read, are skipped and listed with the reason. Meshery does not run exec plugins or auth-provider helpers from an imported kubeconfig, because they would execute on the Meshery Server host. This applies only to uploaded files: the kubeconfig Meshery Server reads from its own host (the `KUBECONFIG_FOLDER` directory, `~/.kube` by default) keeps its exec plugins, so a natively run server can still use `aws eks get-token` or `gke-gcloud-auth-plugin` from the operator's kubeconfig.
+   - Contexts whose authentication method is unsupported (an exec plugin or an auth-provider, for example), or whose credentials cannot be read, are skipped and listed with the reason. Meshery does not run exec plugins or auth-provider helpers from an imported kubeconfig, because they would execute on the Meshery Server host. This applies only to uploaded files: the kubeconfig Meshery Server reads from its own host (the `KUBECONFIG_FOLDER` directory, `~/.kube` by default) keeps its exec plugins, so a natively run server can still use EKS or GKE exec plugins such as `mesheryctl eks get-token`, `aws eks get-token`, or `gke-gcloud-auth-plugin` from the operator's kubeconfig.
 3. **Review Contexts.** Each context that can be imported is marked **Reachable** or **Unreachable**. Choose which clusters to import, rename them if you want, and pick a [MeshSync deployment mode](#meshsync-deployment-mode). The checkbox is labeled: "Connect reachable clusters after import. Unreachable clusters are imported as discovered and can be connected later." When it is checked, reachable clusters are connected after they are imported. Unreachable clusters are still imported and can be connected later. Going back to Import Kubeconfig and continuing with the same file keeps these edits.
 4. **Done.** In create mode there is no Back button, so the import is not run a second time by returning to Review Contexts. The result is one of:
    - **Success.** Every selected context was imported and none were errored, ignored, or failed to connect. A green check is shown with the heading "Kubernetes import complete".
@@ -106,7 +106,7 @@ Register a [GitHub](https://github.com) repository to generate models and compon
 - **Configure Connection.** Supply the **Repository URL** Meshery reads from (for example `https://github.com/meshery/meshery`); GitHub Enterprise Server URLs are accepted. Optionally set a **Branch** or tag (leave empty for the repository's default branch) and a friendly **Connection Name**.
 - **Associate Credential.** Provide an **Access Token** (a personal access token or GitHub App installation token). It is required for private repositories; for public repositories it is optional and raises the API rate limit.
 
-For both kinds you can **skip credential verification** to register the source without first probing it - useful when it is not reachable yet but you still want it on record. Once connected, a source's packages or manifests become available for [model and component generation]({{< ref "guides/configuration-management/importing-models/index.md" >}}).
+Meshery does not probe either kind when it connects, so a source moves to **Connected** whether or not you skip credential verification. Once connected, a source's packages or manifests become available for [model and component generation]({{< ref "guides/configuration-management/importing-models/index.md" >}}).
 
 ## Updating a Connection
 
@@ -120,14 +120,22 @@ Configuring a Connection is distinct from transitioning its **state** (Connected
 
 ## Using Connections for Telemetry
 
-Grafana and Prometheus Connections you register with the wizard power Meshery's [Telemetry]({{< ref "guides/telemetry/_index.md" >}}) views. Once such a Connection reaches the **Connected** or **Registered** state, it becomes selectable in the Telemetry connection picker, where you can:
+Grafana and Prometheus Connections you register with the wizard power Meshery's [Telemetry]({{< ref "guides/telemetry/_index.md" >}}) views. Once such a Connection reaches the **Connected** state, you can use it in Telemetry to:
 
 - Browse and render your existing dashboards - see [Grafana Dashboards]({{< ref "guides/telemetry/grafana-dashboards.md" >}}).
 - Explore metrics and save PromQL panels - see [Prometheus Metrics]({{< ref "guides/telemetry/prometheus-metrics.md" >}}).
 
 ## Registering Connections from the CLI
 
-Prefer the terminal? `mesheryctl connection create --type <type>` builds a kubeconfig for that cluster and registers it with Meshery. `<type>` is one of `aks`, `eks`, `gke`, or `minikube`, for example `mesheryctl connection create --type eks`. For AKS, mesheryctl uses `az`; for GKE, it creates a service account through the current `kubectl` context; and for minikube, it reads the local kubeconfig. It prompts for the cluster details it needs. `mesheryctl` can also list, view, and delete Connections. See [`mesheryctl connection`]({{< ref "reference/mesheryctl/connection/_index.md" >}}) and the [EKS setup guide]({{< ref "installation/kubernetes/eks/index.md" >}}) for AWS credential and kubeconfig requirements.
+`mesheryctl connection create --type <type>` builds a kubeconfig and, when supported, attempts to register one context with Meshery. It prompts for the cluster details it needs. For example, run `mesheryctl connection create --type minikube`.
+
+For `aks`, `mesheryctl` uses `az`. For `gke`, it creates a service account through the current `kubectl` context. For `minikube`, it reads the local kubeconfig. For these three types, `mesheryctl` asks you to choose a context if more than one is available for import.
+
+For `eks`, `mesheryctl` targets only the cluster you name. Both [EKS authentication modes]({{< ref "installation/kubernetes/eks/index.md#local-eks-kubeconfig" >}}) create a local context that uses an exec plugin. Meshery Server skips such contexts in uploaded files. Native mode reports a registration error without uploading the kubeconfig. Legacy mode uploads it for discovery but cannot register the generated context.
+
+**Check which credentials you share.** Before discovery and import, `mesheryctl connection create` and the deprecated `mesheryctl system config` filter the upload copy for every provider. They remove native EKS users, their clusters, all contexts that reference those users or clusters, and credentials used only by those contexts. The filter leaves the local file intact. **The upload can still include unrelated credentials**, even when you select just one context.
+
+The command fails if Meshery Server does not report the selected context as registered or connected, for example because its existing Connection is ignored or disconnected. Check its state with `mesheryctl connection list`. You can also view and delete Connections with [`mesheryctl connection`]({{< ref "reference/mesheryctl/connection/_index.md" >}}).
 
 ## Related
 

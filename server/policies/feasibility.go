@@ -5,19 +5,66 @@ import (
 	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
+// mismatch is the check that kept a relationship from matching. Identification
+// and ExplainUnmatched share the checks that return it, so a reported reason is
+// the one that identification acted on.
+type mismatch int
+
+const (
+	noMismatch mismatch = iota
+	kindMismatch
+	modelMismatch
+	deniedMismatch
+	namespaceMismatch
+	// noRefsMismatch means the selectors declare no fields to compare.
+	noRefsMismatch
+	valueMismatch
+)
+
 // isRelationshipFeasible checks if a selector matches a component (kind + model name).
 func isRelationshipFeasible(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
+	return selectorMismatch(sel, comp) == noMismatch
+}
+
+// selectorMismatch returns the first check, kind or model name, on which a
+// selector rejects a component.
+func selectorMismatch(sel relationship.SelectorItem, comp *component.ComponentDefinition) mismatch {
 	if comp == nil {
-		return false
+		return kindMismatch
 	}
 	selKind := selectorItemKind(sel)
-	if !matchName(comp.Component.Kind, selKind) {
-		return false
+	if !matchSelectorKind(comp.Component.Kind, selKind) {
+		return kindMismatch
 	}
 	if sel.Model != nil {
 		sModelName := sel.Model.Name
 		cModelName := componentModelName(comp)
 		if sModelName != "" && !matchName(cModelName, sModelName) {
+			return modelMismatch
+		}
+	}
+	return noMismatch
+}
+
+// matchSelectorKind matches a component kind against a selector kind.
+// Plain kinds must match exactly so "Issuer" does not match "ClusterIssuer".
+// Wildcards and regex selectors keep the existing matchName behavior.
+func matchSelectorKind(kind, pattern string) bool {
+	if pattern == "" || pattern == "*" || kind == pattern {
+		return true
+	}
+	if isPlainKindPattern(pattern) {
+		return false
+	}
+	return matchName(kind, pattern)
+}
+
+func isPlainKindPattern(pattern string) bool {
+	if pattern == "" {
+		return true
+	}
+	for _, r := range pattern {
+		if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' {
 			return false
 		}
 	}
