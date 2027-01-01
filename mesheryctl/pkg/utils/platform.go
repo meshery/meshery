@@ -21,7 +21,6 @@ import (
 
 	"github.com/pkg/errors"
 	log "github.com/sirupsen/logrus"
-	"github.com/spf13/viper"
 	"gopkg.in/yaml.v2"
 
 	meshkitutils "github.com/meshery/meshkit/utils"
@@ -432,17 +431,6 @@ func FetchManifests(currCtx *config.Context) ([]Manifest, error) {
 	return downloadedManifests, nil
 }
 
-// IsAdapterValid checks if the component mentioned by the user is a valid component
-func IsAdapterValid(manifestArr []Manifest, componentManifest string) bool {
-	for _, v := range manifestArr {
-		if v.Path == componentManifest {
-			return true
-		}
-	}
-
-	return false
-}
-
 // DownloadDockerComposeFile fetches docker-compose.yaml based on passed context if it does not exist.
 // Use force to override download anyway
 func DownloadDockerComposeFile(ctx *config.Context, force bool) error {
@@ -491,89 +479,6 @@ func ApplyManifest(manifest []byte, client *meshkitkube.Client, update bool, del
 	if err != nil {
 		return errors.Wrap(err, "failed to apply manifests")
 	}
-	return nil
-}
-
-// ApplyManifestFiles applies/updates/deletes all the required manifests into the Kubernetes cluster
-func ApplyManifestFiles(manifestArr []Manifest, requestedAdapters []string, client *meshkitkube.Client, update bool, delete bool) error {
-	// path to the manifest files ~/.meshery/manifests
-	manifestFiles := filepath.Join(MesheryFolder, ManifestsFolder)
-
-	// read the manifest files as strings
-	// other than the components, meshery-deployment.yaml, meshery-service.yaml and service-account.yaml should be applied
-	MesheryDeploymentManifest, err := meshkitutils.ReadLocalFile(filepath.Join(manifestFiles, MesheryDeployment))
-	if err != nil {
-		return errors.Wrap(err, "failed to read manifest files")
-	}
-	mesheryServiceManifest, err := meshkitutils.ReadLocalFile(filepath.Join(manifestFiles, MesheryService))
-	if err != nil {
-		return errors.Wrap(err, "failed to read manifest files")
-	}
-	serviceAccountManifest, err := meshkitutils.ReadLocalFile(filepath.Join(manifestFiles, ServiceAccount))
-	if err != nil {
-		return errors.Wrap(err, "failed to read manifest files")
-	}
-
-	// Transform Manifests for custom configurations
-	MesheryDeploymentManifestByt, err := TransformYAML([]byte(MesheryDeploymentManifest), func(i interface{}) (interface{}, error) {
-		envVarI, ok := i.([]interface{})
-		if !ok {
-			return i, fmt.Errorf("unexpected data type")
-		}
-
-		return append(envVarI, map[string]interface{}{
-			"name":  constants.CallbackURLENV,
-			"value": viper.GetString(constants.CallbackURLENV),
-		}), nil
-	}, "spec", "template", "spec", "containers", "0", "env")
-	if err != nil {
-		log.Error(err)
-		return errors.Wrap(err, "failed to transform manifest")
-	}
-
-	// apply/update/delete the manifest files
-	if err = ApplyManifest(MesheryDeploymentManifestByt, client, update, delete); err != nil {
-		return err
-	}
-	if err = ApplyManifest([]byte(mesheryServiceManifest), client, update, delete); err != nil {
-		return err
-	}
-	if err = ApplyManifest([]byte(serviceAccountManifest), client, update, delete); err != nil {
-		return err
-	}
-
-	// loop through the required components as specified in the config.yaml file and apply/update/delete each
-	for _, component := range requestedAdapters {
-		// for each component, there is a meshery-componentName-deployment.yaml and meshery-componentName-service.yaml
-		// manifest file. See- https://github.com/meshery/meshery/tree/master/install/deployment_yamls/k8s
-		componentFile := filepath.Join(manifestFiles, component)
-		componentDeployment := componentFile + "-deployment.yaml"
-		componentService := componentFile + "-service.yaml"
-
-		if !IsAdapterValid(manifestArr, component+"-deployment.yaml") {
-			return fmt.Errorf("invalid component %s specified. Please check %s/config.yaml file", component, MesheryFolder)
-		}
-
-		// read manifest files as strings and apply/update/delete
-		manifestDepl, err := meshkitutils.ReadLocalFile(componentDeployment)
-		if err != nil {
-			return errors.Wrap(err, "failed to read manifest files")
-		}
-		manifestService, err := meshkitutils.ReadLocalFile(componentService)
-		if err != nil {
-			return errors.Wrap(err, "failed to read manifest files")
-		}
-
-		if err = ApplyManifest([]byte(manifestDepl), client, update, delete); err != nil {
-			return err
-		}
-		if err = ApplyManifest([]byte(manifestService), client, update, delete); err != nil {
-			return err
-		}
-	}
-
-	log.Debug("applied manifests to the Kubernetes cluster.")
-
 	return nil
 }
 
