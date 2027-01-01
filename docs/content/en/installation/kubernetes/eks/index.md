@@ -8,7 +8,7 @@ image: installation/kubernetes/eks/images/eks.png
 description: Install Meshery on Elastic Kubernetes Service. Deploy Meshery in EKS in-cluster or outside of EKS out-of-cluster.
 ---
 
-<h1>Quick Start with EKS <img src="images/eks.png" style="width:35px;height:35px;" /></h1>
+<h1>Quick Start with EKS <img src="images/eks.png" alt="" style="width:35px;height:35px;" /></h1>
 
 Manage your EKS clusters with Meshery. Deploy Meshery inside your EKS cluster ([in-cluster](#in-cluster-installation)) or outside of it ([out-of-cluster](#out-of-cluster-installation)). **_Note: We recommend installing Meshery in your EKS clusters._**
 
