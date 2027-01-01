@@ -208,7 +208,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 		// syncConnUUID was parsed above from k8scontext.ConnectionID, so
 		// ActedUpon carries the connection ID and this event is visible
 		// to connection-filtered queries in the UI.
-		r.publishOperatorEvent(eventEnv, provider, syncConnUUID, effectiveCtxID, eventAction, err.Error())
+		r.publishOperatorEvent(eventEnv, provider, syncConnUUID, effectiveCtxID, eventAction, err)
 		return model.StatusUnknown, err
 	}
 
@@ -218,7 +218,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			r.Log.Error(err)
 		}
 		r.broadcastOperatorStatus(effectiveCtxID, err, "error")
-		r.publishOperatorEvent(eventEnv, provider, syncConnUUID, effectiveCtxID, eventAction, err.Error())
+		r.publishOperatorEvent(eventEnv, provider, syncConnUUID, effectiveCtxID, eventAction, err)
 		return model.StatusUnknown, err
 	}
 
@@ -228,7 +228,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			r.Log.Info("skipping operator deployment (in disabled mode)")
 		}
 		r.broadcastOperatorStatus(effectiveCtxID, err, "error")
-		r.publishOperatorEvent(eventEnv, provider, syncConnUUID, effectiveCtxID, eventAction, err.Error())
+		r.publishOperatorEvent(eventEnv, provider, syncConnUUID, effectiveCtxID, eventAction, err)
 		return model.StatusDisabled, err
 	}
 
@@ -271,7 +271,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 					r.Log.Error(err)
 				}
 				r.broadcastOperatorStatus(targetCtxID, err, "error")
-				r.publishOperatorEvent(eventEnv, provider, connUUID, targetCtxID, eventAction, err.Error())
+				r.publishOperatorEvent(eventEnv, provider, connUUID, targetCtxID, eventAction, err)
 				return
 			}
 
@@ -295,7 +295,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 						r.Log.Error(err)
 					}
 					r.broadcastOperatorStatus(targetCtxID, err, "health")
-					r.publishOperatorEvent(eventEnv, provider, connUUID, targetCtxID, eventAction, err.Error())
+					r.publishOperatorEvent(eventEnv, provider, connUUID, targetCtxID, eventAction, err)
 					return
 				}
 				if r.Log != nil {
@@ -321,7 +321,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			// raw panic value.
 			panicErr := ErrOperatorDeployPanic(targetCtxID)
 			r.broadcastOperatorStatus(targetCtxID, panicErr, "error")
-			r.publishOperatorEvent(eventEnv, provider, connUUID, targetCtxID, eventAction, panicErr.Error())
+			r.publishOperatorEvent(eventEnv, provider, connUUID, targetCtxID, eventAction, panicErr)
 		}
 	}(deleteOperator, kubeclient, effectiveCtxID, connUUIDCore)
 
@@ -382,7 +382,7 @@ func isNilResolverProvider(provider models.Provider) bool {
 // no-ops rather than returning an error, because every caller here is
 // already on a failure path and a secondary delivery failure should not
 // mask the primary one.
-func (r *Resolver) publishOperatorEvent(env operatorEventEnv, provider models.Provider, connID core.Uuid, ctxID, action, description string) {
+func (r *Resolver) publishOperatorEvent(env operatorEventEnv, provider models.Provider, connID core.Uuid, ctxID, action string, publishErr error) {
 	if r.Config == nil || r.Config.EventBroadcaster == nil {
 		return
 	}
@@ -394,16 +394,21 @@ func (r *Resolver) publishOperatorEvent(env operatorEventEnv, provider models.Pr
 		return
 	}
 	ownerID := core.Uuid(env.userID)
-	event := events.NewEvent().
+	// Build, then attach the error LAST: AttachEventError must come after
+	// WithMetadata (which replaces the whole map) so metadata.error carries
+	// the MeshKit code, probable causes, and remediation the UI reads in
+	// NotificationCenter for the error-reference link.
+	builder := events.NewEvent().
 		ActedUpon(connID).
 		FromOwner(ownerID).
 		FromSystem(env.systemID).
 		WithCategory("operator").
 		WithAction(action).
 		WithSeverity(events.Error).
-		WithDescription(description).
-		WithMetadata(map[string]any{"contextID": ctxID}).
-		Build()
+		WithDescription(publishErr.Error()).
+		WithMetadata(map[string]any{"contextID": ctxID})
+	models.AttachEventError(builder, publishErr, r.Log)
+	event := builder.Build()
 	prepared := models.PrepareEventForPersistence(*event, r.Log)
 	persisted, perr := provider.PersistEvent(prepared, env.token)
 	if perr != nil {

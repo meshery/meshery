@@ -159,6 +159,9 @@ func TestChangeOperatorStatusPublishesEventOnDeployPanic(t *testing.T) {
 		if ev.Description == "" {
 			t.Error("event.Description is empty; want the ErrOperatorDeployPanic message")
 		}
+		if _, ok := ev.Metadata["error"]; !ok {
+			t.Error("event.Metadata[\"error\"] missing; AttachEventError did not attach the MeshKit error")
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for the panic recovery event on the EventBroadcaster")
 	}
@@ -263,6 +266,9 @@ func TestChangeOperatorStatusPublishesEventOnOperatorDisabledSyncPath(t *testing
 		if ev.ActedUpon != connID {
 			t.Errorf("event.ActedUpon = %s, want %s (the k8scontext ConnectionID)", ev.ActedUpon, connID)
 		}
+		if _, ok := ev.Metadata["error"]; !ok {
+			t.Error("event.Metadata[\"error\"] missing; AttachEventError did not attach the MeshKit error")
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for the sync-path event on the EventBroadcaster")
 	}
@@ -338,6 +344,9 @@ func TestChangeOperatorStatusPublishesEventOnDisabledOperatorSyncPath(t *testing
 		}
 		if ev.ActedUpon != connID {
 			t.Errorf("event.ActedUpon = %s, want %s (the k8scontext ConnectionID)", ev.ActedUpon, connID)
+		}
+		if _, ok := ev.Metadata["error"]; !ok {
+			t.Error("event.Metadata[\"error\"] missing; AttachEventError did not attach the MeshKit error")
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for the disabled-operator event on the EventBroadcaster")
