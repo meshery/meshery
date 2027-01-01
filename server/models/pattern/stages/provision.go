@@ -97,7 +97,7 @@ func ProvisionWithOptions(prov ServiceInfoProvider, act ServiceActionProvider, l
 			defer func() {
 				if r := recover(); r != nil {
 					log.Errorf("panic during component provisioning for %s (%s): %v", component.DisplayName, name, r)
-					panicErr := ErrProvisionPanic(component.DisplayName, r)
+					panicErr := patterns.ErrProvisionPanic(component.DisplayName, r)
 					data.Lock.Lock()
 					data.Other[fmt.Sprintf("%s%s", name, ProvisionSuffixKey)] = dispatchFailureMessage(component, panicErr, data.Pattern.Name, prov.IsDelete())
 					data.Lock.Unlock()
@@ -331,7 +331,7 @@ func executePerContext(
 				defer func() {
 					if r := recover(); r != nil {
 						log.Errorf("panic during component provisioning for %s (%s) on context %s: %v", comp.DisplayName, name, contextID, r)
-						panicErr := ErrProvisionPanic(comp.DisplayName, r)
+						panicErr := patterns.ErrProvisionPanic(comp.DisplayName, r)
 						recordOutcome(key, contextID, dispatchFailureMessageForContext(comp, panicErr, data.Pattern.Name, prov.IsDelete(), contextID))
 						ok = false
 					}

@@ -396,8 +396,8 @@ func TestProvisionHandlesPanicInActProvision(t *testing.T) {
 		t.Error("\"a\" was reported as successful, want it reported as failed")
 	}
 
-	if got := errors.GetCode(msgA[0].Summary[0].Error); got != ErrProvisionPanicCode {
-		t.Errorf("\"a\" was reported with error code %s, want %s", got, ErrProvisionPanicCode)
+	if got := errors.GetCode(msgA[0].Summary[0].Error); got != patterns.ErrProvisionPanicCode {
+		t.Errorf("\"a\" was reported with error code %s, want %s", got, patterns.ErrProvisionPanicCode)
 	}
 
 	withheldB, reportedB := reported["b"]
