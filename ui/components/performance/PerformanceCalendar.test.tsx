@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { Calendar } from 'react-big-calendar';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -84,6 +84,21 @@ function renderTimeGrid(view: string, results: ReturnType<typeof savedRun>[]) {
   return (name: string) =>
     doc.querySelector<HTMLElement>(`[title$=": ${name}"], [title="${name}"]`)!;
 }
+
+it.each([
+  { view: 'day', from: '2021-08-14', to: '2021-08-14' },
+  { view: 'week', from: '2021-08-08', to: '2021-08-14' },
+  { view: 'month', from: '2021-06-27', to: '2021-07-31' },
+])('requests the visible days after paging back in $view view', ({ view, from, to }) => {
+  query.mockReturnValue({ data: { results: [] } });
+  render(<PerformanceCalendar style={{}} />);
+  const props = calendar.mock.lastCall![0];
+  render(<Calendar {...props} defaultView={view} defaultDate={new Date(2021, 7, 15)} />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+
+  expect(query.mock.lastCall?.[0]).toMatchObject({ from, to });
+});
 
 describe.each(['day', 'week'])('%s view', (view) => {
   it.each([
