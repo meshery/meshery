@@ -26,12 +26,12 @@ price is allowed:
     memoryGiBMonth: 3
     storageGiBMonth: 0.10
 
-The command reads a Meshery design file the same way as `design lint`, including
-resolving `$(#ref...)` values. Requests are counted as Kubernetes does: a request
-defaults to its limit, and init containers are taken into account. CPU and memory are
-multiplied by replicas. Storage comes from PersistentVolumeClaims and StatefulSet
-volume claim templates. DaemonSets run once per node, so they are priced only with
-`--nodes`.
+The command reads a Meshery design file the same way as design lint, including
+resolving $(#ref...) values. Requests are counted as Kubernetes does: a request
+defaults to its limit, and init containers are taken into account. Pod overhead set
+in the design is added. CPU and memory are multiplied by replicas. Storage comes from
+PersistentVolumeClaims and StatefulSet volume claim templates. DaemonSets run once per
+node, so they are priced only with --nodes.
 
 Components with no CPU, memory, or storage requests are listed as skipped and are not
 counted as free. Components with some missing resource requests are listed as
@@ -40,7 +40,7 @@ skipped because they have no fixed monthly cost. Other unsupported component kin
 reported separately. The estimate does not cover autoscaling, network traffic, managed
 cloud services or discounts.
 
-Missing or negative prices are errors. With `--max-monthly`, the command prints the
+Missing or negative prices are errors. With --max-monthly, the command prints the
 estimate and exits 1 when the total is above that amount; otherwise it exits 0.
 <pre class='codeblock-pre'>
 <div class='codeblock'>

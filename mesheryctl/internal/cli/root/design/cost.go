@@ -111,6 +111,8 @@ type costPodSpec struct {
 	Containers     []costContainer `json:"containers"`
 	InitContainers []costContainer `json:"initContainers"`
 	Resources      costResources   `json:"resources"`
+	// Overhead is what running the pod itself costs, on top of its containers.
+	Overhead corev1.ResourceList `json:"overhead"`
 }
 
 type costContainer struct {
@@ -149,22 +151,30 @@ func newCostCmd() *cobra.Command {
 requests and a price file you provide. The estimate runs offline and needs no Meshery
 Server or cluster. Meshery ships no cloud prices.
 
-The price file needs all four fields:
+The price file must include all four fields. Prices must be zero or greater; a zero
+price is allowed:
 
     currency: USD
     cpuCoreMonth: 20
     memoryGiBMonth: 3
     storageGiBMonth: 0.10
 
-Requests are counted as Kubernetes does: a request defaults to its limit, and init
-containers are taken into account. They are multiplied by the replicas in the design.
-Storage comes from PersistentVolumeClaims and StatefulSet volume claim templates.
-DaemonSets run once per node, so they are priced only with --nodes.
+The command reads a Meshery design file the same way as design lint, including
+resolving $(#ref...) values. Requests are counted as Kubernetes does: a request
+defaults to its limit, and init containers are taken into account. Pod overhead set
+in the design is added. CPU and memory are multiplied by replicas. Storage comes from
+PersistentVolumeClaims and StatefulSet volume claim templates. DaemonSets run once per
+node, so they are priced only with --nodes.
 
-Components that cannot be priced are listed and are not in the total. The estimate does
-not cover autoscaling, Jobs, network traffic, managed cloud services or discounts.
+Components with no CPU, memory, or storage requests are listed as skipped and are not
+counted as free. Components with some missing resource requests are listed as
+incomplete, and their estimates omit those resources. Jobs and CronJobs are listed as
+skipped because they have no fixed monthly cost. Other unsupported component kinds are
+reported separately. The estimate does not cover autoscaling, network traffic, managed
+cloud services or discounts.
 
-With --max-monthly, the command exits 1 when the total is above that amount.`,
+Missing or negative prices are errors. With --max-monthly, the command prints the
+estimate and exits 1 when the total is above that amount; otherwise it exits 0.`,
 		Example: `
 // Estimate the monthly cost of a design file
 mesheryctl design cost design.yaml --prices prices.yaml
@@ -456,13 +466,27 @@ func (r costRequest) missing(resource string) []string {
 	return reasons
 }
 
-// podRequest returns what the scheduler reserves for one pod. Containers and
+// podRequest returns what the scheduler reserves for one pod: the effective
+// request of its containers or pod-level resources, plus the pod overhead.
+// Overhead alone does not count as a request, so a pod that requests nothing is
+// still listed.
+func podRequest(pod *costPodSpec, resource corev1.ResourceName) (costRequest, error) {
+	request, err := effectiveRequest(pod, resource)
+	if err != nil {
+		return request, err
+	}
+	overhead, _, err := quantityOf(pod.Overhead, resource)
+	request.value += overhead
+	return request, err
+}
+
+// effectiveRequest is the pod's request without overhead. Containers and
 // sidecars (init containers that always restart) run together, so they add up.
 // Other init containers run one at a time next to the sidecars started before
 // them, so only the largest of those steps counts, when it is above that sum.
 // A pod-level request replaces the containers' requests, and a pod-level limit
 // is used when no container requests the resource.
-func podRequest(pod *costPodSpec, resource corev1.ResourceName) (costRequest, error) {
+func effectiveRequest(pod *costPodSpec, resource corev1.ResourceName) (costRequest, error) {
 	var request costRequest
 	if value, set, err := quantityOf(pod.Resources.Requests, resource); err != nil || set {
 		return costRequest{value: value, set: set}, err

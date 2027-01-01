@@ -139,6 +139,15 @@ func TestDesignCostMaxMonthly(t *testing.T) {
 	}
 }
 
+func TestDesignCostOverheadCountsTowardBudget(t *testing.T) {
+	pod := `{overhead: {cpu: 250m, memory: 128Mi}, containers: [{name: a, resources: {requests: {cpu: 1, memory: 1Gi}}}]}`
+	design := costTestDesign(costTestComponent(0, "Pod", "v1", "pod", pod))
+
+	out, err := runCost(t, design, costTestPrices, "--max-monthly", "25")
+	require.Contains(t, out, "28.38")
+	require.ErrorIs(t, err, errOverBudget)
+}
+
 // Every case sets only what it checks; cpu is per replica.
 func TestDesignCostPodRequests(t *testing.T) {
 	tests := []struct {
@@ -158,6 +167,8 @@ func TestDesignCostPodRequests(t *testing.T) {
 		{name: "init container runs next to an earlier sidecar", pod: `{initContainers: [{name: s, restartPolicy: Always, resources: {requests: {cpu: 1, memory: 1Gi}}}, {name: i, resources: {requests: {cpu: 4}}}], containers: [{name: a, resources: {requests: {cpu: 1, memory: 1Gi}}}]}`, cpu: 5, memoryGiB: 2},
 		{name: "pod-level request replaces containers", pod: `{resources: {requests: {cpu: 4, memory: 4Gi}}, containers: [{name: a, resources: {requests: {cpu: 1}}}]}`, cpu: 4, memoryGiB: 4},
 		{name: "pod-level limit when containers request nothing", pod: `{resources: {limits: {cpu: 4, memory: 4Gi}}, containers: [{name: a, resources: {requests: {cpu: 1}}}]}`, cpu: 1, memoryGiB: 4},
+		{name: "overhead adds to containers", pod: `{overhead: {cpu: 250m, memory: 1Gi}, containers: [{name: a, resources: {requests: {cpu: 1, memory: 1Gi}}}]}`, cpu: 1.25, memoryGiB: 2},
+		{name: "overhead adds to pod-level request", pod: `{overhead: {cpu: 250m, memory: 1Gi}, resources: {requests: {cpu: 4, memory: 4Gi}}, containers: [{name: a}]}`, cpu: 4.25, memoryGiB: 5},
 		{name: "no memory request", pod: `{containers: [{name: a, resources: {requests: {cpu: 1}}}]}`, cpu: 1, incomplete: "sets no memory request"},
 		{name: "one container without requests", pod: `{containers: [{name: a, resources: {requests: {cpu: 1, memory: 1Gi}}}, {name: log}]}`, cpu: 1, memoryGiB: 1, incomplete: `container "log" sets no CPU request; container "log" sets no memory request`},
 	}
