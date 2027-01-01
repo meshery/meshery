@@ -1,0 +1,5 @@
+- Hi everyone , my name is shreeda . I'm a second year BTech IT student from Mangalore. 
+- I have been programming in go for 4 months now .
+- I got exposed to open source projects when I first switched to linux , started using neovim , tmux , curl and other open-source tools 4 months ago
+- This got me thinking how cool it is that I can contribute to software I daily use , learn they work , potentially get lot of knowledge out of it
+- Really excited to explore the meshery project and contribute to it
