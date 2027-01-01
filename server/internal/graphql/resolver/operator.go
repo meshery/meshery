@@ -5,8 +5,6 @@ import (
 	"fmt"
 
 	"github.com/gofrs/uuid"
-	"github.com/meshery/schemas/models/core"
-	"reflect"
 	"github.com/meshery/meshery/server/handlers"
 	serverutils "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/internal/graphql/model"
@@ -17,6 +15,8 @@ import (
 	"github.com/meshery/meshkit/utils"
 	"github.com/meshery/meshkit/utils/broadcast"
 	mesherykube "github.com/meshery/meshkit/utils/kubernetes"
+	"github.com/meshery/schemas/models/core"
+	"reflect"
 )
 
 /*
