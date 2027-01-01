@@ -336,7 +336,7 @@ describe('MesherySettingsPerformanceComponent', () => {
     [
       'RTK Query 500 error',
       { status: 500, data: { message: 'database unavailable' } },
-      'database unavailable',
+      'There was an error saving your preferences: database unavailable',
     ],
     [
       'MeshKit error envelope',
@@ -348,10 +348,18 @@ describe('MesherySettingsPerformanceComponent', () => {
           suggestedRemediation: ['Check database connection'],
         },
       },
-      '**Unable to save preferences**\n\n*Try:*\n- Check database connection\n\n`meshery-server-1001`',
+      'There was an error saving your preferences: **Unable to save preferences**\n\n*Try:*\n- Check database connection\n\n`meshery-server-1001`',
     ],
-    ['standard JS Error', new Error('network failure'), 'network failure'],
-    ['string rejection', 'request timed out', 'request timed out'],
+    [
+      'standard JS Error',
+      new Error('network failure'),
+      'There was an error saving your preferences: network failure',
+    ],
+    [
+      'string rejection',
+      'request timed out',
+      'There was an error saving your preferences: request timed out',
+    ],
     [
       'error without message',
       { status: 500, data: {} },

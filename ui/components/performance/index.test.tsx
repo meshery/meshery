@@ -786,7 +786,7 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
     [
       'RTK Query 500 error',
       { status: 500, data: { message: 'database unavailable' } },
-      'database unavailable',
+      'Failed to create performance profile: database unavailable',
     ],
     [
       'MeshKit error envelope',
@@ -798,10 +798,18 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
           suggestedRemediation: ['Retry the request'],
         },
       },
-      '**Unable to save profile**\n\n*Try:*\n- Retry the request\n\n`meshery-server-1002`',
+      'Failed to create performance profile: **Unable to save profile**\n\n*Try:*\n- Retry the request\n\n`meshery-server-1002`',
     ],
-    ['standard JS Error', new Error('network failure'), 'network failure'],
-    ['string rejection', 'request timed out', 'request timed out'],
+    [
+      'standard JS Error',
+      new Error('network failure'),
+      'Failed to create performance profile: network failure',
+    ],
+    [
+      'string rejection',
+      'request timed out',
+      'Failed to create performance profile: request timed out',
+    ],
     ['error without message', { status: 500, data: {} }, 'Failed to create performance profile'],
   ])(
     'shows the reason from a %s in the toast when saving a profile fails',

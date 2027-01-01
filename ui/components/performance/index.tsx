@@ -286,8 +286,10 @@ const MesheryPerformanceComponent_ = (props) => {
       .catch((err) => {
         console.error(err);
         updateProgress({ showProgress: false });
+        const fallback = 'Failed to create performance profile';
+        const { message: formatted } = formatApiError(err, fallback);
         notify({
-          message: formatApiError(err, 'Failed to create performance profile').message,
+          message: formatted === fallback ? fallback : `${fallback}: ${formatted}`,
           event_type: EVENT_TYPES.ERROR,
         });
       });
