@@ -15,6 +15,7 @@ function TooltipIcon({
       <CustomTooltip title={title} placement="top" interactive>
         <div>
           <IconButton
+            aria-label={title}
             onClick={onClick}
             disabled={disabled}
             permissionKey={permissionKey}
