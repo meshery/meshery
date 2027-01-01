@@ -126,12 +126,10 @@ function generateCalendarEventsFromResults(results) {
  * visibleRange returns the first and last day on screen from the payload
  * react-big-calendar passes to onRangeChange: an array of days in day and week
  * view, and { start, end } in month view.
- *
- * @param {Date[] | { start: Date, end: Date }} range
- * @returns {[Date, Date]}
  */
-function visibleRange(range) {
-  if (Array.isArray(range)) return [range[0], range[range.length - 1]];
+function visibleRange(range: Date[] | { start: Date; end: Date }): [Date, Date] {
+  // react-big-calendar never passes an empty array.
+  if (Array.isArray(range)) return [range[0], range[range.length - 1]] as [Date, Date];
   return [range.start, range.end];
 }
 
@@ -148,7 +146,7 @@ function visibleRange(range) {
  *  end: string
  * }}
  */
-function generateDateRange(from, to) {
+function generateDateRange(from: Date, to: Date) {
   return {
     start: moment(from).subtract(1, 'day').format('YYYY-MM-DD'),
     end: moment(to).add(1, 'day').format('YYYY-MM-DD'),
