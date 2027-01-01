@@ -56,6 +56,7 @@ vi.mock('./SpacesSwitcher/hooks', async (importOriginal) => ({
   handleUpdateViewVisibility: vi.fn(),
 }));
 
+// Load the real viewPath without loading unrelated editor and API dependencies.
 vi.mock('@/utils/utils', () => ({}));
 vi.mock('@/rtk-query/design', () => ({}));
 vi.mock('@/store/slices/mesheryUi', () => ({}));
@@ -316,6 +317,7 @@ describe('ViewInfoModal_', () => {
 
   it('copies the view link inside the modal when the Clipboard API is unavailable', async () => {
     const user = userEvent.setup();
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const originalExecCommand = document.execCommand;
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     let copiedText: string | undefined;
@@ -338,6 +340,11 @@ describe('ViewInfoModal_', () => {
       });
     } finally {
       document.execCommand = originalExecCommand;
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
     }
   });
 
