@@ -334,6 +334,39 @@ describe('FormatConnectionMetadata', () => {
     },
   );
 
+  it.each(['DISABLED', 'UNDEPLOYED', 'NOTDEPLOYED'])(
+    'labels the MeshSync chip Not Available when MeshSync is %s',
+    (meshSyncState) => {
+      getControllerStatesByConnectionID.mockReturnValue({
+        operatorState: 'DEPLOYED',
+        meshSyncState,
+        natsState: 'CONNECTED',
+      });
+      render(
+        <FormatConnectionMetadata
+          meshsyncControllerState={{}}
+          connection={kubernetesConnection()}
+        />,
+      );
+
+      expect(screen.getByRole('button', { name: 'MeshSync' })).toHaveAttribute(
+        'data-tooltip',
+        'Not Available',
+      );
+    },
+  );
+
+  it('offers to ping a running MeshSync', () => {
+    render(
+      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
+    );
+
+    expect(screen.getByRole('button', { name: 'MeshSync' })).toHaveAttribute(
+      'data-tooltip',
+      'Ping MeshSync',
+    );
+  });
+
   it('offers to reconnect a running broker', () => {
     render(
       <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
