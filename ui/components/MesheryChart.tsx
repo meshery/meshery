@@ -78,7 +78,7 @@ const ShareIconContainer = styled('div')({
 
 function NonRecursiveConstructDisplayCells(data) {
   return Object.keys(data).map((el) => {
-    if (typeof data[el].display?.value === 'string' && !data[el].display?.hide) {
+    if (['string', 'number'].includes(typeof data[el].display?.value) && !data[el].display?.hide) {
       return (
         <>
           <b>{data[el].display?.key}</b>: {data[el].display?.value}
