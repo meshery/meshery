@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -35,7 +36,6 @@ import (
 	pkgconstants "github.com/meshery/meshery/mesheryctl/pkg/constants"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 
-	meshkitutils "github.com/meshery/meshkit/utils"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -264,8 +264,7 @@ func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 		return ErrUpdateContainers(err)
 	}
 
-	endpoint, err := resolveDockerEndpoint(mctlCfg, currCtx, host, port)
-	if err != nil {
+	if err := resolveDockerEndpoint(mctlCfg, currCtx, host, port); err != nil {
 		return err
 	}
 
@@ -282,8 +281,7 @@ func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 		return err
 	}
 
-	waitForMesheryEndpoint(endpoint)
-	return nil
+	return waitForMesheryEndpoint(composeClient, currCtx.GetEndpoint())
 }
 
 // writeDockerComposeFile downloads the compose file for the context's version
@@ -463,9 +461,7 @@ func setServiceEnvVar(environment []string, key, value string) []string {
 	return append(removeServiceEnvVar(environment, key), fmt.Sprintf("%s=%s", key, value))
 }
 
-func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, host, port string) (meshkitutils.HostPort, error) {
-	var endpoint meshkitutils.HostPort
-
+func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, host, port string) error {
 	// A localhost endpoint that already has a scheme is rewritten without asking.
 	// A scheme-less one is saved back with http:// added, so it still asks first,
 	// as it did before the host and port were read from the parsed URL.
@@ -482,28 +478,18 @@ func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 		var err error
 		userResponse, err = utils.AskForConfirmation("The endpoint address will be changed to localhost. Are you sure you want to continue?")
 		if err != nil {
-			return endpoint, err
+			return err
 		}
 	}
 
-	// MeshKit adds IPv6 brackets when dialing. Keep the raw host here.
 	if userResponse {
-		endpoint.Address = "localhost"
 		currCtx.SetEndpoint(utils.EndpointProtocol + "://localhost:" + port)
 		if err := config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName()); err != nil {
-			return endpoint, err
+			return err
 		}
-	} else {
-		endpoint.Address = host
 	}
 
-	tempPort, err := strconv.Atoi(port)
-	if err != nil {
-		return endpoint, err
-	}
-	endpoint.Port = int32(tempPort)
-
-	return endpoint, nil
+	return nil
 }
 
 // endpointHostPort returns the host and port of a Meshery endpoint. Contexts
@@ -560,6 +546,33 @@ func startDockerCompose(client dockerComposeClient) error {
 	return nil
 }
 
+// stoppedMesheryContainer returns the Meshery container if it has stopped, and
+// nil otherwise. The compose file sets no restart policy, so a stopped container
+// stays stopped and there is nothing left to wait for.
+func stoppedMesheryContainer(containers []api.ContainerSummary) *api.ContainerSummary {
+	var stopped *api.ContainerSummary
+	for i := range containers {
+		if containers[i].Service != "meshery" {
+			continue
+		}
+		if state := containers[i].State; state != "exited" && state != "dead" {
+			return nil
+		}
+		stopped = &containers[i]
+	}
+	return stopped
+}
+
+// mesheryContainerStoppedError shows the Meshery logs, which hold the reason the
+// server stopped, and returns an error with the container's exit code.
+func mesheryContainerStoppedError(client dockerComposeClient, container *api.ContainerSummary) error {
+	utils.Log.Info("\nShowing Meshery logs:")
+	if err := client.Logs(context.Background(), utils.DockerComposeFile, utils.LogsOptions{}, os.Stdout, "meshery"); err != nil {
+		utils.Log.Warnf("failed to get logs: %v", err)
+	}
+	return ErrMesheryContainerStopped(container.ExitCode)
+}
+
 func waitForMesheryContainer(client dockerComposeClient) error {
 	spinner := newSystemSpinner("Waiting for Meshery containers to be ready...", "\nMeshery containers are ready.")
 	spinner.Start()
@@ -585,6 +598,11 @@ func waitForMesheryContainer(client dockerComposeClient) error {
 		if mesheryRunning {
 			stopSpinnerWithResult(spinner, true)
 			return nil
+		}
+
+		if container := stoppedMesheryContainer(containers); container != nil {
+			stopSpinnerWithResult(spinner, false)
+			return mesheryContainerStoppedError(client, container)
 		}
 
 		if i > 0 && i%6 == 0 {
@@ -615,28 +633,63 @@ func waitForMesheryContainer(client dockerComposeClient) error {
 	return errors.New("timeout: Meshery container did not start within the expected time. Please check the logs above for more details")
 }
 
-// tcpCheckEndpoint probes whether the Meshery endpoint accepts connections.
-// Tests replace it to control the probe.
-var tcpCheckEndpoint = meshkitutils.TcpCheck
+// mesheryReadyTimeout bounds one readiness request, so a server that accepts the
+// connection but does not answer cannot hang the wait.
+const mesheryReadyTimeout = 5 * time.Second
 
-func waitForMesheryEndpoint(endpoint meshkitutils.HostPort) {
+// isMesheryReady reports whether Meshery Server answers at the endpoint of a
+// context. An open port is not enough: Docker accepts connections on a published
+// port as soon as the container starts, before the server listens on it.
+func isMesheryReady(endpoint string) bool {
+	if !strings.Contains(endpoint, "://") {
+		endpoint = utils.EndpointProtocol + "://" + endpoint
+	}
+
+	client := http.Client{Timeout: mesheryReadyTimeout}
+	resp, err := client.Get(endpoint + "/healthz/ready")
+	if err != nil {
+		return false
+	}
+	utils.SafeClose(resp.Body)
+
+	// A server that is not ready, or a proxy in front of one, answers 5xx. Any
+	// other status is an answer from Meshery: a release that predates the health
+	// endpoint does not return 200 for it.
+	return resp.StatusCode < http.StatusInternalServerError
+}
+
+// waitForMesheryEndpoint waits until Meshery Server answers at the endpoint. It
+// fails if the Meshery container stops. A server that is still starting when the
+// wait ends is only warned about, because it may yet become ready.
+func waitForMesheryEndpoint(client dockerComposeClient, endpoint string) error {
 	spinner := newSystemSpinner("Verifying Meshery endpoint accessibility...", "\nMeshery endpoint is accessible.")
 	spinner.Start()
-	accessible := false
-	defer func() { stopSpinnerWithResult(spinner, accessible) }()
 
 	const maxEndpointRetries = 30
 	for i := 0; i < maxEndpointRetries; i++ {
 		sleepFn(2 * time.Second)
-		if tcpCheckEndpoint(&endpoint, nil) {
-			accessible = true
+		if isMesheryReady(endpoint) {
 			utils.Log.Info("Meshery is now running!")
-			return
+			stopSpinnerWithResult(spinner, true)
+			return nil
+		}
+
+		// A failed lookup does not mean that Meshery stopped, so keep waiting.
+		containers, err := client.Ps(context.Background(), utils.DockerComposeFile)
+		if err != nil {
+			utils.Log.Debugf("failed to fetch the list of containers: %v", err)
+			continue
+		}
+		if container := stoppedMesheryContainer(containers); container != nil {
+			stopSpinnerWithResult(spinner, false)
+			return mesheryContainerStoppedError(client, container)
 		}
 	}
 
 	utils.Log.Warn(ErrMesheryEndpointNotAccessible())
 	utils.Log.Info("You can check the status later with: mesheryctl system status")
+	stopSpinnerWithResult(spinner, false)
+	return nil
 }
 
 // newKubeClient creates the Kubernetes client used to deploy Meshery. Tests

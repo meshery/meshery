@@ -4902,6 +4902,24 @@
       "suggestedRemediation": [
         "Check connectivity to the Kubernetes API server and retry logs for the named pod and container."
       ]
+    },
+    {
+      "code": "mesheryctl-1311",
+      "moniker": "ErrMesheryContainerStoppedCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1311",
+      "severity": "alert",
+      "shortDescription": "Meshery failed to start",
+      "longDescription": "The Meshery container stopped while starting",
+      "probableCause": [
+        "Meshery Server exited, for example because of an invalid provider or environment variable in the current context"
+      ],
+      "suggestedRemediation": [
+        "Check the Meshery logs for the reason. Review the current context with `mesheryctl system context view`, correct it, and run `mesheryctl system start` again"
+      ]
     }
   ],
   "schemaVersion": 2
