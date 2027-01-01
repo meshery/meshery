@@ -14,6 +14,7 @@ import (
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
@@ -1176,6 +1177,15 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToDifferentCo
 // Covers the idempotent non-race path where GetK8sContext already returns the
 // context linked to the same connection ID being registered.
 func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnectionIsIdempotent(t *testing.T) {
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/livez" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(apiServer.Close)
+
 	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "test.db")})
 	if err != nil {
 		t.Fatalf("open database: %v", err)
@@ -1191,10 +1201,10 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnect
 		ID:           ctxID,
 		Name:         "k8s-same-owner",
 		ConnectionID: ownerID.String(),
-		Server:       "https://127.0.0.1:1",
+		Server:       apiServer.URL,
 		Cluster: map[string]interface{}{
 			"name":    "k8s-same-owner",
-			"cluster": map[string]interface{}{"server": "https://127.0.0.1:1"},
+			"cluster": map[string]interface{}{"server": apiServer.URL},
 		},
 		Auth: map[string]interface{}{
 			"name": "k8s-same-owner",
@@ -1202,6 +1212,11 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnect
 		},
 	}).Error; err != nil {
 		t.Fatalf("save k8s context: %v", err)
+	}
+	if _, err := (&models.ConnectionPersister{DB: &db}).SaveConnection(&connections.Connection{
+		ID: ownerID, Name: "owner", Kind: "kubernetes", Status: connections.DISCOVERED,
+	}); err != nil {
+		t.Fatalf("save connection: %v", err)
 	}
 
 	systemID := uuid.Must(uuid.NewV4())
@@ -1213,6 +1228,7 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnect
 		log:                                     newTestLogger(t),
 		SystemID:                                &systemID,
 		ConnectionToStateMachineInstanceTracker: tracker,
+		MesheryCtrlsHelper: models.NewMesheryControllersHelper(newTestLogger(t), controllers.OperatorDeploymentConfig{}, &db, nil, nil, nil),
 	}
 	provider := &models.DefaultLocalProvider{
 		ConnectionPersister:        &models.ConnectionPersister{DB: &db},
@@ -1233,6 +1249,7 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnect
 	user := &models.User{ID: uuid.Must(uuid.NewV4())}
 	ctx := context.WithValue(context.Background(), models.UserCtxKey, user)
 	ctx = context.WithValue(ctx, models.SystemIDKey, h.SystemID)
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "")
 	req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/register", bytes.NewReader(body)).WithContext(ctx)
 	rec := httptest.NewRecorder()
 
