@@ -51,20 +51,20 @@ vi.mock('lib/event-types', () => ({
   EVENT_TYPES: { INFO: 'info', ERROR: 'error' },
 }));
 
-vi.mock('./SpacesSwitcher/hooks', () => ({
+vi.mock('./SpacesSwitcher/hooks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./SpacesSwitcher/hooks')>()),
   handleUpdateViewVisibility: vi.fn(),
-  viewPath: (view: any) => `/views/${view?.id}`,
 }));
+
+vi.mock('@/utils/utils', () => ({}));
+vi.mock('@/rtk-query/design', () => ({}));
+vi.mock('@/store/slices/mesheryUi', () => ({}));
 
 vi.mock('@/store/ProviderStoreWrapper', () => ({
   default: ({ children }: any) => <div data-testid="provider-wrapper">{children}</div>,
 }));
 
 vi.mock('css/icons.styles', () => ({ iconLarge: {} }));
-
-vi.mock('@/utils/Enum', () => ({
-  VIEW_VISIBILITY: { PUBLIC: 'public', PRIVATE: 'private' },
-}));
 
 vi.mock('@/assets/icons', () => ({
   Lock: () => <svg data-testid="lock" />,
@@ -118,13 +118,14 @@ vi.mock('@sistent/sistent', () => {
         {children}
       </div>
     ),
-    Modal: ({ open, closeModal, title, children }: any) =>
-      open ? (
+    Modal: ({ isOpen, onClose, title, actions, children }: any) =>
+      isOpen ? (
         <div data-testid="modal" data-title={title}>
-          <button onClick={closeModal} aria-label="modal-close">
+          <button onClick={onClose} aria-label="modal-close">
             close
           </button>
           {children}
+          <div>{actions}</div>
         </div>
       ) : null,
     ModalBody: ({ children }: any) => <div data-testid="modal-body">{children}</div>,
@@ -175,6 +176,7 @@ describe('ViewInfoModal_', () => {
     mockViewQuery = {
       data: {
         id: 'v1',
+        name: 'Production & QA',
         userId: 'user-1',
         visibility: 'public',
         createdAt: '2024-01-01T00:00:00Z',
@@ -202,6 +204,10 @@ describe('ViewInfoModal_', () => {
     viewName: 'My View',
     metadata: { notes: 'init' },
   };
+  const expectedViewLink = new URL(
+    '?mode=operator&type=view&id=v1&name=Production+%26+QA',
+    window.location.href,
+  ).href;
 
   it('renders modal with view name', () => {
     render(<ViewInfoModal_ {...baseProps} />);
@@ -326,7 +332,7 @@ describe('ViewInfoModal_', () => {
     try {
       render(<ViewInfoModal_ {...baseProps} />);
       await user.click(screen.getByTestId('copy-button'));
-      expect(copiedText).toBe('/views/v1');
+      expect(copiedText).toBe(expectedViewLink);
       expect(notify).toHaveBeenCalledWith({
         message: 'Link copied to clipboard',
         event_type: 'info',
@@ -349,7 +355,7 @@ describe('ViewInfoModal_', () => {
 
     await user.click(screen.getByTestId('copy-button'));
 
-    expect(writeText).toHaveBeenCalledWith('/views/v1');
+    expect(writeText).toHaveBeenCalledWith(expectedViewLink);
     expect(notify).toHaveBeenCalledWith({
       message: 'Link copied to clipboard',
       event_type: 'info',
