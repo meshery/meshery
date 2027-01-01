@@ -101,16 +101,16 @@ Create a component definition as a JSON file, placing this new definition file i
 
 <a id="component-testing"></a>
 
-#### 4. Component Authoring Best Practices and Considerations
+### 4. Component Authoring Best Practices and Considerations
 
-##### General
+#### General
 
 1. Use camelCasing as the formatting convention.
 2. Increment the component definition using the `version` property with each change published.
 
 <a class="anchorjs-link" id="component-contribution"></a>
 
-#### 5. Contribute your component to the Meshery project
+### 5. Contribute your component to the Meshery project
 
 Submit a pull request to the Meshery repository with your new component definition, so that all users can benefit from the component(s) you have defined.
 

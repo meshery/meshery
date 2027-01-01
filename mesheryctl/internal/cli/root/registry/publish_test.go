@@ -194,3 +194,93 @@ func TestPublishUsesRelationships(t *testing.T) {
 	assert.False(t, publishUsesRelationships("remote-provider", ""))
 	assert.False(t, publishUsesRelationships("meshery", ""))
 }
+
+func TestRemoteProviderSystem_ReturnsErrorOnIconFailure(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	origModels := models
+	origComponents := components
+	origModelsOutputPath := modelsOutputPath
+	origImgsOutputPath := imgsOutputPath
+	t.Cleanup(func() {
+		models = origModels
+		components = origComponents
+		modelsOutputPath = origModelsOutputPath
+		imgsOutputPath = origImgsOutputPath
+	})
+
+	tmpRoot := t.TempDir()
+	workDir := filepath.Join(tmpRoot, "mesheryctl")
+	require.NoError(t, os.MkdirAll(workDir, 0o755))
+	chdir(t, workDir)
+
+	// Block icon directory creation with a regular file.
+	blockedImgs := filepath.Join(tmpRoot, "blocked-imgs")
+	require.NoError(t, os.WriteFile(blockedImgs, []byte("not-a-dir"), 0o644))
+
+	models = []meshkitRegistryUtils.ModelCSV{
+		{
+			Registrant:       "test",
+			Model:            "failing-model",
+			ModelDisplayName: "Failing Model",
+		},
+	}
+	components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+	modelsOutputPath = filepath.Join(tmpRoot, "models")
+	imgsOutputPath = "blocked-imgs"
+
+	err := remoteProviderSystem()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failing-model")
+}
+
+func TestWebsiteSystem_ReturnsErrorInsteadOfFatalExit(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	origModels := models
+	origComponents := components
+	origRelationships := relationships
+	origOutputFormat := outputFormat
+	origModelsOutputPath := modelsOutputPath
+	origImgsOutputPath := imgsOutputPath
+	t.Cleanup(func() {
+		models = origModels
+		components = origComponents
+		relationships = origRelationships
+		outputFormat = origOutputFormat
+		modelsOutputPath = origModelsOutputPath
+		imgsOutputPath = origImgsOutputPath
+	})
+
+	tmpRoot := t.TempDir()
+	workDir := filepath.Join(tmpRoot, "mesheryctl")
+	require.NoError(t, os.MkdirAll(workDir, 0o755))
+	chdir(t, workDir)
+
+	blockedPath := filepath.Join(tmpRoot, "blocked")
+	require.NoError(t, os.WriteFile(blockedPath, []byte("not-a-dir"), 0o644))
+
+	models = []meshkitRegistryUtils.ModelCSV{
+		{
+			Registrant:       "test",
+			Model:            "failing-model",
+			ModelDisplayName: "Failing Model",
+		},
+	}
+	components = map[string]map[string][]meshkitRegistryUtils.ComponentCSV{}
+	relationships = nil
+	imgsOutputPath = "blocked"
+
+	for _, format := range []string{"mdx", "md", "js"} {
+		t.Run(format, func(t *testing.T) {
+			outputFormat = format
+			modelsOutputPath = "models"
+			if format == "js" {
+				modelsOutputPath = filepath.Join("meshery.io", "integrations")
+			}
+			err := websiteSystem()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "failing-model")
+		})
+	}
+}

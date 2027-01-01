@@ -145,6 +145,7 @@ const ConnectionTable = ({
     removeConnectionFromEnvironment,
     saveEnvironment,
     updateConnectionStatus,
+    renameConnection,
   } = useConnectionActions({ organizationId: organization?.id });
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const [configureConnection, setConfigureConnection] = useState<ConfigurableConnection | null>(
@@ -559,6 +560,16 @@ const ConnectionTable = ({
   const filteredConnectionsRef = useRef(filteredConnections);
   filteredConnectionsRef.current = filteredConnections;
 
+  // The Name cell keeps this callback from the tableCols snapshot below, so it reads the
+  // current page's connections through the ref rather than the list it was built with.
+  const handleRenameConnection = useCallback(
+    async (connectionId: string, newName: string) => {
+      const connection = filteredConnectionsRef.current.find((conn) => conn.id === connectionId);
+      return connection ? renameConnection(connection, newName) : false;
+    },
+    [renameConnection],
+  );
+
   const handleActionMenuOpen = useCallback((event, tableMeta: RowData) => {
     event.stopPropagation();
     setAnchorEl(event.currentTarget);
@@ -635,6 +646,7 @@ const ConnectionTable = ({
     isEnvironmentsSuccess,
     updatingConnection,
     handleDeleteConnection,
+    handleRenameConnection,
     handleEnvironmentSelect,
     handleStatusChange,
     handleActionMenuOpen,
