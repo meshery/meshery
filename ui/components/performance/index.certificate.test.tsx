@@ -4,8 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { SistentThemeProvider } from '@sistent/sistent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { saveProfileSpy, USER_PREF_RESULT, REDUX_STATE } = vi.hoisted(() => ({
+const { saveProfileSpy, notifySpy, USER_PREF_RESULT, REDUX_STATE } = vi.hoisted(() => ({
   saveProfileSpy: vi.fn(),
+  notifySpy: vi.fn(),
   USER_PREF_RESULT: { data: undefined, isSuccess: false },
   REDUX_STATE: { ui: { selectedK8sContexts: ['all'], k8sConfig: [] } },
 }));
@@ -21,7 +22,7 @@ vi.mock('react-redux', () => ({
 vi.mock('@/store/slices/mesheryUi', () => ({ updateProgress: vi.fn() }));
 vi.mock('@/store/slices/prefTest', () => ({ updateLoadTest: vi.fn() }));
 vi.mock('../../utils/hooks/useNotification', () => ({
-  useNotification: () => ({ notify: vi.fn() }),
+  useNotification: () => ({ notify: notifySpy }),
 }));
 vi.mock('@/graphql/queries/ControlPlanesQuery', () => ({ default: vi.fn() }));
 vi.mock('../../rtk-query', () => ({ api: { util: { invalidateTags: vi.fn() } } }));
@@ -69,6 +70,7 @@ describe('performance form certificate selection', () => {
   beforeEach(() => {
     saveProfileSpy.mockReset();
     saveProfileSpy.mockReturnValue({ unwrap: () => new Promise(() => {}) });
+    notifySpy.mockReset();
   });
 
   afterEach(() => {
@@ -86,7 +88,11 @@ describe('performance form certificate selection', () => {
   });
 
   describe('with reads in flight', () => {
-    const reads: Array<(content: string) => void> = [];
+    const reads: Array<{
+      load: (content: string) => void;
+      error: () => void;
+      abort: () => void;
+    }> = [];
 
     beforeEach(() => {
       reads.length = 0;
@@ -95,9 +101,17 @@ describe('performance form certificate selection', () => {
         class extends EventTarget {
           result = '';
           readAsText() {
-            reads.push((content) => {
-              this.result = content;
-              this.dispatchEvent(new Event('load'));
+            reads.push({
+              load: (content) => {
+                this.result = content;
+                this.dispatchEvent(new Event('load'));
+              },
+              error: () => {
+                this.dispatchEvent(new Event('error'));
+              },
+              abort: () => {
+                this.dispatchEvent(new Event('abort'));
+              },
             });
           }
         },
@@ -113,7 +127,7 @@ describe('performance form certificate selection', () => {
       await renderForm();
       selectCertificate('ca.crt');
       fireEvent.click(screen.getByText('Clear'));
-      act(() => reads[0]('CERT'));
+      act(() => reads[0].load('CERT'));
 
       expect(savedCertificate()).toEqual({ name: undefined, file: undefined });
     });
@@ -122,8 +136,8 @@ describe('performance form certificate selection', () => {
       await renderForm();
       selectCertificate('older.crt');
       selectCertificate('newer.crt');
-      act(() => reads[1]('NEWER'));
-      act(() => reads[0]('OLDER'));
+      act(() => reads[1].load('NEWER'));
+      act(() => reads[0].load('OLDER'));
 
       expect(savedCertificate()).toEqual({ name: 'newer.crt', file: 'NEWER' });
     });
@@ -133,6 +147,53 @@ describe('performance form certificate selection', () => {
       selectCertificate('new.crt');
 
       expect(savedCertificate()).toEqual({ name: 'new.crt', file: undefined });
+    });
+
+    it('clears the certificate and notifies when the current read fails', async () => {
+      await renderForm();
+      selectCertificate('broken.crt');
+      expect(screen.getByDisplayValue('broken.crt')).toBeInTheDocument();
+
+      act(() => reads[0].error());
+
+      expect(screen.queryByDisplayValue('broken.crt')).toBeNull();
+      expect(screen.getByLabelText('Upload SSL Certificate e.g. .crt file')).toHaveValue('');
+      expect(savedCertificate()).toEqual({ name: undefined, file: undefined });
+      expect(notifySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Failed to read CA certificate broken.crt',
+        }),
+      );
+    });
+
+    it('clears the certificate and notifies when the current read is aborted', async () => {
+      await renderForm();
+      selectCertificate('aborted.crt');
+      expect(screen.getByDisplayValue('aborted.crt')).toBeInTheDocument();
+
+      act(() => reads[0].abort());
+
+      expect(screen.queryByDisplayValue('aborted.crt')).toBeNull();
+      expect(screen.getByLabelText('Upload SSL Certificate e.g. .crt file')).toHaveValue('');
+      expect(savedCertificate()).toEqual({ name: undefined, file: undefined });
+      expect(notifySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Reading CA certificate aborted.crt was aborted',
+        }),
+      );
+    });
+
+    it('ignores a stale read failure after a newer certificate is selected', async () => {
+      await renderForm();
+      selectCertificate('older.crt');
+      selectCertificate('newer.crt');
+      act(() => reads[1].load('NEWER'));
+      act(() => reads[0].error());
+      act(() => reads[0].abort());
+
+      expect(screen.getByDisplayValue('newer.crt')).toBeInTheDocument();
+      expect(savedCertificate()).toEqual({ name: 'newer.crt', file: 'NEWER' });
+      expect(notifySpy).not.toHaveBeenCalled();
     });
   });
 

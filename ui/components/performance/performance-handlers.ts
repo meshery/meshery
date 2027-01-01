@@ -29,6 +29,7 @@ export interface PerformanceFormSetters {
   isAdditionalOptionsEditCurrent: (version: number) => boolean;
   beginCaCertificateEdit: () => number;
   isCaCertificateEditCurrent: (version: number) => boolean;
+  onCaCertificateReadError?: (fileName: string, reason: 'error' | 'abort') => void;
 }
 
 export const shouldDisablePerformanceTest = (url: string, additionalOptions: unknown) => {
@@ -72,6 +73,7 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
     isAdditionalOptionsEditCurrent,
     beginCaCertificateEdit,
     isCaCertificateEditCurrent,
+    onCaCertificateReadError,
   } = setters;
   let currentUrl = url;
   const getCurrentUrl = () => (getUrl ? getUrl() : currentUrl);
@@ -95,6 +97,12 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
           file: evt?.target?.result,
         });
       });
+      const handleReadFailure = (reason: 'error' | 'abort') => {
+        if (!isCaCertificateEditCurrent(editVersion)) return;
+        onCaCertificateReadError?.(file.name, reason);
+      };
+      reader.addEventListener('error', () => handleReadFailure('error'));
+      reader.addEventListener('abort', () => handleReadFailure('abort'));
       reader.readAsText(file);
     }
 

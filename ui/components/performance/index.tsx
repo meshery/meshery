@@ -159,6 +159,20 @@ const MesheryPerformanceComponent_ = (props) => {
       return caCertificateEditVersionRef.current;
     },
     isCaCertificateEditCurrent: (version) => caCertificateEditVersionRef.current === version,
+    onCaCertificateReadError: (fileName, reason) => {
+      setCaCertificate({});
+      setMetadata((prev) => ({
+        ...prev,
+        ca_certificate: {},
+      }));
+      notify({
+        message:
+          reason === 'abort'
+            ? `Reading CA certificate ${fileName} was aborted`
+            : `Failed to read CA certificate ${fileName}`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+    },
   });
 
   const handleDurationChange = (event, newValue) => {
