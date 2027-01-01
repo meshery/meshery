@@ -55,7 +55,7 @@ export function buildFiltersTableOptions({
     page,
     print: false,
     download: false,
-    sortOrder: {
+      direction: activeSortOrder.split(' ')[1] || 'desc',
       name: activeSortOrder.split(' ')[0],
       direction: activeSortOrder.split(' ')[1],
     },
