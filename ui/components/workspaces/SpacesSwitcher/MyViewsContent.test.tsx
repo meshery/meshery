@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -59,8 +59,12 @@ vi.mock('./hooks', () => ({
 }));
 vi.mock('../ShareWorkspaceModal', () => ({ default: () => null }));
 
+let heldRefetch: () => void;
+
 // Stands in for the list: "Load more" is what infinite scroll does, and
 // "Refetch" is what the list calls after a view is deleted or changed.
+// "Start change" keeps the refetch of that render, as a caller does while it
+// awaits the request that deletes or changes a view.
 vi.mock('./MainViewsContent', () => ({
   default: ({ views, page, setPage, refetch, isFetching }: any) => (
     <div aria-busy={isFetching} data-testid="views">
@@ -71,6 +75,13 @@ vi.mock('./MainViewsContent', () => ({
       ))}
       <button onClick={() => setPage(page + 1)}>Load more</button>
       <button onClick={refetch}>Refetch</button>
+      <button
+        onClick={() => {
+          heldRefetch = refetch;
+        }}
+      >
+        Start change
+      </button>
     </div>
   ),
 }));
@@ -162,5 +173,43 @@ describe('MyViewsContent refetch', () => {
 
     expect(shownViews()).toEqual(['view-1', 'view-3', 'view-4', 'view-5']);
     expect(requestedPages).toEqual([0, 0]);
+  });
+
+  it('reloads from the first page when another page loads before a delete finishes', async () => {
+    serverViews = viewIds(1, 15);
+    renderMyViews();
+    await settled(1);
+    fireEvent.click(screen.getByText('Start change'));
+    fireEvent.click(screen.getByText('Load more'));
+    await settled(2);
+    expect(shownViews()).toEqual(viewIds(1, 15));
+
+    serverViews = serverViews.filter((id) => id !== 'view-3');
+    act(() => heldRefetch());
+    await settled(3);
+
+    expect(shownViews()).toEqual(['view-1', 'view-2', ...viewIds(4, 11)]);
+    expect(requestedPages).toEqual([0, 1, 0]);
+  });
+
+  it('shows the second of two changes started past the first page', async () => {
+    serverViews = viewIds(1, 15);
+    renderMyViews();
+    await settled(1);
+    fireEvent.click(screen.getByText('Load more'));
+    await settled(2);
+    fireEvent.click(screen.getByText('Start change'));
+
+    serverViews = serverViews.filter((id) => id !== 'view-2');
+    act(() => heldRefetch());
+    await settled(3);
+    expect(shownViews()).toEqual(['view-1', ...viewIds(3, 11)]);
+
+    serverViews = serverViews.filter((id) => id !== 'view-5');
+    act(() => heldRefetch());
+    await settled(4);
+
+    expect(shownViews()).toEqual(['view-1', 'view-3', 'view-4', ...viewIds(6, 12)]);
+    expect(requestedPages).toEqual([0, 1, 0, 0]);
   });
 });

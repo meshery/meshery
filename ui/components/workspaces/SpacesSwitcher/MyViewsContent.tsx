@@ -1,6 +1,6 @@
 import { useGetLoggedInUserQuery } from '@/rtk-query/user';
 import { Box, Grid2, PromptComponent, useTheme } from '@sistent/sistent';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useFetchViewsQuery } from '@/rtk-query/view';
 import { RESOURCE_TYPE, VISIBILITY } from '@/utils/Enum';
 import MainViewsContent from './MainViewsContent';
@@ -85,13 +85,18 @@ const MyViewsContent = () => {
   const { handleDelete } = useContentDelete(modalRef);
   const { handleViewDownload } = useContentDownload();
 
+  const pageRef = useRef(filters.page);
+  useEffect(() => {
+    pageRef.current = filters.page;
+  }, [filters.page]);
+
   // Reload from the first page. Past it, changing the page is what refetches:
   // also calling refetchViews would request the current page, append it to the
   // merged cache entry again, and keep page 0 from being requested.
   const refetch = useCallback(() => {
-    if (filters.page > 0) setPage(0);
+    if (pageRef.current > 0) setPage(0);
     else refetchViews();
-  }, [filters.page, refetchViews, setPage]);
+  }, [refetchViews, setPage]);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
