@@ -12,7 +12,12 @@ vi.mock('@sistent/sistent', () => ({
   Box: ({ children }: any) => <div>{children}</div>,
   Grid2: ({ children }: any) => <div>{children}</div>,
   PromptComponent: React.forwardRef(() => null),
-  StyledSearchBar: ({ endAdornment }: any) => <div>{endAdornment}</div>,
+  StyledSearchBar: ({ placeholder, value, onChange, endAdornment }: any) => (
+    <div>
+      <input placeholder={placeholder} value={value} onChange={onChange} />
+      {endAdornment}
+    </div>
+  ),
   useTheme: () => ({ palette: { text: { default: '#000' } } }),
 }));
 
@@ -112,13 +117,14 @@ const holdResponse = (key: string) => {
 const holdDelete = (id: string) => holdResponse(id);
 const holdPage = (page: number) => holdResponse(`page-${page}`);
 
-// A list response holds the views stored when its request arrived, so a delete
-// that finishes while it is loading is missing from it.
+// A list response holds the matching views stored when its request arrived, so a
+// delete that finishes while it is loading is missing from it.
 const startProvider = (ids: string[]) => {
   let stored = ids;
   global.fetch = vi.fn(async (request: Request) => {
     const url = new URL(request.url);
-    const listed = stored;
+    const search = url.searchParams.get('search') ?? '';
+    const listed = stored.filter((id) => id.includes(search));
     await new Promise((resolve) => setTimeout(resolve, RESPONSE_DELAY_MS));
     if (request.method === 'DELETE') {
       const deletedId = url.pathname.split('/').pop() as string;
@@ -158,6 +164,8 @@ const expectViews = (ids: string[], total: number) =>
     { timeout: 3000 },
   );
 
+const searchFor = (text: string) =>
+  fireEvent.change(screen.getByPlaceholderText('Search Views'), { target: { value: text } });
 const loadMore = () => fireEvent.click(screen.getByText('Load more'));
 const deleteView = (id: string) => fireEvent.click(screen.getByLabelText(`Delete ${id}`));
 const refetchList = () => fireEvent.click(screen.getByText('Refetch'));
@@ -305,5 +313,18 @@ describe('MyViewsContent refetch', () => {
     finishReload();
 
     await expectViews(viewIds(1, 15), 15);
+  });
+
+  it('shows the results of a search typed while the first page is loading', async () => {
+    startProvider(viewIds(1, 25));
+    const finishFirstPage = holdPage(0);
+    renderMyViews();
+
+    searchFor('view-1');
+    finishFirstPage();
+
+    await expectViews(['view-1', ...viewIds(10, 18)], 11);
+    loadMore();
+    await expectViews(['view-1', ...viewIds(10, 19)], 11);
   });
 });
