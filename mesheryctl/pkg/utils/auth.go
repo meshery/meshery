@@ -317,7 +317,7 @@ func UpdateAuthDetails(filepath string) error {
 	return WriteTokenFile(filepath, data)
 }
 
-// readTokenFile reads the auth token file. A missing file means the user is
+// readTokenFile reads the auth token file. A missing file means that the user is
 // not logged in, so it maps to ErrUnauthenticated; any other read failure
 // maps to ErrFileRead.
 func readTokenFile(filepath string) ([]byte, error) {
