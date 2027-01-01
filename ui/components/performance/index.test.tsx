@@ -711,4 +711,74 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       globalThis.FileReader = originalFileReader;
     }
   });
+
+  it('resets CA certificate and restores default fortio load generator on clear', async () => {
+    savePerformanceProfileSpy.mockReturnValue({
+      unwrap: () => Promise.resolve({ id: 'prof-2', name: 'second' }),
+    });
+
+    render(
+      <MesheryPerformanceComponent
+        url="https://first.example.com"
+        metadata={{ ca_certificate: { name: 'ca.crt', file: 'CERTDATA' } }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(performanceFormSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          loadGenerator: 'fortio',
+          caCertificate: { name: 'ca.crt', file: 'CERTDATA' },
+          metadata: expect.objectContaining({
+            ca_certificate: { name: 'ca.crt', file: 'CERTDATA' },
+          }),
+        }),
+      );
+    });
+
+    const initialFormProps = performanceFormSpy.mock.calls.at(-1)?.[0];
+    act(() => {
+      initialFormProps.handleChange('loadGenerator')({ target: { value: 'wrk2' } });
+    });
+
+    expect(performanceFormSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        loadGenerator: 'wrk2',
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId('clear-btn'));
+
+    expect(performanceFormSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        url: '',
+        loadGenerator: 'fortio',
+        caCertificate: {},
+        metadata: expect.objectContaining({
+          ca_certificate: {},
+        }),
+      }),
+    );
+
+    const clearedFormProps = performanceFormSpy.mock.calls.at(-1)?.[0];
+    act(() => {
+      clearedFormProps.handleChange('url')({ target: { value: 'https://second.example.com' } });
+    });
+
+    fireEvent.click(screen.getByTestId('save-profile-btn'));
+
+    await waitFor(() => {
+      expect(savePerformanceProfileSpy).toHaveBeenCalledTimes(1);
+    });
+
+    expect(savePerformanceProfileSpy).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        endpoints: ['https://second.example.com'],
+        loadGenerators: ['fortio'],
+        metadata: expect.objectContaining({
+          ca_certificate: { file: undefined, name: undefined },
+        }),
+      }),
+    });
+  });
 });
