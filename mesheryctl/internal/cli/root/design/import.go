@@ -322,7 +322,7 @@ func readPatternFromFile(filePath string) (*pattern.PatternFile, error) {
 	if err != nil {
 		return nil, utils.ErrFileRead(err)
 	}
-	if err := ensureDesignContent(fileContent); err != nil {
+	if err := ensureSingleDesignContent(fileContent); err != nil {
 		return nil, err
 	}
 

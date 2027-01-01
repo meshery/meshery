@@ -215,7 +215,7 @@ func fetchDesignFile(fileURL string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := ensureDesignContent(content); err != nil {
+	if err := ensureSingleDesignContent(content); err != nil {
 		return nil, err
 	}
 	return content, nil
