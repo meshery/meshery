@@ -38,7 +38,6 @@ const PerformanceFormActions: React.FC<PerformanceFormActionsProps> = ({
         color="primary"
         size="large"
         sx={{ marginLeft: '1rem' }}
-        disabled={disableTest}
         onClick={onAbort}
       >
         Clear

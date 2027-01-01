@@ -7523,24 +7523,31 @@ func (l *RemoteProvider) DeleteWorkspace(req *http.Request, workspaceID string) 
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID)
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
 		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -7570,24 +7577,31 @@ func (l *RemoteProvider) UpdateWorkspace(req *http.Request, env *workspace.Works
 	}
 	bf := bytes.NewBuffer(_env)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID)
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodPut, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
 		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -7654,24 +7668,31 @@ func (l *RemoteProvider) RemoveEnvironmentFromWorkspace(req *http.Request, works
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/environments/" + environmentID)
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/environments/" + environmentID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
 		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -7843,24 +7864,31 @@ func (l *RemoteProvider) RemoveDesignFromWorkspace(req *http.Request, workspaceI
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/designs/" + designID)
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/designs/" + designID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
 		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
