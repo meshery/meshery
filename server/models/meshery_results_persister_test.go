@@ -157,3 +157,32 @@ func TestGetAllResultsFiltersByDateRangeNewestFirst(t *testing.T) {
 		})
 	}
 }
+
+// Runs started within the same second still come back newest first.
+func TestGetAllResultsOrdersWithinOneSecond(t *testing.T) {
+	persister := newMesheryResultsPersisterForTest(t)
+	base := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	// The ids run the other way, so the id tiebreaker alone would list early first.
+	for _, run := range []struct {
+		name, id string
+		offset   time.Duration
+	}{
+		{"early", "00000000-0000-0000-0000-000000000003", 100 * time.Millisecond},
+		{"middle", "00000000-0000-0000-0000-000000000002", 500 * time.Millisecond},
+		{"late", "00000000-0000-0000-0000-000000000001", 900 * time.Millisecond},
+	} {
+		start := base.Add(run.offset)
+		data, err := json.Marshal(&MesheryResult{Name: run.name, TestStartTime: &start})
+		require.NoError(t, err)
+		require.NoError(t, persister.WriteResult(core.Uuid(uuid.Must(uuid.FromString(run.id))), data))
+	}
+
+	for page, want := range []string{"late", "middle", "early"} {
+		b, err := persister.GetAllResults(uint64(page), 1, "", "", nil)
+		require.NoError(t, err)
+		var got MesheryResultPage
+		require.NoError(t, json.Unmarshal(b, &got))
+		require.Len(t, got.Results, 1)
+		require.Equal(t, want, got.Results[0].Name, "page %d", page)
+	}
+}

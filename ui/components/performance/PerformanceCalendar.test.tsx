@@ -1,11 +1,13 @@
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { Calendar } from 'react-big-calendar';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PerformanceCalendar from './PerformanceCalendar';
 
 const { calendar, query } = vi.hoisted(() => ({
-  calendar: vi.fn((_props: { events: unknown[] }) => null),
+  calendar: vi.fn(
+    (_props: { events: unknown[]; onRangeChange?: (range: unknown) => void }) => null,
+  ),
   query: vi.fn(),
 }));
 vi.mock('./style', () => ({ CalendarComponent: calendar }));
@@ -202,5 +204,34 @@ describe.each(['day', 'week'])('%s view', (view) => {
     const left = (name: string) => parseFloat(event(name).style.left);
     expect(left('Long')).toBeLessThan(left('Middle'));
     expect(left('Middle')).toBeLessThan(left('Short'));
+  });
+});
+
+describe('requested date range', () => {
+  const requested = () => {
+    const { from, to } = query.mock.lastCall![0];
+    return { from, to };
+  };
+
+  it.each([
+    ['day view', [new Date(2026, 11, 10, 0, 0)], { from: '2026-12-09', to: '2026-12-11' }],
+    [
+      'week view',
+      [new Date(2026, 10, 29), new Date(2026, 10, 30), new Date(2026, 11, 5)],
+      { from: '2026-11-28', to: '2026-12-06' },
+    ],
+    [
+      'month view',
+      { start: new Date(2026, 10, 29), end: new Date(2027, 0, 9, 23, 59, 59) },
+      { from: '2026-11-28', to: '2027-01-10' },
+    ],
+  ])('asks for the visible days of the %s, one day either side', (_, range, want) => {
+    vi.stubEnv('TZ', 'UTC');
+    query.mockReturnValue({ data: { results: [] } });
+    render(<PerformanceCalendar style={{}} />);
+
+    act(() => calendar.mock.lastCall![0].onRangeChange!(range));
+
+    expect(requested()).toEqual(want);
   });
 });
