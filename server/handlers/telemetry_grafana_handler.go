@@ -314,6 +314,12 @@ func (h *Handler) GrafanaTelemetryBoardsHandler(w http.ResponseWriter, req *http
 //
 // GET /api/telemetry/grafana/{connectionID}/boards/{uid}
 func (h *Handler) GrafanaTelemetryBoardHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, p models.Provider) {
+	uid := strings.TrimSpace(mux.Vars(req)["uid"])
+	if uid == "" {
+		writeMeshkitError(w, ErrMissingRouteVariable("uid"), http.StatusBadRequest)
+		return
+	}
+
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
 
@@ -322,7 +328,7 @@ func (h *Handler) GrafanaTelemetryBoardHandler(w http.ResponseWriter, req *http.
 		writeMeshkitError(w, err, statusCode)
 		return
 	}
-	board, err := client.GetBoard(req.Context(), mux.Vars(req)["uid"])
+	board, err := client.GetBoard(req.Context(), uid)
 	if err != nil {
 		writeMeshkitError(w, ErrTelemetryGrafana(err, "board fetch"), http.StatusBadGateway)
 		return
@@ -356,6 +362,13 @@ func (h *Handler) GrafanaTelemetryDatasourcesHandler(w http.ResponseWriter, req 
 //
 // GET /api/telemetry/grafana/{connectionID}/query_range?ds=&query=&start=&end=&step=
 func (h *Handler) GrafanaTelemetryQueryRangeHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, p models.Provider) {
+	q := req.URL.Query()
+	dsUID := strings.TrimSpace(q.Get("ds"))
+	if dsUID == "" {
+		writeMeshkitError(w, ErrQueryGet("ds"), http.StatusBadRequest)
+		return
+	}
+
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
 
@@ -365,8 +378,6 @@ func (h *Handler) GrafanaTelemetryQueryRangeHandler(w http.ResponseWriter, req *
 		return
 	}
 
-	q := req.URL.Query()
-	dsUID := q.Get("ds")
 	params := url.Values{}
 	params.Set("query", q.Get("query"))
 	params.Set("start", q.Get("start"))

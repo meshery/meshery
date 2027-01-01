@@ -110,3 +110,79 @@ func TestWriteResultFallsBackToSaveTimeWithoutRunnerStartTime(t *testing.T) {
 		})
 	}
 }
+
+// The performance calendar asks for a range of days with from and to, and shows
+// each run on the date it was recorded on. The start times below are stored in
+// different offsets: the range compares the recorded dates, both ends included,
+// and the order compares the instants.
+func TestGetAllResultsFiltersByDateRangeNewestFirst(t *testing.T) {
+	persister := newMesheryResultsPersisterForTest(t)
+	for name, start := range map[string]time.Time{
+		"nov":       time.Date(2026, time.November, 15, 12, 0, 0, 0, time.UTC),
+		"dec-mid":   time.Date(2026, time.December, 10, 12, 0, 0, 0, time.FixedZone("UTC-5", -5*60*60)),
+		"dec-late":  time.Date(2026, time.December, 31, 23, 30, 0, 0, time.FixedZone("UTC+7", 7*60*60)),
+		"dec-west":  time.Date(2026, time.December, 31, 20, 0, 0, 0, time.FixedZone("UTC-5", -5*60*60)),
+		"jan-first": time.Date(2027, time.January, 1, 3, 0, 0, 0, time.FixedZone("UTC+5:30", 5*60*60+30*60)),
+		"jan":       time.Date(2027, time.January, 10, 8, 0, 0, 0, time.UTC),
+	} {
+		writeAndReadMesheryResult(t, persister, &MesheryResult{Name: name, TestStartTime: &start})
+	}
+
+	for _, tc := range []struct {
+		name, from, to string
+		page, size     uint64
+		want           []string
+		total          int
+	}{
+		{"no range", "", "", 0, 10, []string{"jan", "dec-west", "jan-first", "dec-late", "dec-mid", "nov"}, 6},
+		{"december", "2026-12-01", "2026-12-31", 0, 10, []string{"dec-west", "dec-late", "dec-mid"}, 3},
+		{"january", "2027-01-01", "2027-01-31", 0, 10, []string{"jan", "jan-first"}, 2},
+		{"from only", "2026-12-01", "", 0, 10, []string{"jan", "dec-west", "jan-first", "dec-late", "dec-mid"}, 5},
+		{"to is inclusive", "", "2026-12-10", 0, 10, []string{"dec-mid", "nov"}, 2},
+		{"malformed from is not applied", "2026-13-01", "2026-12-31", 0, 10, []string{"dec-west", "dec-late", "dec-mid", "nov"}, 4},
+		{"malformed to is not applied", "2027-01-01", "2027-02-30", 0, 10, []string{"jan", "jan-first"}, 2},
+		{"second page", "", "", 1, 1, []string{"dec-west"}, 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := persister.GetAllResults(tc.page, tc.size, tc.from, tc.to, nil)
+			require.NoError(t, err)
+			var got MesheryResultPage
+			require.NoError(t, json.Unmarshal(b, &got))
+			var names []string
+			for _, r := range got.Results {
+				names = append(names, r.Name)
+			}
+			require.Equal(t, tc.want, names)
+			require.Equal(t, tc.total, got.TotalCount)
+		})
+	}
+}
+
+// Runs started within the same second still come back newest first.
+func TestGetAllResultsOrdersWithinOneSecond(t *testing.T) {
+	persister := newMesheryResultsPersisterForTest(t)
+	base := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	// The ids run the other way, so the id tiebreaker alone would list early first.
+	for _, run := range []struct {
+		name, id string
+		offset   time.Duration
+	}{
+		{"early", "00000000-0000-0000-0000-000000000003", 100 * time.Millisecond},
+		{"middle", "00000000-0000-0000-0000-000000000002", 500 * time.Millisecond},
+		{"late", "00000000-0000-0000-0000-000000000001", 900 * time.Millisecond},
+	} {
+		start := base.Add(run.offset)
+		data, err := json.Marshal(&MesheryResult{Name: run.name, TestStartTime: &start})
+		require.NoError(t, err)
+		require.NoError(t, persister.WriteResult(core.Uuid(uuid.Must(uuid.FromString(run.id))), data))
+	}
+
+	for page, want := range []string{"late", "middle", "early"} {
+		b, err := persister.GetAllResults(uint64(page), 1, "", "", nil)
+		require.NoError(t, err)
+		var got MesheryResultPage
+		require.NoError(t, json.Unmarshal(b, &got))
+		require.Len(t, got.Results, 1)
+		require.Equal(t, want, got.Results[0].Name, "page %d", page)
+	}
+}
