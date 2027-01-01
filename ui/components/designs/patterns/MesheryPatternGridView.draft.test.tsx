@@ -127,6 +127,12 @@ vi.mock('../PublishDesignModal', () => ({ PublishDesignModal: () => null }));
 vi.mock('../export/ExportDesignModal', () => ({ default: () => null }));
 
 import MesheryPatternGrid from './MesheryPatternGridView';
+import { useDesignEdits } from './useDesignEdits';
+
+// Holds the edits the way the designs page does, above the list of cards.
+const Page = (props: Omit<MesheryPatternGridProps, 'designEdits'>) => (
+  <MesheryPatternGrid {...props} designEdits={useDesignEdits()} />
+);
 
 const file = (version: string, image: string) => `version: ${version}\nimage: ${image}\n`;
 
@@ -145,13 +151,26 @@ const setup = () => {
       selectedPattern: { show: false, pattern: null },
       publishModal: { open: false, name: '' },
     } as unknown as MesheryPatternGridProps;
-    return <MesheryPatternGrid {...props} />;
+    return <Page {...props} patterns={shown ? [pattern] : []} />;
   };
+  let shown = true;
+  let last: [string, string | undefined] = [file('0.0.1', 'nginx:1.27'), 't1'];
   const view = render(grid(file('0.0.1', 'nginx:1.27'), 't1'));
   return {
     handleSubmit,
-    refresh: (patternFile: string, updatedAt?: string) =>
-      view.rerender(grid(patternFile, updatedAt)),
+    refresh: (patternFile: string, updatedAt?: string) => {
+      last = [patternFile, updatedAt];
+      view.rerender(grid(patternFile, updatedAt));
+    },
+    // What a search or a page change does to a card.
+    hide: () => {
+      shown = false;
+      view.rerender(grid(...last));
+    },
+    show: () => {
+      shown = true;
+      view.rerender(grid(...last));
+    },
   };
 };
 
@@ -393,5 +412,126 @@ describe('MesheryPatternGrid unsaved edits', () => {
     await save();
 
     expect(handleSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ data: refreshed }));
+  });
+
+  it('sends the time of its own save when typed before the list shows that save', async () => {
+    const { handleSubmit } = setup();
+    handleSubmit.mockResolvedValueOnce({ patternFile: 'stored', updatedAt: 't2' });
+
+    enterFullscreen();
+    await save();
+    type(file('0.0.1', 'nginx:1.29'));
+    await save();
+
+    expect(handleSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expectedUpdatedAt: 't2' }),
+    );
+  });
+
+  it('keeps the edit when the card leaves the list and comes back', async () => {
+    const { handleSubmit, hide, show } = setup();
+    const edited = file('0.0.1', 'nginx:1.28');
+
+    enterFullscreen();
+    type(edited);
+    exitFullscreen();
+    hide();
+    show();
+    enterFullscreen();
+
+    expect(editor()).toHaveValue(edited);
+    await save();
+    expect(handleSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: edited, expectedUpdatedAt: 't1' }),
+    );
+  });
+
+  it('keeps the time the edit started from when the design changed while off the list', async () => {
+    const { handleSubmit, refresh, hide, show } = setup();
+    const edited = file('0.0.1', 'nginx:1.28');
+
+    enterFullscreen();
+    type(edited);
+    exitFullscreen();
+    hide();
+    refresh(file('0.0.2', 'nginx:1.20'), 't2');
+    show();
+    enterFullscreen();
+
+    expect(editor()).toHaveValue(edited);
+    await save();
+    expect(handleSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: edited, expectedUpdatedAt: 't1' }),
+    );
+  });
+
+  it.each(['before', 'after'])(
+    'takes the stored design when the save answers %s the card is back',
+    async (when) => {
+      const { handleSubmit, refresh, hide, show } = setup();
+      const pending = pendingSave();
+      handleSubmit.mockReturnValueOnce(pending.result);
+      const stored = file('0.0.2', 'nginx:1.28');
+
+      enterFullscreen();
+      type(file('0.0.1', 'nginx:1.28'));
+      await save();
+      exitFullscreen();
+      hide();
+      if (when === 'before') await pending.finish(stored);
+      show();
+      if (when === 'after') await pending.finish(stored);
+      refresh(stored, 't2');
+      refresh(file('0.0.3', 'nginx:1.30'), 't3');
+      enterFullscreen();
+
+      expect(editor()).toHaveValue(file('0.0.3', 'nginx:1.30'));
+    },
+  );
+
+  it('waits for a save still running when the card comes back', async () => {
+    const { handleSubmit, hide, show } = setup();
+    let finish: (saved: SavedDesign) => void = () => {};
+    handleSubmit.mockReturnValueOnce(new Promise<SavedDesign>((resolve) => (finish = resolve)));
+    const second = file('0.0.1', 'nginx:1.29');
+
+    enterFullscreen();
+    type(file('0.0.1', 'nginx:1.28'));
+    await save();
+    exitFullscreen();
+    hide();
+    show();
+    enterFullscreen();
+    type(second);
+    await save();
+
+    expect(handleSubmit).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ patternFile: 'stored', updatedAt: 't2' }));
+    expect(handleSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: second, expectedUpdatedAt: 't2' }),
+    );
+  });
+
+  it('saves with the new time after a save that answered while the card was back', async () => {
+    const { handleSubmit, hide, show } = setup();
+    let finish: (saved: SavedDesign) => void = () => {};
+    handleSubmit.mockReturnValueOnce(new Promise<SavedDesign>((resolve) => (finish = resolve)));
+    const second = file('0.0.1', 'nginx:1.29');
+
+    enterFullscreen();
+    type(file('0.0.1', 'nginx:1.28'));
+    await save();
+    type(second);
+    exitFullscreen();
+    hide();
+    show();
+    await act(async () => finish({ patternFile: 'stored', updatedAt: 't2' }));
+    enterFullscreen();
+
+    expect(editor()).toHaveValue(second);
+    await save();
+    expect(handleSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: second, expectedUpdatedAt: 't2' }),
+    );
   });
 });
