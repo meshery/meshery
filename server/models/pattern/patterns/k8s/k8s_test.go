@@ -1722,7 +1722,7 @@ func TestDryRunNamespaceCheckAnswers(t *testing.T) {
 			wantFirst: []string{workloads, namespaces, inDefault}, wantSecond: []string{workloads, inDefault}},
 		{name: "forbidden", answer: failure(403, metav1.StatusReasonForbidden, "no"), wantReason: metav1.StatusReasonNotFound,
 			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads}},
-		{name: "invalid name", answer: failure(422, metav1.StatusReasonInvalid, "no"), wantReason: metav1.StatusReasonNotFound,
+		{name: "invalid name", answer: failure(422, metav1.StatusReasonInvalid, "no"), wantReason: metav1.StatusReasonInvalid,
 			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads}},
 		{name: "server error", answer: failure(500, metav1.StatusReasonInternalError, "etcd is down"), wantErr: "etcd is down",
 			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads, namespaces}},
@@ -1755,7 +1755,7 @@ func TestDryRunNamespaceCheckAnswers(t *testing.T) {
 				}
 				return jsonResponse(http.StatusCreated, json.RawMessage(body))
 			})
-			opts := DryRunOptions{RESTMapper: newTestRESTMapper(), CreatableNamespaces: map[string]bool{}}
+			opts := DryRunOptions{RESTMapper: newTestRESTMapper(), MissingNamespaces: map[string]NamespaceAnswer{}}
 			for i, want := range [][]string{tc.wantFirst, tc.wantSecond} {
 				requests = nil
 				st, success, err := dryRun(client, map[string]interface{}{

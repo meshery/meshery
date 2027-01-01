@@ -502,10 +502,10 @@ func (sap *serviceActionProvider) DryRun(comps []*component.ComponentDefinition)
 			}
 		}
 		clusters[ctxID] = clusterContext{client: cl, opts: k8s.DryRunOptions{
-			RESTMapper:          mapper,
-			DeclaredNamespaces:  declaredNamespaces,
-			DeclaredKinds:       declaredKinds,
-			CreatableNamespaces: make(map[string]bool),
+			RESTMapper:         mapper,
+			DeclaredNamespaces: declaredNamespaces,
+			DeclaredKinds:      declaredKinds,
+			MissingNamespaces:  make(map[string]k8s.NamespaceAnswer),
 		}}
 	}
 
