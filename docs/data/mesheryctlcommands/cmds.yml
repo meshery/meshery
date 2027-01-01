@@ -760,7 +760,7 @@ adapter:
         watch:
           name: --watch, -w
           description: watch for events and verify operation (in beta testing)
-          usage: mesheryctl adapter validate [mesh-name] --watch
+          usage: mesheryctl adapter validate [mesh-name] --adapter [name of the adapter] --spec [specification to be used for conformance test] --watch
           example: mesheryctl adapter validate istio --adapter meshery-istio --spec smi --watch
 
     remove:
