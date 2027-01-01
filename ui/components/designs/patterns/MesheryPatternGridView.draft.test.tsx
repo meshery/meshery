@@ -489,6 +489,29 @@ describe('MesheryPatternGrid unsaved edits', () => {
     },
   );
 
+  it('waits for a save still running when the card comes back', async () => {
+    const { handleSubmit, hide, show } = setup();
+    let finish: (saved: SavedDesign) => void = () => {};
+    handleSubmit.mockReturnValueOnce(new Promise<SavedDesign>((resolve) => (finish = resolve)));
+    const second = file('0.0.1', 'nginx:1.29');
+
+    enterFullscreen();
+    type(file('0.0.1', 'nginx:1.28'));
+    await save();
+    exitFullscreen();
+    hide();
+    show();
+    enterFullscreen();
+    type(second);
+    await save();
+
+    expect(handleSubmit).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ patternFile: 'stored', updatedAt: 't2' }));
+    expect(handleSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: second, expectedUpdatedAt: 't2' }),
+    );
+  });
+
   it('saves with the new time after a save that answered while the card was back', async () => {
     const { handleSubmit, hide, show } = setup();
     let finish: (saved: SavedDesign) => void = () => {};
