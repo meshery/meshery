@@ -733,9 +733,10 @@ func applyHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Context, me
 		action = "uninstall"
 	}
 	// Helm refuses to install a release twice, so an install leaves a deployed one
-	// as it is. Changing its version or values is the job of `system update`.
+	// as it is. Changing its version or values is the job of `system update`. A dry
+	// run installs nothing, so it still renders the chart.
 	apply := func(cfg meshkitkube.ApplyHelmChartConfig) error {
-		if act == meshkitkube.INSTALL && isReleaseDeployed(kubeClient, cfg.ReleaseName) {
+		if act == meshkitkube.INSTALL && !dryRun && isReleaseDeployed(kubeClient, cfg.ReleaseName) {
 			utils.Log.Infof("Helm release %q is already installed, leaving it as it is. To upgrade it, run `mesheryctl system update`.", cfg.ReleaseName)
 			return nil
 		}

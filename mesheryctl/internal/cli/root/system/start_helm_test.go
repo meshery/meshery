@@ -52,12 +52,14 @@ func TestApplyHelmChartsSkipsDeployedReleases(t *testing.T) {
 		name     string
 		action   meshkitkube.HelmChartAction
 		deployed []string
+		dryRun   bool
 		want     []string
 	}{
 		{name: "nothing installed", action: meshkitkube.INSTALL, want: []string{"meshery", "meshery-operator"}},
 		{name: "both installed", action: meshkitkube.INSTALL, deployed: []string{"meshery", "meshery-operator"}},
 		{name: "only the operator installed", action: meshkitkube.INSTALL, deployed: []string{"meshery-operator"}, want: []string{"meshery"}},
 		{name: "only the server installed", action: meshkitkube.INSTALL, deployed: []string{"meshery"}, want: []string{"meshery-operator"}},
+		{name: "dry run renders deployed releases", action: meshkitkube.INSTALL, dryRun: true, deployed: []string{"meshery", "meshery-operator"}, want: []string{"meshery", "meshery-operator"}},
 		{name: "upgrade applies both", action: meshkitkube.UPGRADE, deployed: []string{"meshery", "meshery-operator"}, want: []string{"meshery", "meshery-operator"}},
 		{name: "uninstall removes both", action: meshkitkube.UNINSTALL, deployed: []string{"meshery", "meshery-operator"}, want: []string{"meshery", "meshery-operator"}},
 	}
@@ -71,13 +73,13 @@ func TestApplyHelmChartsSkipsDeployedReleases(t *testing.T) {
 			var applied []string
 			applyHelmChartFn = func(_ *meshkitkube.Client, cfg meshkitkube.ApplyHelmChartConfig) error {
 				applied = append(applied, cfg.ReleaseName)
-				if deployed[cfg.ReleaseName] && cfg.Action == meshkitkube.INSTALL {
+				if deployed[cfg.ReleaseName] && cfg.Action == meshkitkube.INSTALL && !cfg.DryRun {
 					return errors.New("cannot re-use a name that is still in use")
 				}
 				return nil
 			}
 
-			err := applyHelmCharts(&meshkitkube.Client{}, &config.Context{}, "latest", false, tt.action, "", "")
+			err := applyHelmCharts(&meshkitkube.Client{}, &config.Context{}, "latest", tt.dryRun, tt.action, "", "")
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, applied)
