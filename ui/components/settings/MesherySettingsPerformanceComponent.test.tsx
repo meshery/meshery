@@ -331,4 +331,62 @@ describe('MesherySettingsPerformanceComponent', () => {
       }),
     );
   });
+
+  it.each([
+    [
+      'RTK Query 500 error',
+      { status: 500, data: { message: 'database unavailable' } },
+      'There was an error saving your preferences',
+      'database unavailable',
+    ],
+    [
+      'MeshKit error envelope',
+      {
+        status: 500,
+        meshkit: {
+          message: 'Unable to save preferences',
+          code: 'meshery-server-1001',
+          suggestedRemediation: ['Check database connection'],
+        },
+      },
+      'There was an error saving your preferences',
+      '**Unable to save preferences**\n\n*Try:*\n- Check database connection\n\n`meshery-server-1001`',
+    ],
+    [
+      'standard JS Error',
+      new Error('network failure'),
+      'There was an error saving your preferences',
+      'network failure',
+    ],
+    [
+      'string rejection',
+      'request timed out',
+      'There was an error saving your preferences: request timed out',
+      'request timed out',
+    ],
+    [
+      'error without message',
+      { status: 500, data: {} },
+      'There was an error saving your preferences',
+      'There was an error saving your preferences',
+    ],
+  ])(
+    'formats %s details without [object Object]',
+    async (_label, err, expectedMsg, expectedDetails) => {
+      updateLoadTestPrefs.mockImplementationOnce(() => ({
+        unwrap: () => Promise.reject(err),
+      }));
+
+      render(<MesherySettingsPerformanceComponent />);
+      fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+      await waitFor(() => {
+        expect(notify).toHaveBeenCalledWith({
+          message: expectedMsg,
+          event_type: 'error',
+          details: expectedDetails,
+        });
+      });
+    },
+  );
 });

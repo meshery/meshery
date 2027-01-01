@@ -781,4 +781,50 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       }),
     });
   });
+
+  it.each([
+    [
+      'RTK Query 500 error',
+      { status: 500, data: { message: 'database unavailable' } },
+      'database unavailable',
+    ],
+    [
+      'MeshKit error envelope',
+      {
+        status: 500,
+        meshkit: {
+          message: 'Unable to save profile',
+          code: 'meshery-server-1002',
+          suggestedRemediation: ['Retry the request'],
+        },
+      },
+      '**Unable to save profile**\n\n*Try:*\n- Retry the request\n\n`meshery-server-1002`',
+    ],
+    ['standard JS Error', new Error('network failure'), 'network failure'],
+    ['string rejection', 'request timed out', 'request timed out'],
+    ['error without message', { status: 500, data: {} }, 'Failed to create performance profile'],
+  ])(
+    'formats %s details without [object Object] when saving a profile fails',
+    async (_label, err, expectedDetails) => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      savePerformanceProfileSpy.mockReturnValueOnce({
+        unwrap: () => Promise.reject(err),
+      });
+
+      try {
+        render(<MesheryPerformanceComponent url="https://example.com" />);
+        fireEvent.click(screen.getByTestId('save-profile-btn'));
+
+        await waitFor(() => {
+          expect(notifySpy).toHaveBeenCalledWith({
+            message: 'Failed to create performance profile',
+            event_type: { type: 'error' },
+            details: expectedDetails,
+          });
+        });
+      } finally {
+        consoleErrorSpy.mockRestore();
+      }
+    },
+  );
 });

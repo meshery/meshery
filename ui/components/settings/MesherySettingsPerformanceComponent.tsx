@@ -25,6 +25,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { updateLoadTestPref } from '@/store/slices/prefTest';
 import { isRunnableLoadTestDuration, normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 
 const loadGenerators = ['fortio'];
 
@@ -149,12 +150,16 @@ const MesherySettingsPerformanceComponent = () => {
     }
   };
 
-  const handleError = (msg: string) => (error: Error | string) => {
+  const handleError = (msg: string) => (error: unknown) => {
     let finalMsg = msg;
     if (typeof error === 'string') {
       finalMsg = `${msg}: ${error}`;
     }
-    notify({ message: finalMsg, event_type: EVENT_TYPES.ERROR, details: error.toString() });
+    notify({
+      message: finalMsg,
+      event_type: EVENT_TYPES.ERROR,
+      details: formatApiError(error, finalMsg).message,
+    });
   };
 
   // const { blockRunTest, qps, t, c, gen, tValue, tError } = state;
