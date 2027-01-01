@@ -7627,24 +7627,31 @@ func (l *RemoteProvider) AddEnvironmentToWorkspace(req *http.Request, workspaceI
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/environments/" + environmentID)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/environments/" + environmentID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodPost, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
 		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -7657,7 +7664,7 @@ func (l *RemoteProvider) AddEnvironmentToWorkspace(req *http.Request, workspaceI
 		l.Log.Info("Environment added to workspace")
 		return bdr, nil
 	}
-	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get workspaces"), "Workspace", resp.StatusCode), resp)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to add environment to workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) RemoveEnvironmentFromWorkspace(req *http.Request, workspaceID string, environmentID string) ([]byte, error) {
