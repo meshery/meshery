@@ -247,6 +247,34 @@ func TestApplyControllersConfig_RetryEndsWhenModeLeavesOperator(t *testing.T) {
 	}
 }
 
+func TestApplyControllersConfig_RetryDoesNotWriteAfterModeTransitionOwnsControllerLock(t *testing.T) {
+	cluster := newLateDeploymentCluster(t)
+	m := cluster.machine()
+	m.controllersConfigRetryInterval = 5 * time.Millisecond
+	t.Cleanup(m.StopControllersConfigRetry)
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("logger: %v", err)
+	}
+	helper := models.NewMesheryControllersHelper(log, controllers.OperatorDeploymentConfig{}, nil, nil, nil, nil)
+	m.MesheryCtrlsHelper = helper
+
+	if result := applyOutputNamespace(t, m, "team-a"); !result.Pending {
+		t.Fatalf("result = %+v, want the missing Deployment reported as pending", result)
+	}
+
+	m.controllerLock.Lock()
+	helper.SetMeshsyncDeploymentMode(connections.MeshsyncDeploymentModeEmbedded)
+	m.StopControllersConfigRetry()
+	cluster.deploy()
+	m.controllerLock.Unlock()
+
+	waitUntil(t, "the retry to end", func() bool { return !m.controllersConfigRetryPending() })
+	if _, patches := cluster.state(); len(patches) != 0 {
+		t.Fatalf("retry wrote operator configuration after the mode transition: %v", patches)
+	}
+}
+
 // A stop that lands while the first apply is still running must also prevent
 // that apply from scheduling a retry afterwards.
 func TestApplyControllersConfig_StopDuringApplyPreventsRetry(t *testing.T) {
