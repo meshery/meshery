@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/meshery/schemas/models/core"
 
@@ -67,8 +66,7 @@ func (mfp *MesheryFilterPersister) GetMesheryFilters(search, order string, page,
 	query = query.Order(order)
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("(lower(meshery_filters.name) like ?)", like)
+		query = query.Where(`(lower(meshery_filters.name) like ? escape '\')`, containsLikePattern(search))
 	}
 
 	query.Count(&count)
@@ -125,8 +123,7 @@ func (mfp *MesheryFilterPersister) GetMesheryCatalogFilters(page, pageSize, sear
 	query := mfp.DB.Where("visibility = ?", Published).Order(order)
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("(lower(meshery_filters.name) like ?)", like)
+		query = query.Where(`(lower(meshery_filters.name) like ? escape '\')`, containsLikePattern(search))
 	}
 
 	var count int64
