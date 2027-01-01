@@ -101,6 +101,8 @@ export const ENVIRONMENT_DOCS_URL = `https://docs.meshery.io/concepts/logical/en
 const UI_TO_SERVER_SORT_COLUMN: Record<string, string> = {
   createdAt: 'created_at',
   updatedAt: 'updated_at',
+  // The ID column is named ConnectionID; the column it sorts is id.
+  ConnectionID: 'id',
 };
 
 const SERVER_TO_UI_SORT_COLUMN: Record<string, string> = Object.fromEntries(
