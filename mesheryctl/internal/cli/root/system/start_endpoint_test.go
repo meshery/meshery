@@ -241,7 +241,9 @@ func TestIsMesheryReady(t *testing.T) {
 		want   bool
 	}{
 		{"ready", http.StatusOK, true},
-		{"release without the health endpoint", http.StatusNotFound, true},
+		{"proxy that requires a login", http.StatusUnauthorized, false},
+		{"proxy that refuses access", http.StatusForbidden, false},
+		{"unrelated service without the route", http.StatusNotFound, false},
 		{"server not ready yet", http.StatusServiceUnavailable, false},
 		{"proxy without a server behind it", http.StatusBadGateway, false},
 	}
@@ -263,6 +265,27 @@ func TestIsMesheryReady(t *testing.T) {
 	t.Run("endpoint with a path", func(t *testing.T) {
 		if !isMesheryReady(serve(t, "/meshery/healthz/ready", http.StatusOK) + "/meshery") {
 			t.Error("expected the path of the endpoint to be kept")
+		}
+	})
+
+	t.Run("endpoint with a trailing slash", func(t *testing.T) {
+		for _, suffix := range []string{"/", "/meshery/"} {
+			path := strings.TrimSuffix(suffix, "/") + "/healthz/ready"
+			if !isMesheryReady(serve(t, path, http.StatusOK) + suffix) {
+				t.Errorf("expected an endpoint ending in %s to request %s", suffix, path)
+			}
+		}
+	})
+
+	t.Run("release without the health endpoint", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/provider" {
+				http.Redirect(w, r, "/provider", http.StatusFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+		if !isMesheryReady(server.URL) {
+			t.Error("expected the redirect to the provider page to count as ready")
 		}
 	})
 

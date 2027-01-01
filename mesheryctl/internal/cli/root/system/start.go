@@ -646,16 +646,16 @@ func isMesheryReady(endpoint string) bool {
 	}
 
 	client := http.Client{Timeout: mesheryReadyTimeout}
-	resp, err := client.Get(endpoint + "/healthz/ready")
+	resp, err := client.Get(strings.TrimRight(endpoint, "/") + "/healthz/ready")
 	if err != nil {
 		return false
 	}
 	utils.SafeClose(resp.Body)
 
-	// A server that is not ready, or a proxy in front of one, answers 5xx. Any
-	// other status is an answer from Meshery: a release that predates the health
-	// endpoint does not return 200 for it.
-	return resp.StatusCode < http.StatusInternalServerError
+	// Releases that predate the health endpoint redirect it to their provider page,
+	// which also returns 200. Any other status is not an answer from a ready
+	// Meshery Server: it may come from a proxy or an unrelated service.
+	return resp.StatusCode == http.StatusOK
 }
 
 // waitForMesheryEndpoint waits until Meshery Server answers at the endpoint. It
