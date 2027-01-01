@@ -144,7 +144,7 @@
         "The config file has a value of the wrong type, or was written for an older version of mesheryctl"
       ],
       "suggestedRemediation": [
-        "Correct the value named in the error. Or run `mesheryctl version` and accept the prompt, which backs up the config file and creates a new one"
+        "Correct the value named in the error. Or run `mesheryctl version`, with the same --config flag if you used one, and accept the prompt, which backs up the config file and creates a new one"
       ]
     },
     {
@@ -174,7 +174,7 @@
         "mesheryctl could not read or write the new config file"
       ],
       "suggestedRemediation": [
-        "Make sure you can write to the config file and its folder. Then rename the .bak.yaml backup in that folder back to the config file name and run `mesheryctl version` again"
+        "Make sure you can write to the config file and its folder. Then rename the newest backup in that folder (its name ends in .bak.yaml, or in a number such as .bak.1.yaml) back to the config file name and run `mesheryctl version` again, with the same --config flag if you used one"
       ]
     },
     {
@@ -192,7 +192,7 @@
         "mesheryctl could not read or write the new config file"
       ],
       "suggestedRemediation": [
-        "Make sure you can write to the config file and its folder. Then rename the .bak.yaml backup in that folder back to the config file name and run `mesheryctl version` again"
+        "Make sure you can write to the config file and its folder. Then rename the newest backup in that folder (its name ends in .bak.yaml, or in a number such as .bak.1.yaml) back to the config file name and run `mesheryctl version` again, with the same --config flag if you used one"
       ]
     },
     {
@@ -210,7 +210,7 @@
         "The new config file was changed by another program, or has a value of the wrong type"
       ],
       "suggestedRemediation": [
-        "Rename the .bak.yaml backup in the config file's folder back to the config file name, then run `mesheryctl version` again"
+        "Rename the newest backup in the config file's folder (its name ends in .bak.yaml, or in a number such as .bak.1.yaml) back to the config file name, then run `mesheryctl version` again, with the same --config flag if you used one"
       ]
     },
     {
@@ -228,7 +228,7 @@
         "The endpoint of the current context is not a valid URL"
       ],
       "suggestedRemediation": [
-        "Check the endpoint with `mesheryctl system context view` and correct it in the config file"
+        "Check the endpoint with `mesheryctl system context view`, with the same --config flag if you used one, and correct it in the config file"
       ]
     },
     {
@@ -246,7 +246,7 @@
         "The endpoint of the current context did not return Meshery version data. Another service or a proxy may have answered instead"
       ],
       "suggestedRemediation": [
-        "Check with `mesheryctl system context view` that the endpoint points to your Meshery server"
+        "Check with `mesheryctl system context view`, with the same --config flag if you used one, that the endpoint points to your Meshery server"
       ]
     },
     {
