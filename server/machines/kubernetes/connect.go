@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"strconv"
 	"time"
+
+	"github.com/meshery/meshery/server/models/httputil"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -63,6 +66,35 @@ func isRetryableConnectionLookupStatus(status int) bool {
 	return status == http.StatusRequestTimeout ||
 		status == http.StatusTooManyRequests ||
 		(status >= http.StatusInternalServerError && status <= 599)
+}
+
+// queuedLookupRetryDelay returns the retry delay for a queued connection
+// lookup. A provider-supplied Retry-After takes precedence for HTTP 429.
+func queuedLookupRetryDelay(status int, err error, retry int) (time.Duration, bool) {
+	fallback := queuedLookupBackoff(retry)
+
+	if status != http.StatusTooManyRequests {
+		return fallback, true
+	}
+
+	retryAfter, ok := httputil.ProviderRetryAfterSeconds(err)
+	if !ok {
+		return fallback, true
+	}
+
+	seconds, parseErr := strconv.ParseUint(retryAfter, 10, 63)
+	if parseErr != nil || seconds == 0 {
+		return fallback, true
+	}
+
+	// time.Duration is an int64 measured in nanoseconds.
+	maxSeconds := uint64((1<<63 - 1) / int64(time.Second))
+	if seconds > maxSeconds {
+		// Do not retry earlier than the provider requested.
+		return 0, false
+	}
+
+	return time.Duration(seconds) * time.Second, true
 }
 
 // queuedLookupBackoff returns a bounded exponential delay for a retry
@@ -172,8 +204,12 @@ func lookupQueuedConnection(
 			isRetryableConnectionLookupStatus(status) &&
 			retries < queuedLookupMaxRetries {
 			retries++
-			delay := queuedLookupBackoff(retries)
+			delay, canRetry := queuedLookupRetryDelay(status, err, retries)
 			machinectx.setupLock.Unlock()
+
+			if !canRetry {
+				return nil, 0, 0, false
+			}
 
 			// Re-enter the loop after cancellation too: it will distinguish
 			// a new connected session from a permanently disconnected one.
@@ -430,30 +466,34 @@ func startConnectSetup(ctx context.Context, machinectx *MachineCtx, provider mod
 						machinectx.retryPending = true
 					}
 					machinectx.setupLock.Unlock()
-
-					// Operator mode: best-effort apply of the explicitly-set
-					// configuration onto the cluster's MeshSync/Broker custom resources
-					// and the MeshSync deployment. Keep this write serialized with mode
-					// reconciliation for the same machine.
-					if meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
-						kubeClient, errClient := k8sCtx.GenerateKubeHandler()
-						if errClient != nil {
-							machinectx.log.Error(ErrConnectAction(errClient))
-						} else if lifecycleCtx.Err() == nil {
-							prepare := controllersConfigPrepare(machinectx, lifecycleCtx, k8sCtx, mergedControllersConfig, kubeClient)
-							// Derive from the connection's lifecycle context so Disconnect/Delete
-							// cancels in-flight cluster applies without tying them to the HTTP request.
-							// The settings may have been saved again since they were resolved above.
-							readSaved := SavedControllersConfig(provider, token, connectionID, machinectx.MesheryCtrlsHelper)
-							if _, errApply := machinectx.ApplyControllersConfig(lifecycleCtx, lifecycleCtx, prepare, readSaved, nil); errApply != nil {
-								machinectx.log.Error(errApply)
-							}
-						}
-					}
 				}
+
 			}()
 			if shouldExit {
 				return
+			}
+
+			// Operator mode: best-effort apply of the explicitly-set
+			// configuration onto the cluster's MeshSync/Broker custom resources
+			// and the MeshSync deployment. An empty resolved configuration is
+			// applied too: it withdraws previously-applied fields (cleared
+			// while the connection was down) and heals drift. Targets that do
+			// not exist yet (the operator is still coming up) are skipped, and
+			// the settings waiting for them are retried in the background.
+			if !skipSetup && meshsyncDeploymentMode == connections.MeshsyncDeploymentModeOperator && controllersConfigResolved && lifecycleCtx.Err() == nil {
+				kubeClient, errClient := k8sCtx.GenerateKubeHandler()
+				if errClient != nil {
+					machinectx.log.Error(ErrConnectAction(errClient))
+				} else if lifecycleCtx.Err() == nil {
+					prepare := controllersConfigPrepare(machinectx, lifecycleCtx, k8sCtx, mergedControllersConfig, kubeClient)
+					// Derive from the connection's lifecycle context so Disconnect/Delete
+					// cancels in-flight cluster applies without tying them to the HTTP request.
+					// The settings may have been saved again since they were resolved above.
+					readSaved := SavedControllersConfig(provider, token, connectionID, machinectx.MesheryCtrlsHelper)
+					if _, errApply := machinectx.ApplyControllersConfig(lifecycleCtx, lifecycleCtx, prepare, readSaved, nil); errApply != nil {
+						machinectx.log.Error(errApply)
+					}
+				}
 			}
 
 			// Atomic check and exit under setupLock

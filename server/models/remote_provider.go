@@ -5854,10 +5854,17 @@ func (l *RemoteProvider) putConnection(token string, change *connections.Connect
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		if resp == nil {
-			return nil, http.StatusInternalServerError, ErrUnreachableRemoteProvider(err)
+		l.Log.Error(err)
+
+		statusCode := http.StatusInternalServerError
+		if providerStatus, ok := httputil.ProviderStatusCode(err); ok {
+			statusCode = providerStatus
 		}
-		return nil, resp.StatusCode, ErrFetch(err, "Update Connection", resp.StatusCode)
+
+		fetchErr := ErrFetch(err, "connection", statusCode)
+		fetchErr = httputil.PreserveProviderResponseMetadata(fetchErr, err)
+
+		return nil, statusCode, fetchErr
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {

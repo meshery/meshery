@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meshery/meshery/server/models/httputil"
+
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
@@ -3654,5 +3656,80 @@ func TestLookupQueuedConnectionAcceptsSuccessfulLookupWithPendingRetry(t *testin
 
 	if !machinectx.IsRetryPending() {
 		t.Fatal("expected pending retry to remain scheduled")
+	}
+}
+
+func TestQueuedLookupRetryDelay(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		retryAfter string
+		retry      int
+		want       time.Duration
+		wantRetry  bool
+	}{
+		{
+			name:      "request timeout uses exponential backoff",
+			status:    http.StatusRequestTimeout,
+			retry:     1,
+			want:      100 * time.Millisecond,
+			wantRetry: true,
+		},
+		{
+			name:       "429 respects provider Retry-After",
+			status:     http.StatusTooManyRequests,
+			retryAfter: "7",
+			retry:      1,
+			want:       7 * time.Second,
+			wantRetry:  true,
+		},
+		{
+			name:      "429 without metadata uses exponential backoff",
+			status:    http.StatusTooManyRequests,
+			retry:     2,
+			want:      200 * time.Millisecond,
+			wantRetry: true,
+		},
+		{
+			name:       "5xx uses exponential backoff",
+			status:     http.StatusServiceUnavailable,
+			retryAfter: "7",
+			retry:      3,
+			want:       400 * time.Millisecond,
+			wantRetry:  true,
+		},
+		{
+			name:       "oversized provider delay is not shortened",
+			status:     http.StatusTooManyRequests,
+			retryAfter: "9223372037",
+			retry:      1,
+			wantRetry:  false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var err error
+			if tc.retryAfter != "" {
+				err = httputil.WithProviderRetryAfter(
+					errors.New("provider rate limited"),
+					tc.retryAfter,
+				)
+			}
+
+			got, canRetry := queuedLookupRetryDelay(
+				tc.status,
+				err,
+				tc.retry,
+			)
+
+			if canRetry != tc.wantRetry {
+				t.Fatalf("canRetry = %v, want %v", canRetry, tc.wantRetry)
+			}
+
+			if got != tc.want {
+				t.Errorf("delay = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

@@ -265,6 +265,82 @@ func TestRemoteProviderGetConnectionByIDPreservesResponseMetadata(t *testing.T) 
 	}
 }
 
+func TestRemoteProviderGetConnectionByIDPreservesRefreshFailureMetadata(t *testing.T) {
+	var resourceCalls atomic.Int32
+	var refreshCalls atomic.Int32
+
+	connID := uuid.Must(uuid.NewV4())
+	resourcePath := "/api/integrations/connections/" + connID.String()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case resourcePath:
+			resourceCalls.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+
+		case "/refresh":
+			refreshCalls.Add(1)
+			w.Header().Set("Retry-After", "17")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("failed to create logger: %v", err)
+	}
+
+	rp := &RemoteProvider{
+		RemoteProviderURL: srv.URL,
+		TokenStore:        make(map[string]string),
+		Log:               log,
+		ProviderProperties: ProviderProperties{
+			ProviderName: "test-remote",
+			Capabilities: Capabilities{
+				{Feature: PersistConnection, Endpoint: "/api/integrations/connections"},
+			},
+		},
+	}
+
+	token := encodeTestToken(t, oauth2.Token{
+		AccessToken:  "expired-access-token",
+		RefreshToken: "refresh-token",
+		TokenType:    "Bearer",
+	})
+
+	_, status, callErr := rp.GetConnectionByID(token, connID)
+
+	if callErr == nil {
+		t.Fatal("expected GetConnectionByID to return an error")
+	}
+
+	if status != http.StatusTooManyRequests {
+		t.Errorf("status = %d, want %d", status, http.StatusTooManyRequests)
+	}
+
+	if got, ok := httputil.ProviderStatusCode(callErr); !ok || got != http.StatusTooManyRequests {
+		t.Errorf("ProviderStatusCode = (%d, %t), want (%d, true)",
+			got, ok, http.StatusTooManyRequests)
+	}
+
+	if got, ok := httputil.ProviderRetryAfterSeconds(callErr); !ok || got != "17" {
+		t.Errorf("ProviderRetryAfterSeconds = (%q, %t), want (17, true)", got, ok)
+	}
+
+	if got := resourceCalls.Load(); got != 1 {
+		t.Errorf("connection request calls = %d, want 1", got)
+	}
+
+	if got := refreshCalls.Load(); got != 1 {
+		t.Errorf("refresh calls = %d, want 1", got)
+	}
+}
+
 func TestRemoteProviderGetConnectionByIDTimesOutOnStalledServer(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
