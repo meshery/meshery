@@ -50,7 +50,11 @@ describe('stepsData', () => {
 
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     (gitHubAction as () => void)();
-    expect(openSpy).toHaveBeenCalledWith('https://cloud.meshery.io/connect/github/new', '_blank');
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://cloud.meshery.io/connect/github/new',
+      '_blank',
+      'noopener,noreferrer',
+    );
     openSpy.mockRestore();
   });
 
@@ -102,6 +106,7 @@ describe('stepsData', () => {
     expect(openSpy).toHaveBeenCalledWith(
       'https://cloud.meshery.io/academy/learning-paths/d011fd20-a3f5-4480-883b-dfb34321d168/mastering-meshery',
       '_blank',
+      'noopener,noreferrer',
     );
     openSpy.mockRestore();
   });
