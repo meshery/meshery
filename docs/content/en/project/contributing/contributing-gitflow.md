@@ -276,9 +276,10 @@ and test the commit in a clean checkout. Neither check stages edits.
 To remove the hook, follow the steps for your setup.
 
 - **Standalone:** Delete only the `pre-commit` file you created above.
-- **Husky:** First remove the block from `(` through `) || exit 1` that you
-  added to `ui/.husky/pre-commit`. Keep the existing
-  `cd ui && npx lint-staged` line. Then delete
+- **Husky:** Run `git worktree list` to find all worktrees. In each worktree
+  where you added the Go hook, remove the block from `(` through `) || exit 1`
+  from `ui/.husky/pre-commit`. Keep the existing `cd ui && npx lint-staged`
+  line in each file. Once no worktree calls the shared script, delete
   `$(git rev-parse --git-common-dir)/hooks/go-pre-commit`.
 
 Linked worktrees normally share `hooks/` files. CI still runs its
