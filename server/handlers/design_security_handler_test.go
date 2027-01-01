@@ -45,6 +45,7 @@ func TestAnalyzeDesignSecurityHandler_Guards(t *testing.T) {
 		{"malformed JSON returns 400", `{bad`, user, prov, http.StatusBadRequest},
 		{"missing designFile returns 400", `{}`, user, prov, http.StatusBadRequest},
 		{"null component returns 400", `{"designFile":{"components":[null]}}`, user, prov, http.StatusBadRequest},
+		{"null relationship returns 400", `{"designFile":{"components":[],"relationships":[null]}}`, user, prov, http.StatusBadRequest},
 	}
 
 	for _, tc := range cases {
@@ -210,4 +211,113 @@ func TestAnalyzeDesignSecurityHandler_MeshkitErrorsAndInvalidIDs(t *testing.T) {
 		require.Len(t, got.Findings, 1)
 		require.Equal(t, []uuid.UUID{validID}, got.Findings[0].ComponentIds)
 	})
+}
+
+func TestAnalyzeDesignSecurityHandler_AliasCycleTerminates(t *testing.T) {
+	log := newTestLogger(t)
+	h := &Handler{log: log, GoEngine: gopolicies.NewGoEngine(log), evalTracker: newEvaluationTracker()}
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	prov := &models.DefaultLocalProvider{}
+
+	// Self-referencing alias (A -> A) and 2-node alias cycle (A -> B -> A) must
+	// terminate instead of overflowing the stack during ResolveAliasesInDesign.
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "self-referencing alias",
+			body: `{
+				"designFile": {
+					"name": "self-alias",
+					"components": [
+						{
+							"id": "00000000-0000-4000-8000-000000000401",
+							"displayName": "a",
+							"component": {"kind": "Pod", "version": "v1"},
+							"modelReference": {"name": "kubernetes", "model": {"version": "v1.30.0"}, "registrant": {"kind": "github"}},
+							"configuration": {"metadata": {"name": "a"}}
+						}
+					],
+					"relationships": [{
+						"id": "77777777-7777-4777-8777-777777777777",
+						"schemaVersion": "relationships.meshery.io/v1beta2",
+						"version": "v1.0.0",
+						"kind": "hierarchical",
+						"type": "parent",
+						"subType": "alias",
+						"status": "approved",
+						"model": {"name": "kubernetes", "model": {"version": "v1.30.0"}, "registrant": {"kind": "github"}},
+						"selectors": [{"allow": {
+							"from": [{"id": "00000000-0000-4000-8000-000000000401", "kind": "Pod", "patch": {"patchStrategy": "replace", "mutatedRef": [["configuration", "spec", "containers", "0"]]}}],
+							"to": [{"id": "00000000-0000-4000-8000-000000000401", "kind": "Pod"}]
+						}}]
+					}]
+				}
+			}`,
+		},
+		{
+			name: "two-node alias cycle",
+			body: `{
+				"designFile": {
+					"name": "two-node-alias-cycle",
+					"components": [
+						{
+							"id": "00000000-0000-4000-8000-000000000401",
+							"displayName": "a",
+							"component": {"kind": "Pod", "version": "v1"},
+							"modelReference": {"name": "kubernetes", "model": {"version": "v1.30.0"}, "registrant": {"kind": "github"}},
+							"configuration": {"metadata": {"name": "a"}}
+						},
+						{
+							"id": "00000000-0000-4000-8000-000000000402",
+							"displayName": "b",
+							"component": {"kind": "Pod", "version": "v1"},
+							"modelReference": {"name": "kubernetes", "model": {"version": "v1.30.0"}, "registrant": {"kind": "github"}},
+							"configuration": {"metadata": {"name": "b"}}
+						}
+					],
+					"relationships": [
+						{
+							"id": "77777777-7777-4777-8777-777777777778",
+							"schemaVersion": "relationships.meshery.io/v1beta2",
+							"version": "v1.0.0",
+							"kind": "hierarchical",
+							"type": "parent",
+							"subType": "alias",
+							"status": "approved",
+							"model": {"name": "kubernetes", "model": {"version": "v1.30.0"}, "registrant": {"kind": "github"}},
+							"selectors": [{"allow": {
+								"from": [{"id": "00000000-0000-4000-8000-000000000401", "kind": "Pod", "patch": {"patchStrategy": "replace", "mutatedRef": [["configuration", "spec", "a"]]}}],
+								"to": [{"id": "00000000-0000-4000-8000-000000000402", "kind": "Pod"}]
+							}}]
+						},
+						{
+							"id": "77777777-7777-4777-8777-777777777779",
+							"schemaVersion": "relationships.meshery.io/v1beta2",
+							"version": "v1.0.0",
+							"kind": "hierarchical",
+							"type": "parent",
+							"subType": "alias",
+							"status": "approved",
+							"model": {"name": "kubernetes", "model": {"version": "v1.30.0"}, "registrant": {"kind": "github"}},
+							"selectors": [{"allow": {
+								"from": [{"id": "00000000-0000-4000-8000-000000000402", "kind": "Pod", "patch": {"patchStrategy": "replace", "mutatedRef": [["configuration", "spec", "b"]]}}],
+								"to": [{"id": "00000000-0000-4000-8000-000000000401", "kind": "Pod"}]
+							}}]
+						}
+					]
+				}
+			}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/pattern/security", strings.NewReader(tc.body))
+			h.AnalyzeDesignSecurityHandler(rec, req, nil, user, prov)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		})
+	}
 }

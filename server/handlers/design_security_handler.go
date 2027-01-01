@@ -71,6 +71,14 @@ func (h *Handler) AnalyzeDesignSecurityHandler(
 			return
 		}
 	}
+	for i, rel := range payload.DesignFile.Relationships {
+		if rel == nil {
+			reqErr := ErrInvalidRequestObject(fmt.Sprintf("designFile.relationships[%d] is null", i))
+			h.logErr(reqErr)
+			writeMeshkitError(rw, reqErr, http.StatusBadRequest)
+			return
+		}
+	}
 
 	if h.GoEngine == nil {
 		engineErr := ErrPolicyEval(fmt.Errorf("relationship evaluation engine is not initialized"))
