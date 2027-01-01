@@ -83,17 +83,24 @@ service:
   annotations: {}
 
 ingress:
+  # Enabling Ingress routes /metrics through the configured host. Restrict a
+  # public ingress to your scrapers and configure ingress.tls for their bearer
+  # tokens. Bind the scraper ServiceAccount to meshery-metrics-reader.
   enabled: false
   # pathType: ImplementationSpecific
   annotations:
     {}
+    # Configure your controller to use HTTPS to the operator metrics Service.
+    # For ingress-nginx, replace {} with the following annotation:
+    # nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"
     # kubernetes.io/ingress.class: nginx
     # kubernetes.io/tls-acme: "false"
 
   hosts:
     - host: chart-example.local
       ## Paths to use for ingress rules
-      paths: []
+      paths:
+        - /metrics
 
   tls: []
   #  - secretName: chart-example-tls
