@@ -14,7 +14,7 @@ Import models
 
 ## Synopsis
 
-Import models from a directory, file, or HTTP(S) URL. See [Importing Models]({{< ref "guides/configuration-management/importing-models/index.md" >}}) for source handling details and examples.
+Import models from a directory, file, or HTTP(S) URL. A remote source must use http:// or https://, include a host, and point at the model file itself.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
