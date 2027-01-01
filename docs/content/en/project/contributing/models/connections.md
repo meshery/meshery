@@ -186,8 +186,10 @@ For example, the shipped definitions live under [`models/meshery-core/.../connec
 
 4. **Seeding.** Most Connections are created by a user through the wizard. A few, though, describe something Meshery itself uses, and Meshery seeds those for itself at boot so they are present out of the box - see [System-owned Connections](#system-owned-connections) below.
 
-{{% alert color="warning" title="Updating a stored Connection replaces all of it" %}}
-A Remote Provider stores the body of `PUT /api/integrations/connections/{connectionId}` as the Connection, so a field missing from the body is stored empty. Server code must not send that request itself. Pass only what changes to `UpdateConnectionById`, `UpdateConnectionStatusByID` or `UpdateConnectionStatusIf`, and the provider carries the rest over from the stored Connection. A field added to `ConnectionPayload` in `meshery/schemas` must also be added to `ConnectionPayload` and `MergePayloadOntoExisting` in `server/models/connections/connections.go`; a test in `server/models` fails until it is.
+{{% alert color="warning" title="Use provider methods for partial Connection updates" %}}
+Meshery Server accepts partial updates at `PUT /api/integrations/connections/{connectionId}`. The Local Provider preserves the stored description, URL, model reference, and both the connection and credential schemas. Clients cannot change these values through this endpoint.
+
+A direct PUT to a Remote Provider replaces the Connection and can clear omitted fields. Server code must pass changes to `UpdateConnectionById`, `UpdateConnectionStatusByID` or `UpdateConnectionStatusIf` so the provider can carry forward the other stored fields. When `meshery/schemas` adds a persisted field to `ConnectionPayload`, include it in `ConnectionPayload` and `MergePayloadOntoExisting` in `server/models/connections/connections.go`. `TestRemoteProviderStatusUpdateCarriesEveryContractField` in `server/models` checks that status updates preserve those fields.
 {{% /alert %}}
 
 {{% alert color="info" title="Verify it appears" %}}
