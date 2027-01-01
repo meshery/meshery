@@ -134,3 +134,43 @@ func TestProcess_PanicOnComponentWithoutModelIsReportedAsFailed(t *testing.T) {
 		t.Errorf("the component after it was reported as %+v, want it deployed", next)
 	}
 }
+
+// A component with prerequisites has two entries, one for them and one for
+// itself, and a panic while applying it takes the place of the second only.
+func TestProcess_PanicKeepsThePrerequisiteEntry(t *testing.T) {
+	comp := testComponent("gateway")
+	comp.Model.Name = "istio" // only components outside the kubernetes model have prerequisites
+
+	deploy := func(apply func(cluster, name string) error) []DeploymentMessagePerComp {
+		t.Helper()
+		stubApply(t, apply)
+		msgs, err := Process(context.Background(), []string{fmt.Sprintf(kubeconfigTemplate, "https://cluster.invalid")},
+			[]component.ComponentDefinition{comp}, false, "design", nil, "user", nil,
+			connection.Connection{Kind: "kubernetes"}, false, false)
+		if err != nil || len(msgs) != 1 {
+			t.Fatalf("Process returned %d clusters and error %v, want 1 and none", len(msgs), err)
+		}
+		return msgs[0].Summary
+	}
+
+	for name, tc := range map[string]struct {
+		apply       func(cluster, name string) error
+		wantSuccess bool
+	}{
+		"applied":  {func(string, string) error { return nil }, true},
+		"panicked": {func(string, string) error { panic("boom") }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			summary := deploy(tc.apply)
+			if len(summary) != 2 {
+				t.Fatalf("reported %d entries, want the prerequisite and the component: %+v", len(summary), summary)
+			}
+			if !summary[0].IsPrerequisite || !summary[0].Success {
+				t.Errorf("first entry %+v, want the successful prerequisite", summary[0])
+			}
+			if summary[1].IsPrerequisite || summary[1].Success != tc.wantSuccess {
+				t.Errorf("second entry %+v, want the component with success %t", summary[1], tc.wantSuccess)
+			}
+		})
+	}
+}
