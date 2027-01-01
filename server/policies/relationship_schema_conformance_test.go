@@ -28,15 +28,26 @@ import (
 
 // relationshipConformanceModels are the models whose relationship definitions are
 // held to schema conformance. Every version directory of each is checked.
-var relationshipConformanceModels = []string{"kubernetes", "cert-manager", "infisical-operator", "aws-prometheusservice-controller"}
+var relationshipConformanceModels = []string{"kubernetes", "cert-manager", "infisical-operator", "aws-prometheusservice-controller", "aws-iam-controller"}
 
 // knownUnresolvedMutationPaths are definitions that already carry the
 // meshery/meshery#21482 defect and predate this guard, keyed
 // `<model>/<file>|<kind>|<path>` because the model generator fans every row out
 // to all of a model's version directories. They are pinned rather than ignored:
 // each entry must still fail to resolve, so fixing one forces its removal here.
-// Repair of every entry below is tracked in meshery/meshery#21490.
+// Repair of the kubernetes entries is tracked in meshery/meshery#21490. The
+// aws-iam-controller entries were pinned when that model joined the scope, after
+// the review of meshery/meshery#27919. Repair of edge-binding-permission-vcrwt
+// and edge-binding-permission-yqcrn is tracked in meshery/meshery#24616, and
+// repair of the rest in meshery/meshery#27970.
 var knownUnresolvedMutationPaths = map[string]bool{
+	"aws-iam-controller/edge-binding-permission-ddfju.json|Policy|configuration.policyDocument":                                      true,
+	"aws-iam-controller/edge-binding-permission-pmvgf.json|DBInstance|configuration.spec.iamDatabaseAuthenticationEnabled":           true,
+	"aws-iam-controller/edge-binding-permission-pmvgf.json|Role|configuration.arn":                                                   true,
+	"aws-iam-controller/edge-binding-permission-soqos.json|Role|configuration.arn":                                                   true,
+	"aws-iam-controller/edge-binding-permission-vcrwt.json|Role|configuration.arn":                                                   true,
+	"aws-iam-controller/edge-binding-permission-yqcrn.json|Role|configuration.arn":                                                   true,
+	"aws-iam-controller/edge-binding-permission-zobnd.json|Policy|configuration.arn":                                                 true,
 	"kubernetes/edge-non-binding-reference-aatvf.json|ServiceAccount|configuration.spec.signerName":                                  true,
 	"kubernetes/edge-non-binding-reference-amdty.json|WatchEvent|configuration.object.kind":                                          true,
 	"kubernetes/edge-non-binding-reference-cyynq.json|StorageVersion|configuration.spec.resource.group":                              true,
