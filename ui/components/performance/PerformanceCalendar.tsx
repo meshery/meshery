@@ -123,6 +123,19 @@ function generateCalendarEventsFromResults(results) {
 }
 
 /**
+ * visibleRange returns the first and last day on screen from the payload
+ * react-big-calendar passes to onRangeChange: an array of days in day and week
+ * view, and { start, end } in month view.
+ *
+ * @param {Date[] | { start: Date, end: Date }} range
+ * @returns {[Date | undefined, Date | undefined]}
+ */
+function visibleRange(range) {
+  if (Array.isArray(range)) return [range[0], range[range.length - 1]];
+  return [range?.start, range?.end];
+}
+
+/**
  * generateDateRange generates date range from the given dates
  * in yyyy-mm-dd
  * @param {Date} [from] start date
@@ -243,8 +256,7 @@ function PerformanceCalendar({ style }) {
         defaultDate={new Date()}
         localizer={localizer}
         style={{ height: '100%' }}
-        // @ts-ignore
-        onRangeChange={(range) => setTime(generateDateRange(range.start, range.end))}
+        onRangeChange={(range) => setTime(generateDateRange(...visibleRange(range)))}
         onSelectEvent={(results) => handleEventClick(results)}
       />
 
