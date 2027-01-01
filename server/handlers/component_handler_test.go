@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/database"
@@ -350,6 +351,165 @@ func TestExportModel_OCI(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, "application/x-tar", resp.Header.Get("Content-Type"))
 	assert.NotEmpty(t, rw.Body.Bytes())
+}
+
+func TestExportModelValidatesFormatAndFileType(t *testing.T) {
+	for _, tc := range []struct{ query, param string }{
+		{"outputFormat=yml", "outputFormat"}, {"output_format=JSON", "output_format"},
+		{"fileType=zip", "fileType"}, {"file_type=OCI", "file_type"},
+	} {
+		t.Run("invalid/"+tc.param, func(t *testing.T) {
+			rm, _ := newTestRegistryDB(t)
+			seedTestExportModel(t, rm, "model")
+			log, err := logger.New("component_handler_test", logger.Options{})
+			require.NoError(t, err)
+			h := &Handler{registryManager: rm, log: log}
+			rw := httptest.NewRecorder()
+			h.ExportModel(rw, httptest.NewRequest(http.MethodGet, "/api/registry/export?name=model&"+tc.query, nil))
+			assert.Equal(t, http.StatusBadRequest, rw.Code)
+			assert.Contains(t, rw.Header().Get("Content-Type"), "application/json")
+			var body map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &body))
+			assert.Contains(t, rw.Body.String(), tc.param)
+		})
+	}
+
+	for _, tc := range []struct{ query, param string }{
+		{"outputFormat=json&outputFormat=yaml", "outputFormat"},
+		{"output_format=json&output_format=yaml", "output_format"},
+		{"outputFormat=json&output_format=json&output_format=yaml", "output_format"},
+		{"fileType=oci&fileType=tar", "fileType"},
+		{"file_type=oci&file_type=tar", "file_type"},
+		{"fileType=oci&file_type=oci&file_type=tar", "file_type"},
+		{"outputFormat=&outputFormat=yaml", "outputFormat"},
+	} {
+		t.Run("repeated/"+tc.query, func(t *testing.T) {
+			rm, _ := newTestRegistryDB(t)
+			seedTestExportModel(t, rm, "model")
+			log, err := logger.New("component_handler_test", logger.Options{})
+			require.NoError(t, err)
+			h := &Handler{registryManager: rm, log: log}
+			rw := httptest.NewRecorder()
+			h.ExportModel(rw, httptest.NewRequest(http.MethodGet, "/api/registry/export?name=model&"+tc.query, nil))
+			assert.Equal(t, http.StatusBadRequest, rw.Code)
+			assert.Contains(t, rw.Header().Get("Content-Type"), "application/json")
+			var body map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &body))
+			assert.Contains(t, rw.Body.String(), tc.param)
+		})
+	}
+
+	t.Run("accepts supported combinations", func(t *testing.T) {
+		for _, format := range []string{"json", "yaml"} {
+			for _, fileType := range []string{"oci", "tar"} {
+				t.Run(format+"/"+fileType, func(t *testing.T) {
+					rm, _ := newTestRegistryDB(t)
+					seedTestExportModel(t, rm, "valid-export-model")
+					log, err := logger.New("component_handler_test", logger.Options{})
+					require.NoError(t, err)
+					h := &Handler{registryManager: rm, log: log}
+
+					req := httptest.NewRequest(http.MethodGet, "/api/registry/export?name=valid-export-model&outputFormat="+format+"&fileType="+fileType, nil)
+					rw := httptest.NewRecorder()
+					h.ExportModel(rw, req)
+
+					assert.Equal(t, http.StatusOK, rw.Code)
+					assert.NotEmpty(t, rw.Body.Bytes())
+					if fileType == "oci" {
+						assert.Equal(t, "application/x-tar", rw.Header().Get("Content-Type"))
+						assertExportArchiveContains(t, rw.Body.Bytes(), format, true)
+					} else {
+						assert.Equal(t, "application/gzip", rw.Header().Get("Content-Type"))
+						assertExportArchiveContains(t, rw.Body.Bytes(), format, false)
+					}
+				})
+			}
+		}
+	})
+
+	t.Run("empty canonical values fall back to legacy", func(t *testing.T) {
+		rm, _ := newTestRegistryDB(t)
+		seedTestExportModel(t, rm, "empty-canonical-model")
+		log, err := logger.New("component_handler_test", logger.Options{})
+		require.NoError(t, err)
+		h := &Handler{registryManager: rm, log: log}
+		req := httptest.NewRequest(http.MethodGet, "/api/registry/export?name=empty-canonical-model&outputFormat=&output_format=yaml&fileType=&file_type=tar", nil)
+		rw := httptest.NewRecorder()
+
+		h.ExportModel(rw, req)
+
+		assert.Equal(t, http.StatusOK, rw.Code)
+		assert.Equal(t, "application/gzip", rw.Header().Get("Content-Type"))
+		assertExportArchiveContains(t, rw.Body.Bytes(), "yaml", false)
+	})
+}
+
+func assertExportArchiveContains(t *testing.T, archive []byte, format string, oci bool) {
+	t.Helper()
+	var entries map[string][]byte
+	if oci {
+		archivePath := filepath.Join(t.TempDir(), "export.tar")
+		require.NoError(t, os.WriteFile(archivePath, archive, 0600))
+		img, err := tarball.ImageFromPath(archivePath, nil)
+		require.NoError(t, err)
+		layers, err := img.Layers()
+		require.NoError(t, err)
+		require.NotEmpty(t, layers)
+		entries = map[string][]byte{}
+		for _, layer := range layers {
+			rc, err := layer.Uncompressed()
+			require.NoError(t, err)
+			layerData, err := io.ReadAll(rc)
+			require.NoError(t, rc.Close())
+			require.NoError(t, err)
+			for name, content := range readTarEntries(t, layerData, false) {
+				entries[name] = content
+			}
+		}
+	} else {
+		entries = readTarEntries(t, archive, true)
+	}
+	want, other := "model."+format, "model.json"
+	if format == "json" {
+		other = "model.yaml"
+	}
+	var foundWant, foundOther bool
+	for name := range entries {
+		switch filepath.Base(name) {
+		case want:
+			foundWant = true
+		case other:
+			foundOther = true
+		}
+	}
+	assert.True(t, foundWant, "expected archive to contain %s", want)
+	assert.False(t, foundOther, "did not expect archive to contain %s", other)
+}
+
+func readTarEntries(t *testing.T, data []byte, gzipCompressed bool) map[string][]byte {
+	t.Helper()
+	var r io.Reader = bytes.NewReader(data)
+	if gzipCompressed {
+		gz, err := gzip.NewReader(r)
+		require.NoError(t, err)
+		defer func() {
+			require.NoError(t, gz.Close())
+		}()
+		r = gz
+	}
+	entries := map[string][]byte{}
+	tr := tar.NewReader(r)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		content, err := io.ReadAll(tr)
+		require.NoError(t, err)
+		entries[hdr.Name] = content
+	}
+	return entries
 }
 
 // exportedModelName reads the model name from the model.json inside a

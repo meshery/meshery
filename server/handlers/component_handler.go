@@ -1593,6 +1593,30 @@ func ambiguousExportModelMessage(name string, models []*_model.ModelDefinition) 
 	return fmt.Sprintf("multiple models match name %q: %s; retry with the exact model name, a version, or by model ID", name, strings.Join(candidates, ", "))
 }
 
+// selectExportQueryParam resolves a canonical camelCase export query parameter
+// with fallback to its legacy snake_case alias. Repeated occurrences of either
+// spelling are rejected; an absent or empty canonical value intentionally falls
+// back to a non-empty legacy value for backward compatibility before defaulting.
+func selectExportQueryParam(query url.Values, canonical, legacy, defaultValue string) (value, paramName string, err error) {
+	canonicalValues := query[canonical]
+	if len(canonicalValues) > 1 {
+		return "", canonical, fmt.Errorf("query parameter %q must not be repeated", canonical)
+	}
+	legacyValues := query[legacy]
+	if len(legacyValues) > 1 {
+		return "", legacy, fmt.Errorf("query parameter %q must not be repeated", legacy)
+	}
+
+	if len(canonicalValues) == 1 && canonicalValues[0] != "" {
+		return canonicalValues[0], canonical, nil
+	}
+	if len(legacyValues) == 1 && legacyValues[0] != "" {
+		return legacyValues[0], legacy, nil
+	}
+
+	return defaultValue, canonical, nil
+}
+
 func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	modelId := r.URL.Query().Get("id")
 	name := r.URL.Query().Get("name")
@@ -1600,19 +1624,24 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	// outputFormat/fileType are the canonical camelCase wire params (schemas
 	// registry construct); the snake_case spellings are the legacy forms
 	// still sent by pre-/api/registry clients.
-	outputFormat := r.URL.Query().Get("outputFormat")
-	if outputFormat == "" {
-		outputFormat = r.URL.Query().Get("output_format")
+	query := r.URL.Query()
+	selectedOutputFormat, outputFormatParam, err := selectExportQueryParam(query, "outputFormat", "output_format", "json")
+	if err != nil {
+		writeJSONError(rw, err.Error(), http.StatusBadRequest)
+		return
 	}
-	fileTypes := r.URL.Query().Get("fileType")
-	if fileTypes == "" {
-		fileTypes = r.URL.Query().Get("file_type")
+	selectedFileType, fileTypeParam, err := selectExportQueryParam(query, "fileType", "file_type", "oci")
+	if err != nil {
+		writeJSONError(rw, err.Error(), http.StatusBadRequest)
+		return
 	}
-	if fileTypes == "" {
-		fileTypes = "oci"
+	if selectedOutputFormat != "json" && selectedOutputFormat != "yaml" {
+		writeJSONError(rw, fmt.Sprintf("invalid %s %q: expected \"json\" or \"yaml\"", outputFormatParam, selectedOutputFormat), http.StatusBadRequest)
+		return
 	}
-	if outputFormat == "" {
-		outputFormat = "json"
+	if selectedFileType != "oci" && selectedFileType != "tar" {
+		writeJSONError(rw, fmt.Sprintf("invalid %s %q: expected \"oci\" or \"tar\"", fileTypeParam, selectedFileType), http.StatusBadRequest)
+		return
 	}
 	hasComponents, err := parseOptionalBoolQueryParam(r, "components", true)
 	if err != nil {
@@ -1812,7 +1841,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	model.Relationships = nil
 	model.Components = nil
 	// Write model.json to {modelname}/v1.0.0/1.0.0/model.json
-	err = model.WriteModelDefinition(filepath.Join(versionDir, fmt.Sprintf("model.%s", outputFormat)), outputFormat)
+	err = model.WriteModelDefinition(filepath.Join(versionDir, fmt.Sprintf("model.%s", selectedOutputFormat)), selectedOutputFormat)
 	if err != nil {
 		h.log.Error(err)
 		writeMeshkitError(rw, ErrExportModel(err, "model definition write"), http.StatusInternalServerError)
@@ -1824,7 +1853,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	for _, comp := range components {
 		_ = comp.ReplaceSVGData("../../")
 		comp.Model = patternutils.ModelV1beta1ToV1beta2(model)
-		_, err := comp.WriteComponentDefinition(componentsDir, outputFormat)
+		_, err := comp.WriteComponentDefinition(componentsDir, selectedOutputFormat)
 		if err != nil {
 			exportErr := ErrExportModel(err, "component definition write")
 			h.log.Error(exportErr)
@@ -1835,7 +1864,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 	}
 	for _, rel := range relationships {
 		rel.Model = model.ToReference()
-		err := rel.WriteRelationshipDefinition(relationshipsDir, outputFormat)
+		err := rel.WriteRelationshipDefinition(relationshipsDir, selectedOutputFormat)
 		if err != nil {
 			exportErr := ErrExportModel(err, "relationship definition write")
 			h.log.Error(exportErr)
@@ -1854,7 +1883,7 @@ func (h *Handler) ExportModel(rw http.ResponseWriter, r *http.Request) {
 
 	// Build OCI image for the model from the modelDir
 	var byt []byte
-	if fileTypes == "oci" {
+	if selectedFileType == "oci" {
 		img, err := meshkitOci.BuildImage(modelDir)
 		if err != nil {
 			h.log.Error(err)

@@ -100,6 +100,8 @@ With the Local Provider, `GET /api/system/events` returns the requested zero-bas
 
 Event request bodies for `POST /api/system/events`, `PUT /api/system/events/status/{id}`, `PUT /api/system/events/status/bulk`, and `DELETE /api/system/events/bulk` are limited to 4 MiB. Larger bodies are rejected with `413 Request Entity Too Large`; other request-body read errors return `400 Bad Request`.
 
+For `GET /api/registry/export`, `outputFormat` (legacy alias `output_format`, default `json`) accepts only `json` or `yaml`, and `fileType` (legacy alias `file_type`, default `oci`) accepts only `oci` or `tar`. If a canonical parameter is omitted or empty, a non-empty legacy alias is used; unsupported values for the selected parameter and repeated occurrences of either spelling are rejected with `400 Bad Request`.
+
 Model import request bodies for `POST /api/registry/register` (and the deprecated `/api/meshmodels/register` alias) are limited to 4 MiB. Larger bodies are rejected with `413 Request Entity Too Large`; malformed or unreadable JSON payloads return `400 Bad Request`.
 
 Performance load-test request bodies for `POST /api/perf/profile` and `GET /api/user/performance/profiles/{id}/run`, including SMP-compatible configurations, are limited to 4 MiB. Larger bodies are rejected with `413 Request Entity Too Large`; other request-body read errors return `400 Bad Request`.
