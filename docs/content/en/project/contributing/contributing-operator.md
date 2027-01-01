@@ -17,13 +17,20 @@ off; see the [Contributing Overview]({{< ref "project/contributing/_index.md" >}
 
 ## Prerequisites
 
-You only need Go and Docker installed locally. The `Makefile` downloads its pinned build
-tools into `bin/` on demand (kustomize, controller-gen, setup-envtest, kind, operator-sdk,
-opm), so their versions are reproducible and you do not install them globally. A running
-Kubernetes cluster - or `make kind` to provision one with kind - is required for the deploy
-and integration-test targets.
+Install Go and Make to build and test the operator, and Docker to build its images.
+The `Makefile` downloads tools such as kustomize, controller-gen, and setup-envtest
+into `bin/` on demand.
+
+To deploy, install `kubectl` and select a running Kubernetes cluster. To create a local
+cluster, run `make kind` from the operator checkout to download kind, then run
+`./bin/kind create cluster`. The default deployment uses
+[cert-manager](https://cert-manager.io/docs/installation/) for its webhook certificate.
+Install it in the target cluster before deploying the operator.
 
 ## Building and testing
+
+Clone your fork of [meshery/meshery-operator](https://github.com/meshery/meshery-operator)
+and run the following commands from the root of that checkout.
 
 Generate manifests and deepcopy code, then build the manager binary:
 
@@ -44,14 +51,29 @@ Lint the codebase (and auto-fix where possible with `make lint-fix`):
 
 ## Building the container image
 
-{{< code code=`make docker-build docker-push IMG=<registry>/meshery-operator:<tag>` >}}
+Replace `ghcr.io/your-namespace` with a registry namespace you can push to.
+Run the deployment and bundle examples in the same shell so they use this image.
+Use a fresh tag for each build so the Deployment rolls out new pods and the nodes
+pull the new image instead of reusing a cached one.
+
+{{< code code=`REGISTRY=ghcr.io/your-namespace
+TAG="dev-$(date -u +%Y%m%d%H%M%S)"
+IMG="$REGISTRY/meshery-operator:$TAG"
+make docker-build docker-push IMG="$IMG"` >}}
 
 ## Deploying to a cluster
 
-Install the CRDs and deploy the operator into your current kube context:
+Make sure the cluster can pull the image. New personal GHCR packages are private
+by default. Use a public package or configure an image pull secret. For the local
+kind cluster above, you can load the image directly with
+`./bin/kind load docker-image "$IMG"`.
 
-{{< code code=`make install
-make deploy IMG=<registry>/meshery-operator:<tag>` >}}
+Create the `meshery` namespace if needed, install the CRDs, and deploy the operator
+into your current kube context:
+
+{{< code code=`kubectl create namespace meshery --dry-run=client -o yaml | kubectl apply -f - &&
+make install &&
+make deploy IMG="$IMG"` >}}
 
 To remove it:
 
@@ -60,9 +82,12 @@ make uninstall` >}}
 
 ## Building the OLM bundle
 
-To generate and build the Operator Lifecycle Manager bundle image:
+Install the [Operator SDK CLI](https://sdk.operatorframework.io/docs/installation/)
+and make sure `operator-sdk` is on your `PATH`. The `IMG` variable selects the
+operator image referenced by the bundle. `BUNDLE_IMG` names the bundle image itself.
 
-{{< code code=`make bundle bundle-build bundle-push BUNDLE_IMG=<registry>/meshery-operator-bundle:<tag>` >}}
+{{< code code=`make bundle IMG="$IMG" &&
+make bundle-build bundle-push BUNDLE_IMG="$REGISTRY/meshery-operator-bundle:$TAG"` >}}
 
 ## Error handling
 
