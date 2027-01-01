@@ -9,9 +9,39 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/meshery/meshery/server/models"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitFileUtils "github.com/meshery/meshkit/files"
+	"github.com/meshery/meshkit/models/meshmodel/entity"
 )
+
+func TestAddSuccessfulComponentEntryAPIVersion(t *testing.T) {
+	var response models.RegistryAPIResponse
+	addSuccessfulEntry([]byte(`{
+		"displayName": "Infisical Secret",
+		"model": {"name": "infisical-operator", "version": "v1.0.0"},
+		"component": {"kind": "InfisicalSecret", "version": "secrets.infisical.com/v1alpha1"}
+	}`), entity.ComponentDefinition, &response)
+	addSuccessfulEntry([]byte(`{
+		"displayName": "Legacy Secret",
+		"model": {"name": "infisical-operator", "version": "v1.0.0"},
+		"component": {"kind": "LegacySecret"}
+	}`), entity.ComponentDefinition, &response)
+
+	rows := response.EntityTypeSummary.SuccessfulComponents
+	if len(rows) != 2 {
+		t.Fatalf("successful components = %v, want two rows", rows)
+	}
+	if got := rows[0]["apiVersion"]; got != "secrets.infisical.com/v1alpha1" {
+		t.Errorf("apiVersion = %v, want the resource API version", got)
+	}
+	if got := rows[0]["Version"]; got != "v1.0.0" {
+		t.Errorf("Version = %v, want the definition version", got)
+	}
+	if got, exists := rows[1]["apiVersion"]; exists {
+		t.Errorf("apiVersion = %v, want no field for an unversioned component", got)
+	}
+}
 
 // TestCreateTemp pins the contract the model import handler relies on: the
 // returned path holds exactly the given bytes, the file is already closed, and

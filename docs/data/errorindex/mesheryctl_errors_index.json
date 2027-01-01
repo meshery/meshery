@@ -4857,6 +4857,24 @@
       "suggestedRemediation": [
         "Review the reported findings and remediations, update the design, and re-run `mesheryctl design analyze -f <design>`"
       ]
+    },
+    {
+      "code": "mesheryctl-1308",
+      "moniker": "ErrModelRegistrationCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1308",
+      "severity": "alert",
+      "shortDescription": "Model registration failed for one or more entities",
+      "longDescription": "The registry could not register all submitted entities",
+      "probableCause": [
+        "One or more model definitions, components or relationships may be invalid."
+      ],
+      "suggestedRemediation": [
+        "Review the failures in the JSON summary and correct the affected entities before retrying."
+      ]
     }
   ],
   "schemaVersion": 2

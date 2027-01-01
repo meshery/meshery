@@ -2567,6 +2567,15 @@
         "short_description": "Design security analysis reported findings",
         "probable_cause": "One or more components or evaluated relationships in the design matched a pre-deploy security rule",
         "suggested_remediation": "Review the reported findings and remediations, update the design, and re-run `mesheryctl design analyze -f <design>`"
+      },
+      "1308": {
+        "name": "ErrModelRegistrationCode",
+        "code": "1308",
+        "severity": "Alert",
+        "long_description": "The registry could not register all submitted entities",
+        "short_description": "Model registration failed for one or more entities",
+        "probable_cause": "One or more model definitions, components or relationships may be invalid.",
+        "suggested_remediation": "Review the failures in the JSON summary and correct the affected entities before retrying."
       }
     }
   }

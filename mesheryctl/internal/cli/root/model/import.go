@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,7 +26,8 @@ import (
 )
 
 type cmdModelImportFlags struct {
-	File string `json:"file" validate:"omitempty,dirpath|filepath|url"`
+	OutputFormat string `json:"output-format" validate:"omitempty,oneof=json"`
+	File         string `json:"file" validate:"omitempty,dirpath|filepath|url"`
 }
 
 var modelImportFlags cmdModelImportFlags
@@ -34,6 +36,7 @@ var importModelCmd = &cobra.Command{
 	Use:   "import",
 	Short: "Import models",
 	Long: `Import models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name
+Use --output-format json for a single registration summary. Any registration failure results in a nonzero exit after the summary is printed.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/import`,
 	Example: `
 // Import model
@@ -53,9 +56,13 @@ mesheryctl model import --file [path-to-model]
 
 // Import model using CSV files
 mesheryctl model import --file [path-to-csv-directory]
+
+// Print the registration summary as JSON
+mesheryctl model import --file ./model.tar.gz --output-format json
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		modelImportFlags.File = strings.TrimSpace(modelImportFlags.File)
+		modelImportFlags.OutputFormat = strings.ToLower(strings.TrimSpace(modelImportFlags.OutputFormat))
 		return mesheryctlflags.ValidateCmdFlags(cmd, &modelImportFlags)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {
@@ -89,8 +96,13 @@ mesheryctl model import --file [path-to-csv-directory]
 			path = strings.TrimSpace(args[0])
 		}
 
+		var jsonOut io.Writer
+		if modelImportFlags.OutputFormat == "json" {
+			jsonOut = cmd.OutOrStdout()
+		}
+
 		if utils.IsValidUrl(path) {
-			return registerModel(nil, nil, nil, "", "urlImport", path, "", true)
+			return registerModel(nil, nil, nil, "", "urlImport", path, "", true, jsonOut)
 		}
 
 		hasCSVs := hasCSVs(path)
@@ -112,8 +124,8 @@ mesheryctl model import --file [path-to-csv-directory]
 				if err != nil {
 					return utils.ErrFileRead(err)
 				}
-				err = registerModel(modelData, componentData, relationshipData, "model.csv", "csv", "", "", true)
-				if err != nil {
+				err = registerModel(modelData, componentData, relationshipData, "model.csv", "csv", "", "", true, jsonOut)
+				if err != nil || jsonOut != nil {
 					return err
 				}
 				locationForModel := utils.MesheryFolder + "/models"
@@ -150,7 +162,7 @@ mesheryctl model import --file [path-to-csv-directory]
 			fileName = filepath.Base(path)
 		}
 
-		err = registerModel(tarData, nil, nil, fileName, "file", "", "", true)
+		err = registerModel(tarData, nil, nil, fileName, "file", "", "", true, jsonOut)
 		if err != nil {
 			return err
 		}
@@ -172,7 +184,7 @@ func hasCSVs(path string) bool {
 	return false
 }
 
-func registerModel(data []byte, componentData []byte, relationshipData []byte, filename string, dataType string, sourceURI string, selectedModel string, register bool) error {
+func registerModel(data []byte, componentData []byte, relationshipData []byte, filename string, dataType string, sourceURI string, selectedModel string, register bool, jsonOut io.Writer) error {
 	urlPath := "api/registry/register"
 	var importRequest schemav1beta1.ImportRequest
 	importRequest.UploadType = dataType
@@ -222,7 +234,16 @@ func registerModel(data []byte, componentData []byte, relationshipData []byte, f
 		return err
 	}
 
-	displayEntities(response)
+	if jsonOut == nil {
+		displayEntities(response)
+	} else {
+		if err := json.NewEncoder(jsonOut).Encode(newImportSummary(response)); err != nil {
+			return utils.ErrMarshal(err)
+		}
+		if count := response.EntityCount.TotalErrCount; count != 0 {
+			return utils.ErrModelRegistration(count)
+		}
+	}
 
 	if len(response.EntityTypeSummary.SuccessfulModels) == 0 {
 		return utils.ErrInvalidModel()
@@ -560,6 +581,7 @@ func init() {
 		return pflag.NormalizedName(strings.ToLower(name))
 	})
 
+	importModelCmd.Flags().StringVarP(&modelImportFlags.OutputFormat, "output-format", "o", "", "Print the registration summary as json")
 	importModelCmd.Flags().StringVarP(&modelImportFlags.File, "file", "f", "", "Specify path to the file or directory")
 
 }
