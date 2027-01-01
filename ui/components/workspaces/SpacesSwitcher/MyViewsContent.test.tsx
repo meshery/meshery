@@ -66,30 +66,50 @@ let heldRefetch: () => void;
 // "Start change" keeps the refetch of that render, as a caller does while it
 // awaits the request that deletes or changes a view.
 vi.mock('./MainViewsContent', () => ({
-  default: ({ views, page, setPage, refetch, isFetching }: any) => (
-    <div aria-busy={isFetching} data-testid="views">
-      {views.map((view: { id: string }, index: number) => (
-        <span data-testid="view" key={index}>
-          {view.id}
-        </span>
-      ))}
-      <button onClick={() => setPage(page + 1)}>Load more</button>
-      <button onClick={refetch}>Refetch</button>
-      <button
-        onClick={() => {
-          heldRefetch = refetch;
-        }}
-      >
-        Start change
-      </button>
-    </div>
-  ),
+  default: function MainViewsContentStub({
+    views,
+    page,
+    setPage,
+    refetch,
+    isLoading,
+    isFetching,
+  }: any) {
+    // Same dependencies as the real list, which keeps its page until the
+    // loading state changes.
+    const loadNextPage = React.useCallback(() => {
+      if (isLoading || isFetching) return;
+      setPage(page + 1);
+    }, [isLoading, isFetching]);
+
+    return (
+      <div aria-busy={isFetching} data-testid="views">
+        {views.map((view: { id: string }, index: number) => (
+          <span data-testid="view" key={index}>
+            {view.id}
+          </span>
+        ))}
+        <button onClick={loadNextPage}>Load more</button>
+        <button onClick={refetch}>Refetch</button>
+        <button
+          onClick={() => {
+            heldRefetch = refetch;
+          }}
+        >
+          Start change
+        </button>
+      </div>
+    );
+  },
 }));
 
 import { api } from '@/rtk-query/index';
 import MyViewsContent from './MyViewsContent';
 
 const PAGE_SIZE = 10;
+
+// Longer than the animation frame RTK Query can take to report a request as
+// pending, so the list always sees the loading state change.
+const RESPONSE_DELAY_MS = 30;
 
 const viewIds = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => `view-${from + i}`);
@@ -100,25 +120,29 @@ describe('MyViewsContent refetch', () => {
   // The views the remote provider currently holds, and the pages it was asked for.
   let serverViews: string[];
   let requestedPages: number[];
+  let heldResponse: Promise<void> | null;
 
   beforeEach(() => {
     requestedPages = [];
+    heldResponse = null;
     vi.stubGlobal(
       'fetch',
       vi.fn(async (request: Request) => {
         const page = Number(new URL(request.url).searchParams.get('page'));
         requestedPages.push(page);
-        return new Response(
-          JSON.stringify({
-            page,
-            pageSize: PAGE_SIZE,
-            totalCount: serverViews.length,
-            views: serverViews
-              .slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
-              .map((id) => ({ id })),
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
+        const body = JSON.stringify({
+          page,
+          pageSize: PAGE_SIZE,
+          totalCount: serverViews.length,
+          views: serverViews.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((id) => ({ id })),
+        });
+        const held = heldResponse;
+        heldResponse = null;
+        await (held ?? new Promise((resolve) => setTimeout(resolve, RESPONSE_DELAY_MS)));
+        return new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
       }),
     );
   });
@@ -138,6 +162,19 @@ describe('MyViewsContent refetch', () => {
       </Provider>,
     );
   };
+
+  // The next response is read from the provider when it is requested, but only
+  // arrives once the returned function is called.
+  const holdNextResponse = () => {
+    let release = () => {};
+    heldResponse = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return release;
+  };
+
+  const loading = () =>
+    waitFor(() => expect(screen.getByTestId('views').getAttribute('aria-busy')).toBe('true'));
 
   const settled = async (requestCount: number) => {
     await waitFor(() => {
@@ -211,5 +248,68 @@ describe('MyViewsContent refetch', () => {
 
     expect(shownViews()).toEqual(['view-1', 'view-3', 'view-4', ...viewIds(6, 12)]);
     expect(requestedPages).toEqual([0, 1, 0, 0]);
+  });
+
+  it('waits for a later page that is still loading, then reloads without repeating views', async () => {
+    serverViews = viewIds(1, 35);
+    renderMyViews();
+    await settled(1);
+    fireEvent.click(screen.getByText('Load more'));
+    await settled(2);
+
+    const release = holdNextResponse();
+    fireEvent.click(screen.getByText('Load more'));
+    await loading();
+    serverViews = serverViews.filter((id) => id !== 'view-3');
+    fireEvent.click(screen.getByText('Refetch'));
+    release();
+    await waitFor(() => expect(shownViews()).toEqual(['view-1', 'view-2', ...viewIds(4, 11)]));
+
+    for (const requestCount of [5, 6, 7]) {
+      fireEvent.click(screen.getByText('Load more'));
+      await settled(requestCount);
+    }
+
+    expect(shownViews()).toEqual(['view-1', 'view-2', ...viewIds(4, 35)]);
+    expect(requestedPages).toEqual([0, 1, 2, 0, 1, 2, 3]);
+  });
+
+  it('keeps loading further pages after a reload that waited for the second page', async () => {
+    serverViews = viewIds(1, 25);
+    renderMyViews();
+    await settled(1);
+
+    const release = holdNextResponse();
+    fireEvent.click(screen.getByText('Load more'));
+    await loading();
+    serverViews = serverViews.filter((id) => id !== 'view-3');
+    fireEvent.click(screen.getByText('Refetch'));
+    release();
+    await waitFor(() => expect(shownViews()).toEqual(['view-1', 'view-2', ...viewIds(4, 11)]));
+
+    for (const requestCount of [4, 5]) {
+      fireEvent.click(screen.getByText('Load more'));
+      await settled(requestCount);
+    }
+
+    expect(shownViews()).toEqual(['view-1', 'view-2', ...viewIds(4, 25)]);
+    expect(requestedPages).toEqual([0, 1, 0, 1, 2]);
+  });
+
+  it('reloads again when a second change finishes while the first reload is loading', async () => {
+    serverViews = viewIds(1, 5);
+    renderMyViews();
+    await settled(1);
+
+    serverViews = serverViews.filter((id) => id !== 'view-2');
+    const release = holdNextResponse();
+    fireEvent.click(screen.getByText('Refetch'));
+    await loading();
+    serverViews = serverViews.filter((id) => id !== 'view-4');
+    fireEvent.click(screen.getByText('Refetch'));
+    release();
+
+    await waitFor(() => expect(shownViews()).toEqual(['view-1', 'view-3', 'view-5']));
+    expect(requestedPages).toEqual([0, 0, 0]);
   });
 });

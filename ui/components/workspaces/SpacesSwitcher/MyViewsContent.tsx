@@ -85,18 +85,18 @@ const MyViewsContent = () => {
   const { handleDelete } = useContentDelete(modalRef);
   const { handleViewDownload } = useContentDownload();
 
-  const pageRef = useRef(filters.page);
-  useEffect(() => {
-    pageRef.current = filters.page;
-  }, [filters.page]);
+  const [reloadDue, setReloadDue] = useState(false);
+  const refetch = useCallback(() => setReloadDue(true), []);
 
-  // Reload from the first page. Past it, changing the page is what refetches:
-  // also calling refetchViews would request the current page, append it to the
-  // merged cache entry again, and keep page 0 from being requested.
-  const refetch = useCallback(() => {
-    if (pageRef.current > 0) setPage(0);
+  // Reload from the first page once no page is loading, because RTK Query drops
+  // a request made while one is pending. Past the first page, setPage(0) is what
+  // refetches: also calling refetchViews would append the current page again.
+  useEffect(() => {
+    if (!reloadDue || isFetching) return;
+    setReloadDue(false);
+    if (filters.page > 0) setPage(0);
     else refetchViews();
-  }, [refetchViews, setPage]);
+  }, [reloadDue, isFetching, filters.page, refetchViews, setPage]);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
