@@ -209,3 +209,39 @@ describe('performance form certificate selection', () => {
     expect(input.files).toHaveLength(0);
   });
 });
+
+describe('performance form validation errors on Clear', () => {
+  it('clears URL and JSON validation errors and keeps validation working afterward', async () => {
+    await renderForm();
+
+    const urlInput = document.getElementById('url') as HTMLInputElement;
+    const additionalOptionsInput = document.getElementById(
+      'additional_options',
+    ) as HTMLTextAreaElement;
+
+    fireEvent.change(urlInput, { target: { value: 'not-a-valid-url' } });
+    fireEvent.change(additionalOptionsInput, { target: { value: '{invalid json' } });
+
+    expect(screen.getByText('Please enter a valid URL along with protocol')).toBeInTheDocument();
+    expect(screen.getByText('Please enter a valid JSON string')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Clear'));
+
+    expect(urlInput).toHaveValue('');
+    expect(additionalOptionsInput).toHaveValue('');
+    expect(screen.queryByText('Please enter a valid URL along with protocol')).toBeNull();
+    expect(screen.queryByText('Please enter a valid JSON string')).toBeNull();
+
+    fireEvent.change(urlInput, { target: { value: 'still-invalid' } });
+    fireEvent.change(additionalOptionsInput, { target: { value: '{bad' } });
+
+    expect(screen.getByText('Please enter a valid URL along with protocol')).toBeInTheDocument();
+    expect(screen.getByText('Please enter a valid JSON string')).toBeInTheDocument();
+
+    fireEvent.change(urlInput, { target: { value: 'https://example.com' } });
+    fireEvent.change(additionalOptionsInput, { target: { value: '{"qps": 10}' } });
+
+    expect(screen.queryByText('Please enter a valid URL along with protocol')).toBeNull();
+    expect(screen.queryByText('Please enter a valid JSON string')).toBeNull();
+  });
+});
