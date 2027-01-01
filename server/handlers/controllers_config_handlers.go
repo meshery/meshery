@@ -382,6 +382,7 @@ func (h *Handler) applyControllersConfigToConnection(
 		// a config reapply cannot attach a new handler after teardown.
 		var (
 			restarted, handlerRestarted, leftEmbedded bool
+			notSetUp                                  bool
 			readErr                                   error
 		)
 		machineCtx.RunEmbeddedRestart(func() {
@@ -402,7 +403,13 @@ func (h *Handler) applyControllersConfigToConnection(
 			}
 			restarted = restartEmbeddedMeshSyncIfConnected(machineCtx, func(k8sCtx models.K8sContext) {
 				// The mode can change between the read and this lock.
-				if ctrlHelper.GetMeshsyncDeploymentMode() != connections.MeshsyncDeploymentModeEmbedded {
+				mode, applied := ctrlHelper.AppliedMeshsyncDeploymentMode()
+				if !applied {
+					// The first setup has not chosen a mode yet.
+					notSetUp = true
+					return
+				}
+				if mode != connections.MeshsyncDeploymentModeEmbedded {
 					leftEmbedded = true
 					return
 				}
@@ -419,6 +426,10 @@ func (h *Handler) applyControllersConfigToConnection(
 			// has its turn, so it applies this save too.
 			h.log.Debugf("controllers config: skipped embedded MeshSync restart for connection %s, which left embedded mode", connectionID)
 			return false
+		}
+		if notSetUp {
+			h.log.Debugf("controllers config: MeshSync is not set up yet for connection %s; configuration applies on next connect", connectionID)
+			return true
 		}
 		if !restarted {
 			h.log.Debugf("controllers config: skipped embedded MeshSync restart for disconnected connection %s; configuration applies on next connect", connectionID)

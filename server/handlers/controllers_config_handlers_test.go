@@ -1918,3 +1918,56 @@ func TestUpdateConnectionControllersConfig_ModeChangeBeforeConnectionIsTracked(t
 		}
 	}
 }
+
+func TestStoppedEmbeddedMeshSyncIsStartedAgain(t *testing.T) {
+	embedded := schemasConnection.ConnectionActionRequestMode(connections.MeshsyncDeploymentModeEmbedded)
+	switches := map[string]func(*trackedControllersConfigTestSetup){
+		"setMeshsyncMode action": func(s *trackedControllersConfigTestSetup) {
+			s.handler.setMeshsyncDeploymentModeAction(httptest.NewRecorder(), withToken(httptest.NewRequest(http.MethodPost, "/", nil)), s.connID, schemasConnection.ConnectionActionRequest{Mode: &embedded}, testUser(), s.provider)
+		},
+		"controllers config PUT": func(s *trackedControllersConfigTestSetup) {
+			putConnectionConfig(s.handler, s.provider, s.connID.String(), `{"operator":{"deploymentMode":"embedded"}}`)
+		},
+	}
+	for name, switchMode := range switches {
+		t.Run(name, func(t *testing.T) {
+			s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeEmbedded)
+			var runs atomic.Int32
+			s.ctrlHelper.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+				if runs.Add(1) == 1 {
+					return errors.New("first run exits")
+				}
+				<-ctx.Done()
+				return nil
+			})
+			s.ctrlHelper.AddMeshsyncDataHandlers(context.Background(), s.k8sCtx, s.userID, *s.handler.SystemID, s.provider)
+			for deadline := time.Now().Add(10 * time.Second); !s.ctrlHelper.EmbeddedMeshsyncStopped(); time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the first run did not exit")
+				}
+			}
+
+			switchMode(s)
+
+			for deadline := time.Now().Add(10 * time.Second); runs.Load() < 2 || s.ctrlHelper.EmbeddedMeshsyncStopped(); time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("embedded MeshSync was not started again, runs = %d", runs.Load())
+				}
+			}
+		})
+	}
+}
+
+func TestEmbeddedSaveBeforeFirstSetupStaysPending(t *testing.T) {
+	s := newTrackedControllersConfigTestSetup(t, connections.MeshsyncDeploymentModeEmbedded)
+	s.ctrlHelper.SetMeshsyncDeploymentMode("")
+
+	deferred := s.handler.applyControllersConfigToConnection(context.Background(), s.connID, s.provider.stored[s.connID].Metadata, "test-token", s.userID, s.provider, s.newEventBuilder())
+
+	if !deferred {
+		t.Error("the save was reported as applied before MeshSync was set up")
+	}
+	if s.ctrlHelper.GetMeshSyncDataHandlersForEachContext() != nil {
+		t.Error("MeshSync was attached before the first setup")
+	}
+}

@@ -168,7 +168,8 @@ func (h *Handler) setMeshsyncDeploymentModeAction(
 	modeSaved := oldMode == newMode
 	if modeSaved {
 		runningMode, running := h.runningMeshsyncDeploymentMode(connectionID)
-		if !running || runningMode == newMode {
+		stopped := newMode == connections.MeshsyncDeploymentModeEmbedded && h.embeddedMeshsyncStopped(connectionID)
+		if !stopped && (!running || runningMode == newMode) {
 			writeJSONMessage(w, existing, http.StatusOK)
 			return
 		}
@@ -485,7 +486,7 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 			superseded = true
 			return
 		}
-		if applied, ok := ctrlHelper.AppliedMeshsyncDeploymentMode(); ok && applied == newMode {
+		if applied, ok := ctrlHelper.AppliedMeshsyncDeploymentMode(); ok && applied == newMode && !ctrlHelper.EmbeddedMeshsyncStopped() {
 			unchanged = true
 			return
 		}
@@ -522,6 +523,24 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 	}
 
 	return modeReconcileDone, nil
+}
+
+// embeddedMeshsyncStopped reports whether a connected cluster is set up for
+// embedded MeshSync while no run of it is live.
+func (h *Handler) embeddedMeshsyncStopped(connectionID core.Uuid) bool {
+	tracker := h.ConnectionToStateMachineInstanceTracker
+	if tracker == nil {
+		return false
+	}
+	machine, tracked := tracker.Get(connectionID)
+	if !tracked || machine == nil {
+		return false
+	}
+	machineCtx, err := kubernetes.GetMachineCtx(machine.GetContext(), nil)
+	if err != nil || machineCtx == nil || machineCtx.MesheryCtrlsHelper == nil || machineCtx.IsDisconnected() {
+		return false
+	}
+	return machineCtx.MesheryCtrlsHelper.EmbeddedMeshsyncStopped()
 }
 
 // runningMeshsyncDeploymentMode returns the mode MeshSync was last set up in on a
