@@ -108,6 +108,7 @@ func (h *Handler) AnalyzeDesignSecurityHandler(
 	}
 	respCh := make(chan pattern.EvaluationResponse, 1)
 	errCh := make(chan error, 1)
+	reportCh := make(chan security.Report, 1)
 	evalResult := runRelationshipEvaluation(
 		workCtx,
 		h.log,
@@ -119,7 +120,22 @@ func (h *Handler) AnalyzeDesignSecurityHandler(
 				return pattern.EvaluationResponse{}, err
 			}
 			defer tracker.releaseSlot()
-			return h.EvaluateDesign(workCtx, pattern.EvaluationRequest{Design: *v1beta1Design}, MAX_RE_EVALUATION_DEPTH)
+			resp, err := h.EvaluateDesign(workCtx, pattern.EvaluationRequest{Design: *v1beta1Design}, MAX_RE_EVALUATION_DEPTH)
+			if err != nil {
+				return pattern.EvaluationResponse{}, err
+			}
+			if err := workCtx.Err(); err != nil {
+				return pattern.EvaluationResponse{}, err
+			}
+			evaluated, err := patternutils.PatternV1beta1ToV1beta3(&resp.Design)
+			if err != nil || evaluated == nil {
+				if err == nil {
+					err = fmt.Errorf("converted design is nil")
+				}
+				return pattern.EvaluationResponse{}, patternConvertError{err: ErrPatternFile(err)}
+			}
+			reportCh <- security.Analyze(*evaluated)
+			return resp, nil
 		},
 		respCh,
 		errCh,
@@ -132,32 +148,30 @@ func (h *Handler) AnalyzeDesignSecurityHandler(
 			writeMeshkitError(rw, ErrPolicyEvalTimeout(evalTimeout), http.StatusGatewayTimeout)
 			return
 		}
+		var convErr patternConvertError
+		if errors.As(evalResult.err, &convErr) {
+			h.logErr(convErr.err)
+			writeMeshkitError(rw, convErr.err, http.StatusInternalServerError)
+			return
+		}
 		evalErr := ErrPolicyEval(evalResult.err)
 		h.logErr(evalErr)
 		writeMeshkitError(rw, evalErr, http.StatusInternalServerError)
 		return
 	}
-	evalResp := evalResult.resp
 
-	evaluated, err := patternutils.PatternV1beta1ToV1beta3(&evalResp.Design)
-	if err != nil || evaluated == nil {
-		if err == nil {
-			err = fmt.Errorf("converted design is nil")
-		}
-		convErr := ErrPatternFile(err)
-		h.logErr(convErr)
-		writeMeshkitError(rw, convErr, http.StatusInternalServerError)
-		return
-	}
-
-	report := security.Analyze(*evaluated)
-	out := h.toDesignSecurityReport(report)
+	out := h.toDesignSecurityReport(<-reportCh)
 
 	rw.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(rw).Encode(out); err != nil {
 		h.logErr(models.ErrMarshal(err, "design security report"))
 	}
 }
+
+type patternConvertError struct{ err error }
+
+func (e patternConvertError) Error() string { return e.err.Error() }
+func (e patternConvertError) Unwrap() error { return e.err }
 
 func (h *Handler) toDesignSecurityReport(report security.Report) design.DesignSecurityReport {
 	findings := make([]design.DesignSecurityFinding, 0, len(report.Findings))

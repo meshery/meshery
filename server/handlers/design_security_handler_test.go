@@ -16,12 +16,14 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
+	patternutils "github.com/meshery/meshery/server/models/pattern/utils"
 	gopolicies "github.com/meshery/meshery/server/policies"
 	"github.com/meshery/meshery/server/policies/security"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	relationshipv1alpha3 "github.com/meshery/schemas/models/v1alpha3/relationship"
 	"github.com/meshery/schemas/models/v1beta1/connection"
 	"github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/meshery/schemas/models/v1beta2/component"
 	design "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/stretchr/testify/require"
@@ -249,7 +251,7 @@ func TestAnalyzeDesignSecurityHandler_AliasCycleTerminates(t *testing.T) {
 						"status": "approved",
 						"model": {"name": "kubernetes", "model": {"version": "v1.30.0"}, "registrant": {"kind": "github"}},
 						"selectors": [{"allow": {
-							"from": [{"id": "00000000-0000-4000-8000-000000000401", "kind": "Pod", "patch": {"patchStrategy": "replace", "mutatedRef": [["configuration", "spec", "containers", "0"]]}}],
+							"from": [{"id": "00000000-0000-4000-8000-000000000401", "kind": "Pod", "patch": {"patchStrategy": "replace", "mutatedRef": [["configuration", "spec", "containers", "0"]], "mutatorRef": [["configuration", "metadata", "name"]]}}],
 							"to": [{"id": "00000000-0000-4000-8000-000000000401", "kind": "Pod"}]
 						}}]
 					}]
@@ -288,7 +290,7 @@ func TestAnalyzeDesignSecurityHandler_AliasCycleTerminates(t *testing.T) {
 							"status": "approved",
 							"model": {"name": "kubernetes", "model": {"version": "v1.30.0"}, "registrant": {"kind": "github"}},
 							"selectors": [{"allow": {
-								"from": [{"id": "00000000-0000-4000-8000-000000000401", "kind": "Pod", "patch": {"patchStrategy": "replace", "mutatedRef": [["configuration", "spec", "a"]]}}],
+								"from": [{"id": "00000000-0000-4000-8000-000000000401", "kind": "Pod", "patch": {"patchStrategy": "replace", "mutatedRef": [["configuration", "spec", "a"]], "mutatorRef": [["configuration", "metadata", "name"]]}}],
 								"to": [{"id": "00000000-0000-4000-8000-000000000402", "kind": "Pod"}]
 							}}]
 						},
@@ -302,7 +304,7 @@ func TestAnalyzeDesignSecurityHandler_AliasCycleTerminates(t *testing.T) {
 							"status": "approved",
 							"model": {"name": "kubernetes", "model": {"version": "v1.30.0"}, "registrant": {"kind": "github"}},
 							"selectors": [{"allow": {
-								"from": [{"id": "00000000-0000-4000-8000-000000000402", "kind": "Pod", "patch": {"patchStrategy": "replace", "mutatedRef": [["configuration", "spec", "b"]]}}],
+								"from": [{"id": "00000000-0000-4000-8000-000000000402", "kind": "Pod", "patch": {"patchStrategy": "replace", "mutatedRef": [["configuration", "spec", "b"]], "mutatorRef": [["configuration", "metadata", "name"]]}}],
 								"to": [{"id": "00000000-0000-4000-8000-000000000401", "kind": "Pod"}]
 							}}]
 						}
@@ -318,6 +320,19 @@ func TestAnalyzeDesignSecurityHandler_AliasCycleTerminates(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/pattern/security", strings.NewReader(tc.body))
 			h.AnalyzeDesignSecurityHandler(rec, req, nil, user, prov)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+			// Also confirm the cyclic alias survived evaluation and reached ResolveAliasesInDesign.
+			var payload struct {
+				DesignFile design.PatternFile `json:"designFile"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(tc.body), &payload))
+			v1beta1Design, err := patternutils.PatternV1beta3ToV1beta1(&payload.DesignFile)
+			require.NoError(t, err)
+			evalResp, err := h.EvaluateDesign(context.Background(), pattern.EvaluationRequest{Design: *v1beta1Design}, MAX_RE_EVALUATION_DEPTH)
+			require.NoError(t, err)
+			require.NotEmpty(t, evalResp.Design.Relationships, "cyclic alias relationship should survive evaluation")
+			require.NotNil(t, evalResp.Design.Metadata)
+			require.NotEmpty(t, evalResp.Design.Metadata.ResolvedAliases, "cyclic alias should reach ResolveAliasesInDesign")
 		})
 	}
 }
