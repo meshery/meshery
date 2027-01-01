@@ -90,6 +90,18 @@ func formatLogSource(podName, containerName string) string {
 	return fmt.Sprintf("%s/%s", podName, containerName)
 }
 
+type followLogOpenError struct {
+	cause error
+}
+
+func (e followLogOpenError) Error() string {
+	return "Failed to open one or more Kubernetes log streams"
+}
+
+func (e followLogOpenError) Unwrap() error {
+	return e.cause
+}
+
 type cmdSystemLogsFlags struct {
 	Follow bool          `json:"follow" validate:"boolean"`
 	Tail   int           `json:"tail"`
@@ -165,7 +177,7 @@ If a component name matches multiple Kubernetes pods, use the full pod name.
 
 With --follow on Kubernetes, healthy streams continue after another stream fails to open or read.
 When active streams end or you press Ctrl-C while opening or reading logs, the command reports all read errors with their pod/container names.
-If there were no read errors, it returns the first open error, if any.
+Open errors are reported as they occur. If only opens failed, the command exits with a summary.
 A clean end or Ctrl-C during streaming exits successfully if no stream failed to open or read.
 
 Use --tail to limit the number of existing lines and --since to print only recent logs.
@@ -390,7 +402,9 @@ mesheryctl system logs --tail 20 --follow meshery
 			if readErr := stderrors.Join(readErrors...); readErr != nil {
 				return utils.ErrReadResponseBody(readErr)
 			}
-			return openErr
+			if openErr != nil {
+				return followLogOpenError{cause: openErr}
+			}
 		}
 		return nil
 	},

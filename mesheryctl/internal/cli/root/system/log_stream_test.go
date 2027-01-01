@@ -3,6 +3,7 @@ package system
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -70,18 +71,29 @@ func TestSystemLogsPrintsOnlyLinesFromThePod(t *testing.T) {
 	}
 }
 
-type logReadObserver struct {
+type logWriteObserver struct {
 	io.Writer
 	marker string
 	seen   chan struct{}
 }
 
-func (w logReadObserver) Write(p []byte) (int, error) {
+func (w logWriteObserver) Write(p []byte) (int, error) {
 	n, err := w.Writer.Write(p)
 	if bytes.Contains(p, []byte(w.marker)) {
 		close(w.seen)
 	}
 	return n, err
+}
+
+type observedLogBody struct {
+	io.ReadCloser
+	closed chan struct{}
+}
+
+func (b observedLogBody) Close() error {
+	err := b.ReadCloser.Close()
+	close(b.closed)
+	return err
 }
 
 func TestFollowedLogStreamExitStatus(t *testing.T) {
@@ -109,7 +121,7 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 				defer stop()
 			}
 			sidecarReady := make(chan struct{})
-			readFailed := make(chan struct{})
+			serverStreamClosed := make(chan struct{})
 			openedAfterRejection := make(chan struct{})
 			rejectionReported := make(chan struct{})
 			setupK8sDashboardTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +154,6 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 						case tc.truncate:
 							w.(http.Flusher).Flush()
 							if waitFor(sidecarReady) {
-								// Without a newline, this fragment is printed only after the read ends.
 								_, _ = io.WriteString(w, "final fragment")
 							}
 						case tc.cancel || tc.interrupt:
@@ -160,7 +171,7 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 						_, _ = io.WriteString(w, "healthy\n")
 						w.(http.Flusher).Flush()
 						close(sidecarReady)
-						if tc.truncate && !waitFor(readFailed) {
+						if tc.truncate && !waitFor(serverStreamClosed) {
 							return
 						}
 						if tc.reject && !waitFor(openedAfterRejection) {
@@ -180,7 +191,7 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 						}
 						_, _ = io.WriteString(w, "continued\n")
 					case "rejected", "unavailable":
-						if tc.truncate && !waitFor(readFailed) {
+						if tc.truncate && !waitFor(serverStreamClosed) {
 							return
 						}
 						w.WriteHeader(http.StatusBadRequest)
@@ -197,19 +208,35 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			})
+			if tc.truncate {
+				transport := http.DefaultTransport
+				http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					resp, err := transport.RoundTrip(r)
+					if err == nil && resp.StatusCode == http.StatusOK &&
+						r.URL.Path == "/api/v1/namespaces/meshery/pods/meshery-0/log" &&
+						r.URL.Query().Get("container") == "server" {
+						resp.Body = observedLogBody{ReadCloser: resp.Body, closed: serverStreamClosed}
+					}
+					return resp, err
+				})
+				t.Cleanup(func() { http.DefaultTransport = transport })
+			}
 			prevCtx, prevFollow := logsCmd.Context(), systemLogsFlags.Follow
 			t.Cleanup(func() { logsCmd.SetContext(prevCtx); systemLogsFlags.Follow = prevFollow })
 			logsCmd.SetContext(ctx)
 			systemLogsFlags.Follow = true
 			b := utils.SetupMeshkitLoggerTesting(t, false)
 			log := utils.Log
-			log.UpdateLogOutput(logReadObserver{Writer: b, marker: "meshery-0/server\t|\tfinal fragment", seen: readFailed})
 			var diagnostics bytes.Buffer
-			log.UpdateErrorLogOutput(logReadObserver{Writer: &diagnostics, marker: "meshery-0/unavailable:", seen: rejectionReported})
+			log.UpdateErrorLogOutput(logWriteObserver{Writer: &diagnostics, marker: "meshery-0/unavailable:", seen: rejectionReported})
 			t.Cleanup(func() { log.UpdateErrorLogOutput(os.Stderr) })
 			err := logsCmd.RunE(logsCmd, nil)
-			if tc.reject && !strings.Contains(diagnostics.String(), "meshery-0/rejected:") {
-				t.Errorf("missing first rejected source in %q", diagnostics.String())
+			if tc.reject {
+				for _, source := range []string{"meshery-0/rejected:", "meshery-0/unavailable:"} {
+					if strings.Count(diagnostics.String(), source) != 1 {
+						t.Errorf("expected one diagnostic for %s in %q", source, diagnostics.String())
+					}
+				}
 			}
 			if strings.Contains(diagnostics.String(), "unexpected EOF") {
 				t.Errorf("read error also logged before Cobra reports it: %s", diagnostics.String())
@@ -222,12 +249,19 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), "meshery-0/server: unexpected EOF") {
 					t.Fatalf("expected a source-specific read error, got %v", err)
 				}
+				if !strings.Contains(b.String(), "meshery-0/server\t|\tfinal fragment\n") {
+					t.Errorf("missing final server fragment in %q", b.String())
+				}
 				if tc.truncateSidecar && !strings.Contains(err.Error(), "meshery-0/sidecar: unexpected EOF") {
 					t.Fatalf("missing sidecar read error: %v", err)
 				}
 			case tc.reject:
-				if !apierrors.IsBadRequest(err) || !strings.Contains(err.Error(), "meshery-0/rejected:") {
-					t.Fatalf("expected the rejected request error, got %v", err)
+				if err == nil || err.Error() != "Failed to open one or more Kubernetes log streams" {
+					t.Fatalf("expected a log-open summary, got %v", err)
+				}
+				cause := errors.Unwrap(err)
+				if !apierrors.IsBadRequest(cause) || !strings.Contains(cause.Error(), "meshery-0/rejected:") {
+					t.Fatalf("expected the first rejected request as the cause, got %v", cause)
 				}
 			default:
 				if err != nil {
