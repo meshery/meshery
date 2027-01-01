@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/meshery/meshery/server/models/httputil"
 	mkerrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
-	"github.com/meshery/meshery/server/models/httputil"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
