@@ -1685,13 +1685,17 @@ func SetOverrideValues(ctx *config.Context, mesheryImageVersion, callbackURL, pr
 
 // firstChartQuotingEnv is the first Meshery chart version whose Deployment
 // renders each env value with `| quote`. Older charts write the value as is, so a
-// value such as true or 8080 has to arrive already quoted to stay a string.
-var firstChartQuotingEnv = semver.MustParse("v1.0.88")
+// value such as true or 8080 has to arrive already quoted to stay a string. The
+// "-0" prerelease is the lowest v1.0.88 version, so release candidates of
+// v1.0.88, which already carry the quoting template, count as quoting too.
+var firstChartQuotingEnv = semver.MustParse("v1.0.88-0")
 
 // chartQuotesEnvValues reports whether the Meshery chart installed for version
 // quotes env values itself. "latest" and an empty version install the newest chart.
-// A version that is not semver is treated the same way.
+// A version that is not semver is treated the same way: Helm chart versions are
+// semver, so such a version cannot select an older chart.
 func chartQuotesEnvValues(version string) bool {
+	version = strings.TrimSpace(version)
 	if version == "" || version == "latest" {
 		return true
 	}

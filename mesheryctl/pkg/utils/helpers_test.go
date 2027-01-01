@@ -2007,14 +2007,18 @@ func TestTrimKnownExtension(t *testing.T) {
 
 func TestChartQuotesEnvValues(t *testing.T) {
 	for version, want := range map[string]bool{
-		"":        true,
-		"latest":  true,
-		"v1.0.88": true,
-		"v1.1.0":  true,
-		"1.0.88":  true,
-		"v1.0.87": false,
-		"v0.8.10": false,
-		"edge":    true,
+		"":             true,
+		"latest":       true,
+		"v1.0.88":      true,
+		"v1.1.0":       true,
+		"1.0.88":       true,
+		"v1.0.87":      false,
+		"v0.8.10":      false,
+		"edge":         true,
+		"v1.0.88-rc.1": true,
+		"v1.0.87-rc.1": false,
+		" latest ":     true,
+		" v1.0.87 ":    false,
 	} {
 		if got := chartQuotesEnvValues(version); got != want {
 			t.Errorf("chartQuotesEnvValues(%q) = %v, want %v", version, got, want)
