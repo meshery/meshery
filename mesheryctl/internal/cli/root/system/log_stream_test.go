@@ -77,7 +77,7 @@ type logReadObserver struct {
 
 func (w logReadObserver) Write(p []byte) (int, error) {
 	n, err := w.Writer.Write(p)
-	if bytes.Contains(p, []byte("meshery-0/server: unexpected EOF")) {
+	if bytes.Contains(p, []byte("meshery-0/server\t|\tfinal fragment")) {
 		close(w.failed)
 	}
 	return n, err
@@ -85,10 +85,11 @@ func (w logReadObserver) Write(p []byte) (int, error) {
 
 func TestFollowedLogStreamExitStatus(t *testing.T) {
 	for _, tc := range []struct {
-		name                                string
-		truncate, reject, cancel, interrupt bool
+		name                                                 string
+		truncate, truncateSidecar, reject, cancel, interrupt bool
 	}{
 		{name: "truncated stream", truncate: true},
+		{name: "two truncated streams", truncate: true, truncateSidecar: true},
 		{name: "later open rejected", truncate: true, reject: true},
 		{name: "open rejected without truncation", reject: true},
 		{name: "clean EOF"},
@@ -138,12 +139,18 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 						switch {
 						case tc.truncate:
 							w.(http.Flusher).Flush()
-							waitFor(sidecarReady)
+							if waitFor(sidecarReady) {
+								// Without a newline, this fragment is printed only after the read ends.
+								_, _ = io.WriteString(w, "final fragment")
+							}
 						case tc.cancel || tc.interrupt:
 							w.(http.Flusher).Flush()
 							<-r.Context().Done()
 						}
 					case "sidecar":
+						if tc.truncateSidecar {
+							w.Header().Set("Content-Length", "100")
+						}
 						if tc.cancel {
 							cancel()
 							return
@@ -192,9 +199,14 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 			systemLogsFlags.Follow = true
 			b := utils.SetupMeshkitLoggerTesting(t, false)
 			log := utils.Log
-			log.UpdateErrorLogOutput(logReadObserver{Writer: os.Stderr, failed: readFailed})
+			log.UpdateLogOutput(logReadObserver{Writer: b, failed: readFailed})
+			var diagnostics bytes.Buffer
+			log.UpdateErrorLogOutput(&diagnostics)
 			t.Cleanup(func() { log.UpdateErrorLogOutput(os.Stderr) })
 			err := logsCmd.RunE(logsCmd, nil)
+			if strings.Contains(diagnostics.String(), "unexpected EOF") {
+				t.Errorf("read error also logged before Cobra reports it: %s", diagnostics.String())
+			}
 			if ctx.Err() == context.DeadlineExceeded {
 				t.Fatal("timed out waiting for followed logs to exit")
 			}
@@ -202,6 +214,9 @@ func TestFollowedLogStreamExitStatus(t *testing.T) {
 			case tc.truncate:
 				if err == nil || !strings.Contains(err.Error(), "meshery-0/server: unexpected EOF") {
 					t.Fatalf("expected a source-specific read error, got %v", err)
+				}
+				if tc.truncateSidecar && !strings.Contains(err.Error(), "meshery-0/sidecar: unexpected EOF") {
+					t.Fatalf("missing sidecar read error: %v", err)
 				}
 			case tc.reject:
 				if !apierrors.IsBadRequest(err) {

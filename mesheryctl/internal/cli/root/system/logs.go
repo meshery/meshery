@@ -17,6 +17,7 @@ package system
 import (
 	"bufio"
 	"context"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"math"
@@ -318,8 +319,9 @@ mesheryctl system logs --tail 20 --follow meshery
 				defer stop()
 			}
 			var wg sync.WaitGroup
-			var recordFailure sync.Once
-			var openErr, readErr error
+			var readMu sync.Mutex
+			var readErrors []error
+			var openErr error
 
 			// List all the pods similar to kubectl get pods -n MesheryNamespace
 		pods:
@@ -370,16 +372,17 @@ mesheryctl system logs --tail 20 --follow meshery
 							// A cancelled command context ends the stream; it is not a failure.
 							if err := printLogStream(stream, source); err != nil && !isLogStreamCancellation(streamCtx, err) {
 								sourceErr := fmt.Errorf("%s: %w", source, err)
-								recordFailure.Do(func() { readErr = utils.ErrReadResponseBody(sourceErr) })
-								utils.Log.Error(sourceErr)
+								readMu.Lock()
+								readErrors = append(readErrors, sourceErr)
+								readMu.Unlock()
 							}
 						}(logs, formatLogSource(name, containerName))
 					}
 				}
 			}
 			wg.Wait()
-			if readErr != nil {
-				return readErr
+			if readErr := stderrors.Join(readErrors...); readErr != nil {
+				return utils.ErrReadResponseBody(readErr)
 			}
 			return openErr
 		}
