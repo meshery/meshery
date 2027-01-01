@@ -67,8 +67,7 @@ vi.mock('@sistent/sistent', async (importOriginal) => ({
 
 import PerformanceProfiles from './PerformanceProfiles';
 
-const rowOf = async (name: string) =>
-  (await screen.findByText(name)).closest('tr') as HTMLElement;
+const rowOf = async (name: string) => (await screen.findByText(name)).closest('tr') as HTMLElement;
 
 const renderTable = async () => {
   render(
@@ -112,9 +111,11 @@ describe('PerformanceProfiles table', () => {
 
     const row = await rowOf('profile-12');
     // Updated At is the row's only date.
-    expect(within(row).getAllByText(/ago|invalid|\d{4}/i).map((el) => el.textContent)).toEqual([
-      '3 days ago',
-    ]);
+    expect(
+      within(row)
+        .getAllByText(/ago|invalid|\d{4}/i)
+        .map((el) => el.textContent),
+    ).toEqual(['3 days ago']);
   });
 
   it.each([
