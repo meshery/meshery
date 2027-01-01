@@ -125,6 +125,7 @@ vi.mock('@/assets/icons', () => ({
   Close: () => <svg data-testid="close-icon" />,
   Lock: () => <svg data-testid="lock-icon" />,
   Public: () => <svg data-testid="public-icon" />,
+  InfoOutlinedIcon: () => <svg data-testid="info-outlined-icon" />,
 }));
 
 vi.mock(
