@@ -93,7 +93,7 @@ export const ENVIRONMENT_DOCS_URL = `https://docs.meshery.io/concepts/logical/en
 
 // The table's column names follow the v1beta3 camelCase wire shape
 // (createdAt, updatedAt), but the server's `order` query param addresses DB
-// columns (created_at, updated_at - see SanitizeOrderInput in
+// columns (created_at, updated_at - see ConnectionSortColumns in
 // server/models/connection_persister.go). Translate a UI sort order like
 // "createdAt desc" into its server form; unknown fields pass through
 // unchanged, which also keeps older bookmarked URLs with snake_case sort
