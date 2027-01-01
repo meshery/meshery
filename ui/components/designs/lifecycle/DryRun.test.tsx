@@ -11,8 +11,8 @@ vi.mock('@sistent/sistent', () => {
   return {
     styled,
     Box: ({ children, ...rest }: any) => <div {...rest}>{children}</div>,
-    Button: ({ children, onClick, ...rest }: any) => (
-      <button type="button" onClick={onClick} {...rest}>
+    Button: ({ children, onClick, variant, ...rest }: any) => (
+      <button type="button" onClick={onClick} data-variant={variant} {...rest}>
         {children}
       </button>
     ),
@@ -66,6 +66,26 @@ vi.mock('../../../machines/validator/designValidator', () => ({
   useDryRunValidationResults: vi.fn(),
   useIsValidatingDryRun: vi.fn(),
   useDryRunRawResponse: vi.fn(),
+  useDryRunResourceCapacity: vi.fn(),
+}));
+
+vi.mock('./ResourceCapacity', () => ({
+  ResourceCapacity: ({ selectedClusterId, onSelectCluster, onRefresh }: any) => (
+    <div data-testid="resource-capacity-view" data-selected-cluster={selectedClusterId || ''}>
+      <button
+        type="button"
+        data-testid="mock-select-cluster-b"
+        onClick={() => onSelectCluster?.('cluster-b')}
+      >
+        Select Cluster B
+      </button>
+      {onRefresh && (
+        <button type="button" data-testid="mock-refresh-capacity" onClick={onRefresh}>
+          Refresh
+        </button>
+      )}
+    </div>
+  ),
 }));
 
 vi.mock('react-redux', () => ({
@@ -113,6 +133,7 @@ import {
   useDryRunValidationResults,
   useIsValidatingDryRun,
   useDryRunRawResponse,
+  useDryRunResourceCapacity,
 } from '../../../machines/validator/designValidator';
 
 describe('getTotalCountOfDeploymentErrors', () => {
@@ -232,10 +253,84 @@ describe('DryRunDesign view fallback', () => {
     expect(screen.getByTestId('compatibility-matrix')).toBeInTheDocument();
   });
 
+  it('defaults to the capacity view when only resourceCapacity exists and preserves explicit list selection', () => {
+    vi.mocked(useDryRunValidationResults).mockReturnValue([]);
+    vi.mocked(useIsValidatingDryRun).mockReturnValue(false);
+    vi.mocked(useDryRunRawResponse).mockReturnValue(null);
+    vi.mocked(useDryRunResourceCapacity).mockReturnValue({ c1: { clusterName: 'dev' } });
+
+    render(<DryRunDesign {...baseProps} />);
+
+    expect(screen.getByTestId('toggle-view-capacity')).toHaveAttribute('data-variant', 'contained');
+    expect(screen.queryByTestId('toggle-view-matrix')).not.toBeInTheDocument();
+    expect(screen.getByTestId('resource-capacity-view')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('toggle-view-list'));
+
+    expect(screen.getByTestId('toggle-view-list')).toHaveAttribute('data-variant', 'contained');
+    expect(screen.getByTestId('dry-run-summary-errors')).toBeInTheDocument();
+  });
+
+  it('toggles to resource capacity when both payloads exist and falls back cleanly if capacity disappears', () => {
+    vi.mocked(useDryRunValidationResults).mockReturnValue([]);
+    vi.mocked(useIsValidatingDryRun).mockReturnValue(false);
+    vi.mocked(useDryRunRawResponse).mockReturnValue({ frontend: {} });
+    vi.mocked(useDryRunResourceCapacity).mockReturnValue({ c1: { clusterName: 'dev' } });
+
+    const { rerender } = render(<DryRunDesign {...baseProps} />);
+
+    expect(screen.getByTestId('toggle-view-matrix')).toHaveAttribute('data-variant', 'contained');
+    expect(screen.getByTestId('compatibility-matrix')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('toggle-view-capacity'));
+    expect(screen.getByTestId('toggle-view-capacity')).toHaveAttribute('data-variant', 'contained');
+    expect(screen.getByTestId('resource-capacity-view')).toBeInTheDocument();
+
+    // Simulate rerun where resourceCapacity is no longer returned while rawDryRunResponse remains
+    vi.mocked(useDryRunResourceCapacity).mockReturnValue(null);
+    rerender(<DryRunDesign {...baseProps} />);
+
+    expect(screen.queryByTestId('toggle-view-capacity')).not.toBeInTheDocument();
+    expect(screen.getByTestId('toggle-view-matrix')).toHaveAttribute('data-variant', 'contained');
+    expect(screen.getByTestId('compatibility-matrix')).toBeInTheDocument();
+  });
+
+  it('preserves the selected cluster in ResourceCapacity across loading refreshes', () => {
+    vi.mocked(useDryRunValidationResults).mockReturnValue([]);
+    vi.mocked(useIsValidatingDryRun).mockReturnValue(false);
+    vi.mocked(useDryRunRawResponse).mockReturnValue(null);
+    vi.mocked(useDryRunResourceCapacity).mockReturnValue({
+      'cluster-a': { clusterId: 'cluster-a' },
+      'cluster-b': { clusterId: 'cluster-b' },
+    });
+
+    const { rerender } = render(<DryRunDesign {...baseProps} />);
+
+    fireEvent.click(screen.getByTestId('mock-select-cluster-b'));
+    expect(screen.getByTestId('resource-capacity-view')).toHaveAttribute(
+      'data-selected-cluster',
+      'cluster-b',
+    );
+
+    // Loading unmounts ResourceCapacity
+    vi.mocked(useIsValidatingDryRun).mockReturnValue(true);
+    rerender(<DryRunDesign {...baseProps} />);
+    expect(screen.getByTestId('loading')).toBeInTheDocument();
+
+    // Remount after refresh retains cluster-b
+    vi.mocked(useIsValidatingDryRun).mockReturnValue(false);
+    rerender(<DryRunDesign {...baseProps} />);
+    expect(screen.getByTestId('resource-capacity-view')).toHaveAttribute(
+      'data-selected-cluster',
+      'cluster-b',
+    );
+  });
+
   it("renders inside ProviderStoreWrapper so it reads Meshery's store under a foreign Provider (#24217)", () => {
     vi.mocked(useDryRunValidationResults).mockReturnValue([]);
     vi.mocked(useIsValidatingDryRun).mockReturnValue(false);
     vi.mocked(useDryRunRawResponse).mockReturnValue(null);
+    vi.mocked(useDryRunResourceCapacity).mockReturnValue(null);
 
     render(<DryRunDesign {...baseProps} />);
 
@@ -274,6 +369,7 @@ describe('dry-run error deep links', () => {
     vi.mocked(useDryRunValidationResults).mockReturnValue(componentErrors);
     vi.mocked(useIsValidatingDryRun).mockReturnValue(false);
     vi.mocked(useDryRunRawResponse).mockReturnValue(null);
+    vi.mocked(useDryRunResourceCapacity).mockReturnValue(null);
   });
 
   it('expands the component Kanvas opened the dry run for and links each error to it', () => {
