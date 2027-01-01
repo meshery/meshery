@@ -271,3 +271,79 @@ func TestChangeOperatorStatusPublishesEventOnOperatorDisabledSyncPath(t *testing
 		t.Fatal("capturingProvider.PersistEvent was never called on the sync-path error branch")
 	}
 }
+
+// TestChangeOperatorStatusPublishesEventOnDisabledOperatorSyncPath pins
+// the delivery path for the DisableOperator synchronous branch
+// (operator.go ~L220): when OperatorTracker is created with disabled=true,
+// changeOperatorStatus returns StatusDisabled synchronously with
+// ErrOperatorSubscription, never starting the background goroutine.
+//
+// Unlike TestChangeOperatorStatusPublishesEventOnOperatorDisabledSyncPath
+// above (which targets the operatorMachineCtx-failure branch and coincidentally
+// skips DisableOperator because the tracker is unwired), this test wires up
+// the state-machine tracker so operatorMachineCtx succeeds and execution
+// reaches the explicit DisableOperator check. Removing the publishOperatorEvent
+// call from the disabled branch fails this test.
+func TestChangeOperatorStatusPublishesEventOnDisabledOperatorSyncPath(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4())
+	systemID := uuid.Must(uuid.NewV4())
+	k8sCtx, h := newPanicRecoveryTestK8sCtx(t, "disabled-operator-sync-ctx")
+	h.SystemID = &systemID
+	connID := core.Uuid(uuid.Must(uuid.FromString(k8sCtx.ConnectionID)))
+
+	eb := models.NewBroadcaster("operator-delivery-disabled-test")
+	evCh, unsub := eb.Subscribe(core.Uuid(userID))
+	t.Cleanup(unsub)
+
+	prov := &capturingProvider{}
+
+	r := &Resolver{
+		Config: &models.HandlerConfig{
+			// disabled=true drives the DisableOperator branch at operator.go ~L220
+			// once operatorMachineCtx succeeds (the state-machine tracker is
+			// wired by newPanicRecoveryTestK8sCtx).
+			OperatorTracker:  models.NewOperatorTracker(true),
+			EventBroadcaster: eb,
+		},
+	}
+
+	ctx := context.WithValue(context.Background(), models.HandlerKey, h)
+	ctx = context.WithValue(ctx, models.KubeClustersKey, []models.K8sContext{k8sCtx})
+	ctx = context.WithValue(ctx, models.AllKubeClusterKey, []*models.K8sContext{&k8sCtx})
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &userV1beta3.User{ID: core.Uuid(userID)})
+
+	status, err := r.changeOperatorStatus(ctx, prov, model.StatusEnabled, k8sCtx.ID)
+	if err == nil {
+		t.Fatal("expected ErrOperatorSubscription from the DisableOperator branch, got nil")
+	}
+	if status != model.StatusDisabled {
+		t.Fatalf("status = %v, want %v (DisableOperator returns StatusDisabled)", status, model.StatusDisabled)
+	}
+
+	select {
+	case msg := <-evCh:
+		ev, ok := msg.(*events.Event)
+		if !ok {
+			t.Fatalf("broadcaster delivered unexpected type %T: %+v", msg, msg)
+		}
+		if ev.Category != "operator" {
+			t.Errorf("event.Category = %q, want %q", ev.Category, "operator")
+		}
+		if ev.Action != "deploy" {
+			t.Errorf("event.Action = %q, want %q (StatusEnabled request drives deploy)", ev.Action, "deploy")
+		}
+		if ev.Severity != events.Error {
+			t.Errorf("event.Severity = %q, want %q", ev.Severity, events.Error)
+		}
+		if ev.ActedUpon != connID {
+			t.Errorf("event.ActedUpon = %s, want %s (the k8scontext ConnectionID)", ev.ActedUpon, connID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the disabled-operator event on the EventBroadcaster")
+	}
+
+	if prov.persisted.Load() == nil {
+		t.Fatal("capturingProvider.PersistEvent was never called on the DisableOperator branch")
+	}
+}
