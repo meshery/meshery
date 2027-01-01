@@ -217,6 +217,7 @@ jobs:
 
       # Enable auto-merge so GitHub queues the PR once required checks pass.
       - name: 🚀 Enable Auto-Merge
+        id: enable_auto_merge
         if: steps.validate.outputs.is_valid == 'true'
         env:
           PR_NUMBER: ${{ steps.validate.outputs.pr_number }}
@@ -302,6 +303,7 @@ jobs:
                 }
               });
 
+              core.setOutput('auto_merge_enabled', 'true');
               core.info(`Enabled auto-merge for PR #${prNumber} at commit ${expectedHeadSha}. GitHub will merge it through the merge queue once required checks pass.`);
             } catch (error) {
               core.setFailed(`Failed to enable auto-merge: ${safeLog(error.message)}`);
@@ -309,7 +311,7 @@ jobs:
 
       # Post status comment after auto-merge is enabled
       - name: 📢 Post Auto-Merge Comment
-        if: steps.validate.outputs.is_valid == 'true' && success()
+        if: steps.validate.outputs.is_valid == 'true' && steps.enable_auto_merge.outputs.auto_merge_enabled == 'true' && success()
         uses: actions/github-script@v8
         with:
           github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
