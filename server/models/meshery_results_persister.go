@@ -2,7 +2,6 @@ package models
 
 import (
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/meshery/meshkit/database"
@@ -199,7 +198,7 @@ func resultsDateBoundValid(name, value string, log logger.Handler) bool {
 	}
 	if _, err := time.Parse(time.DateOnly, value); err != nil {
 		if log != nil {
-			log.Warn(fmt.Errorf("ignoring performance results %s bound %q: want YYYY-MM-DD: %w", name, value, err))
+			log.Warn(ErrResultsDateBound(name, value, err))
 		}
 		return false
 	}
