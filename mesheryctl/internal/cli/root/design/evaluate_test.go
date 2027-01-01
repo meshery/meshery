@@ -12,6 +12,7 @@ import (
 
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
@@ -331,4 +332,31 @@ func decodeGeneric(t *testing.T, path string, unmarshal func([]byte, interface{}
 		t.Fatal(err)
 	}
 	return m
+}
+
+func TestReadDesignFromFileRejectsAFileWithNoDesign(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"empty":           "",
+		"whitespace only": " \n\t\n",
+		"comments only":   "# nothing here\n",
+		"null":            "null\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".yaml")
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			_, err := readDesignFromFile(path)
+			require.Error(t, err)
+			require.Equal(t, ErrInvalidDesignFileCode, meshkiterrors.GetCode(err))
+			require.Contains(t, meshkiterrors.GetSDescription(err), "design file is empty")
+		})
+	}
+
+	t.Run("a design with no components is still read", func(t *testing.T) {
+		path := filepath.Join(dir, "blank.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("name: blank design\n"), 0o600))
+		pf, err := readDesignFromFile(path)
+		require.NoError(t, err)
+		require.Equal(t, "blank design", pf.Name)
+	})
 }

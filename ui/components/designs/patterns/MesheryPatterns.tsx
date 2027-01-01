@@ -20,6 +20,7 @@ import { updateVisibleColumns } from '../../../utils/responsive-column';
 import { useWindowDimensions } from '../../../utils/dimension';
 import { useTableUrlState } from '@/utils/hooks/useTableUrlState';
 import { useColumnVisibilityPreference } from '@/utils/hooks/useColumnVisibilityPreference';
+import { useTableColumnsForRows } from '@/utils/hooks/useTableColumnsForRows';
 import InfoModal from '../../shared/Modal/Information/InfoModal';
 import DefaultError from '../../general/error-404/index';
 
@@ -372,8 +373,6 @@ function MesheryPatterns({
     }
   });
 
-  const [tableCols, updateCols] = useState(columns);
-
   const responsiveColDefaults = (() => {
     const showCols = updateVisibleColumns(PATTERN_COL_VIEWS, width);
     const initialVisibility = {};
@@ -387,6 +386,8 @@ function MesheryPatterns({
 
   const { columnVisibility, setColumnVisibilityByUser, setColumnVisibilityByResponsive } =
     useColumnVisibilityPreference('designs', responsiveColDefaults);
+
+  const [tableCols, updateCols] = useTableColumnsForRows(columns, columnVisibility, patterns);
 
   useEffect(() => {
     setColumnVisibilityByResponsive(responsiveColDefaults);

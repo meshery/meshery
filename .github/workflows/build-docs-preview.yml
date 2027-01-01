@@ -143,3 +143,4 @@ jobs:
           name: docs-preview-build
           path: docs-preview-artifact
           if-no-files-found: error
+          retention-days: 7

@@ -3,6 +3,7 @@ package system
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -185,7 +186,7 @@ clusters:
 `), 0600))
 
 	endpoint := utils.NewTestHelper(t).BaseURL + "/api/system/kubernetes"
-	httpmock.RegisterResponder(http.MethodPost, endpoint+"/contexts", httpmock.NewStringResponder(http.StatusOK, `[{"name":"minikube"}]`))
+	httpmock.RegisterResponder(http.MethodPost, endpoint+"/contexts", httpmock.NewStringResponder(http.StatusOK, `[{"id":"ctx-minikube","name":"minikube"}]`))
 	const registeredMsg = "Kubernetes context registered with Meshery."
 	const createdMsg = "A new Meshery connection has been created"
 	for _, test := range []struct {
@@ -205,10 +206,21 @@ clusters:
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			log := utils.SetupMeshkitLoggerTesting(t, false)
-			httpmock.RegisterResponder(http.MethodPost, endpoint, httpmock.NewStringResponder(test.status, test.body))
+			var form url.Values
+			httpmock.RegisterResponder(http.MethodPost, endpoint, func(req *http.Request) (*http.Response, error) {
+				if err := req.ParseMultipartForm(1 << 20); err != nil {
+					return nil, err
+				}
+				form = req.MultipartForm.Value
+				return httpmock.NewStringResponse(test.status, test.body), nil
+			})
 			before := httpmock.GetCallCountInfo()["POST "+endpoint]
 			err := minikubeConfigCmd.RunE(minikubeConfigCmd, nil)
 			assert.Equal(t, before+1, httpmock.GetCallCountInfo()["POST "+endpoint])
+			// The server imports only the contexts named in selectedContexts,
+			// by their discovery id, and every context when none is named.
+			assert.Equal(t, []string{`["ctx-minikube"]`}, form["selectedContexts"])
+			assert.NotContains(t, form, "contextName")
 			if test.wantError {
 				require.Error(t, err)
 			} else {

@@ -94,6 +94,8 @@ const MesheryPerformanceComponent_ = (props) => {
   const runResultsRef = useRef<any[]>([]);
   const latestUrlRef = useRef(urlState);
   latestUrlRef.current = urlState;
+  const additionalOptionsEditVersionRef = useRef(0);
+  const caCertificateEditVersionRef = useRef(0);
   const [testUUIDState, setTestUUID] = useState(generateUUID());
   const [selectedMeshState, setSelectedMesh] = useState('');
   const [metadataState, setMetadata] = useState({
@@ -146,6 +148,31 @@ const MesheryPerformanceComponent_ = (props) => {
     url: urlState,
     getUrl: () => latestUrlRef.current,
     additionalOptions: additionalOptionsState,
+    beginAdditionalOptionsEdit: () => {
+      additionalOptionsEditVersionRef.current += 1;
+      return additionalOptionsEditVersionRef.current;
+    },
+    isAdditionalOptionsEditCurrent: (version) =>
+      additionalOptionsEditVersionRef.current === version,
+    beginCaCertificateEdit: () => {
+      caCertificateEditVersionRef.current += 1;
+      return caCertificateEditVersionRef.current;
+    },
+    isCaCertificateEditCurrent: (version) => caCertificateEditVersionRef.current === version,
+    onCaCertificateReadError: (fileName, reason) => {
+      setCaCertificate({});
+      setMetadata((prev) => ({
+        ...prev,
+        ca_certificate: {},
+      }));
+      notify({
+        message:
+          reason === 'abort'
+            ? `Reading CA certificate ${fileName} was aborted`
+            : `Failed to read CA certificate ${fileName}`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+    },
   });
 
   const handleDurationChange = (event, newValue) => {
@@ -210,9 +237,11 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const handleAbort = () => {
+    additionalOptionsEditVersionRef.current += 1;
+    caCertificateEditVersionRef.current += 1;
     setTError('');
     setProfileName('');
-    setLoadGenerator('');
+    setLoadGenerator('fortio');
     setAdditionalOptions('');
     setUrl('');
     setMeshName('');
@@ -223,6 +252,11 @@ const MesheryPerformanceComponent_ = (props) => {
     setCookies('');
     setReqBody('');
     setContentType('');
+    setCaCertificate({});
+    setMetadata((prev) => ({
+      ...prev,
+      ca_certificate: {},
+    }));
     setTestName('');
     setPerformanceProfileID('');
     setDisableTest(true);
@@ -494,7 +528,6 @@ const MesheryPerformanceComponent_ = (props) => {
       const newMetadata = {
         ...metadataState,
         ca_certificate: {
-          ...metadataState?.ca_certificate,
           name: file.name,
         },
       };

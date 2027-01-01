@@ -2569,35 +2569,62 @@
         "suggested_remediation": "Review the reported findings and remediations, update the design, and re-run `mesheryctl design analyze -f <design>`"
       },
       "1308": {
-        "name": "ErrReadModelVersionsCode",
+        "name": "ErrLogStreamOpenCode",
         "code": "1308",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to open Kubernetes container logs",
+        "probable_cause": "The container log request could not be completed",
+        "suggested_remediation": "Check the named pod and container status and verify access to pods/log in the Meshery namespace."
+      },
+      "1309": {
+        "name": "ErrLogStreamOpenSummaryCode",
+        "code": "1309",
+        "severity": "Alert",
+        "long_description": "Failed to open one or more Kubernetes log streams",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "1310": {
+        "name": "ErrLogStreamReadCode",
+        "code": "1310",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to read Kubernetes container logs",
+        "probable_cause": "The Kubernetes API log stream failed while reading container logs.",
+        "suggested_remediation": "Check connectivity to the Kubernetes API server and retry logs for the named pod and container."
+      },
+      "1311": {
+        "name": "ErrReadModelVersionsCode",
+        "code": "1311",
         "severity": "Alert",
         "long_description": "",
         "short_description": "Unable to list model versions",
         "probable_cause": "The directory is not readable\nThe models directory was modified while the command was running",
         "suggested_remediation": "Ensure the directory and everything in it is readable\nRemove the version directories created by the failed run, if any, then rerun the command"
       },
-      "1309": {
+      "1312": {
         "name": "ErrReadModelFilesCode",
-        "code": "1309",
+        "code": "1312",
         "severity": "Alert",
         "long_description": "",
         "short_description": "Unable to read a model definition",
         "probable_cause": "The file or directory is not readable\nThe file is not a valid component or relationship definition",
         "suggested_remediation": "Ensure the file or directory is readable\nCorrect the definition, or remove it if it is not needed"
       },
-      "1310": {
+      "1313": {
         "name": "ErrWriteRelationshipsCode",
-        "code": "1310",
+        "code": "1313",
         "severity": "Alert",
         "long_description": "",
         "short_description": "Unable to write inherited relationships",
         "probable_cause": "Insufficient filesystem permissions\nThere is not enough free disk space\nA file or directory with the same name already exists",
         "suggested_remediation": "Ensure the models directory is writable and has free disk space\nRemove any file or directory that is in the way"
       },
-      "1311": {
+      "1314": {
         "name": "ErrIncompleteVersionCode",
-        "code": "1311",
+        "code": "1314",
         "severity": "Alert",
         "long_description": "",
         "short_description": "Model version is missing relationships",

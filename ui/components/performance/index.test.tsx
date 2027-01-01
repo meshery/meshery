@@ -93,12 +93,16 @@ vi.mock('./PerformanceFormActions', () => ({
       <button
         data-testid="run-test-btn"
         data-blocked={String(Boolean(props.blockRunTest))}
+        data-disabled={String(Boolean(props.disableTest))}
         onClick={props.onRunTest}
       >
         Run Test
       </button>
       <button data-testid="save-profile-btn" onClick={props.onSaveProfile}>
         Save Profile
+      </button>
+      <button data-testid="clear-btn" onClick={props.onAbort}>
+        Clear
       </button>
       {props.hasTestResult ? (
         <button data-testid="show-results-btn" onClick={props.onShowResults}>
@@ -661,6 +665,120 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
         type: 'ALL_MESH',
         k8sClusterIDs: ['srv-2'],
       });
+    });
+  });
+
+  it('ignores a pending additional_options FileReader result after Clear is clicked', () => {
+    const originalFileReader = globalThis.FileReader;
+    const readers: Array<{ onload: ((event: any) => void) | null }> = [];
+    class PendingFileReaderMock {
+      onload: ((event: any) => void) | null = null;
+      readAsText() {
+        readers.push(this);
+      }
+    }
+    globalThis.FileReader = PendingFileReaderMock as any;
+
+    try {
+      render(<MesheryPerformanceComponent url="https://example.com" />);
+
+      const initialFormProps = performanceFormSpy.mock.calls.at(-1)?.[0];
+      act(() => {
+        initialFormProps.handleChange('additional_options')({
+          target: {
+            value: '',
+            files: [{ name: 'options.json' }],
+            getAttribute: () => 'file',
+          },
+        });
+      });
+
+      expect(readers).toHaveLength(1);
+
+      act(() => {
+        fireEvent.click(screen.getByTestId('clear-btn'));
+      });
+
+      act(() => {
+        readers[0].onload?.({ target: { result: '{"requestPerSecond":20}' } });
+      });
+
+      const latestFormProps = performanceFormSpy.mock.calls.at(-1)?.[0];
+      expect(latestFormProps.additionalOptions).toBe('');
+      expect(latestFormProps.jsonError).toBe(false);
+      expect(screen.getByTestId('run-test-btn').getAttribute('data-disabled')).toBe('true');
+    } finally {
+      globalThis.FileReader = originalFileReader;
+    }
+  });
+
+  it('resets CA certificate and restores default fortio load generator on clear', async () => {
+    savePerformanceProfileSpy.mockReturnValue({
+      unwrap: () => Promise.resolve({ id: 'prof-2', name: 'second' }),
+    });
+
+    render(
+      <MesheryPerformanceComponent
+        url="https://first.example.com"
+        metadata={{ ca_certificate: { name: 'ca.crt', file: 'CERTDATA' } }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(performanceFormSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          loadGenerator: 'fortio',
+          caCertificate: { name: 'ca.crt', file: 'CERTDATA' },
+          metadata: expect.objectContaining({
+            ca_certificate: { name: 'ca.crt', file: 'CERTDATA' },
+          }),
+        }),
+      );
+    });
+
+    const initialFormProps = performanceFormSpy.mock.calls.at(-1)?.[0];
+    act(() => {
+      initialFormProps.handleChange('loadGenerator')({ target: { value: 'wrk2' } });
+    });
+
+    expect(performanceFormSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        loadGenerator: 'wrk2',
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId('clear-btn'));
+
+    expect(performanceFormSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        url: '',
+        loadGenerator: 'fortio',
+        caCertificate: {},
+        metadata: expect.objectContaining({
+          ca_certificate: {},
+        }),
+      }),
+    );
+
+    const clearedFormProps = performanceFormSpy.mock.calls.at(-1)?.[0];
+    act(() => {
+      clearedFormProps.handleChange('url')({ target: { value: 'https://second.example.com' } });
+    });
+
+    fireEvent.click(screen.getByTestId('save-profile-btn'));
+
+    await waitFor(() => {
+      expect(savePerformanceProfileSpy).toHaveBeenCalledTimes(1);
+    });
+
+    expect(savePerformanceProfileSpy).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        endpoints: ['https://second.example.com'],
+        loadGenerators: ['fortio'],
+        metadata: expect.objectContaining({
+          ca_certificate: { file: undefined, name: undefined },
+        }),
+      }),
     });
   });
 });
