@@ -146,16 +146,29 @@ for example,
 see [Contributing to Models]({{< ref "project/contributing/models/models/index.md" >}})).
 
 Meshery Server seeds relationships only from each model's newest
-`<model-version>` directory. Within that directory, it selects the
-`<definition-version>` subdirectory with the most recent filesystem
-modification time, which may not necessarily be the highest version number.
-Add or update relationships in this selected directory, as definitions in
-other version directories are not used for seeding.
+`<model-version>` directory. Within that directory,
+`getLatestModelDefDir` in
+[`server/models/seed_models.go`](https://github.com/meshery/meshery/blob/master/server/models/seed_models.go)
+selects the `<definition-version>` subdirectory with the most recent filesystem
+modification time (`os.Stat(...).ModTime()`), not necessarily the highest
+version number. When a model version has a single `<definition-version>`
+subdirectory (the usual case, such as `v1.0.0`), that directory is always
+selected; if multiple exist, the winner depends on local checkout modification
+times, so check the directory timestamps or the output of
+`GetModelDirectoryPaths` to confirm which one a given environment selects. Add
+or update relationships in this selected directory, as definitions in other
+version directories are not used for seeding.
 
-When the nightly job generates a new model version, it carries forward
-missing relationship definitions from the closest older version. Existing
-definitions generated for the new version take precedence, and relationships
-referencing component kinds that no longer exist are skipped.
+When the nightly workflow
+([`.github/workflows/model-generator.yml`](https://github.com/meshery/meshery/blob/master/.github/workflows/model-generator.yml))
+generates a new model version with
+`mesheryctl registry generate --skip-relationships`,
+`carryForwardRelationshipsWithOptions` in
+[`mesheryctl/internal/cli/root/registry/relationships.go`](https://github.com/meshery/meshery/blob/master/mesheryctl/internal/cli/root/registry/relationships.go)
+carries forward missing relationship definitions (matched by filename) from the
+closest usable older version. Existing definitions generated for the new
+version take precedence, and inherited relationships whose referenced component
+kinds were removed in the new version are skipped.
 
 The nightly workflow no longer reads relationships from the Integrations
 sheet ([#27828](https://github.com/meshery/meshery/pull/27828)). Relationship
