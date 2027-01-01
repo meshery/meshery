@@ -56,6 +56,17 @@ describe('buildFiltersTableOptions', () => {
       ...overrides,
     });
 
+  it('reflects the active sort so a second header click can reverse it', () => {
+    expect(build({ sortOrder: 'visibility asc' }).sortOrder).toEqual({
+      name: 'visibility',
+      direction: 'asc',
+    });
+  });
+
+  it('shows the server default sort when no order is set', () => {
+    expect(build({ sortOrder: '' }).sortOrder).toEqual({ name: 'updated_at', direction: 'desc' });
+  });
+
   it('disables sort on the local provider and enables it on a remote provider', () => {
     expect(build({ isLocalProvider: true }).sort).toBe(false);
     expect(build().sort).toBe(true);

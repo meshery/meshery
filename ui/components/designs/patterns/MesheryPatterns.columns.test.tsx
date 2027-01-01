@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 const canMock = vi.fn(() => true);
@@ -265,6 +266,22 @@ describe('buildPatternColumns', () => {
     const createdAt = columns.find((c: any) => c.name === 'created_at');
     render(createdAt!.options.customBodyRender('2024-01-02'));
     expect(screen.getByTestId('moment')).toHaveTextContent('2024-01-02');
+  });
+
+  it('sorts by visibility when the Visibility header is clicked', async () => {
+    const columns = buildPatternColumns({
+      patterns: [],
+      handlers: makeHandlers(),
+      permissions: makePermissions(),
+    });
+    const index = columns.findIndex((c: any) => c.name === 'visibility');
+    const { name, label, options } = columns[index] as any;
+    const sortColumn = vi.fn();
+
+    render(options.customHeadRender({ index, name, label }, sortColumn, {}));
+    await userEvent.click(screen.getByText('Visibility'));
+
+    expect(sortColumn).toHaveBeenCalledWith(index);
   });
 });
 

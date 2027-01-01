@@ -110,6 +110,24 @@ describe('buildFiltersColumns', () => {
     expect(nameCol.options.sortDirection).toBe('asc');
   });
 
+  it('sorts by visibility when the Visibility header is clicked', async () => {
+    const columns = build();
+    const index = columns.findIndex((c) => c.name === 'visibility');
+    const { name, label, options } = columns[index];
+    const sortColumn = vi.fn();
+
+    render(
+      <table>
+        <thead>
+          <tr>{options.customHeadRender({ index, name, label }, sortColumn, {})}</tr>
+        </thead>
+      </table>,
+    );
+    await userEvent.click(screen.getByText('Visibility'));
+
+    expect(sortColumn).toHaveBeenCalledWith(index);
+  });
+
   it('renders moment for created_at and updated_at body cells', () => {
     const columns = build();
     const createdCol = columns.find((c) => c.name === 'created_at')!;
