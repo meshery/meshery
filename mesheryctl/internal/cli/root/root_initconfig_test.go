@@ -252,7 +252,7 @@ func TestInitConfigCompletionCommand(t *testing.T) {
 				env = append(env, entry)
 			}
 			if !tt.unsetHome {
-				env = append(env, "HOME="+tmp)
+				env = append(env, "HOME="+tmp, "USERPROFILE="+tmp)
 			}
 			env = append(env, child+"=1")
 			if !tt.wantSkip {
