@@ -228,6 +228,18 @@ describe('mesheryUi slice', () => {
 
       expect(persistSelectedK8sContextsMock).toHaveBeenCalledWith(['ctx-1', 'ctx-2']);
     });
+
+    it('skips session persistence when persist is false', () => {
+      const dispatch = vi.fn();
+      setK8sContexts({ selectedK8sContexts: ['ctx-1'] }, { persist: false })(dispatch);
+
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(persistSelectedK8sContextsMock).not.toHaveBeenCalled();
+      expect(mesheryEventBus.publish).toHaveBeenCalledWith({
+        type: MESHERY_EXTENSION_EVENT.K8sContextsUpdated,
+        data: { selectedK8sContexts: ['ctx-1'] },
+      });
+    });
   });
 
   describe('updateProgress non-thunk', () => {
