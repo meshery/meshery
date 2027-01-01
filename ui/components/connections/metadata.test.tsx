@@ -312,21 +312,27 @@ describe('FormatConnectionMetadata', () => {
     });
   });
 
-  it('labels the broker chip Not Available when the broker is disabled', () => {
-    getControllerStatesByConnectionID.mockReturnValue({
-      operatorState: 'DEPLOYED',
-      meshSyncState: 'CONNECTED',
-      natsState: 'DISABLED',
-    });
-    render(
-      <FormatConnectionMetadata meshsyncControllerState={{}} connection={kubernetesConnection()} />,
-    );
+  it.each(['DISABLED', 'UNDEPLOYED', 'NOTDEPLOYED'])(
+    'labels the broker chip Not Available when the broker is %s',
+    (natsState) => {
+      getControllerStatesByConnectionID.mockReturnValue({
+        operatorState: 'DEPLOYED',
+        meshSyncState: 'CONNECTED',
+        natsState,
+      });
+      render(
+        <FormatConnectionMetadata
+          meshsyncControllerState={{}}
+          connection={kubernetesConnection()}
+        />,
+      );
 
-    expect(screen.getByRole('button', { name: 'BROKER' })).toHaveAttribute(
-      'data-tooltip',
-      'Not Available',
-    );
-  });
+      expect(screen.getByRole('button', { name: 'BROKER' })).toHaveAttribute(
+        'data-tooltip',
+        'Not Available',
+      );
+    },
+  );
 
   it('offers to reconnect a running broker', () => {
     render(

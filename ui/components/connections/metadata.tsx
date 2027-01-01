@@ -26,7 +26,7 @@ import useKubernetesHook, {
   useNatsController,
 } from '@/utils/hooks/useKubernetesHook';
 import { TooltipWrappedConnectionChip } from './ConnectionChip';
-import { ControllerLogsButton, controllerHasLogs } from './controllerLogs';
+import { ControllerLogsButton, controllerHasLogs, isControllerAbsent } from './controllerLogs';
 import { CONTROLLER_STATES, CoreConnectionKinds, MESHSYNC_DEPLOYMENT_TYPE } from '../../utils/Enum';
 import { getConnectionIconSrc, type ConnectionMetadataMap } from '@/utils/fallback';
 import { formatToTitleCase } from '../../utils/utils';
@@ -391,7 +391,9 @@ const KubernetesMetadataFormatter = ({
                     <List>
                       <ListItem>
                         <TooltipWrappedConnectionChip
-                          tooltip={natsState !== DISABLED ? `Reconnect NATS` : 'Not Available'}
+                          tooltip={
+                            isControllerAbsent(natsState) ? 'Not Available' : `Reconnect NATS`
+                          }
                           title={'BROKER'}
                           status={natsState}
                           handlePing={handleNATSClick}
