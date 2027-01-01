@@ -47,12 +47,13 @@ type Report struct {
 // Analyze evaluates d for pre-deploy security risks (SEC-RBAC-001, SEC-NET-001,
 // SEC-SECRET-001) in deterministic order. Annotation-only components and
 // relationships are skipped, and so are components with status ignored, because
-// deploy leaves them out.
+// deploy leaves them out, and resources that only share a kind name with one the
+// rules read.
 func Analyze(d design.PatternFile) Report {
 	var comps []*component.ComponentDefinition
 	byID := make(map[string]*component.ComponentDefinition, len(d.Components))
 	for _, c := range d.Components {
-		if c == nil || c.Metadata.IsAnnotation || (c.Status != nil && *c.Status == component.Ignored) {
+		if c == nil || c.Metadata.IsAnnotation || (c.Status != nil && *c.Status == component.Ignored) || !isAnalyzedResource(c) {
 			continue
 		}
 		comps = append(comps, c)
@@ -319,6 +320,47 @@ func buildAdjacency(rels []*relationship.RelationshipDefinition, byID map[string
 		adj[k] = sortedKeys(nbrs)
 	}
 	return adj
+}
+
+// analyzedKinds maps each kind the rules read to the API groups that define it
+// with the layout they expect. Other projects reuse these names: a Calico or
+// Antrea NetworkPolicy has no podSelector, so read as a Kubernetes one it would
+// select every pod. The group "extensions" served the older versions of these
+// kinds, and OpenKruise workloads use the same pod template.
+var analyzedKinds = map[string][]string{
+	"Role":               {"rbac.authorization.k8s.io"},
+	"ClusterRole":        {"rbac.authorization.k8s.io"},
+	"RoleBinding":        {"rbac.authorization.k8s.io"},
+	"ClusterRoleBinding": {"rbac.authorization.k8s.io"},
+	"ServiceAccount":     {""},
+	"Secret":             {""},
+	"Service":            {""},
+	"Pod":                {""},
+	"Deployment":         {"apps", "extensions"},
+	"ReplicaSet":         {"apps", "extensions"},
+	"DaemonSet":          {"apps", "extensions", "apps.kruise.io"},
+	"StatefulSet":        {"apps", "apps.kruise.io"},
+	"Job":                {"batch"},
+	"CronJob":            {"batch"},
+	"Ingress":            {"networking.k8s.io", "extensions"},
+	"NetworkPolicy":      {"networking.k8s.io", "extensions"},
+}
+
+// isAnalyzedResource reports whether the rules know how to read c. A component
+// without an apiVersion is taken to be the Kubernetes kind.
+func isAnalyzedResource(c *component.ComponentDefinition) bool {
+	groups, known := analyzedKinds[c.Component.Kind]
+	if !known {
+		return false
+	}
+	if c.Component.Version == "" {
+		return true
+	}
+	group, _, hasGroup := strings.Cut(c.Component.Version, "/")
+	if !hasGroup {
+		group = ""
+	}
+	return slices.Contains(groups, group)
 }
 
 func isWorkload(c *component.ComponentDefinition) bool {
