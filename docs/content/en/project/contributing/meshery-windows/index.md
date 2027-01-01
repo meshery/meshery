@@ -170,7 +170,7 @@ Launch Git Bash, PowerShell or VS Code Terminal and run the following commands t
 
 If any of these result in command not found error, check if the PATH in environment variables has been set properly. To launch the environment variables window, here's an example:
 <a href="images/win-environment-variables.png">
-  <img style= "max-width: 450px;" src="images/win-environment-variables.png" />
+  <img style="max-width: 450px;" src="images/win-environment-variables.png" alt="Windows Edit environment variable dialog showing C:\GnuWin32\bin and C:\mingw64\bin entries on Path" />
 </a>
 
 You are now ready to [contribute]({{< ref "project/contributing/_index.md" >}}) to Meshery.

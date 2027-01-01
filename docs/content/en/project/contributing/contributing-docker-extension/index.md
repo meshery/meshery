@@ -17,13 +17,13 @@ The Docker Extension for Meshery extends Docker Desktop’s position as the clou
 2) From the Dashboard, select Add Extensions in the menu bar or open the Extensions Marketplace from the menu options.
 
 <a href="images/docker-extension-browse.png">
-  <img style="width:350px;" src="images/docker-extension-browse.png">
+  <img style="width:350px;" src="images/docker-extension-browse.png" alt="Docker Desktop Extensions menu highlighting the Browse option" />
 </a>
 
 3) Navigate to Meshery in the Marketplace and press install.
 
 <a href="images/docker-extension.png">
-  <img style="width:90%" src="images/docker-extension.png">
+  <img style="width:90%" src="images/docker-extension.png" alt="Meshery listing in Docker Desktop Extensions Marketplace with the Install button highlighted" />
 </a>
 
 OR
