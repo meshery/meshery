@@ -946,6 +946,32 @@ design:
           description: Print why relationships were removed or not matched
           usage: mesheryctl design evaluate -f [filepath] -o [output-filepath] --explain
           example: mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml --explain
+    cost:
+      name: cost
+      description: Estimate the monthly cost of a design file without a Meshery Server
+      usage: mesheryctl design cost [file] --prices [filepath]
+      example: mesheryctl design cost design.yaml --prices prices.yaml
+      flags:
+        prices:
+          name: --prices
+          description: Path to the YAML price file (required)
+          usage: mesheryctl design cost [file] --prices [filepath]
+          example: mesheryctl design cost design.yaml --prices prices.yaml
+        max-monthly:
+          name: --max-monthly
+          description: Exit 1 when the monthly total is above this amount
+          usage: mesheryctl design cost [file] --prices [filepath] --max-monthly [amount]
+          example: mesheryctl design cost design.yaml --prices prices.yaml --max-monthly 50
+        nodes:
+          name: --nodes
+          description: Number of cluster nodes, to price DaemonSets
+          usage: mesheryctl design cost [file] --prices [filepath] --nodes [count]
+          example: mesheryctl design cost design.yaml --prices prices.yaml --nodes 3
+        output-format:
+          name: --output-format, -o
+          description: Output format for the estimate [table|json] (default table)
+          usage: mesheryctl design cost [file] --prices [filepath] --output-format [table|json]
+          example: mesheryctl design cost design.yaml --prices prices.yaml --output-format json
     export:
       name: export
       description: Export a design from Meshery
