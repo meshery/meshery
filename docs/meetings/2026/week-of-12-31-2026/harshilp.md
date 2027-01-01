@@ -4,7 +4,7 @@ I'm interested in AI/ML and backend development. I've mostly been learning by bu
 
 A few links:
 - [LinkedIn](https://www.linkedin.com/in/harshilp1/)
-- [Portfolio](harshilp12.vercel.app)
+- [Portfolio](https://harshilp12.vercel.app)
 - [GitHub](https://github.com/erzer12)
 
 I've worked on a few projects using Python, Flask, React, REST APIs, and LLMs. I've also explored things like vector databases and building AI-powered applications. Most of my experience comes from personal projects and experimenting with different tools.
