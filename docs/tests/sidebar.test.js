@@ -1,5 +1,5 @@
-// With Hugo Extended and Chrome installed, from docs/ run:
-// npm install --no-save --package-lock=false playwright jquery@3
+// With Chrome installed, from docs/ run:
+// npm ci
 // node --test tests/sidebar.test.js
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
@@ -7,7 +7,7 @@ const { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = re
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
 
 const localHugo = join(__dirname, '../node_modules/.bin/hugo');
 
