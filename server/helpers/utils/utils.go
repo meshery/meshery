@@ -450,7 +450,7 @@ func ConvertToJSONCompatible(data interface{}) interface{} {
 	case map[interface{}]interface{}:
 		m := make(map[string]interface{})
 		for key, value := range v {
-			m[key.(string)] = ConvertToJSONCompatible(value)
+			m[fmt.Sprint(key)] = ConvertToJSONCompatible(value)
 		}
 		return m
 	case []interface{}:
