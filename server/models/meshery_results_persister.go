@@ -7,6 +7,7 @@ import (
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/gorm"
 )
 
 type MesheryResultsPersister struct {
@@ -44,7 +45,7 @@ func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, profileID 
 	if err != nil {
 		return nil, err
 	}
-	err = Paginate(uint(page), uint(pageSize))(query).Find(&res).Error
+	err = Paginate(uint(page), uint(pageSize))(orderResultsNewestFirst(query)).Find(&res).Error
 
 	resultPage := &MesheryResultPage{
 		Page:       page,
@@ -74,9 +75,7 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, from, t
 	if resultsDateBoundValid("to", to, log) {
 		query = query.Where("substr(test_start_time, 1, 10) <= ?", to)
 	}
-	// The results DB is SQLite. julianday reads the stored offset and keeps
-	// fractional seconds, so runs in the same second still sort by start time.
-	query = query.Order("julianday(test_start_time) desc").Order("id desc")
+	query = orderResultsNewestFirst(query)
 
 	err := query.Count(&count).Error
 	if err != nil {
@@ -203,4 +202,12 @@ func resultsDateBoundValid(name, value string, log logger.Handler) bool {
 		return false
 	}
 	return true
+}
+
+// orderResultsNewestFirst orders results by test start time, newest first,
+// with id as the tiebreaker so pages are stable. The results DB is SQLite:
+// julianday reads the stored offset and keeps fractional seconds, so runs in
+// the same second still sort by start time.
+func orderResultsNewestFirst(query *gorm.DB) *gorm.DB {
+	return query.Order("julianday(test_start_time) desc").Order("id desc")
 }

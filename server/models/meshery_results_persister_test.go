@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -185,4 +186,42 @@ func TestGetAllResultsOrdersWithinOneSecond(t *testing.T) {
 		require.Len(t, got.Results, 1)
 		require.Equal(t, want, got.Results[0].Name, "page %d", page)
 	}
+}
+
+// A profile's results page lists its newest runs first, whatever order the
+// runs were stored in, and only that profile's runs.
+func TestGetResultsListsAProfilesNewestRunsFirst(t *testing.T) {
+	persister := newMesheryResultsPersisterForTest(t)
+	profile := core.Uuid(uuid.Must(uuid.FromString("00000000-0000-0000-0000-0000000000aa")))
+	other := core.Uuid(uuid.Must(uuid.FromString("00000000-0000-0000-0000-0000000000bb")))
+	base := time.Date(2026, time.December, 1, 9, 0, 0, 0, time.UTC)
+
+	for i, run := range []struct {
+		name    string
+		profile core.Uuid
+		start   time.Time
+	}{
+		{"oldest", profile, base},
+		{"other-profile", other, base.Add(72 * time.Hour)},
+		{"middle", profile, base.Add(24 * time.Hour)},
+		{"newest", profile, base.Add(48 * time.Hour)},
+	} {
+		start := run.start
+		id := core.Uuid(uuid.Must(uuid.FromString(fmt.Sprintf("00000000-0000-0000-0000-00000000000%d", i+1))))
+		data, err := json.Marshal(&MesheryResult{Name: run.name, PerformanceProfile: &run.profile, TestStartTime: &start})
+		require.NoError(t, err)
+		require.NoError(t, persister.WriteResult(id, data))
+	}
+
+	var names []string
+	for page := uint64(0); page < 3; page++ {
+		b, err := persister.GetResults(page, 1, profile.String(), nil)
+		require.NoError(t, err)
+		var got MesheryResultPage
+		require.NoError(t, json.Unmarshal(b, &got))
+		require.Equal(t, 3, got.TotalCount)
+		require.Len(t, got.Results, 1)
+		names = append(names, got.Results[0].Name)
+	}
+	require.Equal(t, []string{"newest", "middle", "oldest"}, names)
 }
