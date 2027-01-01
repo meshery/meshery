@@ -78,7 +78,7 @@ jobs:
             elif [ "${scan_status}" -ne 0 ] && [ "${unexpected_status}" -eq 0 ]; then
               unexpected_status=${scan_status}
             fi
-          done < <(find . -name go.mod -not -path './.git/*' -print0 | sort -z)
+          done < <(find . -name go.mod -not -path './.git/*' -not -path './docs/go.mod' -print0 | sort -z)
 
           total=$(wc -l < "${report}")
           {

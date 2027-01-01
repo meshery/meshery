@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -61,31 +63,79 @@ func (h *Handler) AnalyzeDesignSecurityHandler(
 		writeMeshkitError(rw, reqErr, http.StatusBadRequest)
 		return
 	}
+	for i, comp := range payload.DesignFile.Components {
+		if comp == nil {
+			reqErr := ErrInvalidRequestObject(fmt.Sprintf("designFile.components[%d] is null", i))
+			h.logErr(reqErr)
+			writeMeshkitError(rw, reqErr, http.StatusBadRequest)
+			return
+		}
+	}
 
 	if h.GoEngine == nil {
-		engineErr := fmt.Errorf("relationship evaluation engine is not initialized")
+		engineErr := ErrPolicyEval(fmt.Errorf("relationship evaluation engine is not initialized"))
 		h.logErr(engineErr)
-		writeJSONError(rw, engineErr.Error(), http.StatusInternalServerError)
+		writeMeshkitError(rw, engineErr, http.StatusInternalServerError)
 		return
 	}
 
 	v1beta1Design, err := patternutils.PatternV1beta3ToV1beta1(payload.DesignFile)
 	if err != nil || v1beta1Design == nil {
+		if err == nil {
+			err = fmt.Errorf("converted design is nil")
+		}
 		reqErr := ErrPatternFile(err)
 		h.logErr(reqErr)
 		writeMeshkitError(rw, reqErr, http.StatusBadRequest)
 		return
 	}
 
-	evalResp, err := h.EvaluateDesign(r.Context(), pattern.EvaluationRequest{Design: *v1beta1Design}, MAX_RE_EVALUATION_DEPTH)
-	if err != nil {
-		h.logErr(err)
-		writeJSONError(rw, fmt.Sprintf("failed to evaluate design: %v", err), http.StatusInternalServerError)
+	evalTimeout := h.policyEvalTimeout()
+	workCtx, cancelWork := context.WithTimeout(r.Context(), evalTimeout)
+	defer cancelWork()
+
+	tracker := h.evalTracker
+	if tracker == nil {
+		tracker = newEvaluationTracker()
+	}
+	respCh := make(chan pattern.EvaluationResponse, 1)
+	errCh := make(chan error, 1)
+	evalResult := runRelationshipEvaluation(
+		workCtx,
+		h.log,
+		tracker,
+		"security:", // never acquired for coalescing; publish is a no-op
+		evalTimeout,
+		func() (pattern.EvaluationResponse, error) {
+			if err := tracker.acquireSlot(workCtx); err != nil {
+				return pattern.EvaluationResponse{}, err
+			}
+			defer tracker.releaseSlot()
+			return h.EvaluateDesign(workCtx, pattern.EvaluationRequest{Design: *v1beta1Design}, MAX_RE_EVALUATION_DEPTH)
+		},
+		respCh,
+		errCh,
+	)
+	if evalResult.err != nil {
+		if errors.Is(evalResult.err, errEvalTimeout) {
+			if h.log != nil {
+				h.log.Warnf("relationship policy evaluation exceeded %s", evalTimeout)
+			}
+			writeMeshkitError(rw, ErrPolicyEvalTimeout(evalTimeout), http.StatusGatewayTimeout)
+			return
+		}
+		evalErr := ErrPolicyEval(evalResult.err)
+		h.logErr(evalErr)
+		writeMeshkitError(rw, evalErr, http.StatusInternalServerError)
 		return
 	}
+	evalResp := evalResult.resp
 
 	evaluated, err := patternutils.PatternV1beta1ToV1beta3(&evalResp.Design)
 	if err != nil || evaluated == nil {
+		if err == nil {
+			err = fmt.Errorf("converted design is nil")
+		}
 		convErr := ErrPatternFile(err)
 		h.logErr(convErr)
 		writeMeshkitError(rw, convErr, http.StatusInternalServerError)
@@ -93,7 +143,7 @@ func (h *Handler) AnalyzeDesignSecurityHandler(
 	}
 
 	report := security.Analyze(*evaluated)
-	out := toDesignSecurityReport(report)
+	out := h.toDesignSecurityReport(report)
 
 	rw.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(rw).Encode(out); err != nil {
@@ -101,12 +151,19 @@ func (h *Handler) AnalyzeDesignSecurityHandler(
 	}
 }
 
-func toDesignSecurityReport(report security.Report) design.DesignSecurityReport {
+func (h *Handler) toDesignSecurityReport(report security.Report) design.DesignSecurityReport {
 	findings := make([]design.DesignSecurityFinding, 0, len(report.Findings))
 	for _, f := range report.Findings {
 		compIDs := make([]uuid.UUID, 0, len(f.ComponentIDs))
 		for _, id := range f.ComponentIDs {
-			compIDs = append(compIDs, uuid.FromStringOrNil(id))
+			parsed, err := uuid.FromString(id)
+			if err != nil {
+				if h != nil && h.log != nil {
+					h.log.Warnf("design security finding %s has invalid component ID %q: %v", f.RuleID, id, err)
+				}
+				continue
+			}
+			compIDs = append(compIDs, parsed)
 		}
 		item := design.DesignSecurityFinding{
 			RuleId:       f.RuleID,
@@ -124,8 +181,19 @@ func toDesignSecurityReport(report security.Report) design.DesignSecurityReport 
 		}
 		findings = append(findings, item)
 	}
+	var designID uuid.UUID
+	if report.DesignID != "" {
+		parsed, err := uuid.FromString(report.DesignID)
+		if err != nil {
+			if h != nil && h.log != nil {
+				h.log.Warnf("design security report has invalid design ID %q: %v", report.DesignID, err)
+			}
+		} else {
+			designID = parsed
+		}
+	}
 	return design.DesignSecurityReport{
-		DesignId:   uuid.FromStringOrNil(report.DesignID),
+		DesignId:   designID,
 		DesignName: report.DesignName,
 		Findings:   findings,
 	}

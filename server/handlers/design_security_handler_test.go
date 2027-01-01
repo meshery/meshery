@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models"
@@ -42,6 +44,7 @@ func TestAnalyzeDesignSecurityHandler_Guards(t *testing.T) {
 		{"nil provider returns 500", `{"designFile":{}}`, user, nil, http.StatusInternalServerError},
 		{"malformed JSON returns 400", `{bad`, user, prov, http.StatusBadRequest},
 		{"missing designFile returns 400", `{}`, user, prov, http.StatusBadRequest},
+		{"null component returns 400", `{"designFile":{"components":[null]}}`, user, prov, http.StatusBadRequest},
 	}
 
 	for _, tc := range cases {
@@ -165,4 +168,46 @@ func TestAnalyzeDesignSecurityHandler_EvaluatesRelationshipsBeforeAnalysis(t *te
 	require.NotNil(t, got.Findings[0].Path)
 	require.True(t, reflect.DeepEqual(*got.Findings[0].Path, wantPath), "got path %v, want %v", *got.Findings[0].Path, wantPath)
 	require.Len(t, got.Findings[0].ComponentIds, 3)
+}
+
+func TestAnalyzeDesignSecurityHandler_MeshkitErrorsAndInvalidIDs(t *testing.T) {
+	log := newTestLogger(t)
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	prov := &models.DefaultLocalProvider{}
+
+	t.Run("nil GoEngine returns MeshKit ErrPolicyEval", func(t *testing.T) {
+		h := &Handler{log: log}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/security", strings.NewReader(`{"designFile":{"components":[]}}`))
+		h.AnalyzeDesignSecurityHandler(rec, req, nil, user, prov)
+		require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+		require.Equal(t, ErrPolicyEvalCode, decodeErrorBody(t, rec.Body.Bytes()).Code)
+	})
+
+	t.Run("expired deadline returns 504 ErrPolicyEvalTimeout", func(t *testing.T) {
+		h := &Handler{log: log, GoEngine: gopolicies.NewGoEngine(log), evalTracker: newEvaluationTracker()}
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/security", strings.NewReader(`{"designFile":{"components":[]}}`)).WithContext(ctx)
+		h.AnalyzeDesignSecurityHandler(rec, req, nil, user, prov)
+		require.Equal(t, http.StatusGatewayTimeout, rec.Code, rec.Body.String())
+		require.Equal(t, ErrPolicyEvalTimeoutCode, decodeErrorBody(t, rec.Body.Bytes()).Code)
+	})
+
+	t.Run("malformed component IDs are omitted instead of emitted as nil UUID", func(t *testing.T) {
+		validID := uuid.Must(uuid.NewV4())
+		h := &Handler{log: log}
+		got := h.toDesignSecurityReport(security.Report{
+			DesignID: "not-a-uuid",
+			Findings: []security.Finding{{
+				RuleID:       security.RuleNetUnrestrictedIngress,
+				Severity:     security.SeverityHigh,
+				ComponentIDs: []string{"bad-id", validID.String()},
+			}},
+		})
+		require.Equal(t, uuid.Nil, got.DesignId)
+		require.Len(t, got.Findings, 1)
+		require.Equal(t, []uuid.UUID{validID}, got.Findings[0].ComponentIds)
+	})
 }
