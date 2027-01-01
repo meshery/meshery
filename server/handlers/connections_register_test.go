@@ -792,7 +792,6 @@ func TestProcessConnectionRegistration_KubernetesKind_PersistIdempotentWithSameC
 	}).Error; err != nil {
 		t.Fatalf("save k8s context: %v", err)
 	}
-
 	systemID := uuid.Must(uuid.NewV4())
 	tracker := &machines.ConnectionToStateMachineInstanceTracker{
 		ConnectToInstanceMap: make(map[core.Uuid]*machines.StateMachine),
@@ -1112,6 +1111,11 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToDifferentCo
 	}).Error; err != nil {
 		t.Fatalf("save k8s context: %v", err)
 	}
+	if _, err := (&models.ConnectionPersister{DB: &db}).SaveConnection(&connections.Connection{
+		ID: ownerID, Name: "owner", Kind: "kubernetes", Status: connections.DISCOVERED,
+	}); err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
 
 	systemID := uuid.Must(uuid.NewV4())
 	tracker := &machines.ConnectionToStateMachineInstanceTracker{
@@ -1234,15 +1238,11 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnect
 
 	h.ProcessConnectionRegistration(rec, req, nil, user, provider)
 
-	if rec.Code == http.StatusConflict {
-		t.Fatalf("same-owner re-registration returned 409 Conflict: %s", rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("same-owner re-registration status = %d, want %d. body: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
-	var resp map[string]interface{}
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("unmarshal response: %v", err)
-	}
-	if code, _ := resp["code"].(string); code == ErrUpdateConnectionCode {
-		t.Fatalf("same-owner re-registration unexpectedly failed with ErrUpdateConnection: %s", rec.Body.String())
+	if rec.Body.Len() != 0 {
+		t.Fatalf("same-owner re-registration response body = %q, want empty", rec.Body.String())
 	}
 	inst, tracked := tracker.Get(ownerID)
 	if !tracked {
