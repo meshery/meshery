@@ -40,6 +40,33 @@ describe('ctxUrl', () => {
   it('handles a single context', () => {
     expect(ctxUrl('/api/foo', ['only'])).toBe('/api/foo?contexts=only');
   });
+
+  it('appends with & when the URL already has query parameters', () => {
+    expect(ctxUrl('/api/foo?bar=1', ['ctx-1'])).toBe('/api/foo?bar=1&contexts=ctx-1');
+    expect(ctxUrl('/api/foo?bar=1&baz=2', ['a', 'b'])).toBe(
+      '/api/foo?bar=1&baz=2&contexts=a&contexts=b',
+    );
+  });
+
+  it('does not add a duplicate separator when the URL ends with ? or &', () => {
+    expect(ctxUrl('/api/foo?', ['ctx-1'])).toBe('/api/foo?contexts=ctx-1');
+    expect(ctxUrl('/api/foo?bar=1&', ['ctx-1'])).toBe('/api/foo?bar=1&contexts=ctx-1');
+  });
+
+  it('inserts context query parameters before hash fragments', () => {
+    expect(ctxUrl('/api/foo#section', ['ctx-1'])).toBe('/api/foo?contexts=ctx-1#section');
+    expect(ctxUrl('/api/foo?bar=1#section', ['ctx-1'])).toBe(
+      '/api/foo?bar=1&contexts=ctx-1#section',
+    );
+    expect(ctxUrl('/api/foo#a?b=1', ['ctx-1'])).toBe('/api/foo?contexts=ctx-1#a?b=1');
+  });
+
+  it('encodes reserved URL characters in context IDs', () => {
+    expect(ctxUrl('/api/foo', ['a&b=1#c+d e'])).toBe('/api/foo?contexts=a%26b%3D1%23c%2Bd%20e');
+    expect(ctxUrl('/api/foo?bar=1', ['ctx/1', 'ctx?2'])).toBe(
+      '/api/foo?bar=1&contexts=ctx%2F1&contexts=ctx%3F2',
+    );
+  });
 });
 
 describe('getK8sClusterIdsFromCtxId', () => {

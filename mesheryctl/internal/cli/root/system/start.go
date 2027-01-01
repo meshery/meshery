@@ -486,8 +486,7 @@ func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 		}
 	}
 
-	// endpoint is dialed by TcpCheck as "<Address>:<Port>", so Address holds
-	// the host only. The endpoint saved in the context keeps its scheme.
+	// MeshKit adds IPv6 brackets when dialing. Keep the raw host here.
 	if userResponse {
 		endpoint.Address = "localhost"
 		currCtx.SetEndpoint(utils.EndpointProtocol + "://localhost:" + port)
@@ -496,11 +495,6 @@ func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 		}
 	} else {
 		endpoint.Address = host
-		// TcpCheck dials "<Address>:<Port>", so an IPv6 literal needs its brackets
-		// or http://[::1] would be dialed as the invalid ::1:80.
-		if strings.Contains(host, ":") {
-			endpoint.Address = "[" + host + "]"
-		}
 	}
 
 	tempPort, err := strconv.Atoi(port)

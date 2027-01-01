@@ -15,7 +15,7 @@ import {
 } from 'recharts';
 import { Box, Typography, useTheme } from '@sistent/sistent';
 import type { ChartSeries } from './types';
-import { formatValue } from './time';
+import { formatValue, partitionChartSeries } from './time';
 
 interface TimeSeriesChartProps {
   series: ChartSeries[];
@@ -36,6 +36,12 @@ const formatClockTick = (ts: number) => {
 
 const formatFullTime = (ts: number) => new Date(ts * 1000).toLocaleString();
 
+export const NativeHistogramNotice = () => (
+  <Typography role="status" variant="caption">
+    Series containing native histogram samples cannot be displayed.
+  </Typography>
+);
+
 /**
  * TimeSeriesChart renders one or more metric series as a responsive,
  * theme-aware time-series line, area, or bar chart using recharts. Series are aligned on
@@ -49,6 +55,7 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
   bar = false,
 }) => {
   const theme = useTheme();
+  const { numericSeries, hasHistograms } = useMemo(() => partitionChartSeries(series), [series]);
 
   const palette = useMemo(
     () => [
@@ -62,11 +69,11 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
     [theme],
   );
 
-  // Align all series on the union of their timestamps so recharts can render
+  // Align the displayed series on the union of their timestamps so recharts can render
   // them against one shared X scale.
   const data = useMemo<Row[]>(() => {
     const byTs = new Map<number, Row>();
-    series.forEach((s, i) => {
+    numericSeries.forEach((s, i) => {
       const key = `s${i}`;
       s.points.forEach(([ts, val]) => {
         let row = byTs.get(ts);
@@ -78,12 +85,13 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
       });
     });
     return Array.from(byTs.values()).sort((a, b) => a.ts - b.ts);
-  }, [series]);
+  }, [numericSeries]);
 
-  const showLegend = series.length > 0 && series.length <= 12;
+  const showLegend = numericSeries.length > 0 && numericSeries.length <= 12;
   const Chart = bar ? BarChart : filled ? AreaChart : LineChart;
 
   if (data.length === 0) {
+    if (hasHistograms) return <NativeHistogramNotice />;
     return (
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height }}>
         <Typography variant="caption" color="textSecondary">
@@ -103,8 +111,8 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
         2
       : 0;
 
-  return (
-    <ResponsiveContainer width="100%" height={height}>
+  const plot = (
+    <ResponsiveContainer width="100%" height={hasHistograms ? '100%' : height}>
       <Chart data={data} margin={{ top: 8, right: 16, bottom: 0, left: 4 }}>
         <CartesianGrid
           strokeDasharray="3 3"
@@ -145,7 +153,7 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
           formatter={(value: number, name: string) => [formatValue(Number(value), unit), name]}
         />
         {showLegend && <Legend wrapperStyle={{ fontSize: 11 }} />}
-        {series.map((s, i) => {
+        {numericSeries.map((s, i) => {
           const key = `s${i}`;
           const color = palette[i % palette.length];
           return bar ? (
@@ -180,6 +188,15 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
         })}
       </Chart>
     </ResponsiveContainer>
+  );
+
+  return hasHistograms ? (
+    <Box sx={{ display: 'flex', flexDirection: 'column', height }}>
+      <NativeHistogramNotice />
+      <Box sx={{ flex: 1, minHeight: 0 }}>{plot}</Box>
+    </Box>
+  ) : (
+    plot
   );
 };
 

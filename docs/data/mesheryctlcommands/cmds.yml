@@ -130,27 +130,6 @@ system:
           description: Pull the latest manifest files
           usage: mesheryctl system update --skip-reset
 
-    config:
-      name: config
-      description: Configures Meshery to use a Kubernetes cluster.
-      usage: mesheryctl system config [minikube | gke | aks | eks] [flags]
-      example: |
-        mesheryctl system config minikube
-          mesheryctl system config eks
-      examples:
-        aks:
-          name: aks
-          description: To configure Meshery to use Azure Kubernetes Service
-          usage: mesheryctl system config aks --token [path-to-token]
-        eks:
-          name: eks
-          description: To configure Meshery to use Elastic Kubernetes Service
-          usage: mesheryctl system config eks --token [path-to-token]
-        gke:
-          name: gke
-          description: To configure Meshery to use Google Kubernetes Engine
-          usage: mesheryctl system config gke --token [path-to-token]
-
     logs:
       name: logs
       description: Prints existing Meshery logs; use --follow to stream new entries
@@ -909,6 +888,11 @@ design:
           description: Output format for the evaluated design [json|yaml] (default yaml)
           usage: mesheryctl design evaluate -f [filepath] --output-format [json|yaml]
           example: mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-design.json
+        explain:
+          name: --explain
+          description: Print why relationships were removed or not matched
+          usage: mesheryctl design evaluate -f [filepath] -o [output-filepath] --explain
+          example: mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml --explain
     export:
       name: export
       description: Export a design from Meshery
@@ -935,6 +919,27 @@ design:
           description: Path/URL to app file
           usage: mesheryctl design import -f [file/URL]
           example: mesheryctl design import -f "bookInfo.yaml"
+    lint:
+      name: lint
+      description: Check a design file for problems without a Meshery Server
+      usage: mesheryctl design lint [file] [flags]
+      example: mesheryctl design lint design.yaml
+      flags:
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in [text|json] (default "text")
+          usage: mesheryctl design lint [file] --output-format [text|json]
+          example: mesheryctl design lint design.yaml --output-format json
+        strict:
+          name: --strict
+          description: (optional) exit 1 on warnings too
+          usage: mesheryctl design lint [file] --strict
+          example: mesheryctl design lint design.yaml --strict
+        models-dir:
+          name: --models-dir
+          description: (optional) directory of model definitions that components must exist in
+          usage: mesheryctl design lint [file] --models-dir [path]
+          example: mesheryctl design lint design.yaml --models-dir ./models
     list:
       name: list
       description: Displays a list of available design files
@@ -1097,6 +1102,16 @@ registry:
           description: (optional) format to display in [md | mdx | js]
           usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o [md | mdx | js]
           example: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o md
+        dry-run:
+          name: --dry-run
+          description: preview models to add, update, and remove without writing or deleting files
+          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --dry-run
+          example: mesheryctl registry publish website "$CRED" "$SHEET_ID" path/to/models path/to/icons -o md --dry-run
+        prune:
+          name: --prune
+          description: delete previously published model pages and icons that are no longer in the source data
+          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --prune
+          example: mesheryctl registry publish website "$CRED" "$SHEET_ID" path/to/models path/to/icons -o md --prune
     update:
       name: update
       description: Update the registry with latest data.

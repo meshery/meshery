@@ -12,6 +12,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshery/server/models/pattern/utils"
 	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
@@ -41,7 +42,7 @@ func (h *Handler) GetMesheryFilterFileHandler(
 		if h.log != nil {
 			h.log.Error(ErrGetFilter(err))
 		}
-		writeMeshkitError(rw, ErrGetFilter(err), providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -254,7 +255,7 @@ func (h *Handler) handleFilterPOST(
 				if h.log != nil {
 					h.log.Error(errFilterSave)
 				}
-				writeMeshkitError(rw, errFilterSave, http.StatusInternalServerError)
+				writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(errFilterSave, err), providerStatusOrInternal(err))
 
 				event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 					"error": errFilterSave,
@@ -295,7 +296,7 @@ func (h *Handler) handleFilterPOST(
 			if h.log != nil {
 				h.log.Error(ErrImportFilter(err))
 			}
-			writeMeshkitError(rw, ErrImportFilter(err), http.StatusInternalServerError)
+			writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrImportFilter(err), err), providerStatusOrInternal(err))
 			return
 		}
 
@@ -346,7 +347,7 @@ func (h *Handler) GetMesheryFiltersHandler(
 		}
 	}
 
-	resp, err := provider.GetMesheryFilters(tokenString, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), filter.Visibility)
+	resp, err := provider.GetMesheryFilters(tokenString, q.Get("page"), pageSizeQueryParam(q), q.Get("search"), q.Get("order"), filter.Visibility)
 	if err != nil {
 		if isPaginationError(err) {
 			writeMeshkitError(rw, err, http.StatusBadRequest)
@@ -355,7 +356,7 @@ func (h *Handler) GetMesheryFiltersHandler(
 		if h.log != nil {
 			h.log.Error(ErrFetchFilter(err))
 		}
-		writeMeshkitError(rw, ErrFetchFilter(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -385,12 +386,12 @@ func (h *Handler) GetCatalogMesheryFiltersHandler(
 		return
 	}
 
-	resp, err := provider.GetCatalogMesheryFilters(tokenString, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"))
+	resp, err := provider.GetCatalogMesheryFilters(tokenString, q.Get("page"), pageSizeQueryParam(q), q.Get("search"), q.Get("order"))
 	if err != nil {
 		if h.log != nil {
 			h.log.Error(ErrFetchFilter(err))
 		}
-		writeMeshkitError(rw, ErrFetchFilter(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -441,7 +442,7 @@ func (h *Handler) DeleteMesheryFilterHandler(
 		if h.log != nil {
 			h.log.Error(ErrDeleteFilter(err))
 		}
-		writeMeshkitError(rw, ErrDeleteFilter(err), providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrDeleteFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -524,7 +525,7 @@ func (h *Handler) CloneMesheryFilterHandler(
 		if h.log != nil {
 			h.log.Error(ErrCloneFilter(err))
 		}
-		writeMeshkitError(rw, ErrCloneFilter(err), providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrCloneFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -616,7 +617,7 @@ func (h *Handler) PublishCatalogFilterHandler(
 			}).
 			WithDescription("Error publishing filter.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrPublishCatalogFilter(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrPublishCatalogFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -726,7 +727,7 @@ func (h *Handler) UnPublishCatalogFilterHandler(
 			}).
 			WithDescription("Error publishing filter.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrPublishCatalogFilter(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrPublishCatalogFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -777,7 +778,7 @@ func (h *Handler) GetMesheryFilterHandler(
 		if h.log != nil {
 			h.log.Error(ErrGetFilter(err))
 		}
-		writeMeshkitError(rw, ErrGetFilter(err), providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 

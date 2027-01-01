@@ -24,6 +24,16 @@ vi.mock('@/assets/icons/CheckIcon', () => ({
   default: () => <svg data-testid="check-icon" />,
 }));
 
+vi.mock('../lifecycle/DryRunStepper', () => ({
+  DryRunStepper: ({ design, canNavigateToErrors }: any) => (
+    <div
+      data-testid="dry-run-stepper"
+      data-design={JSON.stringify(design)}
+      data-navigable={String(canNavigateToErrors)}
+    />
+  ),
+}));
+
 vi.mock('../lifecycle/DeployStepper', () => ({
   DeployStepper: ({ design, canNavigateToErrors }: any) => (
     <div
@@ -35,16 +45,6 @@ vi.mock('../lifecycle/DeployStepper', () => ({
   UnDeployStepper: ({ design, canNavigateToErrors }: any) => (
     <div
       data-testid="undeploy-stepper"
-      data-design={JSON.stringify(design)}
-      data-navigable={String(canNavigateToErrors)}
-    />
-  ),
-}));
-
-vi.mock('../lifecycle/DryRun', () => ({
-  DryRunDesign: ({ design, canNavigateToErrors }: any) => (
-    <div
-      data-testid="dry-run-design"
       data-design={JSON.stringify(design)}
       data-navigable={String(canNavigateToErrors)}
     />
@@ -125,7 +125,7 @@ describe('buildDesignLifecycleHandlers', () => {
     expect(screen.getByTestId('undeploy-stepper')).toHaveAttribute('data-navigable', 'false');
   });
 
-  it('openDryRunModal opens a modal with a DryRunDesign body', () => {
+  it('openDryRunModal opens a modal with a DryRunStepper', () => {
     const deps = makeDeps();
     const handlers = buildDesignLifecycleHandlers(deps);
     handlers.openDryRunModal({ stopPropagation: vi.fn() } as any, 'yaml', 'X');
@@ -133,9 +133,9 @@ describe('buildDesignLifecycleHandlers', () => {
     const args = deps.designLifecycleModal.openModal.mock.calls[0][0];
     expect(args.title).toBe('Dryrun design "X"');
     render(args.reactNode);
-    expect(screen.getByTestId('dry-run-design')).toBeInTheDocument();
+    expect(screen.getByTestId('dry-run-stepper')).toBeInTheDocument();
     // The designs page has no designer to deep-link errors into.
-    expect(screen.getByTestId('dry-run-design')).toHaveAttribute('data-navigable', 'false');
+    expect(screen.getByTestId('dry-run-stepper')).toHaveAttribute('data-navigable', 'false');
   });
 
   it('openValidateModal opens a modal with a ValidateDesign body', () => {

@@ -47,7 +47,7 @@ setup() {
   run $MESHERYCTL_BIN model view non-existent-model
 
   assert_success
-  assert_output --partial "No model(s) found for the given name  non-existent-model"
+  assert_output --partial "No model found with name or ID: non-existent-model"
 }
 
 @test "[cut=Model][tg=Model View] mesheryctl model view rejects an unsupported output format" {

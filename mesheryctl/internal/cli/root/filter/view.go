@@ -72,7 +72,7 @@ mesheryctl filter view "filter name"
 		if len(args) > 0 && filterViewFlagsProvided.ViewAllFlag {
 			return ErrViewAllWithName("view")
 		}
-		if (len(args) == 0 || args[0] == "") && !filterViewFlagsProvided.ViewAllFlag {
+		if (len(args) == 0 || strings.TrimSpace(args[0]) == "") && !filterViewFlagsProvided.ViewAllFlag {
 			return utils.ErrInvalidNameOrID(errors.New(errFilterNameOrIDNotProvided))
 		}
 		return nil
@@ -94,7 +94,7 @@ mesheryctl filter view "filter name"
 		filter := ""
 		isID := false
 		if len(args) > 0 {
-			filter, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), args[0], "filter")
+			filter, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), strings.TrimSpace(args[0]), "filter")
 			if err != nil {
 				return utils.ErrInvalidNameOrID(err)
 			}

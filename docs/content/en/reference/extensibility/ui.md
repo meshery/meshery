@@ -44,11 +44,11 @@ Meshery Server uses [Providers]({{< ref "reference/extensibility/providers/index
 
 Meshery offers powerful customization options for its web application user interface at build time. This feature allows developers to tailor the UI to specific needs by modifying component behavior, managing routes, and applying custom themes.
 
-##### Configuration File
+#### Configuration File
 
 The build-time UI customization is controlled through the `ui.config.js` file. This file supports various configuration options to modify the Meshery UI.
 
-##### Current Features
+#### Current Features
 
 *Component Management*
 

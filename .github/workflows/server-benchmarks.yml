@@ -59,7 +59,8 @@ jobs:
         timeout-minutes: 20
         run: |
           set -o pipefail
-          go test -run='^$' -bench=. -benchmem -timeout=18m ./server/... | tee benchmark-results.txt
+          # Include compiler and tool diagnostics in the downloaded artifact too.
+          go test -run='^$' -bench=. -benchmem -timeout=18m ./server/... 2>&1 | tee benchmark-results.txt
       - name: Upload benchmark results
         if: always()
         uses: actions/upload-artifact@v6

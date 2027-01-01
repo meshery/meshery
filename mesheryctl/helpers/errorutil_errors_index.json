@@ -4843,12 +4843,29 @@
     },
     {
       "code": "mesheryctl-1307",
-      "moniker": "ErrModelRegistrationCode",
+      "moniker": "ErrDesignAnalysisFindingsCode",
       "component": {
         "name": "mesheryctl",
         "type": "client"
       },
       "numericCode": "1307",
+      "severity": "alert",
+      "shortDescription": "Design security analysis reported findings",
+      "probableCause": [
+        "One or more components or evaluated relationships in the design matched a pre-deploy security rule"
+      ],
+      "suggestedRemediation": [
+        "Review the reported findings and remediations, update the design, and re-run `mesheryctl design analyze -f \u003cdesign\u003e`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1308",
+      "moniker": "ErrModelRegistrationCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1308",
       "severity": "alert",
       "shortDescription": "Model registration failed for one or more entities",
       "longDescription": "The registry could not register all submitted entities",

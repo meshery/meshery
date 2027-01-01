@@ -54,7 +54,7 @@ var (
 	ErrWalkManifestsCode              = "mesheryctl-1144"
 	ErrGetChannelVersionCode          = "mesheryctl-1145"
 	ErrInvalidModelCode               = "mesheryctl-1150"
-	ErrModelRegistrationCode          = "mesheryctl-1307"
+	ErrModelRegistrationCode          = "mesheryctl-1308"
 	ErrInvalidUUIDCode                = "mesheryctl-1152"
 	ErrFetchEnvironmentsCode          = "mesheryctl-1153"
 	ErrTableRenderCode                = "mesheryctl-1154"

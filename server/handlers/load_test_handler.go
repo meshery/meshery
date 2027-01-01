@@ -37,6 +37,8 @@ import (
 // reading could block a write indefinitely.
 const loadTestStreamWriteTimeout = 30 * time.Second
 
+const maxLoadTestPayloadSize = 4 << 20 // 4 MiB
+
 type loadTestTarget struct {
 	clientIndex int
 	options     *models.LoadTestOptions
@@ -54,12 +56,13 @@ func (h *Handler) LoadTestUsingSMPHandler(w http.ResponseWriter, req *http.Reque
 	}
 
 	// Read the SMP File
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxLoadTestPayloadSize)
 	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
 		if h != nil && h.log != nil {
-			h.log.Error(ErrRequestBody(err))
+			h.log.Error(requestBodyErr)
 		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
@@ -198,13 +201,27 @@ func buildLoadTestTargets(perfTest *models.PerformanceTestConfigFile, base *mode
 	return targets, nil
 }
 
-func (h *Handler) jsonToMap(headersString string) *map[string]string {
-	headers := make(map[string]string)
-	err := json.Unmarshal([]byte(headersString), &headers)
-	if err != nil {
-		return nil
+// jsonToMap decodes a JSON object of string values. An empty or whitespace-only
+// value is not an error and yields a nil map.
+func (h *Handler) jsonToMap(raw string) (*map[string]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
 	}
-	return &headers
+	var rawValues map[string]*string
+	if err := json.Unmarshal([]byte(raw), &rawValues); err != nil {
+		return nil, err
+	}
+	if rawValues == nil {
+		return nil, fmt.Errorf("expected JSON object of strings")
+	}
+	values := make(map[string]string, len(rawValues))
+	for k, v := range rawValues {
+		if v == nil {
+			return nil, fmt.Errorf("value for key %q must be a string", k)
+		}
+		values[k] = *v
+	}
+	return &values, nil
 }
 
 // parseLoadTestIntParam parses an optional integer query parameter, returning
@@ -225,6 +242,20 @@ func (h *Handler) parseLoadTestIntParam(w http.ResponseWriter, q url.Values, nam
 	return val, true
 }
 
+// parseLoadTestMapParam parses an optional query parameter holding a JSON object
+// of strings, writing HTTP 400 if invalid.
+func (h *Handler) parseLoadTestMapParam(w http.ResponseWriter, q url.Values, name string) (*map[string]string, bool) {
+	values, err := h.jsonToMap(q.Get(name))
+	if err != nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrParseBool(err, name))
+		}
+		writeMeshkitError(w, ErrParseBool(err, name), http.StatusBadRequest)
+		return nil, false
+	}
+	return values, true
+}
+
 // LoadTestHandler executes a performance load test with the provided parameters.
 // It parses and validates query parameters and performance profile metadata, safely writes
 // temporary CA certificate files when cert=true, closes their file descriptors before
@@ -237,12 +268,13 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	defer func() {
 		h.cleanupCertificateFiles(cleanUpFiles)
 	}()
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxLoadTestPayloadSize)
 	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
 		if h != nil && h.log != nil {
-			h.log.Error(ErrRequestBody(err))
+			h.log.Error(requestBodyErr)
 		}
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
@@ -264,7 +296,7 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	}
 
 	/*
-	 When "cert" query param is set the body contains self-signed certs
+	 When "cert" query param is set the cert comes from the profile metadata; the request body is read and discarded
 	 and not the SMP config, hence we shouldn't use SMP Handler,
 	 if query param is unset/not present presence of body
 	 if values have been passed as body we run test using SMP Handler
@@ -422,13 +454,17 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	testUUID := q.Get("uuid")
 	// getting profile id from URL
 
-	headersString := q.Get("headers")
-	cookiesString := q.Get("cookies")
 	contentType := q.Get("contentType")
 	bodyString := q.Get("reqBody")
 
-	headers := h.jsonToMap(headersString)
-	cookies := h.jsonToMap(cookiesString)
+	headers, ok := h.parseLoadTestMapParam(w, q, "headers")
+	if !ok {
+		return
+	}
+	cookies, ok := h.parseLoadTestMapParam(w, q, "cookies")
+	if !ok {
+		return
+	}
 	body = []byte(bodyString)
 	if h != nil && h.log != nil {
 		h.log.Debug("Headers : ", headers)
