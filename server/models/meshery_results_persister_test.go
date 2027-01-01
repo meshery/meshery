@@ -201,10 +201,10 @@ func TestGetResultsListsAProfilesNewestRunsFirst(t *testing.T) {
 		profile core.Uuid
 		start   time.Time
 	}{
-		{"oldest", profile, base},
-		{"other-profile", other, base.Add(72 * time.Hour)},
 		{"middle", profile, base.Add(24 * time.Hour)},
 		{"newest", profile, base.Add(48 * time.Hour)},
+		{"other-profile", other, base.Add(72 * time.Hour)},
+		{"oldest", profile, base},
 	} {
 		start := run.start
 		id := core.Uuid(uuid.Must(uuid.FromString(fmt.Sprintf("00000000-0000-0000-0000-00000000000%d", i+1))))
