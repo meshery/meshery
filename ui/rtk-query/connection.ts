@@ -113,9 +113,9 @@ export const useGetCredentialsQuery = (queryArg?: undefined, options?: object) =
   useSchemasGetUserCredentialsQuery(queryArg, options);
 
 // Backed by the schemas-generated `updateConnection` (PUT
-// /api/integrations/connections/{connectionId}). The body is narrowed to status,
-// metadata and name, the fields the UI changes here; the server treats the PUT as
-// a partial update, so an omitted name keeps the stored one.
+// /api/integrations/connections/{connectionId}). Send only status, metadata
+// and name to avoid overwriting other fields with stale UI values. Omitting
+// the name keeps the stored one.
 export const useUpdateConnectionByIdMutation = () => {
   const [trigger, result] = useSchemasUpdateConnectionMutation();
 
