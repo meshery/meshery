@@ -44,11 +44,11 @@ Meshery Server uses [Providers]({{< ref "reference/extensibility/providers/index
 
 Meshery offers powerful customization options for its web application user interface at build time. This feature allows developers to tailor the UI to specific needs by modifying component behavior, managing routes, and applying custom themes.
 
-## Configuration File
+### Configuration File
 
 The build-time UI customization is controlled through the `ui.config.js` file. This file supports various configuration options to modify the Meshery UI.
 
-## Current Features
+### Current Features
 
 *Component Management*
 
@@ -71,7 +71,7 @@ Meshery is continuously expanding its UI extensibility capabilities. The followi
 1. **Redirect Configuration**: Set up custom redirects within the application.
 1. **Custom Theming**: Apply custom themes to personalize the look and feel of the Meshery UI.
 
-## Usage
+### Usage
 
 To customize the Meshery UI:
 
@@ -83,7 +83,7 @@ To customize the Meshery UI:
 
 Meshery UI displays a randomly selected loading message while the application initializes. Within a single browser `window` context, the selected message is cached in memory so repeated loader displays and resets reuse the same message until the page is reloaded.
 
-## How It Works
+### How It Works
 
 Loading messages are defined in `ui/public/loadingMessages.js`, which runs before React mounts and attaches the `window.Loader` controller to the global `window` object:
 
@@ -91,7 +91,7 @@ Loading messages are defined in `ui/public/loadingMessages.js`, which runs befor
 - Subsequent loader resets (`window.Loader.resetMessage()`, triggered after `window.Loader.hide()`) reuse that cached message rather than rolling a new one.
 - Because the message is stored in memory rather than `localStorage` or `sessionStorage`, a full page refresh selects a new random message.
 
-## Internal Usage & Extension Scope (`window.Loader`)
+### Internal Usage & Extension Scope (`window.Loader`)
 
 `window.Loader` is **internal-only and not a supported extension API**. It is intended for Meshery UI's built-in startup loading screen (`#PRE_REACT_LOADER`) and is scoped to a single browser `window` context:
 
@@ -111,7 +111,7 @@ const freshMessage = window.Loader?.RandomLoadingMessage();
 window.Loader?.setMessage('Initializing Meshery...');
 ```
 
-## Passing new custom prop to forms:
+### Passing new custom prop to forms:
 
 1.  Pass the new prop from the Meshery Extension in the RJSF Wrapper component used like this:
 
