@@ -700,8 +700,11 @@ func BoldString(s string) string {
 	return fmt.Sprintf("\033[1m%s\033[0m", s)
 }
 
-// ClearLine clears the last line from output
+// ClearLine clears the terminal screen when stdout is a terminal.
 func ClearLine() {
+	if !IsStdoutTerminal() {
+		return
+	}
 	clearCmd := exec.Command("clear", "-x") // for UNIX-like systems
 	if runtime.GOOS == "windows" {
 		clearCmd = exec.Command("cmd", "/c", "cls") // for Windows

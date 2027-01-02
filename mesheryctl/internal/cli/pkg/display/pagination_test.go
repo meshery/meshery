@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/jarcoal/httpmock"
@@ -423,4 +425,59 @@ func TestHandlePaginationAsyncErrorNamesTheLaterPage(t *testing.T) {
 	assert.Equal(t, []int{0}, handled, "only the first page should reach the handler")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to fetch data for page 2:")
+}
+
+func TestHandlePaginationAsyncDoesNotClearNonTerminalStdout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake clear shell script is POSIX-only")
+	}
+
+	utils.SetupContextEnv(t)
+	utils.StartMockery(t)
+	testContext := utils.NewTestHelper(t)
+	utils.TokenFlag = utils.GetToken(t)
+	defer func() { utils.TokenFlag = "Not Set" }()
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	httpmock.RegisterResponder("GET", testContext.BaseURL+"/test?page=1&pagesize=2",
+		httpmock.NewStringResponder(200, "[]"))
+
+	binDir := t.TempDir()
+	marker := filepath.Join(binDir, "clear-called")
+	fakeClear := filepath.Join(binDir, "clear")
+	script := "#!/bin/sh\n: > \"" + marker + "\"\nprintf \"CLEARED\"\n"
+	if err := os.WriteFile(fakeClear, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake clear: %v", err)
+	}
+	t.Setenv("PATH", binDir)
+
+	origStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("open stdout pipe: %v", err)
+	}
+	os.Stdout = w
+	t.Cleanup(func() {
+		os.Stdout = origStdout
+		_ = r.Close()
+		_ = w.Close()
+	})
+
+	err = HandlePaginationAsync(DisplayDataAsync{
+		PageSize: 2,
+		Page:     2,
+		UrlPath:  "test",
+		DataType: "items",
+		IsPage:   true,
+	}, func(_ *[]struct{}, _ int, _ int) (bool, error) {
+		return false, nil
+	})
+	assert.NoError(t, err)
+
+	_ = w.Close()
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(r)
+	assert.Empty(t, buf.String(), "page 2 should not write clear sequences to non-terminal stdout")
+	_, statErr := os.Stat(marker)
+	assert.True(t, os.IsNotExist(statErr), "page 2 should not invoke clear when stdout is not a terminal")
 }
