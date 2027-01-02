@@ -19,6 +19,7 @@ permissions: {}
 jobs:
   version:
     name: version
+    if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -40,6 +41,7 @@ jobs:
 
   results:
     name: publish-results
+    if: github.repository == 'meshery/meshery'
     needs: version
     permissions:
       contents: read         
