@@ -260,7 +260,7 @@ const formatUsername = ({ firstName, lastName }: { firstName?: string; lastName?
   return `${firstName || ''} ${lastName || ''}`.trim();
 };
 
-type ViewLike = { id?: string; userId?: string; visibility?: string } | undefined;
+type ViewLike = { id?: string; name?: string; userId?: string; visibility?: string } | undefined;
 
 const ViewVisibilityMenu: FC<{ view: ViewLike; onUpdated?: () => void }> = ({
   view,
@@ -268,15 +268,22 @@ const ViewVisibilityMenu: FC<{ view: ViewLike; onUpdated?: () => void }> = ({
 }) => {
   const { data: userData } = useGetLoggedInUserQuery();
   const [updateView] = useUpdateViewVisibilityMutation();
+  const { notify } = useNotification();
   return (
     <VisibilityChipMenu
       value={view?.visibility || VIEW_VISIBILITY.PUBLIC}
       onChange={async (value: string) => {
-        await handleUpdateViewVisibility({
+        const { error } = await handleUpdateViewVisibility({
           value: value,
           updateView: updateView,
           selectedResource: view,
         });
+        if (error) {
+          notify({
+            message: `Error while updating the visibility of "${view?.name}": ${error}`,
+            event_type: EVENT_TYPES.ERROR,
+          });
+        }
         onUpdated?.();
       }}
       enabled={view?.userId === userData?.id}

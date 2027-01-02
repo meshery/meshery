@@ -51,12 +51,7 @@ vi.mock('lib/event-types', () => ({
   EVENT_TYPES: { INFO: 'info', ERROR: 'error' },
 }));
 
-vi.mock('./SpacesSwitcher/hooks', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./SpacesSwitcher/hooks')>()),
-  handleUpdateViewVisibility: vi.fn(),
-}));
-
-// Load the real viewPath without loading unrelated editor and API dependencies.
+// Load the real viewPath and visibility helper without loading unrelated editor and API dependencies.
 vi.mock('@/utils/utils', () => ({}));
 vi.mock('@/rtk-query/design', () => ({}));
 vi.mock('@/store/slices/mesheryUi', () => ({}));
@@ -306,7 +301,24 @@ describe('ViewInfoModal_', () => {
     render(<ViewInfoModal_ {...baseProps} refetch={refetch} />);
 
     await user.click(screen.getByTestId('visibility-menu'));
+    expect(mockUpdateView).toHaveBeenCalledWith({ id: 'v1', body: { visibility: 'private' } });
     expect(refetch).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('shows the reason when changing visibility from the modal fails', async () => {
+    const user = userEvent.setup();
+    mockUpdateView.mockResolvedValueOnce({
+      error: { status: 403, data: { error: 'not allowed' } },
+    });
+
+    render(<ViewInfoModal_ {...baseProps} />);
+    await user.click(screen.getByTestId('visibility-menu'));
+
+    expect(notify).toHaveBeenCalledWith({
+      message: 'Error while updating the visibility of "Production & QA": not allowed',
+      event_type: 'error',
+    });
   });
 
   it('disables copy link when view does not exist', () => {
