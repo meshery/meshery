@@ -885,3 +885,25 @@ func TestRemoteProviderShareMethodsBoundRequestBodies(t *testing.T) {
 		})
 	}
 }
+func TestGetUserDetailsMalformedURL(t *testing.T) {
+	rp := &RemoteProvider{
+		RemoteProviderURL: "://invalid-url",
+		Capabilities: Capabilities{
+			{Feature: UsersProfile, Endpoint: "/api/user/profile"},
+		},
+	}
+	req, err := http.NewRequest(http.MethodGet, "http://localhost", nil)
+	if err != nil {
+		t.Fatalf("failed to create request: %v", err)
+	}
+
+	user, err := rp.GetUserDetails(req)
+	if err == nil {
+		t.Fatalf("expected error for malformed provider URL, got nil (user: %+v)", user)
+	}
+	if user != nil {
+		t.Fatalf("expected nil user on malformed provider URL error, got %+v", user)
+	}
+}
+
+
