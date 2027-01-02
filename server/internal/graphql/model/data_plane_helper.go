@@ -51,10 +51,11 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 }
 
 func isIstioProxyContainer(name, image string) bool {
-	image = strings.ToLower(image)
-	return strings.EqualFold(name, "istio-proxy") ||
-		strings.Contains(image, "istio/proxyv2") ||
-		strings.Contains(image, "istio-proxy")
+	image = strings.SplitN(image, "@", 2)[0]
+	if colon := strings.LastIndex(image, ":"); colon > strings.LastIndex(image, "/") {
+		image = image[:colon]
+	}
+	return name == "istio-proxy" || image == "istio/proxyv2" || strings.HasSuffix(image, "/istio/proxyv2") || image == "istio-proxy" || strings.HasSuffix(image, "/istio-proxy")
 }
 
 func containsIstioProxyIdentity(attribute string) bool {
@@ -202,8 +203,8 @@ func containsMeshType(selectors []MeshType, selector MeshType) bool {
 }
 
 func proxiesForSelector(selector MeshType, proxies, istioInitProxies []*Container, namespaceMatched bool) []*Container {
-	if selector != MeshTypeIstio && (selector != MeshTypeAllMesh || namespaceMatched) {
-		if selector == MeshTypeAllMesh {
+	if namespaceMatched || (selector != MeshTypeIstio && selector != MeshTypeAllMesh) {
+		if selector == MeshTypeAllMesh || selector == MeshTypeIstio {
 			return append(append([]*Container(nil), proxies...), istioInitProxies...)
 		}
 		return proxies
