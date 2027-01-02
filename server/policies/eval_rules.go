@@ -184,7 +184,8 @@ func cleanupActionForPath(mutatedID string, mutatedPath []string, mutatedComp *c
 // patchMutatorsAction creates patch actions for relationships that have mutator/mutated refs.
 // When the relationship is in StatusDeleted, it emits reverse patches (schema default when
 // declared, otherwise remove) for fields that still hold the mutator's value, so deletion
-// restores the pre-mutation state. It skips configuration.metadata.name to preserve a
+// restores the pre-mutation state. A nested reference that already points to another
+// resource is left as it is. It skips configuration.metadata.name to preserve a
 // component's own identity.
 func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) []PolicyAction {
 	actions, _ := patchMutatorsActionWithHandled(rel, design)
@@ -192,10 +193,10 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 }
 
 // patchMutatorsActionWithHandled behaves like patchMutatorsAction and also reports
-// whether a reverse-cleanup skip for configuration.metadata.name matched a mutator
-// value. Callers with a fallback path (such as EdgeBindingPolicy.SideEffects) use
-// that flag to avoid running the fallback when the patch path already handled the
-// relationship.
+// whether reverse cleanup skipped a field that still matched a mutator value: either
+// configuration.metadata.name or part of a reference that points to another resource.
+// Callers with a fallback path (such as EdgeBindingPolicy.SideEffects) use that flag to
+// avoid running the fallback when the patch path already handled the relationship.
 func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) ([]PolicyAction, bool) {
 	if rel.Selectors == nil {
 		return nil, false
@@ -257,6 +258,11 @@ func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, de
 				count = len(mutatedRefs)
 			}
 
+			var repointed map[string]bool
+			if reverse {
+				repointed = repointedReferences(mutatorRefs[:count], mutatedRefs[:count], mutatorComp, mutatedComp, design)
+			}
+
 			for i := 0; i < count; i++ {
 				origMutatorPath := mutatorRefs[i]
 				origMutatedPath := mutatedRefs[i]
@@ -285,6 +291,12 @@ func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, de
 						if !matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, mutatorComp, design) {
 							continue
 						}
+						// The reference now points to another resource, so this field
+						// belongs to that reference even though its value still matches.
+						if key, ok := referenceKey(mutatedPath); ok && repointed[key] {
+							handledByPatch = true
+							continue
+						}
 						actions = append(actions, cleanupActionForPath(mutatedID, mutatedPath, mutatedComp))
 						continue
 					}
@@ -304,6 +316,50 @@ func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, de
 		actions = orderCleanupActions(actions)
 	}
 	return actions, handledByPatch
+}
+
+// referenceKey identifies the nested object that holds the field at path, such as
+// spec.issuerRef for spec.issuerRef.name. It returns false for fields that don't
+// form a reference together: fields directly under configuration, spec or metadata,
+// and entries of a list.
+func referenceKey(path []string) (string, bool) {
+	if len(path) < 3 {
+		return "", false
+	}
+	if len(path) == 3 && (path[1] == "spec" || path[1] == "metadata") {
+		return "", false
+	}
+	if _, err := strconv.Atoi(path[len(path)-1]); err == nil {
+		return "", false
+	}
+	return strings.Join(path[:len(path)-1], "\x00"), true
+}
+
+// repointedReferences returns the keys of the references in which at least one
+// mutated field holds a value the mutator didn't write. Fields that are empty on
+// either side don't count, because they don't point to another resource.
+func repointedReferences(mutatorRefs, mutatedRefs [][]string, mutatorComp, mutatedComp *component.ComponentDefinition, design *pattern.PatternFile) map[string]bool {
+	repointed := make(map[string]bool)
+	for i, mutatorRef := range mutatorRefs {
+		mutatorPaths := resolveComponentPaths(mutatorRef, mutatorComp, design)
+		hasValue := slices.ContainsFunc(mutatorPaths, func(path []string) bool {
+			return configurationForComponentAtPath(path, mutatorComp, design) != nil
+		})
+		if !hasValue {
+			continue
+		}
+		for _, mutatedPath := range resolveComponentPaths(mutatedRefs[i], mutatedComp, design) {
+			key, ok := referenceKey(mutatedPath)
+			if !ok {
+				continue
+			}
+			value := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
+			if value != nil && !matchesAnyMutatorValue(value, mutatorPaths, mutatorComp, design) {
+				repointed[key] = true
+			}
+		}
+	}
+	return repointed
 }
 
 // resolveComponentPaths resolves wildcards ("_") in a path against a component's effective data.
