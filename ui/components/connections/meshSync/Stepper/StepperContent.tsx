@@ -25,6 +25,10 @@ import Notification from './Notification';
 import { useProcessConnectionRegistrationMutation } from '@/rtk-query/connection';
 import { useAllUserCredentials } from '@/utils/hooks/useAllUserCredentials';
 import { resolveCredentialAuthSecret } from '@/utils/credentialSecret';
+import { useNotification } from '@/utils/hooks/useNotification';
+import { useIsMounted } from '@/utils/hooks/useIsMounted';
+import { formatApiError } from '@/utils/helpers/meshkitError';
+import { EVENT_TYPES } from 'lib/event-types';
 
 const CONNECTION_TYPES = ['Prometheus Connection', 'Grafana Connection'];
 
@@ -36,9 +40,22 @@ const schema = selectCompSchema(
 );
 export const SelectConnection = ({ setSharedData, handleNext }) => {
   const formRef = useRef();
+  const { notify } = useNotification();
   const [processConnectionRegistration] = useProcessConnectionRegistrationMutation();
+  // Kind whose registration failed to start. Re-picking the same kind fires no
+  // change event, so Retry is the only way back without closing the wizard.
+  const [failedKind, setFailedKind] = useState<string | null>(null);
+  // While `initialize` is in flight the picker is disabled, so a second pick
+  // cannot be dropped silently or race the first one.
+  const [isPending, setIsPending] = useState(false);
+  const pendingRef = useRef(false);
+  const isMounted = useIsMounted();
 
   const handleRegisterConnection = async (componentName: string) => {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setIsPending(true);
+    setFailedKind(null);
     try {
       // `initialize` returns the registration bootstrap: the kind's connection
       // (and credential) registry component definitions plus the tracker id.
@@ -48,6 +65,7 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
           status: 'initialize',
         },
       }).unwrap();
+      if (!isMounted()) return;
 
       // Component definitions carry their RJSF form schema as a JSON-encoded
       // string under `schema`; the generated response types them as plain
@@ -68,7 +86,16 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
 
       handleNext();
     } catch (error) {
-      console.error('Failed to register connection:', error);
+      if (!isMounted()) return;
+      setFailedKind(componentName);
+      notify({
+        message: formatApiError(error, `Unable to start ${componentName} connection registration`)
+          .message,
+        event_type: EVENT_TYPES.ERROR,
+      });
+    } finally {
+      pendingRef.current = false;
+      setIsPending(false);
     }
   };
 
@@ -94,8 +121,18 @@ export const SelectConnection = ({ setSharedData, handleNext }) => {
         jsonSchema={schema}
         liveValidate={false}
         formRef={formRef}
+        disabled={isPending}
         onChange={handleChange}
       />
+      {failedKind && (
+        <Notification
+          type="error"
+          title="Registration Failed"
+          message={`Unable to start ${failedKind} connection registration`}
+          retry
+          onRetry={() => handleRegisterConnection(failedKind)}
+        />
+      )}
     </StepperContent>
   );
 };
@@ -218,6 +255,7 @@ export const ConnectionDetails = ({ sharedData, setSharedData, handleNext }) => 
 
 export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationComplete }) => {
   const { credentials: existingCredentials } = useAllUserCredentials();
+  const { notify } = useNotification();
   const [processConnectionRegistration] = useProcessConnectionRegistrationMutation();
   const [selectedCredential, setSelectedCredential] = useState(null);
   const [prevSelectedCredential, setPrevSelectedCredential] = useState(null);
@@ -225,6 +263,21 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
   const [skipCredentialVerification, setSkipCredentialVerification] = useState(false);
   const [disableVerify, setDisableVerify] = useState(true);
   const [isSuccess, setIsSuccess] = React.useState(null);
+  // Which request failed, so the inline message and Retry match it: a failed
+  // connect comes after a successful verify and must not re-run verification.
+  const [failedStep, setFailedStep] = useState<'verify' | 'connect' | null>(null);
+  const [isPending, setIsPending] = useState(false);
+  const pendingRef = useRef(false);
+  // The event sent with `register`. A connect, including a Retry Connect, sends
+  // the same details, so a late form change cannot reach the server unverified.
+  const registeredEventRef = useRef(null);
+  const isMounted = useIsMounted();
+  // `register` saves the credential and `connect` checks it. Once `register`
+  // succeeds the credential stays fixed, after a failed connect and after
+  // success, and only connect is retried: registering again with a typed
+  // credential would save a second credential and leave the first one unused.
+  const connectFailed = failedStep === 'connect';
+  const credentialLocked = connectFailed || isPending || isSuccess === true;
   const formRef = React.createRef();
 
   useEffect(() => {
@@ -260,22 +313,64 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
     status,
   });
 
-  const verifyConnection = async () => {
+  const failStep = (step: 'verify' | 'connect', error: unknown) => {
+    if (!isMounted()) return;
+    setIsSuccess(false);
+    setFailedStep(step);
+    const fallback =
+      step === 'verify'
+        ? `Unable to verify ${sharedData?.kind} connection`
+        : `Unable to connect to ${sharedData?.kind}`;
+    notify({ message: formatApiError(error, fallback).message, event_type: EVENT_TYPES.ERROR });
+  };
+
+  // Sends `register` then `connect`, or only `connect` when resuming after a
+  // failed connect. A second click while a request is in flight is ignored, so
+  // two requests never race and a typed credential is not saved twice.
+  // Success is shown only once `connect` succeeds, so Next cannot finish the
+  // wizard while the connection is still being created.
+  const runRegistration = async (from: 'verify' | 'connect') => {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setIsPending(true);
+    // Hide the previous outcome while the retry runs. `failedStep` is kept so
+    // the button label does not change until the new outcome is known.
+    setIsSuccess(null);
     try {
-      // A 2xx (empty body) is the success signal for non-initialize events;
-      // failures reject through unwrap().
-      await processConnectionRegistration({ body: buildRegistrationEvent('register') }).unwrap();
-      await processConnectionRegistration({ body: buildRegistrationEvent('connect') }).unwrap();
-      setIsSuccess(true);
-    } catch (error) {
-      console.error('Error verifying connection:', error);
-      setIsSuccess(false);
+      if (from === 'verify') {
+        try {
+          // A 2xx (empty body) is the success signal for non-initialize events;
+          // failures reject through unwrap().
+          const registerEvent = buildRegistrationEvent('register');
+          await processConnectionRegistration({ body: registerEvent }).unwrap();
+          registeredEventRef.current = registerEvent;
+        } catch (error) {
+          failStep('verify', error);
+          return;
+        }
+        if (!isMounted()) return;
+      }
+      try {
+        await processConnectionRegistration({
+          body: { ...registeredEventRef.current, status: 'connect' },
+        }).unwrap();
+        if (!isMounted()) return;
+        setIsSuccess(true);
+        setFailedStep(null);
+      } catch (error) {
+        failStep('connect', error);
+      }
+    } finally {
+      pendingRef.current = false;
+      setIsPending(false);
     }
   };
 
+  const retryFailedStep = () => runRegistration(failedStep === 'connect' ? 'connect' : 'verify');
+
   const handleCallback = () => {
     if (isSuccess === null || isSuccess === false) {
-      verifyConnection();
+      retryFailedStep();
     } else {
       handleNext();
       handleRegistrationComplete();
@@ -317,8 +412,13 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
       {...CredentialDetailContent}
       handleCallback={handleCallback}
       cancelCallback={cancelCallback}
-      disabled={disableVerify}
-      btnText={isSuccess === null || isSuccess === false ? 'Verify Connection' : 'Next'}
+      // While the credential is locked it can't be filled in again, so a late
+      // form update (the form's onChange is debounced) must not disable Next
+      // or Retry Connect.
+      disabled={isPending || (!credentialLocked && disableVerify)}
+      btnText={
+        isSuccess ? 'Next' : failedStep === 'connect' ? 'Retry Connect' : 'Verify Connection'
+      }
     >
       <Typography variant="body2" style={{ paddingLeft: '16px' }}>
         Select an existing credential to use for this connection
@@ -329,6 +429,7 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
         </InputLabel>
         <Select
           labelId="credential-checkbox-label"
+          disabled={credentialLocked}
           id="credential-checkbox"
           onChange={handleSelectCredential}
           value={selectedCredential?.name}
@@ -375,7 +476,7 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
         jsonSchema={sharedData?.schemas?.credential}
         liveValidate={true}
         formRef={formRef}
-        disabled={selectedCredential !== null ? true : false}
+        disabled={selectedCredential !== null || credentialLocked}
         onChange={handleChange}
       />
       <Box
@@ -388,6 +489,7 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
         <Typography style={{ fontSize: 'inherit' }}>
           <Checkbox
             id="bypass_verification"
+            disabled={credentialLocked}
             color="success"
             onChange={(e) => {
               setSkipCredentialVerification(e.target.checked);
@@ -402,12 +504,23 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
       {isSuccess !== null && (
         <Notification
           type={isSuccess ? 'success' : 'error'}
-          message={`Credential for ${sharedData?.kind} ${
-            isSuccess ? 'created' : 'verification failed'
-          }`}
+          title={!isSuccess && failedStep === 'connect' ? 'Connection Failed' : undefined}
+          message={
+            isSuccess
+              ? `Credential for ${sharedData?.kind} created`
+              : failedStep === 'connect'
+                ? `Connecting to ${sharedData?.kind} failed`
+                : `Credential for ${sharedData?.kind} verification failed`
+          }
           retry={!isSuccess}
-          onRetry={() => verifyConnection()}
+          onRetry={retryFailedStep}
         />
+      )}
+      {connectFailed && (
+        <Typography variant="body2" color="text.secondary" style={{ paddingLeft: '16px' }}>
+          This credential is saved for this connection and can&apos;t be changed here. To try a
+          different one, cancel and register the connection again.
+        </Typography>
       )}
     </StepperContent>
   );

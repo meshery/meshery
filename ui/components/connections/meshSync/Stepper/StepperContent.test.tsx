@@ -58,6 +58,10 @@ vi.mock('@/utils/hooks/useAllUserCredentials', () => ({
   useAllUserCredentials: () => ({ data: [] }),
 }));
 
+vi.mock('@/utils/hooks/useNotification', () => ({
+  useNotification: () => ({ notify: vi.fn() }),
+}));
+
 vi.mock('@/utils/credentialSecret', () => ({
   resolveCredentialAuthSecret: () => ({}),
 }));
