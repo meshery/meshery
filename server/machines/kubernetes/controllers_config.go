@@ -212,7 +212,12 @@ func (m *MachineCtx) startControllersConfigRetry(
 			if m.leftOperatorMode() {
 				return
 			}
-			applied, err := m.retryControllersConfig(ctx, read, apply)
+			var applied bool
+			var err error
+			if m.controllerLock.TryLock() {
+				applied, err = m.retryControllersConfig(ctx, read, apply)
+				m.controllerLock.Unlock()
+			}
 			if applied || ctx.Err() != nil {
 				return
 			}
@@ -238,6 +243,9 @@ func (m *MachineCtx) retryControllersConfig(
 	read ControllersConfigReadFunc,
 	apply ControllersConfigApplyFunc,
 ) (bool, error) {
+	if m.leftOperatorMode() {
+		return false, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, controllersConfigApplyTimeout)
 	defer cancel()
 

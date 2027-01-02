@@ -20,6 +20,11 @@ import (
 	schemasConnection "github.com/meshery/schemas/models/v1beta3/connection"
 )
 
+// beforeMeshsyncModeControllerLock is a test synchronization hook.
+// It is nil during normal operation. Tests that install this package-level
+// hook must not call t.Parallel().
+var beforeMeshsyncModeControllerLock func(core.Uuid)
+
 // flushMeshsyncAction is a connection action that is not yet part of the
 // published schemas action enum (v1.3.26 defines only setMeshsyncMode). The
 // wire field is an open string, so it is handled here by value until the
@@ -435,16 +440,36 @@ func (h *Handler) reconcileMeshsyncDeploymentMode(ctx context.Context, connectio
 	// A retry left from the previous mode must not write to the cluster anymore.
 	machineCtx.StopControllersConfigRetry()
 
+	if beforeMeshsyncModeControllerLock != nil {
+		beforeMeshsyncModeControllerLock(connectionID)
+	}
+
 	ctrlHelper := machineCtx.MesheryCtrlsHelper
-	connected, err := machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
-		// Tear down the previous MeshSync setup and deploy it for the new mode.
-		// Meshery Operator stays installed: it is cluster-scoped, and switching this
-		// connection to embedded mode does not speak for the others using it.
-		// The resolved configuration is stashed first: AddCtxControllerHandlers
-		// constructs the operator controller handler with the Helm chart version
-		// it resolves to (operator.version).
-		reconcileCtx := models.WithLifecycleContext(ctx, machineCtx.LifecycleContext())
-		ctrlHelper.ReconcileDeploymentMode(reconcileCtx, machineCtx.OperatorTracker, k8sCtx, merged, newMode, userID, mesheryInstanceID, provider)
+	var connected bool
+
+	err = machineCtx.WithControllerLock(func() error {
+		var reconcileErr error
+
+		connected, reconcileErr = machineCtx.WithConnectedK8sContext(func(k8sCtx models.K8sContext) error {
+			// Tear down the previous MeshSync setup and deploy it for the new mode.
+			// Meshery Operator stays installed: it is cluster-scoped, and switching this
+			// connection to embedded mode does not speak for the others using it.
+			// The resolved configuration is stashed first: AddCtxControllerHandlers
+			// constructs the operator controller handler with the Helm chart version
+			// it resolves to (operator.version).
+			reconcileCtx := models.WithLifecycleContext(ctx, machineCtx.LifecycleContext())
+			ctrlHelper.ReconcileDeploymentMode(reconcileCtx, machineCtx.OperatorTracker, k8sCtx, merged, newMode, userID, mesheryInstanceID, provider)
+			return nil
+		})
+
+		if reconcileErr != nil {
+			return reconcileErr
+		}
+
+		if connected {
+			machineCtx.QueueControllerSetupRetry()
+		}
+
 		return nil
 	})
 	if err != nil {

@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/meshery/meshery/server/models/httputil"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
@@ -25,11 +28,12 @@ import (
 
 type mockConnectProvider struct {
 	models.Provider
-	connection    *connections.Connection
-	providerType  models.ProviderType
-	onLookup      func()
-	lookup        func() (*connections.Connection, error)
-	onSystemEvent func(events.Event)
+	connection       *connections.Connection
+	providerType     models.ProviderType
+	onLookup         func()
+	lookup           func() (*connections.Connection, error)
+	lookupWithStatus func() (*connections.Connection, int, error)
+	onSystemEvent    func(events.Event)
 }
 
 func (m *mockConnectProvider) GetProviderType() models.ProviderType {
@@ -40,6 +44,9 @@ func (m *mockConnectProvider) GetProviderType() models.ProviderType {
 }
 
 func (m *mockConnectProvider) GetConnectionByID(token string, id core.Uuid) (*connections.Connection, int, error) {
+	if m.lookupWithStatus != nil {
+		return m.lookupWithStatus()
+	}
 	if m.lookup != nil {
 		conn, err := m.lookup()
 		return conn, 1, err
@@ -2941,6 +2948,788 @@ func TestSendEvent_DiscoveryRefusalPreservesQueuedConnect(t *testing.T) {
 				t.Fatal("timed out waiting for cleanup disconnect stop")
 			}
 			machinectx.detachWG.Wait()
+		})
+	}
+}
+
+func TestConnectAction_RetriesTransientQueuedLookupFailureWithoutNewConnect(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("failed to migrate system_settings: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	systemID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	connectedConn := &connections.Connection{
+		ID:     connID,
+		Kind:   "kubernetes",
+		Status: connections.CONNECTED,
+		Metadata: core.Map{
+			connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+		},
+	}
+
+	var machinectx *MachineCtx
+	var lookupCount atomic.Int32
+
+	failureObserved := make(chan struct{})
+	retryObserved := make(chan struct{})
+
+	provider := &mockConnectProvider{
+		lookupWithStatus: func() (*connections.Connection, int, error) {
+			switch lookupCount.Add(1) {
+			case 1, 2:
+				return connectedConn, http.StatusOK, nil
+			case 3:
+				close(failureObserved)
+				return nil, http.StatusInternalServerError, errors.New("temporary provider failure")
+			case 4:
+				close(retryObserved)
+				return connectedConn, http.StatusOK, nil
+			default:
+				return connectedConn, http.StatusOK, nil
+			}
+		},
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		&database.Handler{DB: db, Mutex: &sync.Mutex{}},
+		models.NewBroadcaster("test"),
+		provider,
+		&systemID,
+	)
+
+	libStarted := make(chan int32, 4)
+	libStopped := make(chan int32, 4)
+	var libRuns atomic.Int32
+
+	mch.SetLibMeshsyncRunner(func(ctx context.Context, _ logger.Handler, _ ...libmeshsync.OptionsSetter) error {
+		n := libRuns.Add(1)
+		libStarted <- n
+		<-ctx.Done()
+		libStopped <- n
+		return nil
+	})
+
+	machinectx = &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-transient-queued-lookup",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+			Cluster: map[string]interface{}{
+				"name":    "test-cluster",
+				"cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"},
+			},
+			Auth: map[string]interface{}{
+				"name": "test-user",
+				"user": map[string]interface{}{"token": "test-token"},
+			},
+			Server: "https://127.0.0.1:6443",
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	da := &DisconnectAction{}
+
+	t.Cleanup(func() {
+		if !machinectx.IsDisconnected() {
+			_, _, _ = da.Execute(ctx, machinectx, nil)
+		}
+		machinectx.detachWG.Wait()
+
+		if libRuns.Load() > 0 {
+			select {
+			case stopped := <-libStopped:
+				if stopped != 1 {
+					t.Errorf("expected embedded run 1 to stop, got run %d", stopped)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("timed out waiting for embedded MeshSync shutdown")
+			}
+		}
+	})
+
+	// Hold controllerLock so the first background setup worker cannot
+	// start before the second ConnectAction queues its retry.
+	machinectx.controllerLock.Lock()
+	lockHeld := true
+	defer func() {
+		if lockHeld {
+			machinectx.controllerLock.Unlock()
+		}
+	}()
+
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("initial connect failed: %v", err)
+	}
+
+	if !machinectx.IsSetupInProgress() {
+		t.Fatal("expected initial setup worker to be running")
+	}
+
+	if machinectx.IsRetryPending() {
+		t.Fatal("retryPending was true before the overlapping ConnectAction queued a retry")
+	}
+
+	// This is a real overlapping ConnectAction, not a direct mutation
+	// of retryPending.
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("overlapping connect failed: %v", err)
+	}
+
+	if !machinectx.IsRetryPending() {
+		t.Fatal("expected overlapping ConnectAction to queue a retry")
+	}
+
+	// Allow the setup worker to proceed.
+	machinectx.controllerLock.Unlock()
+	lockHeld = false
+
+	select {
+	case <-failureObserved:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker never reached the transient provider lookup failure")
+	}
+
+	select {
+	case <-retryObserved:
+	case <-time.After(5 * time.Second):
+		t.Fatalf(
+			"setup worker did not retry the transient lookup without another ConnectAction; lookups=%d",
+			lookupCount.Load(),
+		)
+	}
+
+	// Wait for the worker to finish its successful recovery pass.
+	deadline := time.Now().Add(5 * time.Second)
+	for machinectx.IsSetupInProgress() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if machinectx.IsSetupInProgress() {
+		t.Fatal("setup worker did not finish after successful retry")
+	}
+
+	// Verify that the successful retry actually started embedded MeshSync.
+	select {
+	case run := <-libStarted:
+		if run != 1 {
+			t.Fatalf("expected embedded MeshSync run 1, got run %d", run)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("provider retry succeeded but embedded MeshSync never started; lookups=%d", lookupCount.Load())
+	}
+
+	if got := libRuns.Load(); got != 1 {
+		t.Fatalf("expected exactly one embedded MeshSync run, got %d", got)
+	}
+
+	if got := lookupCount.Load(); got != 4 {
+		t.Fatalf("expected exactly 4 lookups, got %d", got)
+	}
+
+	if machinectx.IsRetryPending() {
+		t.Fatal("retryPending remained true after setup completed")
+	}
+
+	if machinectx.IsDisconnected() {
+		t.Fatal("transient provider failure marked the connection disconnected")
+	}
+}
+func TestConnectAction_QueuedLookupDoesNotRetryTerminalFailures(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+	}{
+		{name: "forbidden", status: http.StatusForbidden},
+		{name: "not_found", status: http.StatusNotFound},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			log, err := logger.New("test", logger.Options{})
+			if err != nil {
+				t.Fatalf("failed to create logger: %v", err)
+			}
+
+			connID := uuid.Must(uuid.NewV4())
+			userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+			systemID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+			connectedConn := &connections.Connection{
+				ID:     connID,
+				Kind:   "kubernetes",
+				Status: connections.CONNECTED,
+			}
+
+			var lookupCount atomic.Int32
+			failureObserved := make(chan struct{})
+
+			provider := &mockConnectProvider{
+				lookupWithStatus: func() (*connections.Connection, int, error) {
+					switch lookupCount.Add(1) {
+					case 1, 2:
+						return connectedConn, http.StatusOK, nil
+					case 3:
+						close(failureObserved)
+						return nil, tc.status, errors.New("terminal provider failure")
+					default:
+						return connectedConn, http.StatusOK, nil
+					}
+				},
+			}
+
+			mch := models.NewMesheryControllersHelper(
+				log,
+				controllers.OperatorDeploymentConfig{},
+				nil,
+				models.NewBroadcaster("test"),
+				provider,
+				&systemID,
+			)
+
+			machinectx := &MachineCtx{
+				K8sContext: models.K8sContext{
+					ID:           "test-terminal-lookup",
+					Name:         "test-cluster",
+					ConnectionID: connID.String(),
+				},
+				MesheryCtrlsHelper: mch,
+				log:                log,
+				OperatorTracker:    models.NewOperatorTracker(true),
+			}
+
+			ctx := context.Background()
+			ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+			ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+			ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+			ca := &ConnectAction{}
+
+			machinectx.controllerLock.Lock()
+			lockHeld := true
+
+			defer func() {
+				if lockHeld {
+					machinectx.controllerLock.Unlock()
+				}
+			}()
+
+			if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+				t.Fatalf("initial connect failed: %v", err)
+			}
+
+			if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+				t.Fatalf("overlapping connect failed: %v", err)
+			}
+
+			if !machinectx.IsRetryPending() {
+				t.Fatal("expected overlapping connect to queue a retry")
+			}
+
+			machinectx.controllerLock.Unlock()
+			lockHeld = false
+
+			select {
+			case <-failureObserved:
+			case <-time.After(5 * time.Second):
+				t.Fatal("worker never reached terminal provider failure")
+			}
+
+			deadline := time.Now().Add(5 * time.Second)
+			for machinectx.IsSetupInProgress() && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+
+			if machinectx.IsSetupInProgress() {
+				t.Fatal("worker did not exit after terminal provider failure")
+			}
+
+			if got := lookupCount.Load(); got != 3 {
+				t.Fatalf("expected exactly 3 lookups without retry, got %d", got)
+			}
+
+			if machinectx.IsDisconnected() {
+				t.Fatal("terminal lookup failure unexpectedly disconnected the machine")
+			}
+		})
+	}
+}
+
+func TestConnectAction_DisconnectReconnectDuringQueuedLookupDoesNotUseStaleConfig(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("failed to migrate system_settings: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	systemID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+	var statusMu sync.Mutex
+
+	conn := &connections.Connection{
+		ID:     connID,
+		Kind:   "kubernetes",
+		Status: connections.CONNECTED,
+		Metadata: core.Map{
+			connections.MeshsyncDeploymentModeMetadataKey: string(connections.MeshsyncDeploymentModeEmbedded),
+		},
+	}
+
+	var lookupCalls atomic.Int32
+
+	retryLookupEntered := make(chan struct{}, 1)
+	releaseRetryLookup := make(chan struct{})
+	pass1Attached := make(chan struct{}, 1)
+	releasePass1 := make(chan struct{})
+
+	var pass1Held atomic.Bool
+
+	var releasePass1Once sync.Once
+	var releaseRetryOnce sync.Once
+
+	unblockPass1 := func() {
+		releasePass1Once.Do(func() {
+			close(releasePass1)
+		})
+	}
+
+	unblockRetryLookup := func() {
+		releaseRetryOnce.Do(func() {
+			close(releaseRetryLookup)
+		})
+	}
+
+	provider := &mockConnectProvider{
+		lookup: func() (*connections.Connection, error) {
+			call := lookupCalls.Add(1)
+
+			// Capture the connection snapshot BEFORE blocking.
+			statusMu.Lock()
+			copyConn := *conn
+			copyConn.Metadata = core.Map{}
+			for k, v := range conn.Metadata {
+				copyConn.Metadata[k] = v
+			}
+			statusMu.Unlock()
+
+			if call == 3 {
+				select {
+				case retryLookupEntered <- struct{}{}:
+				default:
+				}
+
+				// Return the old snapshot only after disconnect/reconnect.
+				<-releaseRetryLookup
+			}
+
+			return &copyConn, nil
+		},
+		onSystemEvent: func(ev events.Event) {
+			if ev.Description == "MeshSync connected in embedded mode" &&
+				pass1Held.CompareAndSwap(false, true) {
+				select {
+				case pass1Attached <- struct{}{}:
+				default:
+				}
+
+				<-releasePass1
+			}
+		},
+	}
+
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		&database.Handler{DB: db, Mutex: &sync.Mutex{}},
+		models.NewBroadcaster("test"),
+		provider,
+		&systemID,
+	)
+
+	var libRuns atomic.Int32
+	libStarted := make(chan int32, 4)
+	libStopped := make(chan int32, 4)
+
+	var eventsMu sync.Mutex
+	var runEvents []string
+	runNamespaces := make(map[int32][]string)
+
+	recordEvent := func(ev string) {
+		eventsMu.Lock()
+		runEvents = append(runEvents, ev)
+		eventsMu.Unlock()
+	}
+
+	mch.SetLibMeshsyncRunner(
+		func(ctx context.Context, _ logger.Handler, opts ...libmeshsync.OptionsSetter) error {
+
+			var effectiveOptions libmeshsync.Options
+			for _, setOption := range opts {
+				setOption(&effectiveOptions)
+			}
+
+			n := libRuns.Add(1)
+
+			eventsMu.Lock()
+			runEvents = append(runEvents, fmt.Sprintf("start:%d", n))
+			runNamespaces[n] = append([]string(nil), effectiveOptions.OnlyK8sNamespaces...)
+			eventsMu.Unlock()
+
+			libStarted <- n
+			<-ctx.Done()
+
+			recordEvent(fmt.Sprintf("stop:%d", n))
+			libStopped <- n
+			return nil
+		},
+	)
+
+	machinectx := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "test-disconnect-reconnect-stale-lookup",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+			Cluster: map[string]interface{}{
+				"name":    "test-cluster",
+				"cluster": map[string]interface{}{"server": "https://127.0.0.1:6443"},
+			},
+			Auth: map[string]interface{}{
+				"name": "test-user",
+				"user": map[string]interface{}{"token": "test-token"},
+			},
+			Server: "https://127.0.0.1:6443",
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	da := &DisconnectAction{}
+
+	t.Cleanup(func() {
+		unblockPass1()
+		unblockRetryLookup()
+
+		if !machinectx.IsDisconnected() {
+			_, _, _ = da.Execute(ctx, machinectx, nil)
+		}
+
+		machinectx.detachWG.Wait()
+	})
+
+	// 1. Start the initial connection with configuration A.
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("initial connect failed: %v", err)
+	}
+
+	select {
+	case <-pass1Attached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for initial embedded attach")
+	}
+
+	select {
+	case run := <-libStarted:
+		if run != 1 {
+			t.Fatalf("expected initial run 1, got %d", run)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for initial MeshSync run")
+	}
+
+	// 2. Queue a retry while the first setup pass is held.
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("overlapping connect failed: %v", err)
+	}
+
+	if !machinectx.IsRetryPending() {
+		t.Fatal("expected overlapping ConnectAction to queue a retry")
+	}
+
+	unblockPass1()
+
+	// 3. The worker captures configuration A in its queued provider lookup.
+	select {
+	case <-retryLookupEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for queued provider lookup")
+	}
+
+	// 4. Perform an actual disconnect while that lookup remains blocked.
+	if _, _, err := da.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("disconnect failed: %v", err)
+	}
+
+	select {
+	case stopped := <-libStopped:
+		if stopped != 1 {
+			t.Fatalf("expected run 1 to stop, got %d", stopped)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for initial MeshSync run to stop")
+	}
+
+	machinectx.detachWG.Wait()
+
+	// 5. Change the stored connection to configuration B.
+	statusMu.Lock()
+	conn.Metadata[connections.ControllersConfigMetadataKey] =
+		`{"meshsync":{"outputNamespaces":["default"]}}`
+	statusMu.Unlock()
+
+	// 6. Reconnect while the old provider lookup is still blocked.
+	if _, _, err := ca.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("reconnect failed: %v", err)
+	}
+
+	if !machinectx.IsRetryPending() {
+		t.Fatal("expected reconnect to queue a new setup retry")
+	}
+
+	// 7. Release the old lookup. It returns its captured configuration A.
+	unblockRetryLookup()
+
+	select {
+	case run := <-libStarted:
+		if run != 2 {
+			t.Fatalf("expected exactly one new run, got run %d", run)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for reconnect MeshSync run")
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for machinectx.IsSetupInProgress() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if machinectx.IsSetupInProgress() {
+		t.Fatal("setup worker did not finish")
+	}
+
+	// Configuration A must not be attached as an intermediate setup pass.
+	eventsMu.Lock()
+	gotEvents := append([]string(nil), runEvents...)
+	eventsMu.Unlock()
+
+	wantEvents := []string{
+		"start:1",
+		"stop:1",
+		"start:2",
+	}
+
+	if len(gotEvents) != len(wantEvents) {
+		t.Errorf("unexpected MeshSync lifecycle events: got %v, want %v", gotEvents, wantEvents)
+	} else {
+		for i := range wantEvents {
+			if gotEvents[i] != wantEvents[i] {
+				t.Errorf("events[%d] = %q, want %q; all events: %v",
+					i, gotEvents[i], wantEvents[i], gotEvents)
+			}
+		}
+	}
+
+	eventsMu.Lock()
+	run1Namespaces := append([]string(nil), runNamespaces[1]...)
+	run2Namespaces := append([]string(nil), runNamespaces[2]...)
+	eventsMu.Unlock()
+
+	if len(run1Namespaces) != 0 {
+		t.Errorf("expected initial run to use unrestricted namespaces, got %v", run1Namespaces)
+	}
+
+	if len(run2Namespaces) != 1 || run2Namespaces[0] != "default" {
+		t.Errorf("expected reconnect run to use configuration B outputNamespaces [default], got %v", run2Namespaces)
+	}
+
+	if _, _, err := da.Execute(ctx, machinectx, nil); err != nil {
+		t.Fatalf("cleanup disconnect failed: %v", err)
+	}
+
+	select {
+	case stopped := <-libStopped:
+		if stopped != 2 {
+			t.Fatalf("expected run 2 to stop during cleanup, got %d", stopped)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for cleanup MeshSync stop")
+	}
+
+	machinectx.detachWG.Wait()
+}
+func TestLookupQueuedConnectionAcceptsSuccessfulLookupWithPendingRetry(t *testing.T) {
+	connID := uuid.Must(uuid.NewV4())
+	connectedConn := &connections.Connection{
+		ID:     connID,
+		Kind:   "kubernetes",
+		Status: connections.CONNECTED,
+	}
+
+	lookupStarted := make(chan struct{}, 2)
+	releaseLookup := make(chan struct{})
+	var calls atomic.Int32
+
+	provider := &mockConnectProvider{
+		lookupWithStatus: func() (*connections.Connection, int, error) {
+			calls.Add(1)
+			lookupStarted <- struct{}{}
+			<-releaseLookup
+			return connectedConn, http.StatusOK, nil
+		},
+	}
+
+	machinectx := &MachineCtx{}
+
+	type result struct {
+		conn *connections.Connection
+		ok   bool
+	}
+	resultCh := make(chan result, 1)
+
+	go func() {
+		conn, _, _, ok := lookupQueuedConnection(
+			machinectx, provider, "test-token", connID,
+		)
+		resultCh <- result{conn: conn, ok: ok}
+	}()
+
+	select {
+	case <-lookupStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("provider lookup did not start")
+	}
+
+	machinectx.setupLock.Lock()
+	machinectx.retryPending = true
+	machinectx.setupLock.Unlock()
+
+	close(releaseLookup)
+
+	select {
+	case got := <-resultCh:
+		if !got.ok || got.conn == nil || got.conn.Status != connections.CONNECTED {
+			t.Fatal("expected successful connected lookup to be accepted")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("lookup did not finish")
+	}
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected one provider lookup, got %d", got)
+	}
+
+	if !machinectx.IsRetryPending() {
+		t.Fatal("expected pending retry to remain scheduled")
+	}
+}
+
+func TestQueuedLookupRetryDelay(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		retryAfter string
+		retry      int
+		want       time.Duration
+		wantRetry  bool
+	}{
+		{
+			name:      "request timeout uses exponential backoff",
+			status:    http.StatusRequestTimeout,
+			retry:     1,
+			want:      100 * time.Millisecond,
+			wantRetry: true,
+		},
+		{
+			name:       "429 respects provider Retry-After",
+			status:     http.StatusTooManyRequests,
+			retryAfter: "7",
+			retry:      1,
+			want:       7 * time.Second,
+			wantRetry:  true,
+		},
+		{
+			name:      "429 without metadata uses exponential backoff",
+			status:    http.StatusTooManyRequests,
+			retry:     2,
+			want:      200 * time.Millisecond,
+			wantRetry: true,
+		},
+		{
+			name:       "5xx uses exponential backoff",
+			status:     http.StatusServiceUnavailable,
+			retryAfter: "7",
+			retry:      3,
+			want:       400 * time.Millisecond,
+			wantRetry:  true,
+		},
+		{
+			name:       "oversized provider delay is not shortened",
+			status:     http.StatusTooManyRequests,
+			retryAfter: "9223372037",
+			retry:      1,
+			wantRetry:  false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var err error
+			if tc.retryAfter != "" {
+				err = httputil.WithProviderRetryAfter(
+					errors.New("provider rate limited"),
+					tc.retryAfter,
+				)
+			}
+
+			got, canRetry := queuedLookupRetryDelay(
+				tc.status,
+				err,
+				tc.retry,
+			)
+
+			if canRetry != tc.wantRetry {
+				t.Fatalf("canRetry = %v, want %v", canRetry, tc.wantRetry)
+			}
+
+			if got != tc.want {
+				t.Errorf("delay = %v, want %v", got, tc.want)
+			}
 		})
 	}
 }
