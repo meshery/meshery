@@ -75,6 +75,7 @@
     ]
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
     "path-browserify": "^1.0.1"
   }
 }

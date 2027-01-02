@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Typography, Button, Tooltip, Grid } from "@mui/material";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import Tour from "../Walkthrough/Tour";
@@ -43,6 +43,24 @@ const proxyUrl = "http://127.0.0.1:7877";
 const httpDelete = "DELETE";
 const httpPost = "POST";
 
+// fetch resolves on HTTP errors too, so reject those rather than let an error body
+// be stored as if it were the requested data.
+const fetchJson = (url) =>
+  fetch(url).then((res) => {
+    if (!res.ok) {
+      throw new Error(`Request to ${url} failed with status ${res.status}`);
+    }
+    return res.json();
+  });
+
+// The content is rendered as a list, so treat a missing or malformed one as empty.
+const fetchCatalog = (kind) => {
+  const key = `${kind}s`;
+  return fetchJson(`${providerUrl}/api/catalog/content/${kind}`).then(
+    (body) => ({ [key]: Array.isArray(body?.[key]) ? body[key] : [] }),
+  );
+};
+
 const useThemeDetector = () => {
   const getCurrentTheme = () =>
     window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -64,6 +82,8 @@ const ExtensionsComponent = () => {
   const isDarkTheme = useThemeDetector();
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [user, setUser] = useState("");
+  // Counts logouts, so a response requested before one can be ignored after it.
+  const session = useRef(0);
   const [token, setToken] = useState();
   const [changing, isChanging] = useState(false);
   const [catalogDesigns, setCatalogDesigns] = useState(null);
@@ -105,7 +125,10 @@ const ExtensionsComponent = () => {
     ws.onmessage = (msg) => {
       if (msg.data === AuthenticatedMsg) setIsLoggedIn(true);
       if (msg.data === UnauthenticatedMsg) {
+        session.current += 1;
         setIsLoggedIn(false);
+        // Do not carry this profile into the next user's session.
+        setUser("");
       }
     };
     return () => ws.close();
@@ -134,35 +157,27 @@ const ExtensionsComponent = () => {
   }, []);
 
   useEffect(() => {
+    const requestedIn = session.current;
+    const isCurrentSession = () => session.current === requestedIn;
     fetch(proxyUrl + "/token")
       .then((res) => res.text())
       .then((res) => {
+        if (!isCurrentSession()) return;
         setToken(res);
         if (res !== "null") {
           setIsLoggedIn(true);
 
-          fetch(proxyUrl + "/api/user")
-            .then((res) => res.text())
-            .then((res) => {
-              setUser(JSON.parse(res));
+          fetchJson(proxyUrl + "/api/user")
+            .then((profile) => {
+              if (isCurrentSession()) setUser(profile);
             })
             .catch(console.error);
           fetch(proxyUrl + "/api/system/version")
             .then((result) => result.text())
             .then((result) => setMesheryVersion(JSON.parse(result)?.build))
             .catch(console.error);
-          fetch(`${providerUrl}/api/catalog/content/pattern`)
-            .then((result) => result.text())
-            .then((result) => {
-              setCatalogDesigns(JSON.parse(result));
-            })
-            .catch(console.error);
-          fetch(`${providerUrl}/api/catalog/content/filter`)
-            .then((result) => result.text())
-            .then((result) => {
-              setFilter(JSON.parse(result));
-            })
-            .catch(console.error);
+          fetchCatalog("pattern").then(setCatalogDesigns).catch(console.error);
+          fetchCatalog("filter").then(setFilter).catch(console.error);
         }
       })
       .catch(console.error);
@@ -249,6 +264,9 @@ const ExtensionsComponent = () => {
       `https://docs.meshery.io/installation/docker/docker-extension`,
     );
   };
+
+  const userName =
+    [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.email;
 
   return (
     <DockerMuiThemeProvider>
@@ -409,7 +427,7 @@ const ExtensionsComponent = () => {
                       alignItems: "center",
                     }}
                   >
-                    {user?.user_id && (
+                    {userName && (
                       <Typography
                         sx={{
                           display: "flex",
@@ -418,9 +436,9 @@ const ExtensionsComponent = () => {
                           marginBottom: "1.5rem",
                         }}
                       >
-                        {user?.user_id}
+                        {userName}
                         <Avatar
-                          src={user?.avatar_url}
+                          src={user?.avatarUrl}
                           sx={{
                             width: "5rem",
                             height: "5rem",
@@ -481,7 +499,7 @@ const ExtensionsComponent = () => {
                     height: ["22rem", "17rem", "14rem"],
                   }}
                 >
-                  {catalogDesigns?.patterns.length > 0 ? (
+                  {catalogDesigns?.patterns?.length > 0 ? (
                     <div>
                       <Typography
                         variant="h5"
@@ -493,12 +511,8 @@ const ExtensionsComponent = () => {
                         {catalogDesigns?.patterns
                           ?.slice(0, 2)
                           .map((pattern, index) => {
-                            let patternType =
-                              pattern.catalog_data &&
-                              pattern.catalog_data.type &&
-                              pattern.catalog_data.type !== ""
-                                ? pattern.catalog_data.type
-                                : "deployment";
+                            const patternType =
+                              pattern.catalogData?.type || "deployment";
                             return (
                               <SistentThemeProviderWithoutBaseLine>
                                 <CatalogCard
@@ -538,7 +552,7 @@ const ExtensionsComponent = () => {
                       </Typography>
                       <a
                         href={
-                          user?.role_names?.includes(MESHMAP)
+                          user?.roleNames?.includes(MESHMAP)
                             ? "https://playground.meshery.io/extension/meshmap"
                             : "https://play.meshery.io"
                         }

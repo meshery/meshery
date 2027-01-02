@@ -6,7 +6,7 @@ import { ChartDiv } from "./style";
 const groupItemsByTypeCount = data => {
   const dataByTypeCount = {};
   data.forEach(item => {
-    const type = item?.catalog_data?.type;
+    const type = item?.catalogData?.type;
 
     if (type) {
       const label = type.charAt(0).toUpperCase() + type.slice(1);
@@ -38,8 +38,8 @@ const CatalogChart = ({filter, pattern, isTheme: isDarkTheme }) => {
     return topics.map(topic => groupedData[topic] || 0);
   };
 
-  const filtersByType = groupItemsByTypeCount(filter ? filter.filters : []);
-  const patternsByType = groupItemsByTypeCount(pattern ? pattern.patterns : []);
+  const filtersByType = groupItemsByTypeCount(filter?.filters ?? []);
+  const patternsByType = groupItemsByTypeCount(pattern?.patterns ?? []);
 
   let topics = new Set([
     ...topicsList.map(({ label }) => label),
