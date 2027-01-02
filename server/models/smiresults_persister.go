@@ -2,9 +2,12 @@ package models
 
 import (
 	"encoding/json"
+	"errors"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SMIResultsPersister assists with persisting SMI results in store
@@ -27,16 +30,22 @@ type SmiResultPage struct {
 
 // GetResults - gets result for the page and pageSize
 func (s *SMIResultsPersister) GetResults(page, pageSize uint64) ([]byte, error) {
-	if s.DB == nil {
+	if s == nil || s.DB == nil {
 		return nil, ErrDBConnection
 	}
 
 	total := int64(0)
-	s.DB.Model(&SmiResultWithID{}).Count(&total)
+	if err := s.DB.Model(&SmiResultWithID{}).Count(&total).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
+
 	results := []*SmiResultWithID{}
-	order := defaultOrderUpdatedAtDesc
-	query := s.DB.Order(order)
-	Paginate(uint(page), uint(pageSize))(query).Find(&results)
+	order := "date desc"
+	query := s.DB.Model(&SmiResultWithID{}).Order(order)
+	if err := Paginate(uint(page), uint(pageSize))(query).Find(&results).Error; err != nil {
+		return nil, ErrDBRead(err)
+	}
+
 	bd, err := json.Marshal(&SmiResultPage{
 		Page:       page,
 		PageSize:   pageSize,
@@ -45,55 +54,90 @@ func (s *SMIResultsPersister) GetResults(page, pageSize uint64) ([]byte, error) 
 	})
 	if err != nil {
 		obj := "result data"
-		//err = errors.Wrapf(err, "Unable to marshal result data.")
 		return nil, ErrMarshal(err, obj)
 	}
 
 	return bd, nil
 }
 
-// WriteResult persists the result
+// WriteResult persists the result atomically using upsert
 func (s *SMIResultsPersister) WriteResult(key core.Uuid, result []byte) error {
-	if s.DB == nil {
+	if s == nil || s.DB == nil {
 		return ErrDBConnection
 	}
 
-	if result == nil {
+	if len(result) == 0 {
 		return ErrResultData()
 	}
+
 	var r SmiResultWithID
-	if err := s.DB.Model(&SmiResultWithID{}).Where("id = ?", key).First(&r).Error; err == nil {
-		return s.UpdateResult(key, r)
-	}
 	err := json.Unmarshal(result, &r.SmiResult)
 	if err != nil {
-		return err
+		return ErrUnmarshal(err, "result data")
 	}
 	r.ID = key
-	return s.DB.Model(&SmiResultWithID{}).Create(&r).Error
+	r.SmiResult.ID = key
+
+	err = s.DB.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "id"}},
+		UpdateAll: true,
+	}).Create(&r).Error
+	if err != nil {
+		return ErrDBCreate(err)
+	}
+	return nil
 }
 
+// DeleteResult deletes a result by ID
 func (s *SMIResultsPersister) DeleteResult(key core.Uuid) error {
-	if s.DB == nil {
+	if s == nil || s.DB == nil {
 		return ErrDBConnection
 	}
-	return s.DB.Model(&SmiResultWithID{}).Where("id = ?", key).Delete(&SmiResultWithID{}).Error
+	res := s.DB.Model(&SmiResultWithID{}).Where("id = ?", key).Delete(&SmiResultWithID{})
+	if res.Error != nil {
+		return ErrDBDelete(res.Error, key.String())
+	}
+	if res.RowsAffected == 0 {
+		return ErrResultNotFound(gorm.ErrRecordNotFound)
+	}
+	return nil
 }
 
+// GetResult retrieves a single result by ID
 func (s *SMIResultsPersister) GetResult(key core.Uuid) ([]byte, error) {
-	if s.DB == nil {
+	if s == nil || s.DB == nil {
 		return nil, ErrDBConnection
 	}
-	var result SmiResult
-	err := s.DB.First(&result, key).Error
+
+	var r SmiResultWithID
+	err := s.DB.Model(&SmiResultWithID{}).Where("id = ?", key).First(&r).Error
 	if err != nil {
-		return nil, err
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrResultNotFound(err)
+		}
+		return nil, ErrDBRead(err)
 	}
-	bd, _ := json.Marshal(result)
+
+	r.SmiResult.ID = r.ID
+	bd, err := json.Marshal(r.SmiResult)
+	if err != nil {
+		return nil, ErrMarshal(err, "result data")
+	}
 
 	return bd, nil
 }
 
+// UpdateResult updates an existing result
 func (s *SMIResultsPersister) UpdateResult(key core.Uuid, res SmiResultWithID) error {
-	return s.DB.Model(&SmiResultWithID{}).Where("id = ?", key).UpdateColumns(res).Error
+	if s == nil || s.DB == nil {
+		return ErrDBConnection
+	}
+	result := s.DB.Model(&SmiResultWithID{}).Where("id = ?", key).UpdateColumns(res)
+	if result.Error != nil {
+		return ErrDBPut(result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrResultNotFound(gorm.ErrRecordNotFound)
+	}
+	return nil
 }
