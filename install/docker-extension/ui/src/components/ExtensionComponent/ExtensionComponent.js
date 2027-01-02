@@ -124,6 +124,8 @@ const ExtensionsComponent = () => {
       if (msg.data === AuthenticatedMsg) setIsLoggedIn(true);
       if (msg.data === UnauthenticatedMsg) {
         setIsLoggedIn(false);
+        // Do not carry this profile into the next user's session.
+        setUser("");
       }
     };
     return () => ws.close();

@@ -1,6 +1,6 @@
 import React from "react";
 import "@testing-library/jest-dom";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import ExtensionComponent from "./ExtensionComponent";
 
 jest.mock("@docker/docker-mui-theme", () => ({
@@ -52,6 +52,9 @@ const mockApi = (overrides = {}) => {
   global.fetch = jest.fn(async (url) => routes[new URL(url).pathname]);
 };
 
+let socket;
+const receive = (data) => act(async () => socket.onmessage({ data }));
+
 describe("ExtensionComponent", () => {
   beforeEach(() => {
     window.matchMedia = () => ({
@@ -60,6 +63,9 @@ describe("ExtensionComponent", () => {
       removeListener: () => {},
     });
     global.WebSocket = class {
+      constructor() {
+        socket = this;
+      }
       close() {}
     };
     jest.spyOn(console, "error").mockImplementation(() => {});
@@ -86,6 +92,28 @@ describe("ExtensionComponent", () => {
     render(<ExtensionComponent />);
 
     expect(await screen.findByText(user.email)).toBeInTheDocument();
+  });
+
+  it("does not show the previous user after logout when the next user fails to load", async () => {
+    mockApi();
+    render(<ExtensionComponent />);
+    expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();
+
+    mockApi({ "/token": respond("null") });
+    await receive("Unauthenticated");
+    expect(screen.getByText("Login")).toBeInTheDocument();
+
+    mockApi({ "/api/user": respond({ error: "unavailable" }, 503) });
+    await receive("Authenticated");
+    expect(await screen.findByText("Logout")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(console.error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringMatching(/api\/user .*503/),
+        }),
+      ),
+    );
+    expect(screen.queryByText("Ada Lovelace")).not.toBeInTheDocument();
   });
 
   it("labels each design with its own catalog type", async () => {
