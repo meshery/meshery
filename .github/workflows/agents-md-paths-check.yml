@@ -1,0 +1,35 @@
+name: AGENTS.md Path Check
+
+on:
+  pull_request:
+    branches:
+      - "master"
+  push:
+    branches:
+      - "master"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-agents-md-paths:
+    name: Verify AGENTS.md referenced paths exist
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
+        with:
+          egress-policy: audit
+
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Run AGENTS.md path check unit tests
+        run: python3 -B .github/scripts/check_agents_md_paths_test.py
+
+      - name: Verify AGENTS.md referenced paths exist
+        run: python3 .github/scripts/check_agents_md_paths.py
