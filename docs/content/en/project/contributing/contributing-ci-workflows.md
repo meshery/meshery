@@ -63,6 +63,8 @@ If any changed path falls outside those, the PR is not exempt and needs a green 
 | Pull Request Labeler | `labeler.yml` | `pull_request_target` | applies labels from changed paths |
 | Trivy Container Image Scan | `image-scan.yml` | `pull_request_target` (skips `docs/**`, `mesheryctl/**`, `*.md`, `.github/**`, `Makefile`); `push` | container image vulnerability scan |
 
+Every test in `docs/tests/` and its subfolders must be run by a workflow. The check finds tests named `*.test.js`, `*.spec.js`, `test_*.py` or `*_test.py`, so use one of those names. When you add a test, add a step that runs it with `node --test` or `python3`, or the **Docs Regression Tests** workflow fails.
+
 ## Fork pull requests
 
 If you contribute from a fork (the usual flow), keep these in mind:

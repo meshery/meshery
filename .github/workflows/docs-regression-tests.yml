@@ -62,6 +62,10 @@ on:
       - "docs/static/js/error-code-handler.js"
       - "docs/assets/scss/_layout.scss"
       - "docs/assets/scss/_sidebar.scss"
+      - "docs/tests/**"
+      - ".github/workflows/build-docs-preview.yml"
+      - ".github/workflows/docs-clipboard-test.yml"
+      - ".github/workflows/graphql-docs-sync-check.yml"
       - ".github/workflows/docs-regression-tests.yml"
   push:
     branches:
@@ -124,6 +128,10 @@ on:
       - "docs/static/js/error-code-handler.js"
       - "docs/assets/scss/_layout.scss"
       - "docs/assets/scss/_sidebar.scss"
+      - "docs/tests/**"
+      - ".github/workflows/build-docs-preview.yml"
+      - ".github/workflows/docs-clipboard-test.yml"
+      - ".github/workflows/graphql-docs-sync-check.yml"
       - ".github/workflows/docs-regression-tests.yml"
 
 permissions:
@@ -164,6 +172,9 @@ jobs:
             docs/layouts/shortcodes
             docs/static/js
             docs/assets/scss
+
+      - name: Check that every docs test runs in CI
+        run: python3 docs/tests/test_ci_coverage.py
 
       - name: Run error code shortcode tests
         run: python3 -m unittest docs/tests/test_error_codes_shortcodes.py -v
