@@ -11,6 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
 
 const {
@@ -325,4 +326,283 @@ test('rejects rename traversal in previous_filename and accepts plain valid meet
   assert.equal(valid.isValid, true);
   assert.deepEqual(valid.validFiles, ['docs/meetings/2026/week-1.md']);
   assert.deepEqual(valid.invalidFiles, []);
+});
+
+const workflowPath = path.join(
+  __dirname,
+  '..',
+  'workflows',
+  'auto-merge-meeting-minutes.yml',
+);
+
+const makeCore = () => {
+  const core = {
+    outputs: {},
+    failed: [],
+    infos: [],
+    warnings: [],
+    info: (message) => core.infos.push(String(message)),
+    warning: (message) => core.warnings.push(String(message)),
+    setFailed: (message) => core.failed.push(String(message)),
+    setOutput: (name, value) => {
+      core.outputs[name] = value;
+    },
+  };
+  return core;
+};
+
+const runWorkflowScript = async (stepId, { env, github, context, core }) => {
+  const workflow = parseWorkflow(fs.readFileSync(workflowPath, 'utf8'));
+  const step = workflow.jobs['auto-merge-meeting-minutes'].steps.find(
+    (candidate) => candidate.id === stepId,
+  );
+  assert.ok(step && step.with && step.with.script, `missing script for step ${stepId}`);
+  const sandbox = {
+    require,
+    console,
+    github,
+    context,
+    core,
+    process: {
+      env: {
+        GITHUB_WORKSPACE: path.resolve(__dirname, '..', '..'),
+        ...env,
+      },
+    },
+  };
+  await vm.runInNewContext(`(async () => {\n${step.with.script}\n})()`, sandbox, {
+    filename: `${stepId}.js`,
+  });
+};
+
+const cleanupContext = {
+  repo: { owner: 'meshery', repo: 'meshery' },
+  payload: { pull_request: { number: 123, head: { sha: SHA_A } } },
+};
+
+const makeCleanupGithub = ({ comments, autoMergeRequest }) => {
+  const graphqlCalls = [];
+  return {
+    graphqlCalls,
+    github: {
+      rest: {
+        users: {
+          getAuthenticated: async () => ({ data: { login: 'meshery-ci' } }),
+        },
+        issues: { listComments: Symbol('listComments') },
+      },
+      paginate: async () => comments,
+      graphql: async (query, variables) => {
+        graphqlCalls.push({ query, variables });
+        if (query.includes('disablePullRequestAutoMerge')) {
+          return {};
+        }
+        return {
+          repository: {
+            pullRequest: {
+              id: 'PR_kw_test',
+              state: 'OPEN',
+              baseRefName: 'master',
+              headRefOid: SHA_A,
+              autoMergeRequest,
+            },
+          },
+        };
+      },
+    },
+  };
+};
+
+test('cleanup disables automation-owned request without checkout script', async () => {
+  const core = makeCore();
+  const { github, graphqlCalls } = makeCleanupGithub({
+    comments: [makeComment(99, 'meshery-ci', `Owned\n\n${buildOwnershipMarker(SHA_A)}`)],
+    autoMergeRequest: {
+      enabledAt: '2027-01-01T00:00:00Z',
+      mergeMethod: 'MERGE',
+      commitBody: null,
+      enabledBy: { login: 'meshery-ci' },
+    },
+  });
+
+  await runWorkflowScript('disable_auto_merge', {
+    env: {
+      PR_NUMBER: '123',
+      VALIDATED_HEAD_SHA: SHA_A,
+      IS_VALID: 'false',
+      GITHUB_WORKSPACE: path.join(__dirname, 'checkout-did-not-run'),
+    },
+    github,
+    context: cleanupContext,
+    core,
+  });
+
+  assert.deepEqual(core.failed, []);
+  assert.equal(
+    graphqlCalls.some(({ query }) => query.includes('disablePullRequestAutoMerge')),
+    true,
+  );
+  assert.equal(core.outputs.disabled, 'true');
+  assert.match(core.outputs.disable_reason, /validation did not pass/);
+});
+
+test('cleanup falls back to legacy Validated-Head ownership for pre-rollout requests', async () => {
+  const core = makeCore();
+  const { github, graphqlCalls } = makeCleanupGithub({
+    comments: [],
+    autoMergeRequest: {
+      enabledAt: '2027-01-01T00:00:00Z',
+      mergeMethod: 'MERGE',
+      commitBody: `Auto-merged meeting minutes update.\n\nValidated-Head: ${SHA_A}\n\nLegacy body`,
+      enabledBy: { login: 'meshery-ci' },
+    },
+  });
+
+  await runWorkflowScript('disable_auto_merge', {
+    env: {
+      PR_NUMBER: '123',
+      VALIDATED_HEAD_SHA: SHA_A,
+      IS_VALID: 'false',
+    },
+    github,
+    context: cleanupContext,
+    core,
+  });
+
+  assert.deepEqual(core.failed, []);
+  assert.equal(
+    graphqlCalls.some(({ query }) => query.includes('disablePullRequestAutoMerge')),
+    true,
+  );
+  assert.equal(core.outputs.disabled, 'true');
+});
+
+test('cleanup leaves requests without trusted ownership comment or legacy marker untouched', async () => {
+  const core = makeCore();
+  const { github, graphqlCalls } = makeCleanupGithub({
+    comments: [makeComment(5, 'someone-else', buildOwnershipMarker(SHA_A))],
+    autoMergeRequest: {
+      enabledAt: '2027-01-01T00:00:00Z',
+      mergeMethod: 'MERGE',
+      commitBody: 'Manually configured auto-merge.',
+      enabledBy: { login: 'meshery-ci' },
+    },
+  });
+
+  await runWorkflowScript('disable_auto_merge', {
+    env: {
+      PR_NUMBER: '123',
+      VALIDATED_HEAD_SHA: SHA_A,
+      IS_VALID: 'false',
+    },
+    github,
+    context: cleanupContext,
+    core,
+  });
+
+  assert.deepEqual(core.failed, []);
+  assert.equal(
+    graphqlCalls.some(({ query }) => query.includes('disablePullRequestAutoMerge')),
+    false,
+  );
+  assert.equal(core.outputs.disabled, undefined);
+});
+
+const enableContext = {
+  repo: { owner: 'meshery', repo: 'meshery' },
+  payload: { pull_request: { number: 123, head: { sha: SHA_A } } },
+};
+
+const makeEnableGithub = ({ createCommentError } = {}) => {
+  const events = [];
+  return {
+    events,
+    github: {
+      rest: {
+        pulls: {
+          get: async () => ({
+            data: {
+              merged: false,
+              state: 'open',
+              base: { ref: 'master' },
+              head: { sha: SHA_A },
+            },
+          }),
+        },
+        users: {
+          getAuthenticated: async () => ({ data: { login: 'meshery-ci' } }),
+        },
+        issues: {
+          listComments: Symbol('listComments'),
+          createComment: async ({ body }) => {
+            events.push({ type: 'createComment', body });
+            if (createCommentError) {
+              throw createCommentError;
+            }
+            return { data: { id: 77 } };
+          },
+          updateComment: async ({ comment_id, body }) => {
+            events.push({ type: 'updateComment', comment_id, body });
+            return { data: {} };
+          },
+        },
+      },
+      paginate: async () => [],
+      graphql: async (query, variables) => {
+        if (query.includes('enablePullRequestAutoMerge')) {
+          events.push({ type: 'enableAutoMerge', variables });
+          return {};
+        }
+        return { repository: { pullRequest: { id: 'PR_kw_test', autoMergeRequest: null } } };
+      },
+    },
+  };
+};
+
+test('enable step records pending ownership before enabling and updates outcome after', async () => {
+  const core = makeCore();
+  const { github, events } = makeEnableGithub();
+
+  await runWorkflowScript('enable_auto_merge', {
+    env: {
+      PR_NUMBER: '123',
+      VALIDATED_HEAD_SHA: SHA_A,
+      FILES_COUNT: '2',
+    },
+    github,
+    context: enableContext,
+    core,
+  });
+
+  assert.deepEqual(core.failed, []);
+  const enableIndex = events.findIndex(({ type }) => type === 'enableAutoMerge');
+  assert.ok(enableIndex > 0);
+  assert.equal(events[0].type, 'createComment');
+  assert.match(events[0].body, /Pending/);
+  assert.ok(events[0].body.includes(buildOwnershipMarker(SHA_A)));
+  assert.equal(events[enableIndex + 1].type, 'updateComment');
+  assert.match(events[enableIndex + 1].body, /Enabled/);
+  assert.ok(events[enableIndex + 1].body.includes(buildOwnershipMarker(SHA_A)));
+});
+
+test('enable step does not enable auto-merge when the ownership comment cannot be written', async () => {
+  const core = makeCore();
+  const { github, events } = makeEnableGithub({
+    createCommentError: new Error('comment API unavailable'),
+  });
+
+  await runWorkflowScript('enable_auto_merge', {
+    env: {
+      PR_NUMBER: '123',
+      VALIDATED_HEAD_SHA: SHA_A,
+      FILES_COUNT: '2',
+    },
+    github,
+    context: enableContext,
+    core,
+  });
+
+  assert.equal(events.some(({ type }) => type === 'enableAutoMerge'), false);
+  assert.equal(core.failed.length, 1);
+  assert.match(core.failed[0], /Failed to record auto-merge ownership/);
 });
