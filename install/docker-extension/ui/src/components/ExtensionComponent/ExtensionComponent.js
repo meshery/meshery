@@ -43,6 +43,16 @@ const proxyUrl = "http://127.0.0.1:7877";
 const httpDelete = "DELETE";
 const httpPost = "POST";
 
+// fetch resolves on HTTP errors too, so reject those rather than let an error body
+// be stored as if it were the requested data.
+const fetchJson = (url) =>
+  fetch(url).then((res) => {
+    if (!res.ok) {
+      throw new Error(`Request to ${url} failed with status ${res.status}`);
+    }
+    return res.json();
+  });
+
 const useThemeDetector = () => {
   const getCurrentTheme = () =>
     window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -141,27 +151,16 @@ const ExtensionsComponent = () => {
         if (res !== "null") {
           setIsLoggedIn(true);
 
-          fetch(proxyUrl + "/api/user")
-            .then((res) => res.text())
-            .then((res) => {
-              setUser(JSON.parse(res));
-            })
-            .catch(console.error);
+          fetchJson(proxyUrl + "/api/user").then(setUser).catch(console.error);
           fetch(proxyUrl + "/api/system/version")
             .then((result) => result.text())
             .then((result) => setMesheryVersion(JSON.parse(result)?.build))
             .catch(console.error);
-          fetch(`${providerUrl}/api/catalog/content/pattern`)
-            .then((result) => result.text())
-            .then((result) => {
-              setCatalogDesigns(JSON.parse(result));
-            })
+          fetchJson(`${providerUrl}/api/catalog/content/pattern`)
+            .then(setCatalogDesigns)
             .catch(console.error);
-          fetch(`${providerUrl}/api/catalog/content/filter`)
-            .then((result) => result.text())
-            .then((result) => {
-              setFilter(JSON.parse(result));
-            })
+          fetchJson(`${providerUrl}/api/catalog/content/filter`)
+            .then(setFilter)
             .catch(console.error);
         }
       })
@@ -249,6 +248,9 @@ const ExtensionsComponent = () => {
       `https://docs.meshery.io/installation/docker/docker-extension`,
     );
   };
+
+  const userName =
+    [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.email;
 
   return (
     <DockerMuiThemeProvider>
@@ -409,7 +411,7 @@ const ExtensionsComponent = () => {
                       alignItems: "center",
                     }}
                   >
-                    {user?.user_id && (
+                    {userName && (
                       <Typography
                         sx={{
                           display: "flex",
@@ -418,9 +420,9 @@ const ExtensionsComponent = () => {
                           marginBottom: "1.5rem",
                         }}
                       >
-                        {user?.user_id}
+                        {userName}
                         <Avatar
-                          src={user?.avatar_url}
+                          src={user?.avatarUrl}
                           sx={{
                             width: "5rem",
                             height: "5rem",
@@ -481,7 +483,7 @@ const ExtensionsComponent = () => {
                     height: ["22rem", "17rem", "14rem"],
                   }}
                 >
-                  {catalogDesigns?.patterns.length > 0 ? (
+                  {catalogDesigns?.patterns?.length > 0 ? (
                     <div>
                       <Typography
                         variant="h5"
@@ -493,12 +495,8 @@ const ExtensionsComponent = () => {
                         {catalogDesigns?.patterns
                           ?.slice(0, 2)
                           .map((pattern, index) => {
-                            let patternType =
-                              pattern.catalog_data &&
-                              pattern.catalog_data.type &&
-                              pattern.catalog_data.type !== ""
-                                ? pattern.catalog_data.type
-                                : "deployment";
+                            const patternType =
+                              pattern.catalogData?.type || "deployment";
                             return (
                               <SistentThemeProviderWithoutBaseLine>
                                 <CatalogCard
@@ -538,7 +536,7 @@ const ExtensionsComponent = () => {
                       </Typography>
                       <a
                         href={
-                          user?.role_names?.includes(MESHMAP)
+                          user?.roleNames?.includes(MESHMAP)
                             ? "https://playground.meshery.io/extension/meshmap"
                             : "https://play.meshery.io"
                         }

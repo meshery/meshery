@@ -1,0 +1,112 @@
+import React from "react";
+import "@testing-library/jest-dom";
+import { render, screen, waitFor } from "@testing-library/react";
+import ExtensionComponent from "./ExtensionComponent";
+
+jest.mock("@docker/docker-mui-theme", () => ({
+  DockerMuiThemeProvider: ({ children }) => children,
+}));
+jest.mock("@sistent/sistent", () => ({
+  SistentThemeProviderWithoutBaseLine: ({ children }) => children,
+  CatalogCard: ({ pattern, patternType }) => (
+    <div data-testid="catalog-card">{`${pattern.name}: ${patternType}`}</div>
+  ),
+}));
+jest.mock("../Catalog/Chart", () => () => null);
+jest.mock("../Walkthrough/Tour", () => () => null);
+jest.mock("../MesheryAnimation/MesheryAnimation", () => ({
+  MesheryAnimation: () => null,
+}));
+
+const user = {
+  id: "9f5b8a52-0d1c-4f0e-8a55-0b9f4f2f7c11",
+  firstName: "Ada",
+  lastName: "Lovelace",
+  email: "ada@example.com",
+  avatarUrl: "https://example.com/ada.png",
+};
+const catalog = {
+  patterns: [
+    { id: "1", name: "Policy", catalogData: { type: "security" } },
+    { id: "2", name: "Untyped", catalogData: {} },
+  ],
+};
+
+const respond = (body, status = 200) => ({
+  ok: status < 400,
+  status,
+  text: async () => (typeof body === "string" ? body : JSON.stringify(body)),
+  json: async () => body,
+});
+
+const mockApi = (overrides = {}) => {
+  const routes = {
+    "/token": respond("a-token"),
+    "/api/user": respond(user),
+    "/api/system/version": respond({ build: "v1.0.0" }),
+    "/api/catalog/content/pattern": respond(catalog),
+    "/api/catalog/content/filter": respond({ filters: [] }),
+    ...overrides,
+  };
+  global.fetch = jest.fn(async (url) => routes[new URL(url).pathname]);
+};
+
+describe("ExtensionComponent", () => {
+  beforeEach(() => {
+    window.matchMedia = () => ({
+      matches: false,
+      addListener: () => {},
+      removeListener: () => {},
+    });
+    global.WebSocket = class {
+      close() {}
+    };
+    jest.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("shows the logged-in user's name and avatar", async () => {
+    mockApi();
+    const { container } = render(<ExtensionComponent />);
+
+    expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        container.querySelector(`img[src="${user.avatarUrl}"]`),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("falls back to the email when the user has no name", async () => {
+    mockApi({
+      "/api/user": respond({ ...user, firstName: "", lastName: "" }),
+    });
+    render(<ExtensionComponent />);
+
+    expect(await screen.findByText(user.email)).toBeInTheDocument();
+  });
+
+  it("labels each design with its own catalog type", async () => {
+    mockApi();
+    render(<ExtensionComponent />);
+
+    const cards = await screen.findAllByTestId("catalog-card");
+    expect(cards.map((card) => card.textContent)).toEqual([
+      "Policy: security",
+      "Untyped: deployment",
+    ]);
+  });
+
+  it.each([
+    ["an HTTP error", respond({ error: "unavailable" }, 503)],
+    ["a body without designs", respond({})],
+  ])("keeps the page usable when the catalog returns %s", async (_, res) => {
+    mockApi({ "/api/catalog/content/pattern": res });
+    render(<ExtensionComponent />);
+
+    expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();
+    expect(screen.getByText("Publish your own design")).toBeInTheDocument();
+    expect(screen.queryByTestId("catalog-card")).not.toBeInTheDocument();
+  });
+});
