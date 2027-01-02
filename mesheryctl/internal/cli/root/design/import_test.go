@@ -550,3 +550,26 @@ func TestPostDesignImportPrintsServerWarnings(t *testing.T) {
 		})
 	}
 }
+
+func TestPostDesignImportPreservesMakeRequestError(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+		resetVariables()
+	})
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	importURL := testContext.BaseURL + "/api/pattern/import"
+	httpmock.Reset()
+	httpmock.RegisterResponder(http.MethodPost, importURL,
+		httpmock.NewStringResponder(http.StatusInternalServerError, "server boom"))
+
+	_, err := postDesignImport(importURL, []byte(`{"url":"https://example.com/design.yaml"}`))
+	if assert.Error(t, err) {
+		assert.NotContains(t, err.Error(), "Unable to create a response from request")
+		assert.Contains(t, err.Error(), "server boom")
+		assert.Equal(t, utils.ErrMesheryServerInternalErrorCode, meshkiterrors.GetCode(err))
+	}
+	assert.Equal(t, 1, httpmock.GetCallCountInfo()["POST "+importURL])
+}

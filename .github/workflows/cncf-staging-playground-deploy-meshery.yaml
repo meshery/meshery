@@ -2,11 +2,16 @@ name: Staging Playground CNCF - Deploy
 on:
   workflow_call:
   workflow_dispatch:
+
+# Deploys over SSH; GITHUB_TOKEN is not used.
+permissions: {}
+
 jobs:
     cncf-staging-playground-rollout:
         name: Update Meshery on CNCF staging playground
         if: github.repository == 'meshery/meshery'
         runs-on: ubuntu-24.04 
+        timeout-minutes: 10
         steps:
         - name: Upgrade Meshery Helm Release
           uses: appleboy/ssh-action@v1.0.3

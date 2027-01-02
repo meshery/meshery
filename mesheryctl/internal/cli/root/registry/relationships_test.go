@@ -685,3 +685,92 @@ func TestHasVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestCarryForwardBrandNewModelSkipRelationships(t *testing.T) {
+	t.Run("warns explicitly when brand-new model has no pre-seeded relationships", func(t *testing.T) {
+		previousLog := utils.Log
+		t.Cleanup(func() { utils.Log = previousLog })
+		logs := utils.SetupMeshkitLoggerTesting(t, false)
+
+		modelsPath := t.TempDir()
+		before, err := snapshotModelVersions(modelsPath)
+		if err != nil {
+			t.Fatalf("snapshot model versions: %v", err)
+		}
+
+		// Generation creates a brand-new model with components only (no relationships).
+		newCompDir := filepath.Join(modelsPath, "brand-new-model", "v1.0.0", defVersion, "components")
+		if err := os.MkdirAll(newCompDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := carryForwardRelationshipsWithOptions(modelsPath, before, true); err != nil {
+			t.Fatalf("carryForwardRelationshipsWithOptions failed: %v", err)
+		}
+
+		logText := logs.String()
+		for _, want := range []string{"brand-new-model", "v1.0.0", "no pre-seeded relationships"} {
+			if !strings.Contains(logText, want) {
+				t.Errorf("warning log %q does not contain %q", logText, want)
+			}
+		}
+	})
+
+	t.Run("preserves pre-seeded relationships on brand-new model without warning", func(t *testing.T) {
+		previousLog := utils.Log
+		t.Cleanup(func() { utils.Log = previousLog })
+		logs := utils.SetupMeshkitLoggerTesting(t, false)
+
+		modelsPath := t.TempDir()
+		before, err := snapshotModelVersions(modelsPath)
+		if err != nil {
+			t.Fatalf("snapshot model versions: %v", err)
+		}
+
+		modelPath := filepath.Join(modelsPath, "preseeded-model")
+		writeRelationships(t, modelPath, "v1.0.0", "preseeded-edge.json")
+		if err := os.MkdirAll(filepath.Join(modelPath, "v1.0.0", defVersion, "components"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := carryForwardRelationshipsWithOptions(modelsPath, before, true); err != nil {
+			t.Fatalf("carryForwardRelationshipsWithOptions failed: %v", err)
+		}
+
+		if _, err := os.Stat(filepath.Join(modelPath, "v1.0.0", defVersion, "relationships", "preseeded-edge.json")); err != nil {
+			t.Errorf("pre-seeded relationship was not preserved: %v", err)
+		}
+		if logs.Len() > 0 {
+			t.Errorf("expected no warning for brand-new model with pre-seeded relationships, got: %s", logs.String())
+		}
+	})
+
+	t.Run("existing model gaining a new version carries forward without brand-new warning", func(t *testing.T) {
+		previousLog := utils.Log
+		t.Cleanup(func() { utils.Log = previousLog })
+		logs := utils.SetupMeshkitLoggerTesting(t, false)
+
+		modelsPath := t.TempDir()
+		modelPath := filepath.Join(modelsPath, "existing-model")
+		writeRelationships(t, modelPath, "v1.0.0", "edge.json")
+
+		before, err := snapshotModelVersions(modelsPath)
+		if err != nil {
+			t.Fatalf("snapshot model versions: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(modelPath, "v1.1.0", defVersion, "components"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := carryForwardRelationshipsWithOptions(modelsPath, before, true); err != nil {
+			t.Fatalf("carryForwardRelationshipsWithOptions failed: %v", err)
+		}
+
+		if _, err := os.Stat(filepath.Join(modelPath, "v1.1.0", defVersion, "relationships", "edge.json")); err != nil {
+			t.Errorf("relationship was not carried forward: %v", err)
+		}
+		if strings.Contains(logs.String(), "brand-new model") {
+			t.Errorf("unexpected brand-new model warning for existing model: %s", logs.String())
+		}
+	})
+}

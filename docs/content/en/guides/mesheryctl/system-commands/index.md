@@ -17,6 +17,8 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 `mesheryctl system start` deploys Meshery to the platform in your current context and opens Meshery UI in your default browser.
 
+On Docker, the command reports that Meshery is running only after Meshery Server answers at the endpoint in your context. If the Meshery container stops during startup, the command prints the Meshery logs and fails with the container's exit code in the error message. If the server is only slow to start, the command prints a warning and exits with code 0. Run `mesheryctl system status` to check on it later.
+
 <a href="images/start.png"><img class="content-image" alt="mesheryctl system start" src="images/start.png" /></a>
 
 | Flag | What it does |
@@ -133,7 +135,7 @@ platform-appropriate health checks.
 | --- | --- |
 | `mesheryctl system channel view` | Shows the current context's channel and version. Add `-a` (`--all`) for every context. |
 | `mesheryctl system channel set <channel>` | Sets the channel for the current context. The channel is `stable`, `stable-<version>` (for example `stable-v0.9.2`), `edge`, or `edge-latest`. |
-| `mesheryctl system channel switch <channel>` | Sets the channel and redeploys Meshery on it. |
+| `mesheryctl system channel switch <channel>` | Sets the channel and redeploys Meshery on it. See the [command reference]({{< ref "reference/mesheryctl/system/channel/switch.md" >}}) for what happens when you decline the restart or it fails. |
 
 Both `set` and `switch` require exactly one release channel argument.
 

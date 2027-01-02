@@ -16,7 +16,7 @@ Manage your EKS clusters with Meshery. Deploy Meshery inside your EKS cluster ([
   <ol>
     <li>Install the Meshery command line client, <a href="{{< ref "installation/mesheryctl/_index.md" >}}" class="meshery-light">mesheryctl</a>.</li>
     <li>Install <a href="https://kubernetes.io/docs/tasks/tools/">kubectl</a> on your local machine.</li>
-    <li>Install <a href="https://docs.aws.amazon.com/eks/latest/userguide/getting-started.html">AWS CLI</a>, configured for your environment.</li>
+    <li>Install <a href="https://docs.aws.amazon.com/eks/latest/userguide/getting-started.html">AWS CLI</a> if you use <code>aws eks update-kubeconfig</code> or choose legacy AWS CLI authentication.</li>
     <li>Access to an active EKS cluster in an AWS account.</li>
   </ol>
 </div>
@@ -73,22 +73,32 @@ You're ready to use Meshery. Open Meshery UI in your browser.
 Out-of-cluster support for EKS is still beta and on the [roadmap](https://github.com/meshery/meshery/blob/master/ROADMAP.md).
 {{% /alert %}}
 
-Install Meshery on Docker (out-of-cluster) and connect it to your EKS cluster.
+You can use the [local EKS kubeconfig](#local-eks-kubeconfig) with `kubectl`. Meshery Server cannot [register the generated context through the CLI]({{< ref "guides/infrastructure-management/registering-a-connection.md#registering-connections-from-the-cli" >}}).
 
 ## Install Meshery on Docker
 
 {{< code code="mesheryctl system start -p docker" >}}
 
-Once Meshery is running, sign in and connect it to your EKS cluster. The `mesheryctl connection create --type eks` command uses the AWS SDK and the region you enter to retrieve cluster details and generate a kubeconfig file at `~/.meshery/kubeconfig.yaml`, which is then uploaded to Meshery Server. When `AWS_PROFILE` or `AWS_DEFAULT_PROFILE` is set, the selected shared profile is used for both SDK access and the generated kubeconfig's AWS CLI authentication; `AWS_PROFILE` takes precedence. Complete `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` environment credentials are rejected because they do not provide a durable identity for the generated kubeconfig. The generated entries are merged into the existing kubeconfig: unrelated entries remain unchanged, matching EKS entries are replaced, and the new EKS context becomes current.
+## Local EKS kubeconfig
 
-**Note:** AWS CLI must still be installed and available in your `PATH`. The generated kubeconfig uses `aws eks get-token` to obtain authentication tokens when `kubectl` connects to the cluster. Ensure your AWS identity has permission to describe the EKS cluster and is authorized to access it.
+After signing in, run `mesheryctl connection create --type eks` and enter the region and cluster name. Your AWS identity needs `eks:DescribeCluster` for setup and permission to access the cluster. The command updates `.meshery/kubeconfig.yaml` in your OS account's home directory, which may differ from `$HOME`. It replaces entries matching the cluster ARN, preserves unrelated entries, and selects the new context.
 
-**Note:** Meshery Server does not import a context that authenticates through an exec plugin from an uploaded kubeconfig, so it skips the EKS context this command generates, and the command reports that the context is not available for registration.
+You can use the saved kubeconfig even after the registration error. To check local access, run `kubectl --kubeconfig "<path>" cluster-info` with the full path to the file. In native mode, the error message includes this path and confirms that the CLI skipped the upload.
 
-`mesheryctl system config eks` is deprecated.
+`MESHERYCTL_EKS_AUTH_MODE` selects the exec plugin when you create the entry. To switch modes, rerun the command for the same cluster.
 
-{{< code code=`mesheryctl system login
-mesheryctl connection create --type eks` >}}
+- **Native** (default, unset or `native`). Kubernetes clients run `mesheryctl eks get-token` to obtain short-lived credentials. Keep `mesheryctl` on their `PATH`. The client supplies cluster information in `KUBERNETES_EXEC_INFO`, so running the token command by itself fails. If the cluster endpoint or certificate authority changes, recreate the entry to update its fingerprint.
+- **AWS CLI** (`aws`). Set `MESHERYCTL_EKS_AUTH_MODE=aws` to generate a legacy `aws eks get-token` entry. Keep `aws` on `PATH` during setup and when accessing the cluster. **Legacy mode uploads a [filtered copy of the kubeconfig]({{< ref "guides/infrastructure-management/registering-a-connection.md#registering-connections-from-the-cli" >}}) that may include unrelated credentials.**
+
+For a local EKS cluster on AWS Outposts, enter the regional cluster name. Meshery uses the cluster's local Outposts ID in the generated kubeconfig.
+
+Both modes use the AWS SDK for discovery. If you select a profile (`AWS_PROFILE` takes precedence over `AWS_DEFAULT_PROFILE`), mesheryctl passes it to the token command with `--profile`. Native exec entries preserve both profile variables as they were during discovery, including an unselected fallback profile and which variables were unset, so a `credential_process` helper sees the same profile settings. This keeps the SDK default credential chain available without picking up a profile selected later in your shell. Recreate the entry to switch profiles.
+
+To keep discovery and authentication consistent, setup in both modes and the native token command reject complete environment key pairs, including aliases (`AWS_ACCESS_KEY`, `AWS_SECRET_KEY`) and mixed pairs. Unset these keys to use a profile. Without a selected profile, an incomplete `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` pair is also rejected. In legacy mode the AWS CLI resolves credentials itself at token time. Renew SSO sessions separately and use a pre-authenticated session when MFA input is unavailable.
+
+**Use only trusted AWS configurations.** Profiles with `credential_process` run an external program to obtain credentials.
+
+The deprecated `mesheryctl system config eks` command uses the same authentication settings.
 
 Meshery UI is available on your local machine at [`http://localhost:9081`](http://localhost:9081).
 

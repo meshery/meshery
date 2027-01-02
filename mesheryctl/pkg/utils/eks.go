@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/gofrs/flock"
 	"github.com/pkg/errors"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
@@ -36,32 +38,61 @@ type eksDescribeClusterAPI interface {
 // credential chain, describes the requested EKS cluster, and merges its
 // connection details into the specified kubeconfig.
 func ProvisionEKSCluster(ctx context.Context, region string, clusterName string, kubeconfigPath string) (string, error) {
+	result, err := ProvisionEKSForRegistration(ctx, region, clusterName, kubeconfigPath)
+	return result.ContextName, err
+}
+
+// EKSProvisionResult records which authentication mode wrote the context.
+type EKSProvisionResult struct {
+	ContextName string
+	Legacy      bool
+}
+
+// ProvisionEKSForRegistration returns the mode used by this invocation, even
+// if another process replaces the kubeconfig before registration.
+func ProvisionEKSForRegistration(ctx context.Context, region, clusterName, kubeconfigPath string) (EKSProvisionResult, error) {
 	return provisionEKSClusterWithOptions(ctx, region, clusterName, kubeconfigPath)
 }
 
-func provisionEKSClusterWithOptions(ctx context.Context, region string, clusterName string, kubeconfigPath string, options ...func(*config.LoadOptions) error) (string, error) {
-	if _, err := exec.LookPath("aws"); err != nil {
-		return "", err
+func provisionEKSClusterWithOptions(ctx context.Context, region string, clusterName string, kubeconfigPath string, options ...func(*config.LoadOptions) error) (EKSProvisionResult, error) {
+	mode := os.Getenv("MESHERYCTL_EKS_AUTH_MODE")
+	switch mode {
+	case "", "native":
+	case "aws":
+		if _, err := exec.LookPath("aws"); err != nil {
+			return EKSProvisionResult{}, err
+		}
+	default:
+		return EKSProvisionResult{}, errors.New("MESHERYCTL_EKS_AUTH_MODE must be native or aws")
 	}
 
-	profile := os.Getenv("AWS_PROFILE")
-	if profile == "" {
-		profile = os.Getenv("AWS_DEFAULT_PROFILE")
-	}
-
+	profile := eksProfile()
 	cfg, err := loadEKSConfig(ctx, region, profile, options...)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to load AWS SDK configuration")
+		return EKSProvisionResult{}, errors.Wrap(err, "failed to load AWS SDK configuration")
 	}
 
-	return provisionEKSCluster(
+	legacy := mode == "aws"
+	name, err := provisionEKSCluster(
 		ctx,
 		region,
 		clusterName,
 		kubeconfigPath,
 		profile,
+		legacy,
 		eks.NewFromConfig(cfg),
 	)
+	if err != nil {
+		return EKSProvisionResult{}, err
+	}
+	return EKSProvisionResult{ContextName: name, Legacy: legacy}, nil
+}
+
+func eksProfile() string {
+	if profile := os.Getenv("AWS_PROFILE"); profile != "" {
+		return profile
+	}
+	return os.Getenv("AWS_DEFAULT_PROFILE")
 }
 
 func loadEKSConfig(ctx context.Context, region string, profile string, options ...func(*config.LoadOptions) error) (aws.Config, error) {
@@ -101,7 +132,7 @@ func loadEKSConfig(ctx context.Context, region string, profile string, options .
 
 // provisionEKSCluster describes and validates the cluster, builds its
 // kubeconfig entries, and merges them into the existing kubeconfig.
-func provisionEKSCluster(ctx context.Context, region string, clusterName string, kubeconfigPath string, profile string, eksClient eksDescribeClusterAPI) (string, error) {
+func provisionEKSCluster(ctx context.Context, region string, clusterName string, kubeconfigPath string, profile string, legacy bool, eksClient eksDescribeClusterAPI) (string, error) {
 	describeOutput, err := eksClient.DescribeCluster(
 		ctx,
 		&eks.DescribeClusterInput{
@@ -141,18 +172,8 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 		return "", fmt.Errorf("EKS cluster %q has no endpoint", clusterName)
 	}
 
-	endpointURL, err := url.ParseRequestURI(endpoint)
-	if err != nil ||
-		endpointURL.Scheme != "https" ||
-		endpointURL.Hostname() == "" ||
-		endpointURL.User != nil ||
-		endpointURL.RawQuery != "" ||
-		endpointURL.Fragment != "" {
-		return "", fmt.Errorf(
-			"EKS cluster %q has invalid endpoint %q",
-			clusterName,
-			endpoint,
-		)
+	if !validEKSOrigin(endpoint) {
+		return "", fmt.Errorf("EKS cluster %q has invalid endpoint", clusterName)
 	}
 
 	if cluster.CertificateAuthority == nil ||
@@ -223,24 +244,40 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 		clusterFlag = "--cluster-id"
 	}
 
-	execArgs := []string{
-		"--region", region,
-		"eks", "get-token",
-		clusterFlag, clusterIdentifier,
-		"--output", "json",
+	plugin := &clientcmdapi.ExecConfig{APIVersion: "client.authentication.k8s.io/v1"}
+	if legacy {
+		plugin.Command = "aws"
+		plugin.Args = []string{"--region", region, "eks", "get-token", clusterFlag, clusterIdentifier, "--output", "json"}
+		plugin.InteractiveMode = clientcmdapi.NeverExecInteractiveMode
+	} else {
+		plugin.Command = "mesheryctl"
+		plugin.Args = []string{
+			"eks", "get-token", "--region", region, clusterFlag, clusterIdentifier,
+			"--cluster-sha256", eksClusterHash(region, clusterIdentifier, endpoint, caData),
+		}
+		plugin.ProvideClusterInfo = true
+		plugin.InteractiveMode = clientcmdapi.IfAvailableExecInteractiveMode
 	}
-
-	authInfo := clientcmdapi.NewAuthInfo()
-	authInfo.Exec = &clientcmdapi.ExecConfig{
-		APIVersion:      "client.authentication.k8s.io/v1",
-		Command:         "aws",
-		Args:            execArgs,
-		InteractiveMode: clientcmdapi.NeverExecInteractiveMode,
-	}
-
 	if profile != "" {
-		authInfo.Exec.Args = append(authInfo.Exec.Args, "--profile", profile)
+		plugin.Args = append(plugin.Args, "--profile", profile)
 	}
+	if !legacy {
+		// credential_process can inspect either variable, even when --profile
+		// selects the SDK profile. ExecEnvVar cannot express an unset variable.
+		var unset []string
+		for _, name := range []string{"AWS_PROFILE", "AWS_DEFAULT_PROFILE"} {
+			value, ok := os.LookupEnv(name)
+			plugin.Env = append(plugin.Env, clientcmdapi.ExecEnvVar{Name: name, Value: value})
+			if !ok {
+				unset = append(unset, name)
+			}
+		}
+		plugin.Env = append(plugin.Env, clientcmdapi.ExecEnvVar{
+			Name: "MESHERYCTL_EKS_UNSET_PROFILES", Value: strings.Join(unset, ","),
+		})
+	}
+	authInfo := clientcmdapi.NewAuthInfo()
+	authInfo.Exec = plugin
 	eksConfig.AuthInfos[clusterARN] = authInfo
 
 	eksContext := clientcmdapi.NewContext()
@@ -253,6 +290,25 @@ func provisionEKSCluster(ctx context.Context, region string, clusterName string,
 		return "", err
 	}
 	return clusterARN, nil
+}
+
+// Accept only HTTPS origins here. MeshKit checks AWS domains and signing
+// regions when the exec plugin requests a token.
+func validEKSOrigin(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil || strings.TrimSuffix(endpoint, "/") != "https://"+u.Host {
+		return false
+	}
+	host := u.Hostname()
+	return (u.Host == host || u.Host == host+":443") &&
+		len(validation.IsDNS1123Subdomain(strings.ToLower(strings.TrimSuffix(host, ".")))) == 0
+}
+
+// Bind the exec arguments to the cluster details validated at discovery.
+// Like any exec plugin, this requires a trusted kubeconfig.
+func eksClusterHash(region, id, endpoint string, ca []byte) string {
+	data := fmt.Sprintf("%s\x00%s\x00%s\x00%s", region, id, endpoint, ca)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(data)))
 }
 
 // resolveKubeconfigPath resolves a kubeconfig symlink without requiring
@@ -411,4 +467,78 @@ func mergeEKSKubeConfig(ctx context.Context, path string, eksConfig *clientcmdap
 	}
 
 	return nil
+}
+
+// isNativeEKSAuth matches the exec command written by native EKS provisioning.
+func isNativeEKSAuth(auth *clientcmdapi.AuthInfo) bool {
+	if auth == nil || auth.Exec == nil {
+		return false
+	}
+	e := auth.Exec
+	// Kubeconfigs can move between Windows and Unix. Global flags may
+	// precede the command or appear between the two subcommands.
+	name := filepath.Base(strings.ReplaceAll(e.Command, `\`, "/"))
+	if !strings.EqualFold(name, "mesheryctl") && !strings.EqualFold(name, "mesheryctl.exe") {
+		return false
+	}
+	seenEKS := false
+	for _, arg := range e.Args {
+		if arg == "eks" {
+			seenEKS = true
+		} else if seenEKS && arg == "get-token" {
+			return true
+		}
+	}
+	return false
+}
+
+// withoutNativeEKS filters the upload copy, leaving local credentials in place.
+func withoutNativeEKS(data []byte) ([]byte, error) {
+	cfg, err := clientcmd.Load(data)
+	if err != nil {
+		return nil, err
+	}
+	users, clusters := make(map[string]bool), make(map[string]bool)
+	for name, auth := range cfg.AuthInfos {
+		if isNativeEKSAuth(auth) {
+			users[name] = true
+			// Only generated EKS ARN keys link a user to a cluster after
+			// its context has been deleted. Other names are independent.
+			if id, err := arn.Parse(name); err == nil && id.Service == "eks" &&
+				strings.HasPrefix(id.Resource, "cluster/") && id.Resource != "cluster/" {
+				clusters[name] = true
+			}
+			delete(cfg.AuthInfos, name)
+		}
+	}
+	if len(users) == 0 {
+		return data, nil
+	}
+	// Include aliases, even if the local context or cluster was renamed.
+	for _, ctx := range cfg.Contexts {
+		if users[ctx.AuthInfo] && ctx.Cluster != "" {
+			clusters[ctx.Cluster] = true
+		}
+	}
+	for name := range clusters {
+		delete(cfg.Clusters, name)
+	}
+	excludedUsers := make(map[string]bool)
+	for name, ctx := range cfg.Contexts {
+		if users[ctx.AuthInfo] || clusters[ctx.Cluster] {
+			excludedUsers[ctx.AuthInfo] = true
+			delete(cfg.Contexts, name)
+		}
+	}
+	if _, ok := cfg.Contexts[cfg.CurrentContext]; !ok {
+		cfg.CurrentContext = ""
+	}
+	// Keep credentials shared with a retained context.
+	for _, ctx := range cfg.Contexts {
+		delete(excludedUsers, ctx.AuthInfo)
+	}
+	for name := range excludedUsers {
+		delete(cfg.AuthInfos, name)
+	}
+	return clientcmd.Write(*cfg)
 }

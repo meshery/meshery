@@ -25,6 +25,11 @@ export interface PerformanceFormSetters {
   url: string;
   getUrl?: () => string;
   additionalOptions: string;
+  beginAdditionalOptionsEdit: () => number;
+  isAdditionalOptionsEditCurrent: (version: number) => boolean;
+  beginCaCertificateEdit: () => number;
+  isCaCertificateEditCurrent: (version: number) => boolean;
+  onCaCertificateReadError?: (fileName: string, reason: 'error' | 'abort') => void;
 }
 
 export const shouldDisablePerformanceTest = (url: string, additionalOptions: unknown) => {
@@ -64,6 +69,11 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
     url,
     getUrl,
     additionalOptions,
+    beginAdditionalOptionsEdit,
+    isAdditionalOptionsEditCurrent,
+    beginCaCertificateEdit,
+    isCaCertificateEditCurrent,
+    onCaCertificateReadError,
   } = setters;
   let currentUrl = url;
   const getCurrentUrl = () => (getUrl ? getUrl() : currentUrl);
@@ -78,13 +88,21 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
       if (!event.target.files?.length) return;
 
       const file = event.target.files[0];
+      const editVersion = beginCaCertificateEdit();
       const reader = new FileReader();
       reader.addEventListener('load', (evt: any) => {
+        if (!isCaCertificateEditCurrent(editVersion)) return;
         setCaCertificate({
           name: file.name,
           file: evt?.target?.result,
         });
       });
+      const handleReadFailure = (reason: 'error' | 'abort') => {
+        if (!isCaCertificateEditCurrent(editVersion)) return;
+        onCaCertificateReadError?.(file.name, reason);
+      };
+      reader.addEventListener('error', () => handleReadFailure('error'));
+      reader.addEventListener('abort', () => handleReadFailure('abort'));
       reader.readAsText(file);
     }
 
@@ -114,8 +132,10 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
         // Handle file upload
         const file = event.target.files?.[0];
         if (file) {
+          const editVersion = beginAdditionalOptionsEdit();
           const reader = new FileReader();
           reader.onload = (uploadEvent: any) => {
+            if (!isAdditionalOptionsEditCurrent(editVersion)) return;
             try {
               const fileContent = uploadEvent?.target?.result ?? '';
               // Validate JSON (empty file means no options, matching typed input)
@@ -133,6 +153,7 @@ export const createPerformanceFormChangeHandler = (setters: PerformanceFormSette
         }
       } else {
         // Handle text input
+        beginAdditionalOptionsEdit();
         try {
           // empty text input exception
           if (value !== '') JSON.parse(value);

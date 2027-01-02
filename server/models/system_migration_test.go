@@ -187,6 +187,9 @@ func TestWorkspaceDesignMappingIndexFreshUpgradeAndReset(t *testing.T) {
 	if err := db.Exec("DROP INDEX " + index).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Exec("DROP INDEX IF EXISTS idx_ws_design_mappings_active_unique").Error; err != nil {
+		t.Fatal(err)
+	}
 	ws, design, other := mustUUID(t), mustUUID(t), mustUUID(t)
 	for _, row := range []struct {
 		design  uuid.UUID

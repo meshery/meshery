@@ -87,6 +87,10 @@ You might attempt to transition to Connected state but the connection is unavail
 
 _Connections like **Registration of Meshery server with remote provider** (and few other connection types) can self transition to the valid states._
 
+## Renaming Connections
+
+A connection's name is what Meshery UI shows for it. It starts out as the name Meshery discovered (for a Kubernetes cluster, the name of its kubeconfig context) or the name you gave it in the Connection Wizard. To change it, open **Lifecycle → Connections**, hover over the connection and click the pencil button that appears next to its name, type the new name and press **Enter** (or click the check mark). Press **Escape**, or click the close button, to keep the old name. Renaming keeps the connection's ID, so its environments, credential and state stay as they were. A name cannot be blank, and leading and trailing spaces are removed. For a Kubernetes connection this is the same name you can change in its **Configure** dialog, and renaming does not change the cluster it points to. Renaming needs permission to edit connections, and a deleted connection cannot be renamed.
+
 ## Registering Connections with Remote Providers
 
 {{% alert color="info" title="Use the Connection Wizard" %}}

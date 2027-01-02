@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -127,8 +126,8 @@ mesheryctl model build [model-name]/[model-version]
 						errBuildModelPathAsVersion,
 						inputParam,
 						version,
-						shellQuote(version),
-						shellQuote(filepath.Join(cmdModelBuildFlagsProvided.Path, name)),
+						utils.ShellQuote(version),
+						utils.ShellQuote(filepath.Join(cmdModelBuildFlagsProvided.Path, name)),
 					),
 				)
 			}
@@ -312,29 +311,6 @@ func isModelDirectory(versionDir, name, version string) (bool, error) {
 	return slices.Contains(declared, version), nil
 }
 
-// shellQuote returns s as a single word of the suggested command, quoted only when it holds
-// whitespace or characters special to the shell, for the shell of the platform mesheryctl runs on.
-func shellQuote(s string) string {
-	return shellQuoteFor(runtime.GOOS, s)
-}
-
-// shellQuoteFor quotes s for the shells of goos. On Windows it uses double quotes, which group
-// a word in cmd.exe, PowerShell and Git Bash alike and need no escaping, as Windows paths cannot
-// contain a double quote; % (cmd.exe) and $ or ` (PowerShell) are still expanded inside them.
-// Elsewhere it uses POSIX single quotes (sh, bash, zsh), inside which nothing is expanded.
-func shellQuoteFor(goos, s string) string {
-	if goos == "windows" {
-		if s != "" && windowsShellSafe.MatchString(s) {
-			return s
-		}
-		return `"` + s + `"`
-	}
-	if s != "" && shellSafe.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // declaredModelNames returns the model names declared by the model definitions in dir, directly
 // or one level down, as found by hasModelDefinition. A definition that cannot be parsed is skipped,
 // as the build itself does not parse definitions.
@@ -482,8 +458,6 @@ func buildModelCompileImageName(name string, version string, extension string) s
 var (
 	ociRepositoryNamePattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$`)
 	ociRepositoryNameInvalid = regexp.MustCompile(`[^a-z0-9]+`)
-	shellSafe                = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
-	windowsShellSafe         = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./\\-]+$`)
 )
 
 const (

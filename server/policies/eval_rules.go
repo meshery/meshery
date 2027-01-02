@@ -1095,22 +1095,42 @@ func matchComponentPairs(
 			if !isRelationshipFeasible(toSel, compTo) {
 				continue
 			}
-			if isRelationshipDenied(compFrom, compTo, deny) {
-				continue
-			}
-			if namespaceScoped(relDef, fromSel, toSel) && inDifferentNamespaces(compFrom, compTo, design) {
-				continue
-			}
-			if !certManagerComponentsMatch(compFrom, compTo, relDef, design) {
-				continue
-			}
-			if !matchingMutators(compFrom, compTo, fromSel, toSel, relDef, design) {
+			if pairMismatch(compFrom, compTo, fromSel, toSel, deny, relDef, design) != noMismatch {
 				continue
 			}
 			results = append(results, buildIdentifiedRelationship(fromSel, toSel, compFrom.ID.String(), compTo.ID.String(), relDef))
 		}
 	}
 	return results
+}
+
+// pairMismatch returns the first check that rejects a pair whose components
+// each match their own selector.
+func pairMismatch(
+	compFrom, compTo *component.ComponentDefinition,
+	fromSel, toSel relationship.SelectorItem,
+	deny *relationship.Selector,
+	relDef *relationship.RelationshipDefinition,
+	design *pattern.PatternFile,
+) mismatch {
+	if isRelationshipDenied(compFrom, compTo, deny) {
+		return deniedMismatch
+	}
+	if namespaceScoped(relDef, fromSel, toSel) && inDifferentNamespaces(compFrom, compTo, design) {
+		return namespaceMismatch
+	}
+	if !certManagerComponentsMatch(compFrom, compTo, relDef, design) {
+		return kindMismatch
+	}
+	unmatched, ok := matchingMutatorsWithRelDef(compFrom, compTo, fromSel, toSel, relDef, design)
+	switch {
+	case ok:
+		return noMismatch
+	case unmatched < 0:
+		return noRefsMismatch
+	default:
+		return valueMismatch
+	}
 }
 
 // componentNamespace returns the configured metadata.namespace of a component.
@@ -1206,19 +1226,29 @@ func refsCompareNamespace(refs [][]string) bool {
 }
 
 // matchingMutators checks if the mutator/mutated refs of two components match.
+// When they don't, unmatched is the index of the first ref pair whose values
+// differ, or -1 if the selectors declare no refs to compare.
 func matchingMutators(
+	compFrom, compTo *component.ComponentDefinition,
+	fromClause, toClause relationship.SelectorItem,
+	design *pattern.PatternFile,
+) (unmatched int, ok bool) {
+	return matchingMutatorsWithRelDef(compFrom, compTo, fromClause, toClause, nil, design)
+}
+
+func matchingMutatorsWithRelDef(
 	compFrom, compTo *component.ComponentDefinition,
 	fromClause, toClause relationship.SelectorItem,
 	relDef *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
-) bool {
+) (unmatched int, ok bool) {
 	if fromClause.RelationshipDefinitionSelectorsPatch == nil || toClause.RelationshipDefinitionSelectorsPatch == nil {
-		return false
+		return -1, false
 	}
 
 	mutatorRefs, mutatedRefs, mutatorComp, mutatedComp := resolveMutatorMutatedRefs(fromClause.RelationshipDefinitionSelectorsPatch, toClause.RelationshipDefinitionSelectorsPatch, compFrom, compTo)
 	if mutatorRefs == nil || mutatedRefs == nil {
-		return false
+		return -1, false
 	}
 
 	count := len(mutatorRefs)
@@ -1226,7 +1256,7 @@ func matchingMutators(
 		count = len(mutatedRefs)
 	}
 	if count == 0 {
-		return false
+		return -1, false
 	}
 
 	strategies := getMatchStrategyForSelector(fromClause)
@@ -1263,10 +1293,10 @@ func matchingMutators(
 			}
 		}
 		if !matchedAny {
-			return false
+			return i, false
 		}
 	}
-	return true
+	return -1, true
 }
 
 // getMatchStrategyForSelector returns the match strategy matrix from a selector item.

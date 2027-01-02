@@ -13,7 +13,9 @@ A Meshery Design is the primary unit of configuration management in Meshery. It 
 
 See [Meshery Designs]({{< ref "concepts/logical/designs.md" >}}) for a full description of design capabilities.
 
-Start with [Meshery installed]({{< ref "installation/_index.md" >}}) and running. Use Kanvas Designer for a visual canvas, or use the built-in Design Configurator to fill in component forms and edit YAML.
+To follow the Kanvas examples without installing Meshery, sign in to the [Meshery Playground]({{< ref "installation/playground.md" >}}). If you prefer to run your own instance, [install Meshery]({{< ref "installation/_index.md" >}}) and start it before continuing.
+
+Use Kanvas Designer for a visual canvas, or use the built-in Design Configurator to fill in component forms and edit YAML.
 
 ## Create an annotation-only diagram in Kanvas
 
@@ -85,6 +87,10 @@ Choose another category or model at any time to add components from it to the sa
 - For a design you opened from the list, click the **Update Design** icon to save your changes, or **Save Design as New File** to save a copy.
 
 Return to **Configuration** > **Designs** and find the saved design. In table view, open its row action menu. In grid view, use the card's **Action** control. Choose **Validate Design**. This requires the **Validate Design** permission and checks component configuration against available schemas. You can save and validate without a connected Kubernetes cluster.
+
+## Editing a design from its card
+
+In grid view you can edit a design's YAML on its card. An edit you have not saved stays with the card while you search, change pages or switch to table view, and it is there again when the card is shown. Save it before you leave the Designs page or reload it, because unsaved edits are not kept after that. If the design was changed by someone else after you started editing, Meshery does not save over it.
 
 ## Editing YAML directly
 

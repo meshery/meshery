@@ -548,3 +548,30 @@ func keys(m map[string]any) []string {
 	}
 	return out
 }
+
+func TestDesignLintRejectsAFileWithNoDesign(t *testing.T) {
+	for name, content := range map[string]string{
+		"empty":           "",
+		"whitespace only": "  \n\t\n",
+		"comments only":   "# a design goes here\n",
+		"null":            "null\n",
+		"tilde":           "~\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := runLint(t, content, "text", false)
+			require.Error(t, err)
+			require.Equal(t, ErrInvalidDesignFileCode, meshkiterrors.GetCode(err))
+			require.Contains(t, meshkiterrors.GetSDescription(err), "design file is empty")
+			require.False(t, errors.Is(err, errLintFailed), "an empty file is an input error, not a lint finding")
+			require.Empty(t, out, "no report is written for a file that holds no design")
+		})
+	}
+}
+
+func TestDesignLintStillAcceptsADesignWithNoComponents(t *testing.T) {
+	// Meshery creates designs with a name and no components yet, so lint must
+	// keep treating them as valid; only a file with no design at all is rejected.
+	out, err := runLint(t, "name: blank design\n", "text", false)
+	require.NoError(t, err)
+	require.Contains(t, out, "no issues found")
+}
