@@ -1,3 +1,4 @@
+import { isSoftDeleted } from '../../utils/isSoftDeleted';
 import {
   useGetEventsOfWorkspaceQuery,
   useAssignDesignToWorkspaceMutation,

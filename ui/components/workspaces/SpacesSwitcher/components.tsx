@@ -1,3 +1,4 @@
+import { isSoftDeleted } from '../../../utils/isSoftDeleted';
 import { Keys } from '@meshery/schemas/permissions';
 import {
   Autocomplete,
@@ -135,7 +136,7 @@ export const UserSearchAutoComplete = ({ handleAuthorChange }) => {
               </Box>
             </Grid2>
             <Grid2 size={{ sx: 12 }}>
-              {option.deletedAt?.Valid ? (
+              {isSoftDeleted(option.deletedAt) ? (
                 <Typography variant="body2" color="text.secondary">
                   {option.email} (deleted)
                 </Typography>
