@@ -5,6 +5,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const can = vi.fn(() => true);
 const getEnvironmentConnectionsQuery = vi.fn();
+const useThemeMock = vi.fn(() => ({
+  palette: {
+    mode: 'light',
+    common: { white: '#ffffff' },
+    background: { neutral: { default: 'neutral' } },
+    icon: { default: '#333333', secondary: 'secondary' },
+  },
+}));
 
 vi.mock('../../rtk-query/environments', () => ({
   useGetEnvironmentConnectionsQuery: (...args: unknown[]) =>
@@ -25,8 +33,12 @@ vi.mock('@sistent/sistent', () => {
   };
 
   return {
-    DeleteIcon: () => <svg data-testid="delete-icon" />,
-    EditIcon: () => <svg data-testid="edit-icon" />,
+    DeleteIcon: ({ fill, style }: any) => (
+      <svg data-testid="delete-icon" data-fill={fill} style={style} />
+    ),
+    EditIcon: ({ fill, style }: any) => (
+      <svg data-testid="edit-icon" data-fill={fill} style={style} />
+    ),
     Grid2: ({ children, ...props }: any) => <div {...props}>{children}</div>,
     SyncAltIcon: () => <svg data-testid="sync-icon" />,
     IconButton: ({ children, onClick, disabled, ...props }: any) => (
@@ -40,12 +52,7 @@ vi.mock('@sistent/sistent', () => {
       </div>
     ),
     Typography: ({ children, ...props }: any) => <div {...props}>{children}</div>,
-    useTheme: () => ({
-      palette: {
-        background: { neutral: { default: 'neutral' } },
-        icon: { secondary: 'secondary' },
-      },
-    }),
+    useTheme: () => useThemeMock(),
     styled,
   };
 });
@@ -171,6 +178,15 @@ describe('EnvironmentCard', () => {
     can.mockReturnValue(true);
     getEnvironmentConnectionsQuery.mockReset();
     getEnvironmentConnectionsQuery.mockReturnValue({ data: { totalCount: 7 }, isError: false });
+    useThemeMock.mockReset();
+    useThemeMock.mockReturnValue({
+      palette: {
+        mode: 'light',
+        common: { white: '#ffffff' },
+        background: { neutral: { default: 'neutral' } },
+        icon: { default: '#333333', secondary: 'secondary' },
+      },
+    });
   });
 
   it('renders the environment name, description and connections count', () => {
@@ -413,5 +429,85 @@ describe('EnvironmentCard', () => {
       { environmentId: '' },
       { skip: true },
     );
+  });
+
+  it('uses white fill for Edit and Delete icons on card back in Light Mode', () => {
+    useThemeMock.mockReturnValue({
+      palette: {
+        mode: 'light',
+        common: { white: '#ffffff' },
+        background: { neutral: { default: 'neutral' } },
+        icon: { default: '#333333', secondary: 'secondary' },
+      },
+    });
+
+    render(
+      <EnvironmentCard
+        environmentDetails={baseEnvironment}
+        selectedEnvironments={[]}
+        onDelete={() => {}}
+        onEdit={() => {}}
+        onSelect={() => {}}
+        onAssignConnection={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('edit-icon')).toHaveAttribute('data-fill', '#ffffff');
+    expect(screen.getByTestId('delete-icon')).toHaveAttribute('data-fill', '#ffffff');
+  });
+
+  it('uses white fill for Edit and Delete icons on card back in Dark Mode', () => {
+    useThemeMock.mockReturnValue({
+      palette: {
+        mode: 'dark',
+        common: { white: '#ffffff' },
+        background: { neutral: { default: 'neutral' } },
+        icon: { default: '#cccccc', secondary: 'secondary' },
+      },
+    });
+
+    render(
+      <EnvironmentCard
+        environmentDetails={baseEnvironment}
+        selectedEnvironments={[]}
+        onDelete={() => {}}
+        onEdit={() => {}}
+        onSelect={() => {}}
+        onAssignConnection={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('edit-icon')).toHaveAttribute('data-fill', '#ffffff');
+    expect(screen.getByTestId('delete-icon')).toHaveAttribute('data-fill', '#ffffff');
+  });
+
+  it('sets Edit and Delete icon opacity to 0.5 when selected and 1 when unselected', () => {
+    const { rerender } = render(
+      <EnvironmentCard
+        environmentDetails={baseEnvironment}
+        selectedEnvironments={[baseEnvironment.id]}
+        onDelete={() => {}}
+        onEdit={() => {}}
+        onSelect={() => {}}
+        onAssignConnection={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('edit-icon')).toHaveStyle({ opacity: '0.5' });
+    expect(screen.getByTestId('delete-icon')).toHaveStyle({ opacity: '0.5' });
+
+    rerender(
+      <EnvironmentCard
+        environmentDetails={baseEnvironment}
+        selectedEnvironments={[]}
+        onDelete={() => {}}
+        onEdit={() => {}}
+        onSelect={() => {}}
+        onAssignConnection={() => {}}
+      />,
+    );
+
+    expect(screen.getByTestId('edit-icon')).toHaveStyle({ opacity: '1' });
+    expect(screen.getByTestId('delete-icon')).toHaveStyle({ opacity: '1' });
   });
 });

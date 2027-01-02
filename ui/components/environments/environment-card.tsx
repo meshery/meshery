@@ -240,8 +240,16 @@ const EnvironmentCard = ({
                     permissionKey={Keys.WorkspaceManagementEditEnvironment}
                   >
                     <EditIcon
-                      style={{ ...iconMedium, margin: '0 2px' }}
-                      fill={theme?.palette?.icon?.default}
+                      style={{
+                        ...iconMedium,
+                        margin: '0 2px',
+                        opacity:
+                          selectedEnvironments?.filter((id) => id == environmentDetails.id)
+                            .length === 1
+                            ? 0.5
+                            : 1,
+                      }}
+                      fill={theme.palette.common.white}
                     />
                   </IconButton>
                 </CustomTooltip>
@@ -258,8 +266,16 @@ const EnvironmentCard = ({
                     permissionKey={Keys.WorkspaceManagementDeleteEnvironment}
                   >
                     <DeleteIcon
-                      style={{ ...iconMedium, margin: '0 2px' }}
-                      fill={theme?.palette?.icon?.default}
+                      style={{
+                        ...iconMedium,
+                        margin: '0 2px',
+                        opacity:
+                          selectedEnvironments?.filter((id) => id == environmentDetails.id)
+                            .length === 1
+                            ? 0.5
+                            : 1,
+                      }}
+                      fill={theme.palette.common.white}
                     />
                   </IconButton>
                 </CustomTooltip>
