@@ -177,11 +177,11 @@ func TestPortForwardAddressAndURL(t *testing.T) {
 
 func TestNewPortForwardResolvesMesheryPort(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		env       []corev1.EnvVar
-		ports     []corev1.ContainerPort
-		explicit  int
-		want      int
+		name     string
+		env      []corev1.EnvVar
+		ports    []corev1.ContainerPort
+		explicit int
+		want     int
 	}{
 		{name: "named HTTP listener", ports: []corev1.ContainerPort{{Name: "http", Protocol: corev1.ProtocolTCP, ContainerPort: 9090}}, want: 9090},
 		{name: "unnamed listener configured by PORT", env: []corev1.EnvVar{{Name: "PORT", Value: "9090"}}, ports: []corev1.ContainerPort{{Protocol: corev1.ProtocolTCP, ContainerPort: 9090}}, want: 9090},
