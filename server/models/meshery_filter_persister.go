@@ -197,8 +197,17 @@ func (mfp *MesheryFilterPersister) CloneMesheryFilter(filterID string, cloneFilt
 
 // DeleteMesheryFilter takes in a profile id and delete it if it already exists
 func (mfp *MesheryFilterPersister) DeleteMesheryFilter(id core.Uuid) ([]byte, error) {
-	filter := MesheryFilter{ID: &id}
-	res := mfp.DB.Delete(&filter)
+	// Load the row first so the response describes what was deleted.
+	filter := MesheryFilter{}
+	res := mfp.DB.Where("id = ?", id).Limit(1).Find(&filter)
+	if res.Error != nil {
+		return nil, ErrDBRead(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return nil, ErrResultNotFound(fmt.Errorf("filter %s not found", id.String()))
+	}
+
+	res = mfp.DB.Delete(&filter)
 	if res.Error != nil {
 		return nil, ErrDBDelete(res.Error, id.String())
 	}
