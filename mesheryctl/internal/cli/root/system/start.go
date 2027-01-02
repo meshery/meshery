@@ -39,6 +39,10 @@ import (
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	helmrelease "helm.sh/helm/v3/pkg/release"
+	helmstorage "helm.sh/helm/v3/pkg/storage"
+	helmdriver "helm.sh/helm/v3/pkg/storage/driver"
+	"k8s.io/client-go/kubernetes"
 )
 
 // flags
@@ -743,6 +747,23 @@ func init() {
 	startCmd.PersistentFlags().StringVar(&systemStart.Provider, "provider", "", "(optional) Defaults to the provider specified in the current context")
 }
 
+// releaseDeployed reports whether the newest revision of a Helm release is deployed.
+func releaseDeployed(client kubernetes.Interface, namespace, name string) bool {
+	release, err := helmstorage.Init(helmdriver.NewSecrets(client.CoreV1().Secrets(namespace))).Last(name)
+	// If the release cannot be read, let the install run and report the problem.
+	return err == nil && release.Info != nil && release.Info.Status == helmrelease.StatusDeployed
+}
+
+// isReleaseDeployed is releaseDeployed on the cluster. Tests replace it.
+var isReleaseDeployed = func(kubeClient *meshkitkube.Client, name string) bool {
+	return releaseDeployed(kubeClient.KubeClient, utils.MesheryNamespace, name)
+}
+
+// applyHelmChartFn applies one Helm chart. Tests replace it.
+var applyHelmChartFn = func(kubeClient *meshkitkube.Client, cfg meshkitkube.ApplyHelmChartConfig) error {
+	return kubeClient.ApplyHelmChart(cfg)
+}
+
 // Apply Meshery helm charts
 func applyHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Context, mesheryImageVersion string, dryRun bool, act meshkitkube.HelmChartAction, callbackURL, providerURL string) error {
 	// Validate component references before starting
@@ -764,7 +785,17 @@ func applyHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Context, me
 	if act == meshkitkube.UNINSTALL {
 		action = "uninstall"
 	}
-	errServer := kubeClient.ApplyHelmChart(meshkitkube.ApplyHelmChartConfig{
+	// Helm refuses to install a release twice, so an install leaves a deployed one
+	// as it is. Changing its version or values is the job of `system update`. A dry
+	// run installs nothing, so it still renders the chart.
+	apply := func(cfg meshkitkube.ApplyHelmChartConfig) error {
+		if act == meshkitkube.INSTALL && !dryRun && isReleaseDeployed(kubeClient, cfg.ReleaseName) {
+			utils.Log.Infof("Helm release %q is already installed, leaving it as it is. To upgrade it, run `mesheryctl system update`.", cfg.ReleaseName)
+			return nil
+		}
+		return applyHelmChartFn(kubeClient, cfg)
+	}
+	errServer := apply(meshkitkube.ApplyHelmChartConfig{
 		Namespace:       utils.MesheryNamespace,
 		ReleaseName:     "meshery",
 		CreateNamespace: true,
@@ -779,7 +810,7 @@ func applyHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Context, me
 		DownloadLocation: path.Join(utils.MesheryFolder, utils.ManifestsFolder),
 		DryRun:           dryRun,
 	})
-	errOperator := kubeClient.ApplyHelmChart(meshkitkube.ApplyHelmChartConfig{
+	errOperator := apply(meshkitkube.ApplyHelmChartConfig{
 		Namespace:       utils.MesheryNamespace,
 		ReleaseName:     "meshery-operator",
 		CreateNamespace: true,
