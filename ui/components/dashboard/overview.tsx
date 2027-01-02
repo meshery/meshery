@@ -45,6 +45,7 @@ const Overview = ({ isEditMode }: { isEditMode?: boolean }) => {
       page: 0,
       pagesize: 'all',
       clusterIds: clusterIds,
+      includeLabels: false,
     },
     {
       skip: hasNoClusters,

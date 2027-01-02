@@ -40,12 +40,13 @@ const meshSyncApi = api
       }),
 
       getMeshSyncResourceKinds: builder.query({
-        query: ({ clusterIds = ['all'], namespaces = [], pagesize, order }) => {
+        query: ({ clusterIds = ['all'], namespaces = [], pagesize, order, includeLabels }) => {
           const params = urlEncodeParams({
             clusterId: clusterIds,
             namespace: namespaces,
             pagesize,
             order,
+            includeLabels,
           });
           return mesheryApiPath(`system/meshsync/resources/summary?${params}`);
         },
