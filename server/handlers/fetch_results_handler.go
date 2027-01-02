@@ -230,7 +230,9 @@ func (h *Handler) FetchSingleSmiResultHandler(w http.ResponseWriter, req *http.R
 		return
 	}
 
-	bdr, err := p.FetchSmiResult(req, q.Get("page"), q.Get("pageSize"), q.Get("search"), q.Get("order"), key)
+	pageSize := pageSizeQueryParam(q)
+
+	bdr, err := p.FetchSmiResult(req, q.Get("page"), pageSize, q.Get("search"), q.Get("order"), key)
 	if err != nil {
 		if h.log != nil {
 			h.log.Error(ErrFetchSMIResults(err))

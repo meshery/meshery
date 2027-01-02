@@ -12,6 +12,7 @@ vi.mock('../../../../../utils/hooks/useNotification', () => ({
   useNotification: () => ({ notify: vi.fn() }),
 }));
 
+import { getProcessedComponentsData } from '../../../../../utils/hooks/useMeshModelComponents';
 import useDesignLifecycle from './useDesignLifecycle';
 
 function definition(overrides: Record<string, unknown> = {}) {
@@ -293,4 +294,28 @@ describe('useDesignLifecycle onSettingsChange', () => {
       ],
     });
   });
+});
+
+it('saves only the resolved API version from a registry comparison in JSON and YAML', () => {
+  const model = {
+    ...definition().model,
+    registrant: { kind: 'github', hostname: 'github.com' },
+    model: { version: '1' },
+  };
+  const [group] = getProcessedComponentsData([
+    definition({ model }),
+    definition({ model, component: { kind: 'VirtualService', version: 'networking.istio.io/v1' } }),
+  ]);
+  const selected = group.components[0];
+  expect(group.versionsFor(selected)).toHaveLength(2);
+  const { result } = renderHook(() => useDesignLifecycle());
+  act(() => {
+    result.current.onSettingsChange(selected, { current: { referKey: 'ref-1' } })({
+      name: 'reviews',
+    });
+  });
+  expect(result.current.designYaml).toContain('version: networking.istio.io/v1');
+  for (const output of [result.current.designYaml, JSON.stringify(result.current.designJson)]) {
+    expect(output).not.toMatch(/v1alpha3|versionsFor|stability|availableVersions/);
+  }
 });

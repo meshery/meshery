@@ -8,6 +8,7 @@ import downloadContent from '../../../utils/fileDownloader';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { buildImportDesignRequestBody } from '../import-design-request';
 import { ACTION_TYPES } from './MesheryPatterns.constants';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 
 /**
  * Factory that returns the full set of CRUD / publish / clone / download
@@ -47,8 +48,19 @@ export function createPatternsActions(deps) {
   const handleError = (action) => (error) => {
     updateProgress({ showProgress: false });
 
+    let message;
+    if (typeof error === 'string' && error.trim().length > 0) {
+      message = `${action.error_msg}: ${error}`;
+    } else {
+      try {
+        ({ message } = formatApiError(error, action.error_msg));
+      } catch {
+        message = action.error_msg;
+      }
+    }
+
     notify({
-      message: `${action.error_msg}: ${error}`,
+      message,
       event_type: EVENT_TYPES.ERROR,
     });
   };
@@ -59,25 +71,39 @@ export function createPatternsActions(deps) {
     };
   }
 
-  const handleDeploy = async ({ design, selectedK8sContexts }) => {
+  const executeDeploymentMutation = async (
+    mutation,
+    actionType,
+    { design, selectedK8sContexts },
+  ) => {
     updateProgress({ showProgress: true });
-    await deployPatternMutation({
-      patternFile: encodeDesignFile(design),
-      patternId: design.id,
-      selectedK8sContexts,
-    });
-    updateProgress({ showProgress: false });
+    try {
+      const request = mutation({
+        patternFile: encodeDesignFile(design),
+        patternId: design.id,
+        selectedK8sContexts,
+      });
+      if (typeof request?.unwrap === 'function') {
+        await request.unwrap();
+      } else {
+        const result = await request;
+        if (result && typeof result === 'object' && 'error' in result && result.error) {
+          throw result.error;
+        }
+      }
+    } catch (error) {
+      handleError(actionType)(error);
+      throw error;
+    } finally {
+      updateProgress({ showProgress: false });
+    }
   };
 
-  const handleUndeploy = async ({ design, selectedK8sContexts }) => {
-    updateProgress({ showProgress: true });
-    await undeployPatternMutation({
-      patternFile: encodeDesignFile(design),
-      patternId: design.id,
-      selectedK8sContexts,
-    });
-    updateProgress({ showProgress: false });
-  };
+  const handleDeploy = (payload) =>
+    executeDeploymentMutation(deployPatternMutation, ACTION_TYPES.DEPLOY_PATTERN, payload);
+
+  const handleUndeploy = (payload) =>
+    executeDeploymentMutation(undeployPatternMutation, ACTION_TYPES.UNDEPLOY_PATTERN, payload);
 
   const handleUploadImport = () => {
     setImportModal({
@@ -171,7 +197,7 @@ export function createPatternsActions(deps) {
       .unwrap()
       .then(() => {
         updateProgress({ showProgress: false });
-        if (user.roleNames.includes('admin')) {
+        if (Array.isArray(user?.roleNames) && user.roleNames.includes('admin')) {
           notify({
             message: `${publishModal?.name} Design Published`,
             event_type: EVENT_TYPES.SUCCESS,
@@ -224,7 +250,15 @@ export function createPatternsActions(deps) {
     return response;
   }
 
-  async function handleSubmit({ data, id, name, type, metadata, catalogData }) {
+  async function handleSubmit({
+    data,
+    id,
+    name,
+    type,
+    metadata,
+    catalogData,
+    expectedUpdatedAt = undefined,
+  }) {
     if (type === FILE_OPS.DELETE) {
       const response = await showModal(1, name);
       if (!response || response === 'CANCEL') {
@@ -262,22 +296,25 @@ export function createPatternsActions(deps) {
       }
       updateProgress({ showProgress: true });
 
-      updatePattern({
+      // Resolves to the design the server stored, or undefined when the save failed.
+      return updatePattern({
         updateBody: JSON.stringify({
           id,
           name,
           designFile: design,
           catalogData,
+          expectedUpdatedAt,
         }),
       })
         .unwrap()
-        .then(() => {
+        .then((savedDesigns) => {
           updateProgress({ showProgress: false });
           notify({ message: `"${name}" Design updated`, event_type: EVENT_TYPES.SUCCESS });
+          return savedDesigns?.[0];
         })
         .catch((error) => {
           updateProgress({ showProgress: false });
-          handleError(ACTION_TYPES.UPDATE_PATTERN)(error);
+          handleError(ACTION_TYPES.UPDATE_PATTERN)(formatApiError(error).message);
         });
     }
 

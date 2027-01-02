@@ -53,6 +53,23 @@ func formatLatency(v *float64) string {
 	return strconv.FormatFloat(*v, 'f', -1, 64)
 }
 
+// formatRunDuration formats the runner's elapsed nanoseconds as seconds.
+func formatRunDuration(ns uint64) string {
+	if ns == 0 {
+		return "N/A"
+	}
+	const millisecond = uint64(time.Millisecond)
+	ms := ns / millisecond
+	if ns%millisecond >= millisecond/2 {
+		ms++
+	}
+	seconds := strconv.FormatUint(ms/millisecondsPerSecond, 10)
+	if fraction := ms % millisecondsPerSecond; fraction != 0 {
+		seconds += "." + strings.TrimRight(fmt.Sprintf("%03d", fraction), "0")
+	}
+	return seconds + "s"
+}
+
 type latencyPercentiles struct {
 	P50 *float64
 	P90 *float64
@@ -71,6 +88,7 @@ type resultStruct struct {
 	Duration      string
 	MesheryID     *core.Uuid
 	LoadGenerator string
+	RetCodes      map[string]int64
 }
 
 var (
@@ -87,6 +105,7 @@ var resultCmd = &cobra.Command{
 	Use:   "result [profile-name]",
 	Short: "List performance test results",
 	Long: `List all the available test results of a performance profile.
+	Duration is the runner's measured elapsed time in seconds, rounded to the nearest millisecond. A missing or zero measurement displays as N/A.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/perf/result`,
 	Args: cobra.MinimumNArgs(0),
 	Example: `
@@ -189,7 +208,7 @@ mesheryctl perf result saturday-profile --view
 				return err
 			}
 		} else if !viewSingleResult { // print all results
-			utils.PrintToTable([]string{"NAME", "MESH", "QPS", "DURATION", "P50 (MS)", "P99.9 (MS)", "START-TIME"}, data, nil)
+			utils.PrintToTable([]string{"NAME", "MESH", "QPS", "DURATION", "FAILED", "P50 (MS)", "P99.9 (MS)", "START-TIME"}, data, nil)
 		} else {
 			index := 0
 			// if more than one result exist ask for index
@@ -216,6 +235,9 @@ mesheryctl perf result saturday-profile --view
 			printf("Endpoint: %v\n", a.URL)
 			printf("QPS: %s\n", formatQPS(a.QPS))
 			printf("Test run duration: %v\n", a.Duration)
+			if failed, total := countFailedRequests(a.RetCodes); total > 0 {
+				printf("Failed requests: %d of %d (%s)\n", failed, total, formatStatusCodes(a.RetCodes))
+			}
 			printf(
 				"Latencies _ms: Avg: %v, Max: %v, Min: %v, P50: %s, P90: %s, P99: %s\n",
 				a.LatenciesMs.Average,
@@ -291,7 +313,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 			serviceMesh = result.Mesh
 		}
 		qps := formatQPS(result.RunnerResults.QPS)
-		duration := result.RunnerResults.RequestedDuration
+		duration := formatRunDuration(result.RunnerResults.ActualDuration)
 		percentiles := result.RunnerResults.DurationHistogram.Percentiles
 		// percentileValue looks a percentile up by its Percentile field
 		// instead of by slice position, so a list in any order (or with
@@ -325,7 +347,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 		if result.TestStartTime != nil {
 			startTime = result.TestStartTime.Format("2006-01-02 15:04:05")
 		}
-		data = append(data, []string{result.Name, serviceMesh, qps, duration, p50, p99_9, startTime})
+		data = append(data, []string{result.Name, serviceMesh, qps, duration, formatFailedRequests(result.RunnerResults.RetCodes), p50, p99_9, startTime})
 
 		// append data for extended output
 		name := "None"
@@ -359,7 +381,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 			Owner:    &owner,
 			URL:      url,
 			QPS:      result.RunnerResults.QPS,
-			Duration: result.RunnerResults.RequestedDuration,
+			Duration: duration,
 			LatenciesMs: &models.LatenciesMs{
 				Average: result.RunnerResults.DurationHistogram.Average * millisecondsPerSecond,
 				Max:     result.RunnerResults.DurationHistogram.Max * millisecondsPerSecond,
@@ -373,6 +395,7 @@ func performanceResultsToStringArrays(results []models.PerformanceResult) ([][]s
 			StartTime:     result.TestStartTime,
 			MesheryID:     &mesheryid,
 			LoadGenerator: loadGenerator,
+			RetCodes:      result.RunnerResults.RetCodes,
 		}
 
 		expendedData = append(expendedData, a)

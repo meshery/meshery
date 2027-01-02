@@ -463,13 +463,21 @@ const Description = ({ description }: { description?: string }) => {
   );
 };
 
-const TitleWithImg = ({ displayName, iconSrc }: { displayName?: string; iconSrc?: string }) => {
+export const TitleWithImg = ({
+  displayName,
+  iconSrc,
+}: {
+  displayName?: string;
+  iconSrc?: string;
+}) => {
   const normalizedIconSrc = normalizeStaticImagePath(iconSrc);
   return (
     <div style={{ display: 'flex', alignItems: 'center' }}>
       {normalizedIconSrc && (
+        // Decorative: the display name is right beside it.
         <img
           src={normalizedIconSrc}
+          alt=""
           height="32px"
           width="32px"
           style={{ objectFit: 'contain', marginRight: '0.6rem' }}

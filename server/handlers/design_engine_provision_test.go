@@ -247,3 +247,66 @@ func TestRejectAdapterComponentsForWait(t *testing.T) {
 		t.Fatalf("rejectAdapterComponentsForWait with only local components: %v", err)
 	}
 }
+
+func TestProvisionPerContextDependenciesRejectsAdapterHostBeforeAnyHost(t *testing.T) {
+	log, err := logger.New("provision-test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to build a logger: %v", err)
+	}
+
+	adapter, adapterHost := startProvisionAdapter(t)
+	var provisioned atomic.Int32
+	adapter.onProvision = func() { provisioned.Add(1) }
+
+	comp := mutateTestComponent("workload", "Deployment")
+	sap := &serviceActionProvider{log: log, userID: "user", patternName: "design", perContextDependencies: true}
+	_, err = sap.Provision(stages.CompConfigPair{
+		ContextID: "cluster-a",
+		Component: *comp,
+		Hosts:     []connection.Connection{{Kind: "kubernetes"}, adapterHost},
+	})
+	if err == nil || !strings.Contains(err.Error(), "per-context dependency evaluation is not supported for adapter-provisioned component workload") {
+		t.Fatalf("Provision error = %v, want the adapter component rejected", err)
+	}
+	if got := provisioned.Load(); got != 0 {
+		t.Errorf("the adapter was provisioned on %d time(s), want none", got)
+	}
+}
+
+func TestRejectAdapterComponentsForPerContextDependencies(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	localDef := seedWaitTestComponent(t, rm, "Namespace", "kubernetes", connection.Connection{
+		Name: "test-registrant", Kind: "kubernetes", Type: "platform", SubType: "orchestration",
+		Status: connection.ConnectionStatusConnected,
+	})
+	adapterDef := seedWaitTestComponent(t, rm, "Widget", "adapter-model", connection.Connection{
+		Name: "test-adapter", Kind: "adapter", Type: "platform", SubType: "orchestration",
+		Status:   connection.ConnectionStatusConnected,
+		Metadata: map[string]interface{}{"host_name": "127.0.0.1", "port": 10000},
+	})
+
+	local := mutateTestComponent("ns", "Namespace")
+	widget := mutateTestComponent("widget", "Widget")
+	data := &stages.Data{
+		Pattern: &pattern.PatternFile{
+			ID:         uuid.Must(uuid.NewV4()),
+			Name:       "per-context-test",
+			Components: []*component.ComponentDefinition{local, widget},
+		},
+		DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{
+			local.ID:  localDef,
+			widget.ID: adapterDef,
+		},
+	}
+
+	sap := &serviceActionProvider{registry: rm, perContextDependencies: true}
+	err := sap.rejectAdapterComponentsForPerContextDependencies(data)
+	if err == nil || !strings.Contains(err.Error(), "per-context dependency evaluation is not supported for adapter-provisioned components: widget") {
+		t.Fatalf("rejectAdapterComponentsForPerContextDependencies error = %v, want it to name the adapter component", err)
+	}
+
+	data.Pattern.Components = []*component.ComponentDefinition{local}
+	if err := sap.rejectAdapterComponentsForPerContextDependencies(data); err != nil {
+		t.Fatalf("rejectAdapterComponentsForPerContextDependencies with only local components: %v", err)
+	}
+}

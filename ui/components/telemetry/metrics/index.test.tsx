@@ -116,7 +116,7 @@ const readPanels = (connectionID: string, forceRefetch = false) =>
   store.dispatch(endpoint.initiate({ connectionID }, { subscribe: false, forceRefetch }));
 
 function setConnections(...ids: string[]) {
-  const connections = ids.map((id) => ({ id, name: id, kind: 'prometheus' }));
+  const connections = ids.map((id) => ({ id, name: id, kind: 'prometheus', status: 'connected' }));
   useGetConnectionsQuery.mockReturnValue({ data: { connections } });
 }
 
@@ -198,11 +198,55 @@ describe('TelemetryMetrics', () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
+  it('distinguishes no connected Prometheus connections from no connections', () => {
+    renderMetrics(
+      {},
+      {
+        data: {
+          connections: [
+            { id: 'reg', name: 'Registered Prometheus', kind: 'prometheus', status: 'registered' },
+          ],
+        },
+      },
+    );
+
+    expect(screen.getByTestId('telemetry-prometheus-no-connected')).toBeInTheDocument();
+    expect(screen.getByText('No connected Prometheus connections')).toBeInTheDocument();
+    expect(screen.queryByTestId('telemetry-prometheus-empty')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Add a Prometheus connection' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('offers only connected Prometheus connections in the picker', async () => {
+    const prod = new PanelServer([]);
+    renderMetrics(
+      { prod },
+      {
+        data: {
+          connections: [
+            { id: 'reg', name: 'Registered Prometheus', kind: 'prometheus', status: 'registered' },
+            { id: 'prod', name: 'Production', kind: 'prometheus', status: 'connected' },
+          ],
+        },
+      },
+    );
+
+    await screen.findByText('No panels yet');
+    expect(prod.get).toHaveBeenCalledTimes(1);
+    const picker = screen.getByRole('combobox', { name: /Prometheus connection/ });
+    expect(picker).toHaveTextContent('Production');
+    fireEvent.mouseDown(picker);
+    expect(await screen.findByRole('option', { name: 'Production' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Registered Prometheus' })).not.toBeInTheDocument();
+  });
+
   it('offers connections beyond the first 100 for selection', async () => {
     const connections = Array.from({ length: 101 }, (_, index) => ({
       id: `conn-${index + 1}`,
       name: `conn-${index + 1}`,
       kind: 'prometheus',
+      status: 'connected',
     }));
     const servers = {
       'conn-1': new PanelServer([]),

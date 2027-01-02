@@ -12,7 +12,9 @@ under the test's profile in the [Cloud Native Performance](https://smp-spec.io/)
 
 Open **Performance → Profiles**, open a profile, and select a result. The chart
 shows the latency distribution as a histogram, with the percentiles (such as
-p50, p90, and p99) and the achieved queries per second.
+p50, p90, and p99) and the achieved queries per second. The details above the
+chart also show the number of connections the test used, when the result
+includes it. Check this value when you compare runs with different concurrency.
 
 The **Performance** dashboard calendar uses the clock time in each saved run's
 timestamp. For example, a run recorded at `19:12:58.295+05:30` has a calendar
@@ -53,8 +55,20 @@ requests.
 
 Compare tests that share a similar configuration. Tests with very different
 settings, for example one that ran for 5 minutes and another that ran for an
-hour, produce comparisons that are hard to draw conclusions from. To compare,
-select two or more results and choose **Compare selected**.
+hour, produce comparisons that are hard to draw conclusions from. For example,
+compare runs of the same service before and after a configuration change.
+
+Select two or more runs in the same profile and choose **Compare selected**.
+Each selected run needs load-generator results to display the comparison chart.
+
+Sorting, searching, and changing pages or page size keep your selections in the
+open profile results. The selection count includes runs outside the current
+page. The table header checkbox toggles selectable runs on the current page.
+Choose **Deselect all** to clear the profile's selection and start a new
+selection range.
+
+To download a run as JSON, select it by itself and choose **Download**. The
+download requires a Meshery result ID.
 
 Meshery calculates results with the load generator that ran the test, so compare
 results from the same load generator.

@@ -133,6 +133,22 @@ func TestListEnvironment(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			Name:             "--search is sent trimmed with the table request",
+			Args:             []string{"list", "--orgId", testConstants["orgId"], "--search", " test "},
+			URL:              fmt.Sprintf("/%s?orgId=%s&page=0&pagesize=10&search=test", environmentApiPath, testConstants["orgId"]),
+			Fixture:          "list.environment.search.response.golden",
+			ExpectedResponse: "list.environment.search.golden",
+			ExpectError:      false,
+		},
+		{
+			Name:             "--search is sent with the JSON request",
+			Args:             []string{"list", "--orgId", testConstants["orgId"], "--output-format", "json", "--search", "test"},
+			URL:              fmt.Sprintf("/%s?orgId=%s&page=0&pagesize=10&search=test", environmentApiPath, testConstants["orgId"]),
+			Fixture:          "list.environment.search.response.golden",
+			ExpectedResponse: "list.environment.search.json.golden",
+			ExpectError:      false,
+		},
+		{
 			Name:             "list environments as JSON",
 			Args:             []string{"list", "--orgId", testConstants["orgId"], "--output-format", "json"},
 			URL:              fmt.Sprintf("/%s?orgId=%s&page=0&pagesize=10", environmentApiPath, testConstants["orgId"]),

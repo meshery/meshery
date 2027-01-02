@@ -14,6 +14,7 @@ import { FormatId } from '../data-formatter';
 import { iconMedium } from '../../css/icons.styles';
 import { CoreConnectionKinds } from '../../utils/Enum';
 import { TooltipWrappedConnectionChip } from './ConnectionChip';
+import { ConnectionNameEditor } from './ConnectionNameEditor';
 import { ConnectionStatusSelect } from './ConnectionStatusSelect';
 import { DefaultTableCell, SortableTableCell } from './common';
 import { getColumnValue } from '../../utils/utils';
@@ -26,8 +27,9 @@ import type { ConnectionTransitionMap } from './ConnectionTable.constants';
 import type { EnvironmentOption, RowData } from './ConnectionTable.types';
 
 /** Shared header info button for column tooltips (environments, status, timestamps). */
-const ColumnInfoIcon = () => (
+const ColumnInfoIcon = ({ label }: { label: string }) => (
   <IconButton
+    aria-label={`Learn more about ${label}`}
     disableRipple={true}
     disableFocusRipple={true}
     onClick={(event) => {
@@ -79,6 +81,7 @@ type UseConnectionColumnsArgs = {
   isEnvironmentsSuccess: boolean;
   updatingConnection: React.MutableRefObject<boolean>;
   handleDeleteConnection: (connectionId: string) => void | Promise<void>;
+  handleRenameConnection: (connectionId: string, newName: string) => Promise<boolean>;
   handleEnvironmentSelect: (
     connectionId: string,
     connName: string,
@@ -113,6 +116,7 @@ export const useConnectionColumns = ({
   isEnvironmentsSuccess,
   updatingConnection,
   handleDeleteConnection,
+  handleRenameConnection,
   handleEnvironmentSelect,
   handleStatusChange,
   handleActionMenuOpen,
@@ -129,6 +133,7 @@ export const useConnectionColumns = ({
   const canCreateEnvironment = useHasPermission(Keys.WorkspaceManagementCreateEnvironment);
   const canCreateAndAssignEnvironment = canAssignConnectionsToEnv && canCreateEnvironment;
   const canChangeConnectionState = useHasPermission(Keys.LifecycleManagementChangeConnectionState);
+  const canEditConnection = useHasPermission(Keys.LifecycleManagementEditConnection);
 
   return useMemo(() => {
     const nextColumns = [
@@ -176,7 +181,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`The name of the connection, taken from the discovered infrastructure — for example the Kubernetes context name. Hover the name to see the server it points to. [Learn more](${url})`}
               />
             );
@@ -223,15 +228,28 @@ export const useConnectionColumns = ({
 
             return (
               <>
-                <TooltipWrappedConnectionChip
-                  tooltip={server ? `Server: ${server}` : ''}
-                  title={kind === CoreConnectionKinds.kubernetes ? name : value || name || kind}
-                  status={getColumnValue(tableMeta.rowData, 'status', nextColumns)}
-                  onDelete={() => handleDeleteConnection(connectionId)}
-                  handlePing={handlePing}
-                  iconSrc={iconSrc}
-                  width="12rem"
-                />
+                <ConnectionNameEditor
+                  // Rows are keyed by position: a different connection in this row starts afresh.
+                  key={connectionId}
+                  connectionId={connectionId}
+                  // The name the chip shows: a Kubernetes connection's lives on metadata.name.
+                  name={(kind === CoreConnectionKinds.kubernetes ? name : value || name) || ''}
+                  canRename={
+                    canEditConnection &&
+                    getColumnValue(tableMeta.rowData, 'status', nextColumns) !== 'deleted'
+                  }
+                  onRename={handleRenameConnection}
+                >
+                  <TooltipWrappedConnectionChip
+                    tooltip={server ? `Server: ${server}` : ''}
+                    title={kind === CoreConnectionKinds.kubernetes ? name : value || name || kind}
+                    status={getColumnValue(tableMeta.rowData, 'status', nextColumns)}
+                    onDelete={() => handleDeleteConnection(connectionId)}
+                    handlePing={handlePing}
+                    iconSrc={iconSrc}
+                    width="12rem"
+                  />
+                </ConnectionNameEditor>
                 {kind === 'kubernetes' && (
                   <CustomTextTooltip
                     placement="top"
@@ -239,6 +257,7 @@ export const useConnectionColumns = ({
                   >
                     <div style={{ display: 'inline-block' }}>
                       <IconButton
+                        aria-label="Learn more about Kubernetes connection status"
                         color="default"
                         onClick={(event) => {
                           event.stopPropagation();
@@ -265,7 +284,7 @@ export const useConnectionColumns = ({
             return (
               <DefaultTableCell
                 columnData={column}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`Meshery Environments allow you to logically group related Connections and their associated Credentials. [Learn more](${envUrl})`}
               />
             );
@@ -362,7 +381,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`The kind of infrastructure this connection points to — for example kubernetes, prometheus, grafana, or github. Kind determines which actions and lifecycle states are available. [Learn more](${url})`}
               />
             );
@@ -382,7 +401,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`The broad classification of the connection: platform, telemetry, or collaboration. [Learn more](${url})`}
               />
             );
@@ -406,7 +425,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`A finer classification within the category — for example cloud, identity, metrics, chat, git, or orchestration. [Learn more](${url})`}
               />
             );
@@ -427,7 +446,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip="When this connection was last modified in Meshery, such as a status or metadata change. Values show relative time (for example, 2 hours ago). Hover the value for the full local date and time."
               />
             );
@@ -449,7 +468,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip="When Meshery first recorded this connection through discovery or registration. This timestamp is set at creation and is not updated on later MeshSync events. Values show relative time (for example, 2 hours ago). Hover the value for the full local date and time."
               />
             );
@@ -471,7 +490,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`Meshery's unique identifier (UUID) for this connection. Use it to reference the connection from the API or mesheryctl; click the value to copy it. [Learn more](${url})`}
               />
             );
@@ -495,7 +514,7 @@ export const useConnectionColumns = ({
                 columnData={column}
                 columnMeta={columnMeta}
                 onSort={() => sortColumn(index)}
-                icon={<ColumnInfoIcon />}
+                icon={<ColumnInfoIcon label={column.label} />}
                 tooltip={`Every connection can be in one of the states at any given point of time. Eg: Connected, Registered, Discovered, etc. It allow users more control over whether the discovered infrastructure is to be managed or not (registered for use or not). [Learn more](${url})`}
               />
             );
@@ -585,10 +604,12 @@ export const useConnectionColumns = ({
     canAssignConnectionsToEnv,
     canCreateAndAssignEnvironment,
     canChangeConnectionState,
+    canEditConnection,
     envUrl,
     environmentOptions,
     handleActionMenuOpen,
     handleDeleteConnection,
+    handleRenameConnection,
     handleEnvironmentSelect,
     handleStatusChange,
     isEnvironmentsSuccess,

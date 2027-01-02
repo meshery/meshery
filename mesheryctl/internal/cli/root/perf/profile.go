@@ -325,6 +325,9 @@ func joinStrings(values []string) string {
 	return strings.Join(parts, ", ")
 }
 
+// resultPromptHeader names the columns of performanceResultsToStringArrays, after the index.
+var resultPromptHeader = []string{"Index", "Name", "Mesh", "QPS", "Duration", "Failed", "P50", "P99.9", "Start-Time"}
+
 func userPrompt(key string, label string, data [][]string) (int, error) {
 	err := termbox.Init()
 	if err != nil {
@@ -335,7 +338,7 @@ func userPrompt(key string, label string, data [][]string) (int, error) {
 	}
 
 	if key == "result" {
-		utils.PrintToTable([]string{"Index", "Name", "Mesh", "QPS", "Duration", "P50", "P99.9", "Start-Time"}, data, nil)
+		utils.PrintToTable(resultPromptHeader, data, nil)
 	} else {
 		utils.PrintToTable([]string{"Index", "Name", "ID", "RESULTS", "Load-Generator", "Last-Run"}, data, nil)
 	}
@@ -374,7 +377,7 @@ func userPrompt(key string, label string, data [][]string) (int, error) {
 
 func init() {
 	profileCmd.Flags().BoolVarP(&viewSingleProfile, "view", "", false, "(optional) View single performance profile with more info")
-	profileCmd.Flags().IntVarP(&pageNumber, "page", "p", 1, "(optional) List next set of performance results with --page (default = 1)")
+	profileCmd.Flags().IntVarP(&pageNumber, "page", "p", 1, "(optional) List next set of performance profiles with --page (default = 1)")
 	profileCmd.Flags().IntVarP(&pageSize, "pagesize", "s", 25, "(optional) Number of performance profiles to be displayed per page (default = 25)")
 	profileCmd.Flags().IntVar(&pageSize, "page-size", 25, "(optional) Number of performance profiles to be displayed per page")
 	_ = profileCmd.Flags().MarkHidden("page-size")

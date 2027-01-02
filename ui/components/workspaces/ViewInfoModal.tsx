@@ -27,11 +27,12 @@ import { useGetLoggedInUserQuery, useGetUserProfileSummaryByIdQuery } from '@/rt
 import { iconLarge } from 'css/icons.styles';
 import RJSFWrapper from '../meshery-mesh-interface/PatternService/RJSF_wrapper';
 import { MDEditor } from '../general/Markdown';
-import { useNotification } from '@/utils/hooks/useNotification';
+import { useNotification, useNotificationHandlers } from '@/utils/hooks/useNotification';
 import { EVENT_TYPES } from 'lib/event-types';
 import { handleUpdateViewVisibility, viewPath } from './SpacesSwitcher/hooks';
 import rehypeSanitize from 'rehype-sanitize';
 import { Lock, Public } from '@/assets/icons';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import { VIEW_VISIBILITY } from '@/utils/Enum';
 import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
 
@@ -145,8 +146,9 @@ export const ViewInfoModal_: FC<ViewInfoModalProps> = ({
 
   const isLoading =
     viewRes.isLoading || userRes.isLoading || viewRes.isFetching || userRes.isFetching;
-  const formRef = React.useRef(null);
+  const formRef = React.useRef<{ state: { formData: unknown } } | null>(null);
   const [saving, setSaving] = useState(false);
+  const { notifyApiError } = useNotificationHandlers();
   const [updateView] = useUpdateViewVisibilityMutation();
   const theme = useTheme();
 
@@ -156,13 +158,14 @@ export const ViewInfoModal_: FC<ViewInfoModalProps> = ({
       await updateView({
         id: view?.id,
         body: {
-          metadata: formState,
+          // `formState` lags behind the form by the RJSFWrapper debounce.
+          metadata: formRef.current?.state.formData ?? formState,
         },
       }).unwrap();
       refetch && refetch();
       closeModal();
     } catch (error) {
-      console.error('Failed to update view metadata:', error);
+      notifyApiError(error, 'Failed to save view');
     } finally {
       setSaving(false);
     }
@@ -324,9 +327,9 @@ const CopyLinkButton: FC<{ link: string; disabled?: boolean; onClick?: () => voi
 }) => {
   const { notify } = useNotification();
 
-  const handleClick = async () => {
+  const handleClick = async (event: React.MouseEvent<HTMLElement>) => {
     try {
-      await navigator.clipboard.writeText(link);
+      await copyTextToClipboard(link, event.currentTarget.parentElement ?? undefined);
       notify({
         message: 'Link copied to clipboard',
         event_type: EVENT_TYPES.INFO,

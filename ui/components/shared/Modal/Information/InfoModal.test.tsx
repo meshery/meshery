@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const canSpy = vi.fn((_key?: unknown) => true);
 import { withMeshkitErrorTransform } from '@meshery/schemas/api';
@@ -216,11 +216,6 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/RJSF_wrapper', async
     },
   };
 });
-
-vi.mock('js-yaml', () => ({
-  load: (s: string) => ({ loaded: s }),
-  default: { load: (s: string) => ({ loaded: s }) },
-}));
 
 vi.mock('notistack', () => ({
   useSnackbar: () => ({ enqueueSnackbar, closeSnackbar }),
@@ -515,7 +510,80 @@ describe('InfoModal', () => {
 
     await user.click(screen.getByTestId('tooltip-btn'));
     expect(writeText).toHaveBeenCalledWith('https://meshery.io/p1');
-    expect(enqueueSnackbar).toHaveBeenCalled();
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+  });
+
+  describe('when the Clipboard API cannot write the link', () => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const originalExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+
+    afterEach(() => {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      } else {
+        delete (navigator as { clipboard?: unknown }).clipboard;
+      }
+      if (originalExecCommand) {
+        Object.defineProperty(document, 'execCommand', originalExecCommand);
+      } else {
+        delete (document as { execCommand?: unknown }).execCommand;
+      }
+    });
+
+    const clickCopyLink = async (clipboard: unknown, execCommandResult: boolean) => {
+      const user = userEvent.setup();
+      Object.defineProperty(navigator, 'clipboard', {
+        value: clipboard,
+        writable: true,
+        configurable: true,
+      });
+      const copied: { value: string; insideDialog: boolean }[] = [];
+      document.execCommand = vi.fn(() => {
+        const textarea = document.querySelector<HTMLTextAreaElement>('textarea')!;
+        copied.push({
+          value: textarea.value,
+          insideDialog: textarea.closest('[data-testid="modal"]') !== null,
+        });
+        return execCommandResult;
+      });
+
+      render(
+        <InfoModal
+          infoModalOpen={true}
+          handleInfoModalClose={vi.fn()}
+          resourceOwnerID="u1"
+          selectedResource={baseSelectedResource}
+          patternFetcher={vi.fn()}
+        />,
+      );
+      await user.click(screen.getByTestId('tooltip-btn'));
+      return copied;
+    };
+
+    it('copies the link over plain HTTP, where navigator.clipboard is missing', async () => {
+      const copied = await clickCopyLink(undefined, true);
+
+      await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+      expect(copied).toEqual([{ value: 'https://meshery.io/p1', insideDialog: true }]);
+      expect(document.querySelector('textarea')).toBeNull();
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it('reports a failure instead of claiming the link was copied', async () => {
+      const copied = await clickCopyLink(
+        { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+        false,
+      );
+
+      await waitFor(() =>
+        expect(notify).toHaveBeenCalledWith({
+          message: 'Failed to copy link',
+          event_type: 'error',
+        }),
+      );
+      expect(copied).toEqual([{ value: 'https://meshery.io/p1', insideDialog: true }]);
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
+    });
   });
 
   it('shows the design image fallback when imageURL is not present', () => {
@@ -696,6 +764,7 @@ describe('InfoModal', () => {
         const updateBody = updatePatternMock.mock.calls[0]![0].updateBody;
         expect(JSON.parse(updateBody)).toMatchObject({
           catalogData: baseSelectedResource.catalogData,
+          expectedUpdatedAt: baseSelectedResource.updatedAt,
           visibility: 'private',
         });
         expect(patternFetcher).toHaveBeenCalledTimes(1);
@@ -1270,5 +1339,113 @@ describe('InfoModal', () => {
     await user.click(screen.getByTestId('publish-btn'));
     await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(handleInfoModalClose).toHaveBeenCalledTimes(1));
+  });
+
+  it.each(
+    [
+      { label: 'malformed flow collection', patternFile: 'a: [' },
+      { label: 'bad indentation', patternFile: 'a: 1\n  b: 2' },
+      { label: 'empty string', patternFile: '' },
+      { label: 'whitespace only', patternFile: '   ' },
+      { label: 'comment only', patternFile: '# only a comment' },
+      { label: 'null scalar', patternFile: 'null' },
+      { label: 'numeric scalar', patternFile: '123' },
+      { label: 'boolean scalar', patternFile: 'true' },
+      { label: 'false boolean scalar', patternFile: 'false' },
+      { label: 'string scalar', patternFile: 'hello' },
+      { label: 'YAML sequence', patternFile: '- a\n- b' },
+      { label: 'timestamp scalar', patternFile: '2024-01-01' },
+      { label: 'binary scalar', patternFile: '!!binary R0lGODlhAQABAAAAACw=' },
+      { label: 'empty object', patternFile: '{}' },
+      { label: 'recursive alias', patternFile: 'root: &self { child: *self }' },
+      { label: 'null value', patternFile: null },
+      { label: 'undefined value', patternFile: undefined },
+    ].flatMap((testCase) =>
+      ['Save', 'Publish to Catalog'].map((action) => ({ ...testCase, action })),
+    ),
+  )(
+    'reports an error and keeps Save and Publish enabled for $action when patternFile is $label',
+    async ({ patternFile, action }) => {
+      const user = userEvent.setup();
+      const handleInfoModalClose = vi.fn();
+      const patternFetcher = vi.fn();
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      try {
+        render(
+          <InfoModal
+            infoModalOpen={true}
+            handleInfoModalClose={handleInfoModalClose}
+            resourceOwnerID="u1"
+            selectedResource={{ ...baseSelectedResource, patternFile }}
+            patternFetcher={patternFetcher}
+          />,
+        );
+
+        await screen.findByRole('option', { name: 'Kubernetes' });
+        await user.click(screen.getByTestId('visibility-menu'));
+
+        const saveBtn = screen.getByTestId('save-btn');
+        const publishBtn = screen.getByTestId('publish-btn');
+        expect(saveBtn).toBeEnabled();
+        expect(publishBtn).toBeEnabled();
+
+        if (action === 'Save') {
+          await user.click(saveBtn);
+        } else {
+          await user.click(publishBtn);
+        }
+
+        expect(updatePatternMock).not.toHaveBeenCalled();
+        expect(publishMock).not.toHaveBeenCalled();
+        expect(patternFetcher).not.toHaveBeenCalled();
+        expect(handleInfoModalClose).not.toHaveBeenCalled();
+        expect(notify).toHaveBeenCalledWith({
+          message: expect.stringContaining(
+            action === 'Save'
+              ? 'Error while saving My Design data:'
+              : 'Error while publishing My Design data:',
+          ),
+          event_type: 'error',
+        });
+        expect(screen.queryByTestId('progress')).not.toBeInTheDocument();
+        expect(saveBtn).toHaveTextContent('Save');
+        expect(saveBtn).toBeEnabled();
+        expect(publishBtn).toBeEnabled();
+      } finally {
+        consoleErrorSpy.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    { label: 'missing', currentUser: { id: 'u1' } },
+    { label: 'null', currentUser: { id: 'u1', roleNames: null } },
+    { label: 'string', currentUser: { id: 'u1', roleNames: 'admin' } },
+  ])('treats $label roleNames as non-admin when publishing', async ({ currentUser }) => {
+    const user = userEvent.setup();
+    mockState = { ui: { user: currentUser } };
+    publishMock.mockReturnValueOnce(createRtkMutationResult({ data: {} }));
+
+    render(
+      <InfoModal
+        infoModalOpen={true}
+        handleInfoModalClose={vi.fn()}
+        resourceOwnerID="u1"
+        selectedResource={{ ...baseSelectedResource, userId: 'u1' }}
+        patternFetcher={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByTestId('publish-btn'));
+
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith({
+        message:
+          'Design queued for publishing into Meshery Catalog. Maintainers notified for review',
+        event_type: 'success',
+      }),
+    );
+    expect(notify).toHaveBeenCalledTimes(1);
   });
 });

@@ -67,6 +67,9 @@ mesheryctl design export [design-name | ID]
 
 // Clone a design:
 mesheryctl design clone [design-name | ID] --name [new-name]
+
+// Check a design file without a Meshery Server:
+mesheryctl design lint [path to design file]
 `,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
@@ -91,7 +94,7 @@ mesheryctl design clone [design-name | ID] --name [new-name]
 func init() {
 	DesignCmd.PersistentFlags().StringVarP(&utils.TokenFlag, "token", "t", "", "Path to token file default from current context")
 
-	availableSubcommands = []*cobra.Command{applyCmd, deleteCmd, viewCmd, listCmd, importCmd, deployDesignCmd, exportCmd, designUndeployCmd, evaluateCmd, cloneCmd}
+	availableSubcommands = []*cobra.Command{applyCmd, deleteCmd, viewCmd, listCmd, importCmd, deployDesignCmd, exportCmd, designUndeployCmd, evaluateCmd, cloneCmd, lintCmd, analyzeDesignCmd, costCmd}
 	DesignCmd.AddCommand(availableSubcommands...)
 }
 
@@ -205,8 +208,20 @@ func designFileName(filePathOrURL string) string {
 
 // fetchDesignFile downloads a design file from a URL. If the URL points to GitHub,
 // it is normalized and fetched via fetchDesignFromGithub. For other HTTP/HTTPS URLs,
-// it is fetched directly.
+// it is fetched directly. A file that holds no design is rejected, as for a
+// local design file.
 func fetchDesignFile(fileURL string) ([]byte, error) {
+	content, err := fetchDesignFileContent(fileURL)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureSingleDesignContent(content); err != nil {
+		return nil, err
+	}
+	return content, nil
+}
+
+func fetchDesignFileContent(fileURL string) ([]byte, error) {
 	u, err := url.Parse(fileURL)
 	if err != nil {
 		return nil, utils.ErrFailRequest(err)

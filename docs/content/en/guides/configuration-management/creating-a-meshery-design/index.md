@@ -13,18 +13,29 @@ A Meshery Design is the primary unit of configuration management in Meshery. It 
 
 See [Meshery Designs]({{< ref "concepts/logical/designs.md" >}}) for a full description of design capabilities.
 
-Start with [Meshery installed]({{< ref "installation/_index.md" >}}) and running. Use Kanvas Designer for a visual canvas, or use the built-in Design Configurator to fill in component forms and edit YAML.
+To follow the Kanvas examples without installing Meshery, sign in to the [Meshery Playground]({{< ref "installation/playground.md" >}}). If you prefer to run your own instance, [install Meshery]({{< ref "installation/_index.md" >}}) and start it before continuing.
+
+Use Kanvas Designer for a visual canvas, or use the built-in Design Configurator to fill in component forms and edit YAML.
 
 ## Create an annotation-only diagram in Kanvas
 
 Kanvas Designer is available in the [Meshery Playground]({{< ref "installation/playground.md" >}}) and on instances with the extension enabled.
 
-1. Open Kanvas in Designer mode and rename **Untitled Design**, for example to `Request flow`.
+1. Select **Kanvas** in the left navigation menu to open Kanvas in Designer mode, and rename **Untitled Design**, for example to `Request flow`.
 2. Open the **Shapes** picker in the dock and drag two shapes onto the canvas. Double-click each shape to label it, for example *API gateway* and *Backend*.
 3. Drag an arrow from the **Arrows** library in the Shapes picker to show the direction of requests. Use the **Textbox** tool to add a label such as *HTTPS*.
 4. Wait for the cloud with a check mark beside the design name. It indicates that Kanvas saved your changes.
 
 These elements are visual annotations. See [Canvas Objects](https://docs.layer5.io/kanvas/reference/canvas-objects/) for more diagramming tools. To learn how to register your own visual component and place it on the canvas, follow [Lab 2 of the model and design tutorial]({{< ref "guides/tutorials/playground/kubecon-build-your-own-model-and-design/index.md#lab-2-create-a-custom-model-and-add-it-to-your-design" >}}).
+
+## Add Kubernetes components in Kanvas
+
+1. Select **Kanvas** in the left navigation menu to open Kanvas in Designer mode.
+2. Click the Kubernetes icon in the dock.
+3. Drag a **Deployment** and a **Service** onto the canvas.
+4. Wait for the cloud with a check mark beside the design name. It indicates that Kanvas saved your changes.
+
+Shapes are visual annotations only, while components hold configuration.
 
 ## Create a design with deployable components
 
@@ -55,6 +66,8 @@ The configurator lists a form for each component of the model, such as _Deployme
 
 ### Step 4: Configure components
 
+Expand a component to see the API version Meshery uses for its schema and saves in the design. When available, choose **Why this version?** to compare versions returned for the same model, model version, registrant, API group, and kind. If the registry data cannot explain the selection, Meshery says so. This read-only list may be partial and does not indicate which versions your cluster supports.
+
 Expand a component's form and fill in its fields. Each form is generated from the component's schema, so it marks required fields and shows nested properties you can expand. As you fill in a form, the configurator adds the component to the design and updates the YAML.
 
 The component's Name field is written to both `displayName` and `configuration.metadata.name` in the generated YAML. Renaming a component updates both values. If the Name field is empty, an existing nested `metadata.name` is preserved. When the schema provides a nested `metadata.namespace`, that namespace takes precedence over the top-level namespace field.
@@ -78,6 +91,10 @@ Choose another category or model at any time to add components from it to the sa
 - For a design you opened from the list, click the **Update Design** icon to save your changes, or **Save Design as New File** to save a copy.
 
 Return to **Configuration** > **Designs** and find the saved design. In table view, open its row action menu. In grid view, use the card's **Action** control. Choose **Validate Design**. This requires the **Validate Design** permission and checks component configuration against available schemas. You can save and validate without a connected Kubernetes cluster.
+
+## Editing a design from its card
+
+In grid view you can edit a design's YAML on its card. An edit you have not saved stays with the card while you search, change pages or switch to table view, and it is there again when the card is shown. Save it before you leave the Designs page or reload it, because unsaved edits are not kept after that. If the design was changed by someone else after you started editing, Meshery does not save over it.
 
 ## Editing YAML directly
 

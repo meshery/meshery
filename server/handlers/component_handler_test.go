@@ -881,6 +881,7 @@ func newComponentModelTestDB(t *testing.T) *database.Handler {
 		&compv1beta3.ComponentDefinition{},
 		&relationship.RelationshipDefinition{},
 		&_models.PolicyDefinition{},
+		&connv1beta3.ConnectionDefinition{},
 		&model.ModelDefinition{},
 	); err != nil {
 		t.Fatalf("failed to auto migrate model definition and dependencies: %v", err)
@@ -974,6 +975,144 @@ func TestDeleteModel_Success(t *testing.T) {
 	assert.Equal(t, int64(0), count, "model record must be deleted from database")
 }
 
+// TestDeleteModel_ConnectionDefinitions verifies that deleting a model removes
+// every copy of its connection definitions with their registry rows, and leaves
+// the definitions of any other model alone.
+func TestDeleteModel_ConnectionDefinitions(t *testing.T) {
+	const name, version, registrantKind = "test-model", "v1.0.0", "github"
+
+	tests := []struct {
+		name           string
+		modelName      string
+		modelVersion   string
+		registrantKind string
+		copies         int
+		wantLeft       int64
+	}{
+		{"own definition", name, version, registrantKind, 1, 0},
+		{"two copies of the same definition", name, version, registrantKind, 2, 0},
+		{"another version of the model", name, "v2.0.0", registrantKind, 1, 1},
+		{"another model", "other-model", version, registrantKind, 1, 1},
+		{"another registrant kind", name, version, "artifacthub", 1, 1},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rm, db := newTestRegistryDB(t)
+			h := &Handler{log: newTestLogger(t), dbHandler: db}
+
+			modelDef := model.ModelDefinition{
+				Name:       name,
+				Model:      model.Model{Version: version},
+				Registrant: connection.Connection{Kind: registrantKind},
+			}
+			_, _, err := rm.RegisterEntity(connv1beta3.Connection{Kind: registrantKind}, &modelDef)
+			require.NoError(t, err)
+
+			ids := make([]uuid.UUID, 0, tc.copies)
+			for range tc.copies {
+				def := connv1beta3.ConnectionDefinition{
+					Name: "Test Connection",
+					Kind: "test-connection",
+					ModelReference: &model.ModelReference{
+						Name:       tc.modelName,
+						Model:      model.Model{Version: tc.modelVersion},
+						Registrant: model.RegistrantReference{Kind: tc.registrantKind},
+					},
+				}
+				_, _, err := rm.RegisterEntity(connv1beta3.Connection{Kind: tc.registrantKind}, &def)
+				require.NoError(t, err)
+				ids = append(ids, def.ID)
+			}
+			count := func(row any, query string, args ...any) int64 {
+				t.Helper()
+				var n int64
+				require.NoError(t, db.Model(row).Where(query, args...).Count(&n).Error)
+				return n
+			}
+			definitions := func() int64 {
+				return count(&connv1beta3.ConnectionDefinition{}, "id IN ?", ids)
+			}
+			registryRows := func() int64 {
+				return count(&registry.Registry{}, "entity IN ? AND type = ?", ids, entity.ConnectionDefinition)
+			}
+			require.EqualValues(t, tc.copies, definitions())
+			require.EqualValues(t, tc.copies, registryRows())
+
+			req := httptest.NewRequest(http.MethodDelete, "/api/registry/models/"+modelDef.ID.String(), nil)
+			req = mux.SetURLVars(req, map[string]string{"id": modelDef.ID.String()})
+			rw := httptest.NewRecorder()
+			h.DeleteModel(rw, req, nil, nil, nil)
+
+			require.Equal(t, http.StatusNoContent, rw.Code)
+			assert.Zero(t, count(&model.ModelDefinition{}, "id = ?", modelDef.ID), "model")
+			assert.Equal(t, tc.wantLeft, definitions(), "connection definitions")
+			assert.Equal(t, tc.wantLeft, registryRows(), "registry rows of connection definitions")
+		})
+	}
+}
+
+// TestDeleteModel_ConnectionDefinitionsSharedByHosts verifies that connection
+// definitions survive until the last copy of their model is deleted, when two
+// hosts of the same kind have each registered that model.
+func TestDeleteModel_ConnectionDefinitionsSharedByHosts(t *testing.T) {
+	const name, version, registrantKind = "test-model", "v1.0.0", "github"
+
+	rm, db := newTestRegistryDB(t)
+	h := &Handler{log: newTestLogger(t), dbHandler: db}
+
+	register := func(host connv1beta3.Connection) uuid.UUID {
+		t.Helper()
+		modelDef := model.ModelDefinition{
+			Name:       name,
+			Model:      model.Model{Version: version},
+			Registrant: connection.Connection{Kind: registrantKind},
+		}
+		_, _, err := rm.RegisterEntity(host, &modelDef)
+		require.NoError(t, err)
+		return modelDef.ID
+	}
+	first := register(connv1beta3.Connection{Kind: registrantKind})
+	second := register(connv1beta3.Connection{Kind: registrantKind, Name: "Test Host"})
+	require.NotEqual(t, first, second)
+
+	def := connv1beta3.ConnectionDefinition{
+		Name: "Test Connection",
+		Kind: "test-connection",
+		ModelReference: &model.ModelReference{
+			Name:       name,
+			Model:      model.Model{Version: version},
+			Registrant: model.RegistrantReference{Kind: registrantKind},
+		},
+	}
+	_, _, err := rm.RegisterEntity(connv1beta3.Connection{Kind: registrantKind}, &def)
+	require.NoError(t, err)
+
+	steps := []struct {
+		name     string
+		modelID  uuid.UUID
+		wantLeft int64
+	}{
+		{"first copy", first, 1},
+		{"last copy", second, 0},
+	}
+	for _, step := range steps {
+		req := httptest.NewRequest(http.MethodDelete, "/api/registry/models/"+step.modelID.String(), nil)
+		req = mux.SetURLVars(req, map[string]string{"id": step.modelID.String()})
+		rw := httptest.NewRecorder()
+		h.DeleteModel(rw, req, nil, nil, nil)
+		require.Equal(t, http.StatusNoContent, rw.Code, step.name)
+
+		var models, definitions, registryRows int64
+		require.NoError(t, db.Model(&model.ModelDefinition{}).Where("id = ?", step.modelID).Count(&models).Error)
+		require.NoError(t, db.Model(&connv1beta3.ConnectionDefinition{}).Where("id = ?", def.ID).Count(&definitions).Error)
+		require.NoError(t, db.Model(&registry.Registry{}).Where("entity = ? AND type = ?", def.ID, entity.ConnectionDefinition).Count(&registryRows).Error)
+		assert.Zero(t, models, "%s: model", step.name)
+		assert.Equal(t, step.wantLeft, definitions, "%s: connection definition", step.name)
+		assert.Equal(t, step.wantLeft, registryRows, "%s: registry row", step.name)
+	}
+}
+
 func TestParseOptionalBoolQueryParam(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1018,4 +1157,50 @@ func TestExportModelRejectsInvalidBooleanQueryParams(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &body), "query=%s", query)
 		assert.NotEmpty(t, body["error"], "query=%s", query)
 	}
+}
+
+func TestRegisterMeshmodels_BodySizeLimit(t *testing.T) {
+	const maxBytes = 36 << 20 // 36 MiB
+
+	t.Run("over limit returns 413", func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		oversized := `{"uploadType":"` + strings.Repeat("a", maxBytes+1) + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(oversized))
+		rec := httptest.NewRecorder()
+
+		h.RegisterMeshmodels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
+		}
+	})
+
+	t.Run("at exact limit does not return 413", func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		const prefix = `{"uploadType":"`
+		const suffix = `"}`
+		atLimit := prefix + strings.Repeat("a", maxBytes-len(prefix)-len(suffix)) + suffix
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(atLimit))
+		rec := httptest.NewRecorder()
+
+		h.RegisterMeshmodels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+		}
+	})
+
+	t.Run("trailing data over limit returns 413", func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		base := `{"uploadType":"unknown"}`
+		trailing := strings.Repeat(" ", maxBytes+1-len(base))
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(base+trailing))
+		rec := httptest.NewRecorder()
+
+		h.RegisterMeshmodels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
+		}
+	})
 }

@@ -102,7 +102,7 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 ## Walkthrough: bringing a live cluster under management
 
 1. **(Optional) Rehearse discovery offline.** MeshSync's file output mode captures a point-in-time snapshot of a cluster to local YAML with nothing installed and no Broker involved - a zero-commitment preview of exactly what discovery would collect. The [kubectl meshsync snapshot]({{< ref "extensions/extensions/kubectl-meshsync-snapshot/index.md" >}}) plugin packages this.
-2. **Connect the cluster.** In the Meshery UI (**Lifecycle → Connections → Create Connection → Kubernetes**), upload your kubeconfig, select the contexts to import, and choose each context's MeshSync deployment mode - embedded if you are not ready to install anything into a production cluster, operator for in-cluster, event-streamed discovery. Full steps: [Registering a Connection]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}). For managed clouds, `mesheryctl connection create --type <type>` (`aks`, `eks`, `gke`, or `minikube`) builds the kubeconfig and uploads it for you, for example `mesheryctl connection create --type gke`.
+2. **Connect the cluster.** In the Meshery UI (**Lifecycle → Connections → Create Connection → Kubernetes**), upload your kubeconfig, select the contexts to import, and choose each context's MeshSync deployment mode - embedded if you are not ready to install anything into a production cluster, operator for in-cluster, event-streamed discovery. Full steps: [Registering a Connection]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}). You can also use the CLI, for example `mesheryctl connection create --type gke`. For EKS, check the [CLI registration limitation]({{< ref "guides/infrastructure-management/registering-a-connection.md#registering-connections-from-the-cli" >}}) first.
 3. **Verify component health.** Confirm the Connection shows **Connected** in the Connections table. In operator mode, verify the in-cluster components:
 
    ```bash
@@ -119,7 +119,10 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 
    ```bash
    mesheryctl connection list --kind kubernetes
+   mesheryctl connection meshsync list
    ```
+
+   See [`mesheryctl connection meshsync list`]({{< ref "reference/mesheryctl/connection/meshsync/list.md" >}}) to filter or count the discovered resources.
 5. **Scope discovery to what you care about.** If the inventory is noisier than useful - or the initial sync is heavier than you want - narrow the watch list and output filters (see the [checklist above](#scale-the-initial-snapshot-on-a-large-estate)) and restart MeshSync to apply.
 6. **Organize and share.** Assign the Connection to an [Environment]({{< ref "concepts/logical/environments.md" >}}), and the Environment to a [Workspace]({{< ref "concepts/logical/workspaces.md" >}}), to make the cluster available to your team with scoped access.
 7. **Operate deliberately.** Discovery has populated the inventory; management actions remain yours to initiate:

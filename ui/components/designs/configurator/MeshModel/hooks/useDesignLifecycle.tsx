@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import * as jsYaml from 'js-yaml';
 import { useNotification } from '../../../../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../../../lib/event-types';
+import { formatApiError } from '@/utils/helpers/meshkitError';
+import { useGuardedDesignSave } from '@/utils/hooks/useGuardedDesignSave';
 import {
   useUpdatePatternFileMutation,
   useDeletePatternFileMutation,
@@ -33,6 +35,10 @@ export default function useDesignLifecycle() {
   const [updatePatternFile] = useUpdatePatternFileMutation();
   const [deletePatternFile] = useDeletePatternFileMutation();
   const [fetchDesign] = useLazyGetDesignQuery();
+  const { guardedSave, startFrom } = useGuardedDesignSave();
+  // Counts the designs opened or deleted here, so a save that answers later knows
+  // whether its design is still the one on screen.
+  const openedDesigns = useRef(0);
   // The design most recently parsed from the code editor's own text.
   const designFromEditor = useRef(undefined);
   useEffect(
@@ -124,17 +130,24 @@ export default function useDesignLifecycle() {
 
   function onDelete() {}
 
+  /** Saves the design as a new one. */
   function designSave() {
+    const opened = openedDesigns.current;
+    // A loaded design carries its own ID. With it the server would update that
+    // design instead of creating one.
+    const newDesign = { ...designJson, id: undefined };
     updatePatternFile({
       updateBody: {
-        id: designJson.id,
-        name: designJson.name,
-        design_file: designJson,
+        name: newDesign.name,
+        design_file: newDesign,
       },
     })
       .unwrap()
       .then((data) => {
-        setDesignId(data[0].id);
+        if (openedDesigns.current === opened) {
+          setDesignId(data[0].id);
+          startFrom(data[0]);
+        }
         notify({
           message: `"${designJson.name}" saved`,
           event_type: EVENT_TYPES.SUCCESS,
@@ -151,22 +164,27 @@ export default function useDesignLifecycle() {
 
   async function designUpdate() {
     try {
-      await updatePatternFile({
-        updateBody: {
-          name: designJson.name,
-          design_file: designJson,
-          id: designId,
-        },
-      }).unwrap();
+      await guardedSave(async (expectedUpdatedAt) => {
+        const savedDesigns = await updatePatternFile({
+          updateBody: {
+            name: designJson.name,
+            // The code editor can still show the ID of the design this one was
+            // saved from.
+            design_file: { ...designJson, id: designId },
+            id: designId,
+            expectedUpdatedAt,
+          },
+        }).unwrap();
+        return savedDesigns?.[0];
+      });
       notify({
         message: `"${designJson.name}" updated`,
         event_type: EVENT_TYPES.SUCCESS,
       });
     } catch (err) {
       notify({
-        message: `failed to update design file`,
+        message: `failed to update design file: ${formatApiError(err).message}`,
         event_type: EVENT_TYPES.ERROR,
-        details: err.toString(),
       });
     }
   }
@@ -175,7 +193,9 @@ export default function useDesignLifecycle() {
     try {
       await deletePatternFile({ id: designId }).unwrap();
       notify({ message: `Design "${designJson.name}" Deleted`, event_type: EVENT_TYPES.SUCCESS });
+      openedDesigns.current += 1;
       setDesignId(undefined);
+      startFrom(undefined);
       setDesignJson({
         name: 'Untitled Design',
         components: [],
@@ -197,7 +217,9 @@ export default function useDesignLifecycle() {
   const loadDesign = async (design_id) => {
     try {
       const data = await fetchDesign({ design_id }).unwrap();
+      openedDesigns.current += 1;
       setDesignId(design_id);
+      startFrom({ id: design_id, updatedAt: data.updatedAt });
       setDesignJson(jsYaml.load(data.patternFile));
     } catch (err) {
       notify({

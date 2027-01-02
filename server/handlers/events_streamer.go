@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -38,6 +39,8 @@ func defaultSubscribeToEventStream(eb *_events.EventStreamer, ch chan interface{
 // and block forever without a reader. Draining on exit absorbs that in-flight
 // traffic; the timeout keeps the handler from waiting on an idle publisher.
 const eventStreamDrainTimeout = 100 * time.Millisecond
+
+const maxEventPayloadSize = 4 << 20 // 4 MiB
 
 type eventStatusPayload struct {
 	Status    string       `json:"status"`
@@ -153,7 +156,7 @@ func (h *Handler) GetEventTypes(w http.ResponseWriter, req *http.Request, prefOb
 	if err != nil {
 		retrieveErr := ErrRetrieveEventTypes(err)
 		h.log.Error(retrieveErr)
-		writeMeshkitError(w, retrieveErr, http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(retrieveErr, err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -200,10 +203,11 @@ func (h *Handler) UpdateEventStatus(w http.ResponseWriter, req *http.Request, pr
 	}()
 
 	var reqBody map[string]interface{}
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxEventPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		requestBodyErr := ErrRequestBody(err)
+		h.log.Error(requestBodyErr)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
@@ -248,10 +252,11 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	var reqBody eventStatusPayload
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxEventPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		requestBodyErr := ErrRequestBody(err)
+		h.log.Error(requestBodyErr)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
@@ -277,7 +282,7 @@ func (h *Handler) BulkUpdateEventStatus(w http.ResponseWriter, req *http.Request
 	if err != nil {
 		_err := ErrBulkUpdateEvent(err)
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(_err, err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -324,10 +329,11 @@ func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, pref
 
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	var reqBody statusIDs
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxEventPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		requestBodyErr := ErrRequestBody(err)
+		h.log.Error(requestBodyErr)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
@@ -347,7 +353,7 @@ func (h *Handler) BulkDeleteEvent(w http.ResponseWriter, req *http.Request, pref
 	if err != nil {
 		_err := ErrBulkDeleteEvent(err)
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(_err, err), providerStatusOrInternal(err))
 		return
 	}
 }
@@ -370,7 +376,7 @@ func (h *Handler) DeleteEvent(w http.ResponseWriter, req *http.Request, prefObj 
 	if err != nil {
 		_err := ErrDeleteEvent(err, eventID.String())
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(_err, err), providerStatusOrInternal(err))
 		return
 	}
 }
@@ -448,7 +454,10 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 	responseController := http.NewResponseController(w)
 	_ = responseController.SetWriteDeadline(time.Now().Add(eventStreamWriteTimeout))
 	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	if err := flushEventStream(responseController, flusher); err != nil {
+		h.log.Error(fmt.Errorf("failed to flush event stream headers: %w", err))
+		return
+	}
 
 	streamCtx, cancelStream := context.WithCancel(req.Context())
 	defer cancelStream()
@@ -475,9 +484,17 @@ func (h *Handler) EventStreamHandler(w http.ResponseWriter, req *http.Request, p
 		h.log.Debug("new adapters channel closed")
 	}()
 	go listenForCoreEvents(streamCtx, h.EventsBuffer, respChan, h.log, p, defaultSubscribeToEventStream)
-	go writeEventStream(streamCtx, w, respChan, h.log, flusher, cancelStream)
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		writeEventStream(streamCtx, w, respChan, h.log, flusher, cancelStream)
+	}()
 
 	defer func() {
+		// Wait for writeEventStream to exit before returning so net/http
+		// cannot recycle w while a write or Flush is still in flight.
+		cancelStream()
+		<-writerDone
 		closeAdapterConnections(localMeshAdaptersLock, localMeshAdapters)
 		h.log.Debug("events handler closed")
 	}()
@@ -545,10 +562,18 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 	// implement it; there writes stay unbounded, as before.
 	responseController := http.NewResponseController(w)
 	for {
+		if ctx.Err() != nil {
+			log.Debug("client disconnected, stopping flusher loop")
+			return
+		}
 		select {
 		case data, ok := <-respChan:
 			if !ok {
 				log.Debug("response channel closed")
+				return
+			}
+			if ctx.Err() != nil {
+				log.Debug("client disconnected, stopping flusher loop")
 				return
 			}
 
@@ -562,15 +587,29 @@ func writeEventStream(ctx context.Context, w http.ResponseWriter, respChan <-cha
 				log.Error(fmt.Errorf("failed to write event stream: %w", err))
 				return
 			}
-			if flusher != nil {
-				flusher.Flush()
-				log.Debug("Flushed the messages on the wire...")
+			if err := flushEventStream(responseController, flusher); err != nil {
+				log.Error(fmt.Errorf("failed to flush event stream: %w", err))
+				return
 			}
+			log.Debug("Flushed the messages on the wire...")
 		case <-ctx.Done():
 			log.Debug("client disconnected, stopping flusher loop")
 			return
 		}
 	}
+}
+
+func flushEventStream(rc *http.ResponseController, flusher http.Flusher) error {
+	if err := rc.Flush(); err != nil {
+		if errors.Is(err, http.ErrNotSupported) {
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 func sendStreamEvent(ctx context.Context, respChan chan<- []byte, data []byte) bool {
@@ -702,10 +741,11 @@ func (h *Handler) ClientEventHandler(w http.ResponseWriter, req *http.Request, p
 	}()
 
 	var evt events.Event
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxEventPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		requestBodyErr := ErrRequestBody(err)
+		h.log.Error(requestBodyErr)
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
@@ -742,7 +782,7 @@ func (h *Handler) ClientEventHandler(w http.ResponseWriter, req *http.Request, p
 	persisted, err := provider.PersistClientEvent(*event, token)
 	if err != nil {
 		h.log.Error(models.ErrPersistEvent(err))
-		writeMeshkitError(w, models.ErrPersistEvent(err), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(models.ErrPersistEvent(err), err), providerStatusOrInternal(err))
 		return
 
 	}
