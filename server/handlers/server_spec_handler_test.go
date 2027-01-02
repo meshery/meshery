@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -241,6 +242,45 @@ func TestCachedLatestReleaseKeepsLastKnownValueWhenRefreshFails(t *testing.T) {
 	latest, err = cachedLatestRelease(t.Context())
 	if err != nil || latest != "v1.0.82" {
 		t.Fatalf("lookup after failed refresh = %q, %v; want the preserved v1.0.82, nil", latest, err)
+	}
+}
+
+func TestCachedLatestReleaseWaitsBeforeRetryingFailedLookup(t *testing.T) {
+	var calls int32
+	resetLatestReleaseForTest(t, func(string, string) ([]string, error) {
+		atomic.AddInt32(&calls, 1)
+		return nil, errors.New("release lookup failed")
+	})
+
+	for _, step := range []struct {
+		age   time.Duration // time since the last failed lookup
+		calls int32
+	}{
+		{0, 1}, // the first request runs the lookup
+		{latestReleaseRetry - time.Minute, 1},
+		{latestReleaseRetry, 2},
+	} {
+		latestReleaseMu.Lock()
+		latestReleaseCache.at = time.Now().Add(-step.age)
+		latestReleaseMu.Unlock()
+
+		if latest, err := cachedLatestRelease(t.Context()); err == nil || latest != "" {
+			t.Fatalf("%s after a failure: got %q, %v; want empty and an error", step.age, latest, err)
+		}
+		if got := atomic.LoadInt32(&calls); got != step.calls {
+			t.Fatalf("%s after a failure: %d lookups, want %d", step.age, got, step.calls)
+		}
+	}
+}
+
+func TestCachedLatestReleaseRecoversLookupPanic(t *testing.T) {
+	resetLatestReleaseForTest(t, func(string, string) ([]string, error) {
+		panic("unexpected releases page")
+	})
+
+	latest, err := cachedLatestRelease(t.Context())
+	if latest != "" || err == nil || !strings.Contains(err.Error(), "lookup panicked") {
+		t.Fatalf("lookup = %q, %v; want empty and the recovered panic", latest, err)
 	}
 }
 
