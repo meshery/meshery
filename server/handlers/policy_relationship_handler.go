@@ -110,6 +110,9 @@ func ParseComponentToAlias(component component.ComponentDefinition, relationship
 // getComponentById retrieves a component from the design by its ID
 func getComponentById(design pattern.PatternFile, id legacycoremodel.Uuid) *component.ComponentDefinition {
 	for _, comp := range design.Components {
+		if comp == nil {
+			continue
+		}
 		if comp.ID == id {
 			return comp
 		}
@@ -453,13 +456,42 @@ func (h *Handler) EvaluateDesign(
 	// via a typed shallow copy only when a registry manager and components exist.
 	if h.registryManager != nil && len(relationshipPolicyEvalPayload.Design.Components) > 0 {
 		if bridged, bridgeErr := utils.PatternV1beta1ToV1beta3(&relationshipPolicyEvalPayload.Design); bridgeErr == nil && bridged != nil {
+			nilComponentIndexes := make(map[int]bool)
+			nonNilComponents := bridged.Components[:0]
+			for i, comp := range bridged.Components {
+				if comp == nil {
+					nilComponentIndexes[i] = true
+					continue
+				}
+				nonNilComponents = append(nonNilComponents, comp)
+			}
+			bridged.Components = nonNilComponents
 			if hydrateErrs := patternHelpers.HydratePattern(bridged, h.registryManager); len(hydrateErrs) > 0 {
 				if h.log != nil {
 					h.log.Warnf("failed to hydrate pattern for evaluation: %v", hydrateErrs)
 				}
 			}
 			if roundtripped, rtErr := utils.PatternV1beta3ToV1beta1(bridged); rtErr == nil && roundtripped != nil {
-				relationshipPolicyEvalPayload.Design = *roundtripped
+				expectedNonNil := len(relationshipPolicyEvalPayload.Design.Components) - len(nilComponentIndexes)
+				if len(nilComponentIndexes) == 0 {
+					relationshipPolicyEvalPayload.Design = *roundtripped
+				} else if len(roundtripped.Components) != expectedNonNil {
+					if h.log != nil {
+						h.log.Warnf("hydration round-trip component count mismatch (got %d, want %d); evaluation will proceed against the pre-hydration design", len(roundtripped.Components), expectedNonNil)
+					}
+				} else {
+					restoredComponents := make([]*component.ComponentDefinition, len(relationshipPolicyEvalPayload.Design.Components))
+					validIndex := 0
+					for i := range restoredComponents {
+						if nilComponentIndexes[i] {
+							continue
+						}
+						restoredComponents[i] = roundtripped.Components[validIndex]
+						validIndex++
+					}
+					roundtripped.Components = restoredComponents
+					relationshipPolicyEvalPayload.Design = *roundtripped
+				}
 			} else if rtErr != nil {
 				if h.log != nil {
 					h.log.Warnf("failed v1beta3→v1beta1 round-trip after Hydrate; evaluation will proceed against the pre-hydration design: %v", rtErr)
@@ -931,6 +963,10 @@ func processEvaluationResponseWithCache(
 	evalResponse.Design.Components = []*component.ComponentDefinition{}
 
 	for _, cmp := range designComponents {
+		if cmp == nil {
+			evalResponse.Design.Components = append(evalResponse.Design.Components, nil)
+			continue
+		}
 		_c := cmp
 
 		for _, c := range cmps {

@@ -76,6 +76,9 @@ func (e *GoEngine) EvaluateDesign(
 	// Ensure ModelReference fields are populated for all components.
 	// Some designs from cloud only have Model set, not ModelReference.
 	for _, comp := range design.Components {
+		if comp == nil {
+			continue
+		}
 		if comp.ModelReference.Name == "" && comp.Model != nil {
 			comp.ModelReference.Name = comp.Model.Name
 		}

@@ -224,7 +224,9 @@ func applyActionsToDesign(design *pattern.PatternFile, actions []PolicyAction) (
 	if len(deleteCompIDs) > 0 {
 		comps := make([]*component.ComponentDefinition, 0, len(result.Components))
 		for _, c := range result.Components {
-			if !deleteCompIDs[c.ID.String()] {
+			if c == nil {
+				comps = append(comps, c)
+			} else if !deleteCompIDs[c.ID.String()] {
 				comps = append(comps, c)
 			}
 		}
@@ -245,7 +247,9 @@ func applyActionsToDesign(design *pattern.PatternFile, actions []PolicyAction) (
 	// Add new components.
 	existingCompIDs := make(map[string]bool)
 	for _, c := range result.Components {
-		existingCompIDs[c.ID.String()] = true
+		if c != nil {
+			existingCompIDs[c.ID.String()] = true
+		}
 	}
 	for _, a := range actions {
 		if a.Op == AddComponentOp && a.Component != nil {
@@ -322,6 +326,9 @@ func applyComponentConfigPatches(design *pattern.PatternFile, actions []PolicyAc
 	var errs []error
 
 	for _, comp := range design.Components {
+		if comp == nil {
+			continue
+		}
 		// A reference is a literal path into the component object: a
 		// "configuration"-prefixed path patches Configuration, any other path
 		// patches the envelope. Splitting here keeps the write target identical

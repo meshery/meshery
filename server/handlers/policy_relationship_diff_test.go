@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,12 +17,108 @@ import (
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	rf "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
 	"github.com/meshery/schemas/models/v1alpha3/relationship"
+	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/connection"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 	policyrelationship "github.com/meshery/schemas/models/v1beta2/relationship"
 	vc "github.com/meshery/schemas/models/v1beta3/component"
 	"github.com/stretchr/testify/require"
 )
+
+func TestEvaluateRelationshipPolicy_NilComponentsHTTP(t *testing.T) {
+	rm, _ := newTestRegistryManager(t)
+	seedNamespaceComponent(t, rm)
+	raw, err := os.ReadFile("../../models/kubernetes/v1.38.0-rc.1/v1.0.0/relationships/hierarchical-parent-inventory-kmjea.json")
+	require.NoError(t, err)
+	var registeredRel relationship.RelationshipDefinition
+	require.NoError(t, json.Unmarshal(raw, &registeredRel))
+	cs, _, _, err := rm.GetEntities(&rf.ComponentFilter{Name: "Namespace"})
+	require.NoError(t, err)
+	require.NotEmpty(t, cs)
+	registeredRel.ModelId = cs[0].(*vc.ComponentDefinition).ModelID
+	registeredRel.Model.Model.Version = "v1.25.0"
+	registeredRel.ID = uuid.Must(uuid.NewV4())
+	_, _, err = rm.RegisterEntity(registry.RegistrantHostToV1beta3(connection.Connection{Name: "test", Kind: "github", Type: "source"}), &registeredRel)
+	require.NoError(t, err)
+
+	l := newTestLogger(t)
+	h := &Handler{log: l, registryManager: rm, evalTracker: newEvaluationTracker(), GoEngine: gp.NewGoEngine(l)}
+	p := &models.DefaultLocalProvider{}
+	p.Initialize()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/registry/relationships/evaluate", func(w http.ResponseWriter, r *http.Request) {
+		h.EvaluateRelationshipPolicy(w, r, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, p)
+	})
+	s := httptest.NewServer(mux)
+	t.Cleanup(s.Close)
+
+	raw, err = os.ReadFile("../../ui/tests/e2e/fixtures/relationships/namespace-hierarchical-parent-inventory-fixture.json")
+	require.NoError(t, err)
+	var req pattern.EvaluationRequest
+	require.NoError(t, json.Unmarshal(raw, &req.Design))
+	require.NotEmpty(t, req.Design.Components)
+	for _, c := range req.Design.Components {
+		require.NotNil(t, c)
+		c.ModelReference.Model.Version = "v1.25.0"
+	}
+	validID := req.Design.Components[0].ID
+	req.Design.Components = append([]*component.ComponentDefinition{nil}, req.Design.Components...)
+	req.Design.Components = append(req.Design.Components, nil)
+
+	direct, err := h.EvaluateDesign(context.Background(), req, MAX_RE_EVALUATION_DEPTH)
+	require.NoError(t, err)
+	require.Len(t, direct.Design.Components, len(req.Design.Components))
+
+	body, err := json.Marshal(req)
+	require.NoError(t, err)
+	res, err := s.Client().Post(s.URL+"/api/registry/relationships/evaluate", "application/json", bytes.NewReader(body))
+	require.NoError(t, err)
+	defer func() { _ = res.Body.Close() }()
+	responseBody, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, res.StatusCode, "response: %s", responseBody)
+
+	var got pattern.EvaluationResponse
+	require.NoError(t, json.Unmarshal(responseBody, &got))
+	require.Len(t, got.Design.Components, len(req.Design.Components))
+	require.Nil(t, got.Design.Components[0])
+	require.NotNil(t, got.Design.Components[1])
+	require.Equal(t, validID, got.Design.Components[1].ID)
+	require.Nil(t, got.Design.Components[len(got.Design.Components)-1])
+
+	// Missing-Namespace addition path with sparse nil entries.
+	var missingNS pattern.EvaluationRequest
+	require.NoError(t, json.Unmarshal(raw, &missingNS.Design))
+	require.NotEmpty(t, missingNS.Design.Components)
+	cfgMap := missingNS.Design.Components[0]
+	cfgMap.ModelReference.Model.Version = "v1.25.0"
+	missingNS.Design.Components = []*component.ComponentDefinition{nil, cfgMap, nil}
+	missingNSBody, err := json.Marshal(missingNS)
+	require.NoError(t, err)
+	missingNSRes, err := s.Client().Post(s.URL+"/api/registry/relationships/evaluate", "application/json", bytes.NewReader(missingNSBody))
+	require.NoError(t, err)
+	defer func() { _ = missingNSRes.Body.Close() }()
+	missingNSRespBody, err := io.ReadAll(missingNSRes.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, missingNSRes.StatusCode, "response: %s", missingNSRespBody)
+	var missingNSGot pattern.EvaluationResponse
+	require.NoError(t, json.Unmarshal(missingNSRespBody, &missingNSGot))
+	require.Nil(t, missingNSGot.Design.Components[0])
+	require.NotNil(t, missingNSGot.Design.Components[1])
+	require.Equal(t, cfgMap.ID, missingNSGot.Design.Components[1].ID)
+	require.Nil(t, missingNSGot.Design.Components[2])
+}
+
+func TestGetComponentById_SkipsNilComponents(t *testing.T) {
+	targetID := uuid.Must(uuid.NewV4())
+	target := &component.ComponentDefinition{ID: targetID}
+	design := pattern.PatternFile{
+		Components: []*component.ComponentDefinition{nil, target, nil},
+	}
+	got := getComponentById(design, targetID)
+	require.Equal(t, target, got)
+	require.Nil(t, getComponentById(design, uuid.Must(uuid.NewV4())))
+}
 
 func TestEvaluateRelationshipPolicy_RelationshipDiffHTTP(t *testing.T) {
 	rm, _ := newTestRegistryManager(t)
