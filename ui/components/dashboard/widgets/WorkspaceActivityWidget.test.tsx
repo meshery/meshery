@@ -11,9 +11,10 @@ let workspacesQueryReturn: {
 
 let eventsQueryReturn: {
   data?: { data?: unknown[] };
-  isLoading?: boolean;
+  currentData?: { data?: unknown[] };
+  isFetching?: boolean;
   isError?: boolean;
-} = { data: { data: [] }, isLoading: false, isError: false };
+} = {};
 
 let currentOrg: { id?: string } | undefined = { id: 'org-1' };
 
@@ -101,11 +102,8 @@ describe('WorkspaceActivityWidget', () => {
       isError: false,
       isLoading: false,
     };
-    eventsQueryReturn = {
-      data: { data: [{ id: 'evt-1' }, { id: 'evt-2' }] },
-      isLoading: false,
-      isError: false,
-    };
+    const events = { data: [{ id: 'evt-1' }, { id: 'evt-2' }] };
+    eventsQueryReturn = { data: events, currentData: events, isFetching: false, isError: false };
     currentOrg = { id: 'org-1' };
   });
 
@@ -116,11 +114,32 @@ describe('WorkspaceActivityWidget', () => {
     expect(card).toHaveAttribute('data-activities', '2');
   });
 
-  it('updates selected workspace when the change handler is invoked', async () => {
-    render(<WorkspaceActivityWidget />);
-    expect(screen.getByTestId('activity-card')).toHaveAttribute('data-selected', 'ws-1');
+  it('hides the previous workspace’s events until the selected workspace loads', async () => {
+    const { rerender } = render(<WorkspaceActivityWidget />);
+    const card = screen.getByTestId('activity-card');
+    expect(card).toHaveAttribute('data-selected', 'ws-1');
+    expect(card).toHaveAttribute('data-activities', '2');
+
+    // RTK Query retains `data` from ws-1 while ws-2 has no cached result.
+    eventsQueryReturn = { data: eventsQueryReturn.data, isFetching: true };
     await userEvent.click(screen.getByRole('button', { name: 'changeWs' }));
-    expect(screen.getByTestId('activity-card')).toHaveAttribute('data-selected', 'ws-2');
+    expect(card).toHaveAttribute('data-selected', 'ws-2');
+    expect(card).toHaveAttribute('data-activities', '0');
+    expect(card).toHaveAttribute('data-loading', 'true');
+
+    const events = { data: [{ id: 'ws-2-event' }] };
+    eventsQueryReturn = { data: events, currentData: events, isFetching: false };
+    rerender(<WorkspaceActivityWidget />);
+    expect(card).toHaveAttribute('data-activities', '1');
+    expect(card).toHaveAttribute('data-loading', 'false');
+  });
+
+  it('keeps the selected workspace’s cached events visible during a refresh', () => {
+    eventsQueryReturn.isFetching = true;
+    render(<WorkspaceActivityWidget />);
+    const card = screen.getByTestId('activity-card');
+    expect(card).toHaveAttribute('data-activities', '2');
+    expect(card).toHaveAttribute('data-loading', 'false');
   });
 
   it('returns empty activities when events query errors', () => {
@@ -130,7 +149,7 @@ describe('WorkspaceActivityWidget', () => {
   });
 
   it('reflects loading state via card prop', () => {
-    eventsQueryReturn = { isLoading: true, data: { data: [] } };
+    eventsQueryReturn = { isFetching: true };
     render(<WorkspaceActivityWidget />);
     expect(screen.getByTestId('activity-card')).toHaveAttribute('data-loading', 'true');
   });
@@ -166,8 +185,8 @@ describe('WorkspaceActivityWidget', () => {
       isLoading: true,
     };
     eventsQueryReturn = {
-      data: { data: [{ id: 'evt-cached' }] },
-      isLoading: true,
+      currentData: { data: [{ id: 'evt-cached' }] },
+      isFetching: true,
       isError: false,
     };
 

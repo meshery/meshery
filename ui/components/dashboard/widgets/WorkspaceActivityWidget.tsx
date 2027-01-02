@@ -39,8 +39,8 @@ const WorkspaceActivityWidget = () => {
   }, [selectedWorkspace, workspaceOptions]);
 
   const {
-    data: events,
-    isLoading: isEventsLoading,
+    currentData: events,
+    isFetching: isEventsFetching,
     isError: isEventsError,
   } = useGetEventsOfWorkspaceQuery(
     {
@@ -71,7 +71,7 @@ const WorkspaceActivityWidget = () => {
       handleWorkspaceChange={handleWorkspaceChange}
       activities={canViewWorkspaces && !isEventsError ? (events?.data ?? []) : []}
       workspaces={workspaceOptions}
-      isEventsLoading={canViewWorkspaces && (isEventsLoading || isWorkspacesLoading)}
+      isEventsLoading={canViewWorkspaces && (isWorkspacesLoading || (isEventsFetching && !events))}
       workspacePagePath="/management/workspaces"
     />
   );
