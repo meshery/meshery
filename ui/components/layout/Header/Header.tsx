@@ -64,6 +64,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { updateK8SConfig } from '@/store/slices/mesheryUi';
 import { ErrorBoundary } from '@sistent/sistent';
 import { WorkspaceModalContext } from '../../../utils/context/WorkspaceModalContextProvider';
+import CommandPaletteTrigger from '@/components/command-palette/CommandPaletteTrigger';
 
 const K8sContextConnectionChip_ = ({
   ctx,
@@ -476,6 +477,7 @@ const Header = ({
                       />
                     </UserSpan>
                   </CustomTooltip>
+                  <CommandPaletteTrigger />
                   <CustomTooltip title="Notifications">
                     <div data-testid="notification-button">
                       <NotificationDrawerButton />
