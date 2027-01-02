@@ -5,12 +5,14 @@ type TableColumn = { name: string; options?: Record<string, unknown> };
 /**
  * useTableColumnsForRows holds the `tableCols` snapshot ResponsiveDataTable
  * renders its cells from. The table refreshes that snapshot only when column
- * visibility changes, so a cell whose customBodyRender looks its row up by
- * `tableMeta.rowIndex` in a closed-over array keeps reading the rows the
- * snapshot was taken with. After a page change, sort or search, a row's
- * actions would then act on whichever row sat at that index before. This
- * re-pushes the latest columns, with the current visibility, whenever the
- * rows change.
+ * visibility changes, so a cell whose customBodyRender looks its row up in a
+ * closed-over array keeps reading the rows the snapshot was taken with (after
+ * an async load, page change, sort, search, or org switch, row actions can
+ * act on the wrong row or render null). This re-pushes the latest columns
+ * whenever `rows` changes by reference, preserving `display: 'excluded'` and
+ * falling back to each column's own `options.display` when visibility is
+ * nullish. Callers must pass a referentially stable `rows` value (e.g., a
+ * module-level empty array) to avoid re-render loops.
  */
 export function useTableColumnsForRows<C extends TableColumn>(
   columns: C[],
