@@ -522,7 +522,7 @@ func bindingPairMismatch(
 	design *pattern.PatternFile,
 	maps componentMapCache,
 ) mismatch {
-	if bindingPairNamespaceScoped(relDef, sel) && bindingPairInDifferentNamespaces(comp1, comp2, design) {
+	if bindingPairNamespaceScoped(relDef, sel) && pairInDifferentNamespaces(comp1, comp2, design) {
 		return namespaceMismatch
 	}
 	if !isValidBinding(comp1, comp2, sel, design, maps) {
@@ -1134,14 +1134,14 @@ func bindingPairNamespaceScoped(relDef *relationship.RelationshipDefinition, sel
 		!bindingSelectorComparesNamespace(sel)
 }
 
-// bindingComponentIsClusterScoped reports whether a binding component is known
-// to be cluster-scoped so a stray metadata.namespace value on it does not
-// reject or retire a valid binding. It checks Metadata.IsNamespaced and
+// componentIsClusterScoped reports whether a component is known to be
+// cluster-scoped so a stray metadata.namespace value on it does not reject or
+// retire a valid relationship. It checks Metadata.IsNamespaced and
 // AdditionalProperties["isNamespaced"] first (matching pattern.go), then falls
-// back to well-known cluster-scoped Kubernetes binding kinds when scope
-// metadata is absent. Components with unknown scope are treated as namespaced
-// so Role and PersistentVolumeClaim checks are not weakened.
-func bindingComponentIsClusterScoped(comp *component.ComponentDefinition, design *pattern.PatternFile) bool {
+// back to well-known cluster-scoped Kubernetes kinds when scope metadata is
+// absent. Components with unknown scope are treated as namespaced so Role and
+// PersistentVolumeClaim checks are not weakened.
+func componentIsClusterScoped(comp *component.ComponentDefinition, design *pattern.PatternFile) bool {
 	if comp == nil {
 		return false
 	}
@@ -1159,16 +1159,25 @@ func bindingComponentIsClusterScoped(comp *component.ComponentDefinition, design
 	switch comp.Component.Kind {
 	case "ClusterRole", "ClusterRoleBinding", "PersistentVolume",
 		"StorageClass", "DeviceClass", "CSIDriver", "VolumeAttachment",
-		"Node", "Namespace":
+		"Node", "Namespace",
+		"APIService", "CertificateSigningRequest", "ClusterTrustBundle",
+		"CSINode", "CustomResourceDefinition", "DeviceTaintRule",
+		"FlowSchema", "IngressClass", "IPAddress",
+		"MutatingAdmissionPolicy", "MutatingAdmissionPolicyBinding",
+		"MutatingWebhookConfiguration", "PriorityClass",
+		"PriorityLevelConfiguration", "ResourceSlice", "RuntimeClass",
+		"ServiceCIDR", "StorageVersion", "StorageVersionMigration",
+		"ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
+		"ValidatingWebhookConfiguration", "VolumeAttributesClass":
 		return true
 	}
 	return false
 }
 
-// bindingPairInDifferentNamespaces checks inDifferentNamespaces only when
-// neither binding endpoint is known to be cluster-scoped.
-func bindingPairInDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.PatternFile) bool {
-	if bindingComponentIsClusterScoped(a, design) || bindingComponentIsClusterScoped(b, design) {
+// pairInDifferentNamespaces checks inDifferentNamespaces only when neither
+// component is known to be cluster-scoped.
+func pairInDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.PatternFile) bool {
+	if componentIsClusterScoped(a, design) || componentIsClusterScoped(b, design) {
 		return false
 	}
 	return inDifferentNamespaces(a, b, design)
@@ -1199,7 +1208,7 @@ func bindingHasCrossNamespacePair(rel *relationship.RelationshipDefinition, desi
 						if compB == nil || compA.ID == compB.ID {
 							continue
 						}
-						if bindingPairInDifferentNamespaces(compA, compB, design) {
+						if pairInDifferentNamespaces(compA, compB, design) {
 							return true
 						}
 					}

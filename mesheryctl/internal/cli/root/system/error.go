@@ -210,7 +210,7 @@ func ErrApplyOperatorManifest(err error, deleteStatus, updateStatus bool) error 
 }
 
 func ErrCreateDir(err error, obj string) error {
-	return errors.New(ErrCreateDirCode, errors.Alert, []string{"Error creating directory", fmt.Sprintf(" Path: %s", obj)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrCreateDirCode, errors.Alert, []string{"Error creating directory", fmt.Sprintf(" Path: %s", obj)}, []string{err.Error()}, []string{"You do not have permission to write to this path, the disk is full or read-only, or a file with the same name is in the way"}, []string{"Check the permissions on the path and the free disk space, and move any file that is in the way. Then run the command again"})
 }
 
 func ErrSystemAzureCliNotFound(err error) error {
@@ -256,7 +256,7 @@ func ErrUnsupportedPlatform(platform string, config string) error {
 		[]string{"Unsupported platform"},
 		[]string{"The provided platform is not supported."},
 		[]string{"The platform is not supported for the deployment of Meshery", fmt.Sprintf(" Platform: %s", platform)},
-		[]string{"Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`", fmt.Sprintf(" Meshconfig: %s", config)})
+		[]string{"Use `docker` or `kubernetes` as the platform. If you passed `--platform`, correct its value. Otherwise, set `platform` in your meshconfig for the context you are using. To see its current value, run `mesheryctl system context view`", fmt.Sprintf(" Meshconfig: %s", config)})
 }
 
 func ErrRetrievingCurrentContext(err error) error {

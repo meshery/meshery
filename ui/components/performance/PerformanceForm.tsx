@@ -399,9 +399,9 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
         </ExpansionPanelComponent>
       </Grid2>
       <Grid2 size={{ xs: 12, md: 4 }}>
-        <FormContainer component="loadGenerator">
+        <FormContainer>
           <FormLabel
-            component="loadGenerator"
+            component="label"
             style={{
               display: 'flex',
               alignItems: 'center',

@@ -1119,7 +1119,7 @@ func pairMismatch(
 	if isRelationshipDenied(compFrom, compTo, deny) {
 		return deniedMismatch
 	}
-	if namespaceScoped(relDef, fromSel, toSel) && inDifferentNamespaces(compFrom, compTo, design) {
+	if namespaceScoped(relDef, fromSel, toSel) && pairInDifferentNamespaces(compFrom, compTo, design) {
 		return namespaceMismatch
 	}
 	if reason := certManagerComponentsMismatch(compFrom, compTo, relDef, design, false); reason != noMismatch {

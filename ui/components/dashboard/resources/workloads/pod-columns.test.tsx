@@ -72,6 +72,8 @@ describe('buildPodColumns', () => {
       'na',
       's',
       's',
+      's',
+      's',
       'm',
       'm',
       'm',
@@ -80,6 +82,48 @@ describe('buildPodColumns', () => {
       'l',
       'xs',
     ]);
+  });
+
+  it('reads readiness and status from the displayed row, not from the rows the columns were built with', () => {
+    // The table keeps the columns from an earlier render, here one with no resources.
+    const pod = (name: string, waitingReason?: string, deletionTimestamp?: string) => ({
+      cluster_id: name,
+      metadata: { name, deletionTimestamp },
+      spec: { attribute: JSON.stringify({ containers: [{ name: 'app' }, { name: 'worker' }] }) },
+      status: {
+        attribute: JSON.stringify({
+          phase: 'Running',
+          containerStatuses: [
+            { name: 'app', ready: true, state: { running: {} } },
+            waitingReason
+              ? { name: 'worker', state: { waiting: { reason: waitingReason } } }
+              : { name: 'worker', ready: true, state: { running: {} } },
+          ],
+        }),
+      },
+    });
+    const table = (data: ReturnType<typeof pod>[]) => (
+      <MUIDataTable
+        columns={cfg.columns}
+        data={data}
+        options={{
+          enableNestedDataAccess: '.',
+          responsive: 'standard',
+          serverSide: true,
+          selectableRows: 'none',
+          count: data.length,
+        }}
+      />
+    );
+    const expectCells = (...values: string[]) =>
+      values.forEach((name) => expect(screen.getByRole('cell', { name })).toBeInTheDocument());
+
+    const view = render(table([pod('a', undefined, '2027-01-02T00:00:00Z')]));
+    expectCells('2/2', 'Terminating');
+    view.rerender(table([pod('b')]));
+    expectCells('2/2', 'Running');
+    view.rerender(table([pod('c', 'CrashLoopBackOff')]));
+    expectCells('1/2', 'CrashLoopBackOff');
   });
 
   const restarts = (status?: object | null, spec?: object | null) => {

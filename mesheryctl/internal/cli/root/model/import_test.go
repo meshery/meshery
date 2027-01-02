@@ -495,6 +495,90 @@ func TestDisplaySuccessfulRelationships_PanicGuards(t *testing.T) {
 	}
 }
 
+func TestBuildDescription(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	tests := []struct {
+		name  string
+		input interface{}
+		want  string
+	}{
+		{
+			name:  "normal text",
+			input: []interface{}{"first", "second"},
+			want:  "first second",
+		},
+		{
+			name:  "empty list",
+			input: []interface{}{},
+			want:  "",
+		},
+		{
+			name:  "missing description",
+			input: nil,
+			want:  "",
+		},
+		{
+			name:  "item that is not a string",
+			input: []interface{}{"first", 42, nil, "second"},
+			want:  "first second",
+		},
+		{
+			name:  "value that is not a list",
+			input: "plain text",
+			want:  "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, buildDescription(tt.input, "description"))
+		})
+	}
+}
+
+func TestBuildDescriptionList(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	tests := []struct {
+		name  string
+		input interface{}
+		want  string
+	}{
+		{
+			name:  "normal text",
+			input: []interface{}{"first", "second"},
+			want:  "- first\n  - second",
+		},
+		{
+			name:  "empty list",
+			input: []interface{}{},
+			want:  "",
+		},
+		{
+			name:  "missing description",
+			input: nil,
+			want:  "",
+		},
+		{
+			name:  "item that is not a string",
+			input: []interface{}{"first", 42, nil, "second"},
+			want:  "- first\n  - second",
+		},
+		{
+			name:  "value that is not a list",
+			input: map[string]interface{}{"first": "second"},
+			want:  "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, buildDescriptionList(tt.input, "description"))
+		})
+	}
+}
+
 func TestBuildEntityTypeLine_PanicGuards(t *testing.T) {
 	_ = utils.SetupMeshkitLoggerTesting(t, false)
 

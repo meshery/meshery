@@ -298,6 +298,52 @@ func TestNamespaceInventory_IgnoresNamespaceOwnNamespace(t *testing.T) {
 	}
 }
 
+// Kubernetes ignores metadata.namespace on cluster-scoped resources, so a stray
+// value there must not stop a non-binding reference to a namespaced component.
+func TestNonBindingReference_ClusterScopedStrayNamespace(t *testing.T) {
+	tests := []struct {
+		name   string
+		relDef string
+		from   *component.ComponentDefinition
+		to     *component.ComponentDefinition
+	}{
+		{
+			name:   "PersistentVolume to PersistentVolumeClaim",
+			relDef: "kubernetes/v1.38.0/v1.0.0/relationships/pv-to-pvc-reference.json",
+			from:   makeNamespacedK8sComponent("PersistentVolume", "v1", "v1.38.0", "pv-1", "default", nil),
+			to: makeNamespacedK8sComponent("PersistentVolumeClaim", "v1", "v1.38.0", "data", "dev", map[string]any{
+				"spec": map[string]any{"volumeName": "pv-1"},
+			}),
+		},
+		{
+			name:   "StorageClass to PersistentVolumeClaim",
+			relDef: "kubernetes/v1.38.0/v1.0.0/relationships/edge-non-binding-reference-ehodr.json",
+			from:   makeNamespacedK8sComponent("StorageClass", "storage.k8s.io/v1", "v1.38.0", "fast", "default", nil),
+			to: makeNamespacedK8sComponent("PersistentVolumeClaim", "v1", "v1.38.0", "data", "dev", map[string]any{
+				"spec": map[string]any{"storageClassName": "fast"},
+			}),
+		},
+		{
+			name:   "PriorityClass to Pod",
+			relDef: "kubernetes/v1.38.0/v1.0.0/relationships/edge-non-binding-reference-jisdh.json",
+			from:   makeNamespacedK8sComponent("PriorityClass", "scheduling.k8s.io/v1", "v1.38.0", "high", "default", nil),
+			to: makeNamespacedK8sComponent("Pod", "v1", "v1.38.0", "app", "dev", map[string]any{
+				"spec": map[string]any{"priorityClassName": "high"},
+			}),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			relDef := loadRelationship(t, tc.relDef)
+			design := &pattern.PatternFile{Components: []*component.ComponentDefinition{tc.from, tc.to}}
+			pairs := linkedPairs(identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(relDef, design))
+			if !pairs[[2]string{tc.from.ID.String(), tc.to.ID.String()}] {
+				t.Fatalf("expected %s (namespace default) to be linked to %s in dev, got %v", tc.from.Component.Kind, tc.to.Component.Kind, pairs)
+			}
+		})
+	}
+}
+
 func makeNamespacedK8sComponent(kind, version, modelVersion, name, namespace string, cfg map[string]any) *component.ComponentDefinition {
 	if cfg == nil {
 		cfg = map[string]any{}

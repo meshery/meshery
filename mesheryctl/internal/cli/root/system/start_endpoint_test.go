@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -249,7 +250,7 @@ func TestIsMesheryReady(t *testing.T) {
 	}
 	for _, tt := range statuses {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := isMesheryReady(serve(t, "/healthz/ready", tt.status)); got != tt.want {
+			if got := isMesheryReady(context.Background(), serve(t, "/healthz/ready", tt.status)); got != tt.want {
 				t.Errorf("isMesheryReady() = %t for status %d, want %t", got, tt.status, tt.want)
 			}
 		})
@@ -257,13 +258,13 @@ func TestIsMesheryReady(t *testing.T) {
 
 	t.Run("endpoint stored without a scheme", func(t *testing.T) {
 		endpoint := strings.TrimPrefix(serve(t, "/healthz/ready", http.StatusOK), "http://")
-		if !isMesheryReady(endpoint) {
+		if !isMesheryReady(context.Background(), endpoint) {
 			t.Errorf("expected %s to be ready", endpoint)
 		}
 	})
 
 	t.Run("endpoint with a path", func(t *testing.T) {
-		if !isMesheryReady(serve(t, "/meshery/healthz/ready", http.StatusOK) + "/meshery") {
+		if !isMesheryReady(context.Background(), serve(t, "/meshery/healthz/ready", http.StatusOK)+"/meshery") {
 			t.Error("expected the path of the endpoint to be kept")
 		}
 	})
@@ -271,7 +272,7 @@ func TestIsMesheryReady(t *testing.T) {
 	t.Run("endpoint with a trailing slash", func(t *testing.T) {
 		for _, suffix := range []string{"/", "/meshery/"} {
 			path := strings.TrimSuffix(suffix, "/") + "/healthz/ready"
-			if !isMesheryReady(serve(t, path, http.StatusOK) + suffix) {
+			if !isMesheryReady(context.Background(), serve(t, path, http.StatusOK)+suffix) {
 				t.Errorf("expected an endpoint ending in %s to request %s", suffix, path)
 			}
 		}
@@ -284,13 +285,13 @@ func TestIsMesheryReady(t *testing.T) {
 			}
 		}))
 		t.Cleanup(server.Close)
-		if !isMesheryReady(server.URL) {
+		if !isMesheryReady(context.Background(), server.URL) {
 			t.Error("expected the redirect to the provider page to count as ready")
 		}
 	})
 
 	t.Run("open port that does not answer", func(t *testing.T) {
-		if isMesheryReady(unansweredEndpoint(t)) {
+		if isMesheryReady(context.Background(), unansweredEndpoint(t)) {
 			t.Error("expected an open port without an HTTP answer not to be ready")
 		}
 	})
@@ -298,7 +299,7 @@ func TestIsMesheryReady(t *testing.T) {
 	t.Run("closed port", func(t *testing.T) {
 		server := httptest.NewServer(http.NotFoundHandler())
 		server.Close()
-		if isMesheryReady(server.URL) {
+		if isMesheryReady(context.Background(), server.URL) {
 			t.Error("expected a closed port not to be ready")
 		}
 	})

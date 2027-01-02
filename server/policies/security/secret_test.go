@@ -57,11 +57,12 @@ func TestAnalyze_SharedSecretRules(t *testing.T) {
 	cID := "00000000-0000-4000-8000-000000000204"
 
 	cases := []struct {
-		name      string
-		comps     []*component.ComponentDefinition
-		wantBlast int
-		wantPath  []string
-		wantIDs   []string
+		name         string
+		comps        []*component.ComponentDefinition
+		wantBlast    int
+		wantPath     []string
+		wantIDs      []string
+		wantTargetID string
 	}{
 		{
 			name: "two versions of the same app sharing a Secret are not flagged",
@@ -121,9 +122,10 @@ func TestAnalyze_SharedSecretRules(t *testing.T) {
 					},
 				}, false),
 			},
-			wantBlast: 2,
-			wantPath:  []string{"Secret/db-creds", "Deployment/auth", "Deployment/billing"},
-			wantIDs:   []string{aID, bID, secHighID},
+			wantBlast:    2,
+			wantPath:     []string{"Secret/db-creds", "Deployment/auth", "Deployment/billing"},
+			wantIDs:      []string{aID, bID, secHighID},
+			wantTargetID: secHighID,
 		},
 		{
 			name: "volume and secretKeyRef references are detected",
@@ -185,8 +187,12 @@ func TestAnalyze_SharedSecretRules(t *testing.T) {
 				}
 				return
 			}
-			if len(got.Findings) != 1 || got.Findings[0].RuleID != RuleSecretShared || got.Findings[0].Severity != SeverityHigh || got.Findings[0].BlastRadius != tc.wantBlast || !reflect.DeepEqual(got.Findings[0].Path, tc.wantPath) || !reflect.DeepEqual(got.Findings[0].ComponentIDs, tc.wantIDs) {
-				t.Fatalf("got %+v, want rule=%s blast=%d path=%v ids=%v", got.Findings, RuleSecretShared, tc.wantBlast, tc.wantPath, tc.wantIDs)
+			wantTargetID := tc.wantTargetID
+			if wantTargetID == "" {
+				wantTargetID = secID
+			}
+			if len(got.Findings) != 1 || got.Findings[0].RuleID != RuleSecretShared || got.Findings[0].Severity != SeverityHigh || got.Findings[0].BlastRadius != tc.wantBlast || got.Findings[0].TargetID != wantTargetID || !reflect.DeepEqual(got.Findings[0].Path, tc.wantPath) || !reflect.DeepEqual(got.Findings[0].ComponentIDs, tc.wantIDs) {
+				t.Fatalf("got %+v, want rule=%s blast=%d target=%s path=%v ids=%v", got.Findings, RuleSecretShared, tc.wantBlast, wantTargetID, tc.wantPath, tc.wantIDs)
 			}
 		})
 	}
