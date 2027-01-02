@@ -16,15 +16,25 @@ humanize.languages['en-mini'] = {
 
 export const CLUSTER_ACTION_GRACE_PERIOD = 5000; // ms
 
+const MISSING_TIME_PLACEHOLDER = '-';
+
 /**
  * Show the time passed since the given date, in the desired format.
  *
  * @param date - The date since which to calculate the duration.
  * @param options - `format` takes "brief" or "mini". "brief" rounds the date and uses the largest suitable unit (e.g. "4 weeks"). "mini" uses something like "4w" (for 4 weeks).
- * @returns The formatted date.
+ * @returns The formatted date, or "-" when the date is missing or invalid.
  */
 export function timeAgo(date, options = {}) {
-  const fromDate = new Date(date);
+  if (date === null || date === undefined || (typeof date === 'string' && date.trim() === '')) {
+    return MISSING_TIME_PLACEHOLDER;
+  }
+
+  const fromDate = date instanceof Date ? new Date(date.getTime()) : new Date(date);
+  if (Number.isNaN(fromDate.getTime())) {
+    return MISSING_TIME_PLACEHOLDER;
+  }
+
   let now = new Date();
 
   if (process.env.UNDER_TEST === 'true') {
