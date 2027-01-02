@@ -200,7 +200,7 @@ func includesIstioWorkloads(selectors []MeshType) bool {
 
 func meshSelectorsForPod(obj meshsyncmodel.KubernetesResource, nsToMeshTypes map[string][]MeshType, selectors []MeshType, hasIstioProxy bool) []MeshType {
 	var affectedSelectors []MeshType
-	legacyCandidate := obj.Spec != nil && obj.Status != nil && strings.Contains(obj.Spec.Attribute, "proxy") && strings.Contains(obj.Status.Attribute, "proxy")
+	legacyCandidate := obj.Spec != nil && obj.Status != nil && strings.Contains(strings.ToLower(obj.Spec.Attribute), "proxy") && strings.Contains(strings.ToLower(obj.Status.Attribute), "proxy")
 	for _, selector := range nsToMeshTypes[obj.KubernetesResourceMeta.Namespace] {
 		if legacyCandidate || selector == MeshTypeIstio || selector == MeshTypeAllMesh {
 			affectedSelectors = append(affectedSelectors, selector)

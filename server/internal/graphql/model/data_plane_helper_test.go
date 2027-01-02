@@ -724,6 +724,29 @@ func TestMalformedWorkloadAttributesDoNotRouteIncidentalIstioText(t *testing.T) 
 	assert.Empty(t, batch["cluster-1"].Data[0].Proxies)
 }
 
+func TestGetDataPlaneState_ProxyEligibilityMatchesSQLiteLikeCaseInsensitive(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+	seedDataPlanePod(t, db, "case-insensitive-proxy", "cluster-1", "sidecar", "linkerd-system",
+		corev1.PodSpec{Containers: []corev1.Container{{Name: "sidecar", Image: "example/envoy:PROXY"}}},
+		corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "sidecar", Image: "example/envoy:proxy"}}})
+	provider := &mockPersister{dbHandler: db}
+	selectors := []model.MeshType{model.MeshTypeLinkerd}
+
+	direct, err := model.GetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	require.Len(t, direct, 1)
+	require.Len(t, direct[0].Proxies, 1)
+	assert.Equal(t, "sidecar", direct[0].Proxies[0].ContainerName)
+
+	batch, err := model.BatchGetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	require.Contains(t, batch, "cluster-1")
+	require.Len(t, batch["cluster-1"], 1)
+	require.Len(t, batch["cluster-1"][0].Proxies, 1)
+	assert.Equal(t, "sidecar", batch["cluster-1"][0].Proxies[0].ContainerName)
+}
+
 func TestLinkerdPartialStatusPreservesExistingBehavior(t *testing.T) {
 	db := setupTestDB(t)
 	t.Cleanup(func() { _ = db.DBClose() })
