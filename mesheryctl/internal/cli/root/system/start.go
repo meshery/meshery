@@ -533,8 +533,28 @@ func endpointHostPort(endpoint string) (string, string, error) {
 	return parsed.Hostname(), port, nil
 }
 
-// sleepFn pauses between retries. Tests replace it to avoid real waits.
-var sleepFn = time.Sleep
+// sleepFn pauses between retries until d elapses or ctx is canceled. Tests
+// replace it to avoid real waits.
+var sleepFn = func(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := sleepFn(ctx, d); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
 
 // dockerComposeClient is the subset of utils.ComposeClient used to start and
 // wait for Meshery containers. Tests replace it with a fake.
@@ -591,13 +611,16 @@ func waitForMesheryContainer(ctx context.Context, client dockerComposeClient) er
 	mesheryRunning := false
 	const maxRetries = 60
 	for i := 0; i < maxRetries; i++ {
-		sleepFn(5 * time.Second)
-		if err := ctx.Err(); err != nil {
+		if err := sleepWithContext(ctx, 5*time.Second); err != nil {
 			stopSpinnerWithResult(spinner, false)
 			return err
 		}
 
 		containers, err := client.Ps(ctx, utils.DockerComposeFile)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			stopSpinnerWithResult(spinner, false)
+			return ctxErr
+		}
 		if err != nil {
 			stopSpinnerWithResult(spinner, false)
 			return errors.Wrap(err, utils.SystemError("failed to fetch the list of containers"))
@@ -629,8 +652,14 @@ func waitForMesheryContainer(ctx context.Context, client dockerComposeClient) er
 	}
 
 	stopSpinnerWithResult(spinner, false)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	utils.Log.Info("Timeout waiting for Meshery container to start. Checking container status...")
 	containers, err := client.Ps(ctx, utils.DockerComposeFile)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
 	if err != nil {
 		return ErrFetchContainers(err)
 	}
@@ -642,7 +671,13 @@ func waitForMesheryContainer(ctx context.Context, client dockerComposeClient) er
 
 	utils.Log.Info("\nShowing Meshery logs:")
 	if err := client.Logs(ctx, utils.DockerComposeFile, utils.LogsOptions{}, os.Stdout); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		return errors.Wrap(err, utils.SystemError("failed to get logs"))
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
 	}
 
 	return errors.New("timeout: Meshery container did not start within the expected time. Please check the logs above for more details")
@@ -655,13 +690,18 @@ const mesheryReadyTimeout = 5 * time.Second
 // isMesheryReady reports whether Meshery Server answers at the endpoint of a
 // context. An open port is not enough: Docker accepts connections on a published
 // port as soon as the container starts, before the server listens on it.
-func isMesheryReady(endpoint string) bool {
+func isMesheryReady(ctx context.Context, endpoint string) bool {
 	if !strings.Contains(endpoint, "://") {
 		endpoint = utils.EndpointProtocol + "://" + endpoint
 	}
 
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/healthz/ready", nil)
+	if err != nil {
+		return false
+	}
+
 	client := http.Client{Timeout: mesheryReadyTimeout}
-	resp, err := client.Get(strings.TrimRight(endpoint, "/") + "/healthz/ready")
+	resp, err := client.Do(req)
 	if err != nil {
 		return false
 	}
@@ -682,12 +722,16 @@ func waitForMesheryEndpoint(ctx context.Context, client dockerComposeClient, end
 
 	const maxEndpointRetries = 30
 	for i := 0; i < maxEndpointRetries; i++ {
-		sleepFn(2 * time.Second)
+		if err := sleepWithContext(ctx, 2*time.Second); err != nil {
+			stopSpinnerWithResult(spinner, false)
+			return err
+		}
+		ready := isMesheryReady(ctx, endpoint)
 		if err := ctx.Err(); err != nil {
 			stopSpinnerWithResult(spinner, false)
 			return err
 		}
-		if isMesheryReady(endpoint) {
+		if ready {
 			utils.Log.Info("Meshery is now running!")
 			stopSpinnerWithResult(spinner, true)
 			return nil
@@ -695,6 +739,10 @@ func waitForMesheryEndpoint(ctx context.Context, client dockerComposeClient, end
 
 		// A failed lookup does not mean that Meshery stopped, so keep waiting.
 		containers, err := client.Ps(ctx, utils.DockerComposeFile)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			stopSpinnerWithResult(spinner, false)
+			return ctxErr
+		}
 		if err != nil {
 			utils.Log.Debugf("failed to fetch the list of containers: %v", err)
 			continue
@@ -738,7 +786,7 @@ func startKubernetesDeployment(currCtx *config.Context, mesheryImageVersion, cal
 		return err
 	}
 
-	sleepFn(20 * time.Second)
+	_ = sleepFn(context.Background(), 20*time.Second)
 	ready, err := mesheryReadinessHealthCheckFn()
 	if err != nil {
 		return err
