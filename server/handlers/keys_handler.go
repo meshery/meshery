@@ -9,6 +9,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 )
 
 func (h *Handler) logErr(err error) {
@@ -72,7 +73,7 @@ func (h *Handler) GetUsersKeys(w http.ResponseWriter, req *http.Request, _ *mode
 
 	resp, err := provider.GetUsersKeys(token, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"), orgID)
 	if err != nil {
-		handlerErr := ErrGetUsersKeys(err)
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrGetUsersKeys(err), err)
 		h.logErr(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return

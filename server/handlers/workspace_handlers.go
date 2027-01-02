@@ -147,7 +147,7 @@ func (h *Handler) GetWorkspaceByIdHandler(w http.ResponseWriter, r *http.Request
 	}
 	resp, err := provider.GetWorkspaceByID(r, workspaceID, orgID)
 	if err != nil {
-		handlerErr := ErrGetWorkspace(err)
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrGetWorkspace(err), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -207,7 +207,7 @@ func (h *Handler) SaveWorkspaceHandler(w http.ResponseWriter, req *http.Request,
 	}
 	bf, err := provider.SaveWorkspace(req, &workspace, "", false)
 	if err != nil {
-		handlerErr := ErrSaveWorkspace(err)
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrSaveWorkspace(err), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -243,7 +243,7 @@ func (h *Handler) DeleteWorkspaceHandler(w http.ResponseWriter, r *http.Request,
 			writeMeshkitError(w, err, http.StatusNotFound)
 			return
 		}
-		handlerErr := ErrDeleteWorkspace(err)
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrDeleteWorkspace(err), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -280,7 +280,7 @@ func (h *Handler) UpdateWorkspaceHandler(w http.ResponseWriter, req *http.Reques
 	workspacePayload.Name = strings.TrimSpace(workspacePayload.Name)
 	resp, err := provider.UpdateWorkspace(req, &workspacePayload, workspaceID)
 	if err != nil {
-		handlerErr := ErrUpdateWorkspace(err)
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrUpdateWorkspace(err), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -326,7 +326,7 @@ func (h *Handler) GetEnvironmentsOfWorkspaceHandler(w http.ResponseWriter, req *
 			writeMeshkitError(w, err, http.StatusBadRequest)
 			return
 		}
-		handlerErr := ErrWorkspaceResource(err, "list the environments of")
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrWorkspaceResource(err, "list the environments of"), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -353,7 +353,7 @@ func (h *Handler) GetDesignsOfWorkspaceHandler(w http.ResponseWriter, req *http.
 			writeMeshkitError(w, err, http.StatusBadRequest)
 			return
 		}
-		handlerErr := ErrWorkspaceResource(err, "list the designs of")
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrWorkspaceResource(err, "list the designs of"), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -379,7 +379,7 @@ func (h *Handler) AddEnvironmentToWorkspaceHandler(w http.ResponseWriter, req *h
 	}
 	resp, err := provider.AddEnvironmentToWorkspace(req, workspaceID, environmentID)
 	if err != nil {
-		handlerErr := ErrWorkspaceResource(err, "assign an environment to")
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrWorkspaceResource(err, "assign an environment to"), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -404,7 +404,7 @@ func (h *Handler) RemoveEnvironmentFromWorkspaceHandler(w http.ResponseWriter, r
 	}
 	resp, err := provider.RemoveEnvironmentFromWorkspace(req, workspaceID, environmentID)
 	if err != nil {
-		handlerErr := ErrWorkspaceResource(err, "remove an environment from")
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrWorkspaceResource(err, "remove an environment from"), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -429,7 +429,7 @@ func (h *Handler) AddDesignToWorkspaceHandler(w http.ResponseWriter, req *http.R
 	}
 	resp, err := provider.AddDesignToWorkspace(req, workspaceID, designID)
 	if err != nil {
-		handlerErr := ErrWorkspaceResource(err, "assign a design to")
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrWorkspaceResource(err, "assign a design to"), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -454,7 +454,7 @@ func (h *Handler) RemoveDesignFromWorkspaceHandler(w http.ResponseWriter, req *h
 	}
 	resp, err := provider.RemoveDesignFromWorkspace(req, workspaceID, designID)
 	if err != nil {
-		handlerErr := ErrWorkspaceResource(err, "remove a design from")
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrWorkspaceResource(err, "remove a design from"), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -480,7 +480,7 @@ func (h *Handler) GetViewsOfWorkspaceHandler(w http.ResponseWriter, req *http.Re
 			writeMeshkitError(w, err, http.StatusBadRequest)
 			return
 		}
-		handlerErr := ErrWorkspaceResource(err, "list the views of")
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrWorkspaceResource(err, "list the views of"), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -505,7 +505,7 @@ func (h *Handler) AddViewToWorkspaceHandler(w http.ResponseWriter, req *http.Req
 	}
 	resp, err := provider.AddViewToWorkspace(req, workspaceID, viewID)
 	if err != nil {
-		handlerErr := ErrWorkspaceResource(err, "assign a view to")
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrWorkspaceResource(err, "assign a view to"), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -530,7 +530,7 @@ func (h *Handler) RemoveViewFromWorkspaceHandler(w http.ResponseWriter, req *htt
 	}
 	resp, err := provider.RemoveViewFromWorkspace(req, workspaceID, viewID)
 	if err != nil {
-		handlerErr := ErrWorkspaceResource(err, "remove a view from")
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrWorkspaceResource(err, "remove a view from"), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -556,7 +556,7 @@ func (h *Handler) GetTeamsOfWorkspaceHandler(w http.ResponseWriter, req *http.Re
 			writeMeshkitError(w, err, http.StatusBadRequest)
 			return
 		}
-		handlerErr := ErrWorkspaceResource(err, "list the teams of")
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrWorkspaceResource(err, "list the teams of"), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -581,7 +581,7 @@ func (h *Handler) AddTeamToWorkspaceHandler(w http.ResponseWriter, req *http.Req
 	}
 	resp, err := provider.AddTeamToWorkspace(req, workspaceID, teamID)
 	if err != nil {
-		handlerErr := ErrWorkspaceResource(err, "assign a team to")
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrWorkspaceResource(err, "assign a team to"), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -606,7 +606,7 @@ func (h *Handler) RemoveTeamFromWorkspaceHandler(w http.ResponseWriter, req *htt
 	}
 	resp, err := provider.RemoveTeamFromWorkspace(req, workspaceID, teamID)
 	if err != nil {
-		handlerErr := ErrWorkspaceResource(err, "remove a team from")
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrWorkspaceResource(err, "remove a team from"), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
