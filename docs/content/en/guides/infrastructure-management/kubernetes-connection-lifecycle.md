@@ -148,6 +148,9 @@ the UI. Under the hood this calls
 the old setup and redeploys MeshSync in the new mode. Switching to embedded mode
 leaves the cluster's Operator installed, because other connections may share it
 (see [One Operator per cluster](#one-operator-per-cluster-shared-by-every-connection)).
+If the connection is disconnected or not tracked yet, the new mode is saved and
+Meshery reports that it will be applied the next time Meshery Server connects to
+the cluster.
 {{% /alert %}}
 
 ## Broker connectivity
