@@ -64,6 +64,7 @@ vi.mock('machines/operationsCenter', () => ({ OPERATION_CENTER_EVENTS: {} }));
 vi.mock('@/utils/utils', () => ({ openViewScopedToDesignInOperator: vi.fn() }));
 vi.mock('next/router', () => ({ useRouter: () => ({}) }));
 
+import { DeployStepper, UnDeployStepper } from './DeployStepper';
 import { DryRunStepper } from './DryRunStepper';
 
 const design = { id: 'design-1' };
@@ -148,5 +149,54 @@ describe('DryRunStepper', () => {
 
     expect(state.dryRunProps.selectedK8sContexts).toEqual(['cluster-b']);
     expect(state.dryRuns).toEqual([['cluster-a'], ['cluster-b']]);
+  });
+});
+
+describe('Dry-run error acknowledgement', () => {
+  it.each(['deploy', 'undeploy'])('clears the %s bypass when the target set changes', (action) => {
+    state.isDryRunning = false;
+    state.dryRuns = [];
+    state.connections = [{ metadata: { id: 'a' } }];
+    const props = { handleClose: vi.fn(), design, validationMachine: {} };
+    const wizard = () => (
+      <SistentThemeProvider>
+        {action === 'deploy' ? (
+          <DeployStepper {...props} handleDeploy={vi.fn()} />
+        ) : (
+          <UnDeployStepper {...props} handleUndeploy={vi.fn()} />
+        )}
+      </SistentThemeProvider>
+    );
+    const { rerender } = render(wizard());
+    const advance = () => screen.getByTestId('deploy-stepper-next-btn');
+    const bypass = () => screen.getByTestId('bypass-dry-run-checkbox');
+
+    fireEvent.click(advance());
+    fireEvent.click(advance());
+    expect(advance()).toBeDisabled();
+    fireEvent.click(bypass());
+    expect(advance()).toBeEnabled();
+
+    fireEvent.click(screen.getByTestId('deploy-stepper-back-btn'));
+    state.connections = [{ metadata: { id: 'b' } }];
+    fireEvent.click(advance());
+    expect(state.dryRuns).toEqual([['a'], ['b']]);
+    expect(advance()).toBeDisabled();
+    expect(bypass()).not.toBeChecked();
+
+    state.connections = [{ metadata: { id: 'a' } }];
+    rerender(wizard());
+    expect(advance()).toBeDisabled();
+    fireEvent.click(bypass());
+    expect(advance()).toBeEnabled();
+
+    state.connections = [{ metadata: { id: 'a' } }, { metadata: { id: 'b' } }];
+    rerender(wizard());
+    expect(advance()).toBeDisabled();
+    fireEvent.click(bypass());
+    state.connections = [...state.connections].reverse();
+    rerender(wizard());
+    expect(advance()).toBeEnabled();
+    expect(bypass()).toBeChecked();
   });
 });

@@ -398,7 +398,10 @@ export const UpdateDeploymentStepper = ({
   canNavigateToErrors = true,
 }) => {
   const [includeDependencies, setIncludeDependencies] = useState(false);
-  const [bypassDryRun, setBypassDryRun] = useState(false);
+  const [bypassDryRunAcknowledgement, setBypassDryRunAcknowledgement] = useState<{
+    targetKey: string;
+    acknowledged: boolean;
+  } | null>(null);
   const [openInOperator, setOpenInOperator] = useState(false);
 
   const dryRunErrors = useDryRunValidationResults(validationMachine);
@@ -411,6 +414,18 @@ export const UpdateDeploymentStepper = ({
   const selectedDeployableK8scontextIds = selectedK8sConnections.map(
     (k8sConnection) => k8sConnection.metadata.id,
   );
+
+  // The selector returns a new array on every render. Only a change in the
+  // set of target clusters invalidates the user's acknowledgement.
+  const targetKey = JSON.stringify([...new Set(selectedDeployableK8scontextIds)].sort());
+  if (bypassDryRunAcknowledgement?.targetKey !== targetKey) {
+    setBypassDryRunAcknowledgement({ targetKey, acknowledged: false });
+  }
+  const bypassDryRun =
+    bypassDryRunAcknowledgement?.targetKey === targetKey &&
+    bypassDryRunAcknowledgement.acknowledged;
+  const setBypassDryRun = (acknowledged: boolean) =>
+    setBypassDryRunAcknowledgement({ targetKey, acknowledged });
 
   const FinalizeBackgroundColor = theme.palette?.background?.blur.light;
   const actionFunction = () =>
@@ -452,6 +467,7 @@ export const UpdateDeploymentStepper = ({
         component: (
           <StepContent>
             <DryRunStep
+              key={targetKey}
               selectedK8sContexts={selectedDeployableK8scontextIds}
               design={design}
               validationMachine={validationMachine}
@@ -460,6 +476,7 @@ export const UpdateDeploymentStepper = ({
               deployment_type={deployment_type}
               includeDependencies={includeDependencies}
               setIncludeDependencies={setIncludeDependencies}
+              bypassDryRun={bypassDryRun}
               setBypassDryRun={setBypassDryRun}
               dryRunErrors={dryRunErrors}
             />
@@ -519,7 +536,7 @@ export const UpdateDeploymentStepper = ({
       nextAction: () => deployStepper.handleNext(),
     },
     2: {
-      canGoNext: () => !isDryRunning & (totalDryRunErrors == 0 || bypassDryRun),
+      canGoNext: () => !isDryRunning && (totalDryRunErrors === 0 || bypassDryRun),
       nextButtonText: 'Next',
       nextAction: () => deployStepper.handleNext(),
     },
