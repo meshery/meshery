@@ -14,7 +14,8 @@ Apply design file
 
 ## Synopsis
 
-Apply design will trigger deploy of the design file.
+When applying a file, Meshery saves it first and deploys the saved design.
+Use `--skip-save` to deploy the supplied file without saving it.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>
