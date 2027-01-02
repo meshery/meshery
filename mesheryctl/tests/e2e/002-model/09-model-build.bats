@@ -120,13 +120,16 @@ assert_model_archive() {
 }
 
 @test "[cut=Model][tg=Model Build] given a whitespace-only model name when running model build then usage instructions are displayed" {
-    run "$MESHERYCTL_BIN" model build "   " --path "$MODEL_DIR"
+    local model_name
+    for model_name in "   " $'\t'; do
+        run "$MESHERYCTL_BIN" model build "$model_name" --path "$MODEL_DIR"
 
-    assert_failure 1
-    assert_output --partial "mesheryctl model build [model-name]"
-    refute_output --partial "does not exist"
+        assert_failure 1
+        assert_output --partial "mesheryctl model build [model-name]"
+        refute_output --partial "does not exist"
 
-    assert_no_model_archives
+        assert_no_model_archives
+    done
 }
 
 @test "[cut=Model][tg=Model Build] given a file instead of a model directory when running model build then an error is displayed" {
