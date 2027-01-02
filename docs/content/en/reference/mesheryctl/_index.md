@@ -143,6 +143,8 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 
 ## Replacing saved output
 
+For connections, environments, and workspaces, `view --save` appends the first eight characters of the resource ID to the sanitized name, as in `connection_prod_11111111.yaml`. Resources of the same type with the same sanitized name and ID prefix still share a filename in the same format. If the sanitized name is empty, the filename uses the full ID instead. A missing or all-zero ID appears as `unknown`. Connection diagnostics use a separate filename.
+
 When a command such as `view --save` or `relationship generate --output` saves JSON or YAML to an existing regular file, `mesheryctl` stages the new output beside the destination. It writes, syncs, and closes the staged file before replacing the original. A failure during staging leaves the existing file intact. `model build` and `model export` also stage their archives, including new archives.
 
 An existing file must be writable, and its directory must allow staging and renaming. For a symbolic link to a regular file, `mesheryctl` follows the link and stages the replacement beside its target. An existing model archive destination must resolve to a regular file. When saving formatted JSON or YAML output, `mesheryctl` writes new files and stream destinations such as named pipes and file descriptor paths directly. A failed direct write can leave partial output.
