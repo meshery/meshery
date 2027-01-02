@@ -42,3 +42,49 @@ for (const initiallyOpen of [true, false]) {
         }
     });
 }
+
+const layout = readFileSync(join(__dirname, '../layouts/_default/baseof.html'), 'utf8');
+const init = [...layout.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    .find(([, script]) => script.includes('leftContainer-state'));
+assert.ok(init, 'expected the sidebar initialization script in baseof.html');
+
+function loadSidebar(width, storage) {
+    let open;
+    const classList = {
+        toggle(name, active) {
+            assert.equal(name, 'left-container--active');
+            open = active;
+        },
+    };
+    vm.runInNewContext(init[1], {
+        document: { querySelector: selector => selector === '.left-container' ? { classList } : null },
+        window: {
+            matchMedia(query) {
+                assert.match(query, /^\((min|max)-width: 75em\)$/);
+                return { matches: query.includes('max') ? width <= 1200 : width >= 1200 };
+            },
+        },
+        localStorage: {
+            getItem: key => storage.get(key) ?? null,
+            setItem: (key, value) => storage.set(key, value),
+        },
+    });
+    return open;
+}
+
+test('a viewport default does not become a saved sidebar choice on the next page', () => {
+    const storage = new Map();
+    assert.equal(loadSidebar(1440, storage), true);
+    assert.equal(loadSidebar(390, storage), false);
+    assert.equal(loadSidebar(1440, storage), true);
+    assert.equal(storage.size, 0);
+});
+
+test('the sidebar starts closed at the inclusive 75em overlay breakpoint', () => {
+    assert.equal(loadSidebar(1200, new Map()), false);
+});
+
+test('an explicit sidebar choice takes priority over the viewport default', () => {
+    assert.equal(loadSidebar(390, new Map([['leftContainer-state', 'active']])), true);
+    assert.equal(loadSidebar(1440, new Map([['leftContainer-state', 'inactive']])), false);
+});
