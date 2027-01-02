@@ -37,6 +37,9 @@ export function buildFiltersTableOptions({
   showmodal,
   deleteFilter,
 }: BuildFiltersTableOptionsArgs) {
+  // The server sorts by updated_at desc when no order is requested.
+  const activeSortOrder = sortOrder || 'updated_at desc';
+
   return {
     filter: false,
     viewColumns: false,
@@ -52,9 +55,9 @@ export function buildFiltersTableOptions({
     page,
     print: false,
     download: false,
-    sortOrder: {
-      name: 'updated_at',
-      direction: 'desc',
+      direction: activeSortOrder.split(' ')[1] || 'desc',
+      name: activeSortOrder.split(' ')[0],
+      direction: activeSortOrder.split(' ')[1],
     },
     textLabels: {
       selectedRows: {
