@@ -16,6 +16,7 @@ import { iconMedium } from '../../../../css/icons.styles';
 import PatternServiceForm from '../../../meshery-mesh-interface/PatternServiceForm';
 import { useNotification } from '../../../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../../lib/event-types';
+import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 
 const noVersions: readonly string[] = [];
 
@@ -113,9 +114,8 @@ function ComponentForm({ component, apiVersion, disabled, versions, wildcard, ot
       }
     } catch (error) {
       notify({
-        message: `error getting schema: ${error?.message}`,
+        message: formatApiErrorWithContext(error, 'error getting schema'),
         event_type: EVENT_TYPES.ERROR,
-        details: error.toString(),
       });
     }
   }
