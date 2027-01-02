@@ -124,6 +124,8 @@ govulncheck ./...                                  # e.g. the root module
 make check-links
 ```
 
+External links are checked once a week by the `Docs External Links` workflow, which lists broken ones in its job summary and never fails. Maintainers can also start it from the Actions tab.
+
 **Docs site** (the docs build and preview workflows).
 
 Local dev preview (starts a foreground server, so run it on its own):
