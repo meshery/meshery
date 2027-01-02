@@ -14,6 +14,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
@@ -347,13 +348,35 @@ func TestBulkDeleteEventContract(t *testing.T) {
 		}
 	})
 
-	t.Run("empty and nil return invalid data", func(t *testing.T) {
-		provider, _ := newTestProviderWithEventDB(t)
-		for name, ids := range map[string][]*uuid.UUID{"empty": {}, "nil": nil} {
-			err := provider.BulkDeleteEvent("token", ids)
+	t.Run("invalid lists return bad request without deleting events", func(t *testing.T) {
+		provider, db := newTestProviderWithEventDB(t)
+		seeded := events.Event{Status: events.Unread}
+		if err := db.Create(&seeded).Error; err != nil {
+			t.Fatalf("failed to seed event: %v", err)
+		}
+		for _, tc := range []struct {
+			name string
+			ids  []*uuid.UUID
+		}{
+			{"empty", []*uuid.UUID{}},
+			{"nil", nil},
+			{"nil entry", []*uuid.UUID{nil}},
+			{"valid ID and nil entry", []*uuid.UUID{&seeded.ID, nil}},
+		} {
+			err := provider.BulkDeleteEvent("token", tc.ids)
 			if got := meshkiterrors.GetCode(err); got != ErrInvalidEventDataCode {
-				t.Errorf("%s: error code = %q, want %q; err=%v", name, got, ErrInvalidEventDataCode, err)
+				t.Errorf("%s: error code = %q, want %q; err=%v", tc.name, got, ErrInvalidEventDataCode, err)
 			}
+			if got := httputil.StatusForProviderError(err, http.StatusInternalServerError); got != http.StatusBadRequest {
+				t.Errorf("%s: status = %d, want 400", tc.name, got)
+			}
+		}
+		var count int64
+		if err := db.Model(&events.Event{}).Count(&count).Error; err != nil {
+			t.Fatalf("failed to count events: %v", err)
+		}
+		if count != 1 {
+			t.Errorf("event count = %d, want 1", count)
 		}
 	})
 }

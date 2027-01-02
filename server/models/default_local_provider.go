@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2801,8 +2802,8 @@ func (l *DefaultLocalProvider) DeleteEvent(token string, eventID core.Uuid) erro
 // that exist and succeeds as long as at least one ID matched. It reports not
 // found only when none of the IDs matched an event.
 func (l *DefaultLocalProvider) BulkDeleteEvent(token string, eventIDs []*core.Uuid) error {
-	if len(eventIDs) == 0 {
-		return ErrInvalidEventData()
+	if len(eventIDs) == 0 || slices.Contains(eventIDs, nil) {
+		return httputil.WithProviderStatus(ErrInvalidEventData(), http.StatusBadRequest)
 	}
 	result := l.EventsPersister.DB.Where("id IN ?", eventIDs).Delete(&events.Event{})
 	if result.Error != nil {
