@@ -339,7 +339,7 @@ func TestAutoMigrateSystemTablesIndexesEventQueries(t *testing.T) {
 		}
 	}
 
-	for _, index := range []string{"idx_events_owner_created_at", "idx_events_owner_status_severity"} {
+	for _, index := range []string{"idx_events_owner_created_at", "idx_events_owner_status_severity", "idx_events_open_correlation_key"} {
 		if !db.Migrator().HasIndex("events", index) {
 			t.Errorf("AutoMigrateSystemTables did not create the %q index", index)
 		}

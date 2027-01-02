@@ -38,6 +38,7 @@ func (ra *RegisterAction) Execute(ctx context.Context, machineCtx interface{}, d
 	machinectx.SetDisconnected(false)
 
 	k8sContext := machinectx.K8sContextSnapshot()
+	eventBuilder.ActedUpon(uuid.FromStringOrNil(k8sContext.ConnectionID))
 
 	if machinectx.log != nil {
 		machinectx.log.Debug("executing ping test for connection", k8sContext.ConnectionID)

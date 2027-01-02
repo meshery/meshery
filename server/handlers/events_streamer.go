@@ -774,6 +774,12 @@ func (h *Handler) ClientEventHandler(w http.ResponseWriter, req *http.Request, p
 
 	event := eventBuilder.Build()
 	models.ApplyClientEventFields(event, evt)
+	if models.UsesReservedConnectionConditionKey(*event) {
+		err := ErrInvalidClientEvent(errors.New("correlation key is reserved for server connection conditions"))
+		h.log.Error(err)
+		writeMeshkitError(w, err, http.StatusBadRequest)
+		return
+	}
 	if verr := event.Validate(); verr != nil {
 		h.log.Error(ErrInvalidClientEvent(verr))
 		writeMeshkitError(w, ErrInvalidClientEvent(verr), http.StatusBadRequest)
