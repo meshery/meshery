@@ -44,21 +44,10 @@ export const DynamicFullScreenLoader = ({
 
   useEffect(() => {
     const loader = window.Loader;
-    const previousLoader = activeLoaderRef.current;
-
-    if (!loader) {
-      if (previousLoader) {
-        activeLoaderRef.current = null;
-        releaseLoader(previousLoader);
-      }
-      return;
-    }
+    if (!loader) return;
 
     if (isLoading) {
-      if (previousLoader !== loader) {
-        if (previousLoader) {
-          releaseLoader(previousLoader);
-        }
+      if (!activeLoaderRef.current) {
         activeLoaderCounts.set(loader, (activeLoaderCounts.get(loader) ?? 0) + 1);
         activeLoaderRef.current = loader;
       }
@@ -71,13 +60,10 @@ export const DynamicFullScreenLoader = ({
       return;
     }
 
-    if (previousLoader) {
+    if (activeLoaderRef.current) {
+      const activeLoader = activeLoaderRef.current;
       activeLoaderRef.current = null;
-      releaseLoader(previousLoader);
-      if (previousLoader !== loader && (activeLoaderCounts.get(loader) ?? 0) === 0) {
-        loader.resetMessage?.();
-        loader.hide?.();
-      }
+      releaseLoader(activeLoader);
       return;
     }
 
