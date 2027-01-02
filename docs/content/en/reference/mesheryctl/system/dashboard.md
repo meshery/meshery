@@ -47,7 +47,7 @@ mesheryctl system dashboard --port-forward
 </div>
 </pre> 
 
-Require local port 9081. For either invocation, the last `PORT` entry in the selected Meshery container takes precedence. A literal uses Meshery Server's integer syntax (for example, `9090` is decimal, `0x1000` is hexadecimal, and `010000` is octal) and must resolve to 1–65535. The fallback is the TCP port named `http`, then 8080. If the last `PORT` uses `valueFrom`, the CLI warns and prints the fallback target.
+Require local port 9081. For either invocation, the last PORT entry in the selected Meshery container takes precedence. A literal uses Meshery Server's integer syntax (for example, 9090 is decimal, 0x1000 is hexadecimal, and 010000 is octal) and must resolve to 1–65535. The fallback is the TCP port named http, then 8080. If the last PORT uses valueFrom, the CLI warns and prints the fallback target.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

@@ -15,7 +15,7 @@ List performance test results
 ## Synopsis
 
 List all the available test results of a performance profile.
-Duration is the runner's measured elapsed time in seconds, rounded to the nearest millisecond. A missing or zero measurement displays as N/A.
+	Duration is the runner's measured elapsed time in seconds, rounded to the nearest millisecond. A missing or zero measurement displays as N/A.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>

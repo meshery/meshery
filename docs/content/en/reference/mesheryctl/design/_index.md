@@ -97,6 +97,16 @@ mesheryctl design clone [design-name | ID] --name [new-name]
 </div>
 </pre> 
 
+Check a design file without a Meshery Server:
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design lint [path to design file]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
