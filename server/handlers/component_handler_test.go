@@ -1160,7 +1160,7 @@ func TestExportModelRejectsInvalidBooleanQueryParams(t *testing.T) {
 }
 
 func TestRegisterMeshmodels_BodySizeLimit(t *testing.T) {
-	const maxBytes = 4 << 20 // 4 MiB
+	const maxBytes = 36 << 20 // 36 MiB
 
 	t.Run("over limit returns 413", func(t *testing.T) {
 		h, provider := newDeleteConnectionFixture(t)
@@ -1185,8 +1185,8 @@ func TestRegisterMeshmodels_BodySizeLimit(t *testing.T) {
 
 		h.RegisterMeshmodels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
 
-		if rec.Code == http.StatusRequestEntityTooLarge {
-			t.Fatalf("expected payload at exactly %d bytes to not return 413, got %d", maxBytes, rec.Code)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
 		}
 	})
 
