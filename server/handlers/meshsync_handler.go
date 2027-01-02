@@ -70,6 +70,47 @@ func JsonParse(input *string, allowEmpty bool, defaultValue interface{}) interfa
 	return result
 }
 
+// isBuiltInK8sAPIGroup reports whether apiVersion belongs to a built-in Kubernetes API group.
+func isBuiltInK8sAPIGroup(apiVersion string) bool {
+	if apiVersion == "" {
+		return false
+	}
+	group := ""
+	if idx := strings.IndexByte(apiVersion, '/'); idx >= 0 {
+		group = apiVersion[:idx]
+	}
+	if group == "" {
+		return apiVersion == "v1"
+	}
+	switch group {
+	case "admissionregistration.k8s.io",
+		"apiextensions.k8s.io",
+		"apiregistration.k8s.io",
+		"apps",
+		"authentication.k8s.io",
+		"authorization.k8s.io",
+		"autoscaling",
+		"batch",
+		"certificates.k8s.io",
+		"coordination.k8s.io",
+		"discovery.k8s.io",
+		"events.k8s.io",
+		"extensions",
+		"flowcontrol.apiserver.k8s.io",
+		"networking.k8s.io",
+		"node.k8s.io",
+		"policy",
+		"rbac.authorization.k8s.io",
+		"resource.k8s.io",
+		"scheduling.k8s.io",
+		"storage.k8s.io",
+		"storagemigration.k8s.io":
+		return true
+	default:
+		return false
+	}
+}
+
 func KubernetesResourceToComponentDef(resource model.KubernetesResource, stripSchema bool, stripInstanceDetails bool) (*component.ComponentDefinition, error) {
 
 	var componentDef component.ComponentDefinition
@@ -81,6 +122,20 @@ func KubernetesResourceToComponentDef(resource model.KubernetesResource, stripSc
 
 	componentDef.ID = uuid.FromStringOrNil(resource.KubernetesResourceMeta.UID)
 	componentDef.DisplayName = resource.KubernetesResourceMeta.Name
+
+	if componentDef.Component.Kind == "" {
+		componentDef.Component.Kind = resource.Kind
+	}
+	if componentDef.Component.Version == "" {
+		componentDef.Component.Version = resource.APIVersion
+	}
+	if componentDef.ModelReference.Name == "" {
+		if resource.Model != "" {
+			componentDef.ModelReference.Name = resource.Model
+		} else if isBuiltInK8sAPIGroup(resource.APIVersion) {
+			componentDef.ModelReference.Name = "kubernetes"
+		}
+	}
 
 	var spec interface{}
 	if resource.Spec != nil {

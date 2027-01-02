@@ -223,6 +223,18 @@ func TestGetComponentMetadataWithNilModel(t *testing.T) {
 		if model != "" {
 			t.Errorf("Expected empty model string, got: %s", model)
 		}
+
+		// Fallback component metadata should preserve kind and apiVersion
+		compMap, ok := data["component"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("Expected component metadata map, got %T", data["component"])
+		}
+		if gotKind := compMap["kind"]; gotKind != "NonExistentKind" {
+			t.Errorf("Expected fallback component kind %q, got %v", "NonExistentKind", gotKind)
+		}
+		if gotVersion := compMap["version"]; gotVersion != "non/existent/v1" {
+			t.Errorf("Expected fallback component version %q, got %v", "non/existent/v1", gotVersion)
+		}
 	})
 
 	// Test case 2: Valid record with Model set (should work correctly)
