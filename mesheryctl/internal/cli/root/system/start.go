@@ -595,10 +595,15 @@ func stoppedMesheryContainer(containers []api.ContainerSummary) *api.ContainerSu
 }
 
 // mesheryContainerStoppedError shows the Meshery logs, which hold the reason the
-// server stopped, and returns an error with the container's exit code.
+// server stopped, and returns an error with the container's exit code. If ctx is
+// canceled while the logs are read, it returns the context error instead.
 func mesheryContainerStoppedError(ctx context.Context, client dockerComposeClient, container *api.ContainerSummary) error {
 	utils.Log.Info("\nShowing Meshery logs:")
-	if err := client.Logs(ctx, utils.DockerComposeFile, utils.LogsOptions{}, os.Stdout, "meshery"); err != nil {
+	err := client.Logs(ctx, utils.DockerComposeFile, utils.LogsOptions{}, os.Stdout, "meshery")
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if err != nil {
 		utils.Log.Warnf("failed to get logs: %v", err)
 	}
 	return ErrMesheryContainerStopped(container.ExitCode)

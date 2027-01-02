@@ -109,9 +109,11 @@ func stubSleep(t *testing.T) *sleepRecorder {
 }
 
 type fakeComposeClient struct {
-	upErr     error
-	psFn      func(call int) ([]api.ContainerSummary, error)
-	logsErr   error
+	upErr   error
+	psFn    func(call int) ([]api.ContainerSummary, error)
+	logsErr error
+	// logsFn, when set, replaces logsErr as the result of Logs.
+	logsFn    func() error
 	upCalls   int
 	psCalls   int
 	logsCalls int
@@ -138,6 +140,9 @@ func (f *fakeComposeClient) Ps(ctx context.Context, _ string) ([]api.ContainerSu
 func (f *fakeComposeClient) Logs(ctx context.Context, _ string, _ utils.LogsOptions, _ io.Writer, _ ...string) error {
 	f.logsCalls++
 	f.ctxs = append(f.ctxs, ctx)
+	if f.logsFn != nil {
+		return f.logsFn()
+	}
 	return f.logsErr
 }
 
@@ -891,4 +896,56 @@ type cancelingLogsComposeClient struct {
 func (c *cancelingLogsComposeClient) Logs(ctx context.Context, composefile string, opts utils.LogsOptions, out io.Writer, services ...string) error {
 	c.cancel()
 	return c.fakeComposeClient.Logs(ctx, composefile, opts, out, services...)
+}
+
+func TestStoppedContainerLogsAndContext(t *testing.T) {
+	exited := func(int) ([]api.ContainerSummary, error) {
+		return []api.ContainerSummary{{Service: "meshery", State: "exited", ExitCode: 1}}, nil
+	}
+	waits := map[string]func(ctx context.Context, client *fakeComposeClient, endpoint string) error{
+		"waitForMesheryContainer": func(ctx context.Context, client *fakeComposeClient, _ string) error {
+			return waitForMesheryContainer(ctx, client)
+		},
+		"waitForMesheryEndpoint": func(ctx context.Context, client *fakeComposeClient, endpoint string) error {
+			return waitForMesheryEndpoint(ctx, client, endpoint)
+		},
+	}
+
+	for name, wait := range waits {
+		t.Run(name+" returns the context error when it is canceled while the logs are read", func(t *testing.T) {
+			stubSleep(t)
+			capture := captureSystemSpinners(t)
+			utils.SetupMeshkitLoggerTesting(t, false)
+			ctx, cancel := context.WithCancel(context.Background())
+			client := &fakeComposeClient{
+				psFn: exited,
+				logsFn: func() error {
+					cancel()
+					return context.Canceled
+				},
+			}
+
+			err := wait(ctx, client, unansweredEndpoint(t))
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.NotEqual(t, ErrMesheryContainerStoppedCode, meshkiterrors.GetCode(err))
+			assert.Equal(t, 1, client.logsCalls)
+			assertAllSpinnersStopped(t, capture)
+		})
+
+		t.Run(name+" keeps the stopped container error when the logs fail", func(t *testing.T) {
+			stubSleep(t)
+			capture := captureSystemSpinners(t)
+			logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+			client := &fakeComposeClient{psFn: exited, logsErr: errors.New("no logs")}
+
+			err := wait(context.Background(), client, unansweredEndpoint(t))
+
+			require.Error(t, err)
+			assert.Equal(t, ErrMesheryContainerStoppedCode, meshkiterrors.GetCode(err))
+			assert.Contains(t, err.Error(), "Exit code: 1")
+			assert.Contains(t, logBuf.String(), "failed to get logs")
+			assertAllSpinnersStopped(t, capture)
+		})
+	}
 }
