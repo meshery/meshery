@@ -132,7 +132,7 @@ func readDesignFromFile(filePath string) (pattern.PatternFile, error) {
 	if err != nil {
 		return pattern.PatternFile{}, utils.ErrFileRead(err)
 	}
-	if err := ensureDesignContent(content); err != nil {
+	if err := ensureSingleDesignContent(content); err != nil {
 		return pattern.PatternFile{}, err
 	}
 
@@ -154,6 +154,10 @@ func readDesignFromFile(filePath string) (pattern.PatternFile, error) {
 }
 
 func sendEvaluationRequest(designPayload pattern.PatternFile, explain bool) (*pattern.EvaluationResponse, error) {
+	return postEvaluationRequest(designPayload, explain, true)
+}
+
+func postEvaluationRequest(designPayload pattern.PatternFile, explain bool, showSpinner bool) (*pattern.EvaluationResponse, error) {
 	evalReq := pattern.EvaluationRequest{
 		Design: designPayload,
 	}
@@ -166,10 +170,15 @@ func sendEvaluationRequest(designPayload pattern.PatternFile, explain bool) (*pa
 		return nil, utils.ErrMarshal(err)
 	}
 
-	s := utils.CreateDefaultSpinner("Evaluating design", "")
-	s.Start()
-	resp, err := api.Add("api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
-	s.Stop()
+	var resp *http.Response
+	if showSpinner {
+		s := utils.CreateDefaultSpinner("Evaluating design", "")
+		s.Start()
+		resp, err = api.Add("api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
+		s.Stop()
+	} else {
+		resp, err = api.Add("api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
+	}
 	if err != nil {
 		return nil, err
 	}

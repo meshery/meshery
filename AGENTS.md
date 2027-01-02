@@ -172,10 +172,10 @@ Before committing: `make golangci` (Go), `make ui-lint` (UI).
 
 ## Extensibility
 
-- **Providers:** interface in `server/models/provider.go`.
+- **Providers:** interface in `server/models/providers.go`.
 - **Adapters (gRPC):** `server/meshes/meshops.proto`; adapters self-register.
 - **UI extensions:** loaded via `@paciolan/remote-component`. A bundle MUST expose `module.exports = { default: Component, __esModule: true }` (`output.library.type = "commonjs2"`), and every event literal and capability key comes from `@sistent/sistent`'s `mesheryExtensionContract`, with `ui/utils/eventBus.ts` typed `EventBus<MesheryExtensionEvent>`. See [UI Extensions](./docs/content/en/project/contributing/ui/ui/index.md).
-- **GraphQL:** `server/internal/graphql/schema.graphql`, then `make graphql-build`.
+- **GraphQL:** `server/internal/graphql/schema/schema.graphql`, then `make graphql-build`.
 - **Config:** env vars `PLAYGROUND`, `DEBUG`, `SKIP_COMP_GEN`; runtime config `~/.meshery/config.yaml`. NATS topics: `meshsync.request`, `meshery.broker`. Build: extend `Makefile` or `install/Makefile.core.mk`.
 
 ## Agent Tooling

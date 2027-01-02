@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,7 +19,7 @@ import (
 	"github.com/docker/compose/v2/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	meshkitutils "github.com/meshery/meshkit/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -252,24 +255,116 @@ func TestWaitForMesheryContainerSpinnerReportsSuccessOnlyOnSuccess(t *testing.T)
 	})
 }
 
+// A stopped container never starts again on its own, so the wait must end at the
+// poll that sees it instead of running into the timeout.
+func TestWaitForMesheryContainerFailsWhenTheContainerStops(t *testing.T) {
+	for _, state := range []string{"exited", "dead"} {
+		t.Run(state, func(t *testing.T) {
+			sleeps := stubSleep(t)
+			capture := captureSystemSpinners(t)
+			client := &fakeComposeClient{
+				psFn: func(call int) ([]api.ContainerSummary, error) {
+					if call == 0 {
+						return []api.ContainerSummary{{Service: "meshery", State: "created"}}, nil
+					}
+					return []api.ContainerSummary{
+						{Service: "watchtower", State: "running"},
+						{Service: "meshery", State: state, ExitCode: 3},
+					}, nil
+				},
+			}
+
+			err := waitForMesheryContainer(client)
+			require.Error(t, err)
+			assert.Equal(t, ErrMesheryContainerStoppedCode, meshkiterrors.GetCode(err))
+			assert.Contains(t, err.Error(), "Exit code: 3")
+			assert.Len(t, sleeps.durations, 2)
+			assert.Equal(t, 1, client.logsCalls)
+			assert.NotContains(t, capture.out.String(), "Meshery containers are ready.")
+			assertAllSpinnersStopped(t, capture)
+		})
+	}
+
+	t.Run("logs are unavailable", func(t *testing.T) {
+		stubSleep(t)
+		captureSystemSpinners(t)
+		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+		client := &fakeComposeClient{
+			logsErr: errors.New("no logs"),
+			psFn: func(int) ([]api.ContainerSummary, error) {
+				return []api.ContainerSummary{{Service: "meshery", State: "exited", ExitCode: 1}}, nil
+			},
+		}
+
+		err := waitForMesheryContainer(client)
+		assert.Equal(t, ErrMesheryContainerStoppedCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, logBuf.String(), "no logs")
+	})
+}
+
+// Only a stopped Meshery container ends the wait early: another service that
+// stopped, or an old Meshery container next to the new one, does not.
+func TestWaitForMesheryContainerKeepsWaitingForALiveContainer(t *testing.T) {
+	tests := []struct {
+		name    string
+		waiting []api.ContainerSummary
+	}{
+		{"another service stopped", []api.ContainerSummary{{Service: "watchtower", State: "exited", ExitCode: 1}}},
+		{"restarting", []api.ContainerSummary{{Service: "meshery", State: "restarting", ExitCode: 1}}},
+		{"old container next to a new one", []api.ContainerSummary{
+			{Service: "meshery", State: "exited", ExitCode: 1},
+			{Service: "meshery", State: "created"},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stubSleep(t)
+			captureSystemSpinners(t)
+			client := &fakeComposeClient{
+				psFn: func(call int) ([]api.ContainerSummary, error) {
+					if call < 2 {
+						return tt.waiting, nil
+					}
+					return []api.ContainerSummary{{Service: "meshery", State: "running"}}, nil
+				},
+			}
+
+			require.NoError(t, waitForMesheryContainer(client))
+			assert.Equal(t, 3, client.psCalls)
+		})
+	}
+}
+
 func TestWaitForMesheryEndpointSpinnerReportsSuccessOnlyOnSuccess(t *testing.T) {
 	const successMsg = "Meshery endpoint is accessible."
+
+	running := func(int) ([]api.ContainerSummary, error) {
+		return []api.ContainerSummary{{Service: "meshery", State: "running"}}, nil
+	}
+	// serveReadyAfter starts a server that is not ready for the given number of
+	// requests, and returns its endpoint and a request counter.
+	serveReadyAfter := func(t *testing.T, notReady int32) (string, *atomic.Int32) {
+		t.Helper()
+		var requests atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if requests.Add(1) <= notReady {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+		}))
+		t.Cleanup(server.Close)
+		return server.URL, &requests
+	}
 
 	t.Run("accessible", func(t *testing.T) {
 		sleeps := stubSleep(t)
 		capture := captureSystemSpinners(t)
 		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
-		probes := 0
-		original := tcpCheckEndpoint
-		tcpCheckEndpoint = func(*meshkitutils.HostPort, *meshkitutils.MockOptions) bool {
-			probes++
-			return true
-		}
-		t.Cleanup(func() { tcpCheckEndpoint = original })
+		endpoint, requests := serveReadyAfter(t, 0)
 
-		waitForMesheryEndpoint(meshkitutils.HostPort{Address: "localhost", Port: 9081})
+		err := waitForMesheryEndpoint(&fakeComposeClient{psFn: running}, endpoint)
 
-		assert.Equal(t, 1, probes)
+		require.NoError(t, err)
+		assert.Equal(t, int32(1), requests.Load())
 		assert.Equal(t, []time.Duration{2 * time.Second}, sleeps.durations)
 		assert.Equal(t, 1, strings.Count(capture.out.String(), successMsg))
 		assert.Contains(t, logBuf.String(), "Meshery is now running!")
@@ -279,44 +374,67 @@ func TestWaitForMesheryEndpointSpinnerReportsSuccessOnlyOnSuccess(t *testing.T) 
 	t.Run("accessible after retries", func(t *testing.T) {
 		sleeps := stubSleep(t)
 		capture := captureSystemSpinners(t)
-		probes := 0
-		original := tcpCheckEndpoint
-		tcpCheckEndpoint = func(*meshkitutils.HostPort, *meshkitutils.MockOptions) bool {
-			probes++
-			return probes > 2
-		}
-		t.Cleanup(func() { tcpCheckEndpoint = original })
+		endpoint, requests := serveReadyAfter(t, 2)
 
-		waitForMesheryEndpoint(meshkitutils.HostPort{Address: "localhost", Port: 9081})
+		err := waitForMesheryEndpoint(&fakeComposeClient{psFn: running}, endpoint)
 
-		assert.Equal(t, 3, probes)
+		require.NoError(t, err)
+		assert.Equal(t, int32(3), requests.Load())
 		assert.Equal(t, []time.Duration{2 * time.Second, 2 * time.Second, 2 * time.Second}, sleeps.durations)
 		assert.Equal(t, 1, strings.Count(capture.out.String(), successMsg))
 		assertAllSpinnersStopped(t, capture)
 	})
 
-	t.Run("unavailable", func(t *testing.T) {
+	// The container may still be starting, so this stays a warning. A failed
+	// container lookup does not mean that Meshery stopped either.
+	for name, psFn := range map[string]func(int) ([]api.ContainerSummary, error){
+		"unavailable":                      running,
+		"unavailable and the lookup fails": func(int) ([]api.ContainerSummary, error) { return nil, errors.New("docker ps failed") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			sleeps := stubSleep(t)
+			capture := captureSystemSpinners(t)
+			logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+
+			err := waitForMesheryEndpoint(&fakeComposeClient{psFn: psFn}, unansweredEndpoint(t))
+
+			require.NoError(t, err)
+			assert.Len(t, sleeps.durations, 30)
+			for _, d := range sleeps.durations {
+				assert.Equal(t, 2*time.Second, d)
+			}
+			assert.NotContains(t, capture.out.String(), successMsg)
+			assert.NotContains(t, logBuf.String(), "Meshery is now running!")
+			assert.Contains(t, logBuf.String(), "Meshery endpoint is not yet accessible")
+			assert.Contains(t, logBuf.String(), "You can check the status later with: mesheryctl system status")
+			assertAllSpinnersStopped(t, capture)
+		})
+	}
+
+	// The server can exit after its container was seen running. The port accepts
+	// connections until then, which must not be reported as success.
+	t.Run("container stops", func(t *testing.T) {
 		sleeps := stubSleep(t)
 		capture := captureSystemSpinners(t)
 		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
-		probes := 0
-		original := tcpCheckEndpoint
-		tcpCheckEndpoint = func(*meshkitutils.HostPort, *meshkitutils.MockOptions) bool {
-			probes++
-			return false
+		client := &fakeComposeClient{
+			psFn: func(call int) ([]api.ContainerSummary, error) {
+				if call < 2 {
+					return running(call)
+				}
+				return []api.ContainerSummary{{Service: "meshery", State: "exited", ExitCode: 1}}, nil
+			},
 		}
-		t.Cleanup(func() { tcpCheckEndpoint = original })
 
-		waitForMesheryEndpoint(meshkitutils.HostPort{Address: "localhost", Port: 9081})
+		err := waitForMesheryEndpoint(client, unansweredEndpoint(t))
 
-		assert.Equal(t, 30, probes)
-		assert.Len(t, sleeps.durations, 30)
-		for _, d := range sleeps.durations {
-			assert.Equal(t, 2*time.Second, d)
-		}
+		require.Error(t, err)
+		assert.Equal(t, ErrMesheryContainerStoppedCode, meshkiterrors.GetCode(err))
+		assert.Contains(t, err.Error(), "Exit code: 1")
+		assert.Len(t, sleeps.durations, 3)
+		assert.Equal(t, 1, client.logsCalls)
 		assert.NotContains(t, capture.out.String(), successMsg)
-		assert.Contains(t, logBuf.String(), "Meshery endpoint is not yet accessible")
-		assert.Contains(t, logBuf.String(), "You can check the status later with: mesheryctl system status")
+		assert.NotContains(t, logBuf.String(), "Meshery is now running!")
 		assertAllSpinnersStopped(t, capture)
 	})
 }

@@ -62,6 +62,7 @@ func findNetworkFindings(comps []*component.ComponentDefinition) []Finding {
 			Path:         bestPath,
 			BlastRadius:  1,
 			Remediation:  "Add a NetworkPolicy in the same namespace selecting this workload with policyTypes containing Ingress and explicit ingress rules (avoid empty allow-all rules).",
+			TargetID:     wID,
 		})
 	}
 	return findings

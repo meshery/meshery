@@ -5,6 +5,7 @@ import fetchControlPlanes from '@/graphql/queries/ControlPlanesQuery';
 import { getK8sClusterIdsFromCtxId } from '../../utils/multi-ctx';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
+import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 import { buildPerformanceRunUrl, generateTestName, generateUUID } from './helper';
 
 import { Keys } from '@meshery/schemas/permissions';
@@ -95,6 +96,7 @@ const MesheryPerformanceComponent_ = (props) => {
   const latestUrlRef = useRef(urlState);
   latestUrlRef.current = urlState;
   const additionalOptionsEditVersionRef = useRef(0);
+  const caCertificateEditVersionRef = useRef(0);
   const [testUUIDState, setTestUUID] = useState(generateUUID());
   const [selectedMeshState, setSelectedMesh] = useState('');
   const [metadataState, setMetadata] = useState({
@@ -153,6 +155,25 @@ const MesheryPerformanceComponent_ = (props) => {
     },
     isAdditionalOptionsEditCurrent: (version) =>
       additionalOptionsEditVersionRef.current === version,
+    beginCaCertificateEdit: () => {
+      caCertificateEditVersionRef.current += 1;
+      return caCertificateEditVersionRef.current;
+    },
+    isCaCertificateEditCurrent: (version) => caCertificateEditVersionRef.current === version,
+    onCaCertificateReadError: (fileName, reason) => {
+      setCaCertificate({});
+      setMetadata((prev) => ({
+        ...prev,
+        ca_certificate: {},
+      }));
+      notify({
+        message:
+          reason === 'abort'
+            ? `Reading CA certificate ${fileName} was aborted`
+            : `Failed to read CA certificate ${fileName}`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+    },
   });
 
   const handleDurationChange = (event, newValue) => {
@@ -218,9 +239,12 @@ const MesheryPerformanceComponent_ = (props) => {
 
   const handleAbort = () => {
     additionalOptionsEditVersionRef.current += 1;
+    caCertificateEditVersionRef.current += 1;
     setTError('');
+    setUrlError(false);
+    setJsonError(false);
     setProfileName('');
-    setLoadGenerator('');
+    setLoadGenerator('fortio');
     setAdditionalOptions('');
     setUrl('');
     setMeshName('');
@@ -231,6 +255,11 @@ const MesheryPerformanceComponent_ = (props) => {
     setCookies('');
     setReqBody('');
     setContentType('');
+    setCaCertificate({});
+    setMetadata((prev) => ({
+      ...prev,
+      ca_certificate: {},
+    }));
     setTestName('');
     setPerformanceProfileID('');
     setDisableTest(true);
@@ -258,9 +287,8 @@ const MesheryPerformanceComponent_ = (props) => {
         console.error(err);
         updateProgress({ showProgress: false });
         notify({
-          message: 'Failed to create performance profile',
+          message: formatApiErrorWithContext(err, 'Failed to create performance profile'),
           event_type: EVENT_TYPES.ERROR,
-          details: err.toString(),
         });
       });
   };
@@ -502,7 +530,6 @@ const MesheryPerformanceComponent_ = (props) => {
       const newMetadata = {
         ...metadataState,
         ca_certificate: {
-          ...metadataState?.ca_certificate,
           name: file.name,
         },
       };

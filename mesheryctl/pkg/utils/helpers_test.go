@@ -21,7 +21,13 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/engine"
+	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/client-go/tools/clientcmd/api"
+	"sigs.k8s.io/yaml"
 )
 
 type mockCloser struct {
@@ -1455,7 +1461,7 @@ func TestSetOverrideValues(t *testing.T) {
 			},
 		},
 		{
-			name: "Context contains custom env variables and disabled operator and provider, custom callback url and provider url is specified",
+			name: "Context contains custom env variables and disabled operator and provider, custom callback url and provider url is specified, for a chart that does not quote env values",
 			ctx: &config.Context{
 				Components: nil,
 				Channel:    testChannel,
@@ -1473,7 +1479,7 @@ func TestSetOverrideValues(t *testing.T) {
 			},
 			customCallbackURL:   "http://localhost:9081/api/system/oauth/callback",
 			customProviderURL:   "http://localhost:9876",
-			mesheryImageVersion: "",
+			mesheryImageVersion: "v1.0.87",
 			want: map[string]interface{}{
 				"meshery-istio": map[string]interface{}{
 					"enabled": false,
@@ -1497,10 +1503,10 @@ func TestSetOverrideValues(t *testing.T) {
 					"enabled": false,
 				},
 				"image": map[string]interface{}{
-					"tag": testChannel + "-",
+					"tag": testChannel + "-v1.0.87",
 				},
-				// non string values (numeric and bool) must go as string in quotes
-				// otherwise helm will return unmarshaling error
+				// charts before v1.0.88 write env values unquoted, so numeric and
+				// bool values must go as strings in quotes or helm fails to unmarshal them
 				"env": map[string]any{
 					"DISABLE_OPERATOR":                 "\"true\"",
 					constants.ProviderENV:              "Custom",
@@ -1997,4 +2003,51 @@ func TestTrimKnownExtension(t *testing.T) {
 			t.Errorf("TrimKnownExtension(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
+}
+
+func TestChartQuotesEnvValues(t *testing.T) {
+	for version, want := range map[string]bool{
+		"":             true,
+		"latest":       true,
+		"v1.0.88":      true,
+		"v1.1.0":       true,
+		"1.0.88":       true,
+		"v1.0.87":      false,
+		"v0.8.10":      false,
+		"edge":         true,
+		"v1.0.88-rc.1": true,
+		"v1.0.87-rc.1": false,
+	} {
+		if got := chartQuotesEnvValues(version); got != want {
+			t.Errorf("chartQuotesEnvValues(%q) = %v, want %v", version, got, want)
+		}
+	}
+}
+
+// The chart in this repository quotes env values, as published charts do from
+// v1.0.88. Rendering it with the values system start sends must give the pod
+// the values as written, not wrapped in a second pair of quotes.
+func TestSetOverrideValuesRenderWithQuotingChart(t *testing.T) {
+	ch, err := loader.Load(filepath.Join("..", "..", "..", "install", "kubernetes", "helm", "meshery"))
+	require.NoError(t, err)
+	ctx := &config.Context{
+		Channel:  "stable",
+		Operator: "disabled",
+		EnvVars:  map[string]any{"playground": true, "port": 8080},
+	}
+
+	values, err := chartutil.ToRenderValues(ch, SetOverrideValues(ctx, "latest", "", ""), chartutil.ReleaseOptions{Name: "meshery", Namespace: "meshery"}, chartutil.DefaultCapabilities)
+	require.NoError(t, err)
+	rendered, err := engine.Render(ch, values)
+	require.NoError(t, err, "the chart refused the values, e.g. a quoted PORT that int turns into 0")
+
+	var deployment appsv1.Deployment
+	require.NoError(t, yaml.Unmarshal([]byte(rendered["meshery/templates/deployment.yaml"]), &deployment))
+	env := map[string]string{}
+	for _, e := range deployment.Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	assert.Equal(t, "true", env["DISABLE_OPERATOR"])
+	assert.Equal(t, "true", env["PLAYGROUND"])
+	assert.Equal(t, "8080", env["PORT"])
 }

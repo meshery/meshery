@@ -31,6 +31,7 @@ describe('performance-handlers: URL validation state', () => {
     },
   ) => {
     let editVersion = 0;
+    let caCertificateEditVersion = 0;
     const guard = editGuard ?? {
       beginAdditionalOptionsEdit: () => ++editVersion,
       isAdditionalOptionsEditCurrent: (version: number) => version === editVersion,
@@ -54,6 +55,8 @@ describe('performance-handlers: URL validation state', () => {
       url,
       getUrl,
       additionalOptions,
+      beginCaCertificateEdit: () => ++caCertificateEditVersion,
+      isCaCertificateEditCurrent: (version: number) => version === caCertificateEditVersion,
       ...guard,
     });
   };

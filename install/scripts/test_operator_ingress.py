@@ -11,6 +11,22 @@ CHART = Path(__file__).resolve().parents[1] / "kubernetes" / "helm" / "meshery-o
 
 
 class OperatorIngressTest(unittest.TestCase):
+    def test_enabled_with_default_values(self):
+        for version, backend in (
+            ("1.34.0", {"service": {"name": "meshery-operator", "port": {"number": 8443}}}),
+            ("1.18.20", {"serviceName": "meshery-operator", "servicePort": 8443}),
+        ):
+            with self.subTest(version=version):
+                output = subprocess.check_output([
+                    "helm", "template", "demo", str(CHART), "--kube-version", version,
+                    "--set", "ingress.enabled=true", "--show-only", "templates/ingress.yaml",
+                ], text=True)
+                rule, = yaml.safe_load(output)["spec"]["rules"]
+                self.assertEqual(rule["host"], "chart-example.local")
+                self.assertEqual(rule["http"]["paths"], [{
+                    "path": "/metrics", "pathType": "ImplementationSpecific", "backend": backend,
+                }])
+
     def test_path_backend(self):
         for version, api, path_type in (
             ("1.34.0", "v1", "Prefix"),
