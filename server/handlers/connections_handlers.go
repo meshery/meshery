@@ -1363,9 +1363,26 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 			return
 		}
 
+		// A remote provider 502 (e.g. Meshery Cloud could not confirm a
+		// Google Drive grant revoke, so the connection stays in place for a
+		// retry) must be relayed with the provider's own MeshKit error body,
+		// not wrapped in ErrFailToDelete: the wrapper's "Provider Database
+		// could be down" diagnosis buries the provider text that says the
+		// upstream was the cause and a retry is the remedy (issue #27043).
+		// The check is on the *tagged* status: providerStatus() falls back
+		// to 502 for untagged failures, and those are Meshery Server's own
+		// (the local provider reaches this path too), so they must keep
+		// answering 500 below via providerStatusOrInternal.
 		_err := ErrFailToDelete(err, "connection")
 		metadata := map[string]interface{}{
 			"error": _err,
+		}
+		if status, ok := httputil.ProviderStatusCode(err); ok && status == http.StatusBadGateway {
+			_err = err
+			// The relayed provider error is a joined error chain, which
+			// marshals to {} in the persisted event; store its text so the
+			// event keeps the provider's code, causes and remediation.
+			metadata["error"] = _err.Error()
 		}
 		description := "Error deleting connection"
 		if retired {
