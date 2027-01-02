@@ -138,21 +138,21 @@ func queryDataPlanePods(ctx context.Context, persister *database.Handler, cluste
 	query := persister.WithContext(ctx).Model(&meshsyncmodel.KubernetesResource{})
 	if includeIstioWorkloads {
 		query = query.Preload("KubernetesResourceMeta").
-			Where(`EXISTS(SELECT 1 FROM kubernetes_resource_object_meta rom WHERE rom.id = kubernetes_resources.id AND rom.namespace IN ?)
-				OR (EXISTS(SELECT 1 FROM kubernetes_resource_object_meta rom WHERE rom.id = kubernetes_resources.id)
-					AND EXISTS(SELECT 1 FROM kubernetes_resource_specs rsp WHERE rsp.id = kubernetes_resources.id AND (rsp.attribute LIKE ? OR rsp.attribute LIKE ?))
-					AND EXISTS(SELECT 1 FROM kubernetes_resource_statuses rst WHERE rst.id = kubernetes_resources.id AND (rst.attribute LIKE ? OR rst.attribute LIKE ?)))`,
-				allNamespaces, `%istio-proxy%`, `%istio/proxyv2%`, `%istio-proxy%`, `%istio/proxyv2%`)
+			Where(`EXISTS(SELECT 1 FROM kubernetes_resource_object_meta rom WHERE rom.id = kubernetes_resources.id)
+				AND ((EXISTS(SELECT 1 FROM kubernetes_resource_object_meta rom WHERE rom.id = kubernetes_resources.id AND rom.namespace IN ?)
+					AND EXISTS(SELECT 1 FROM kubernetes_resource_specs rsp WHERE rsp.id = kubernetes_resources.id AND rsp.attribute LIKE ?)
+					AND EXISTS(SELECT 1 FROM kubernetes_resource_statuses rst WHERE rst.id = kubernetes_resources.id AND rst.attribute LIKE ?))
+				OR EXISTS(SELECT 1 FROM kubernetes_resource_specs rsp WHERE rsp.id = kubernetes_resources.id AND (rsp.attribute LIKE ? OR rsp.attribute LIKE ?))
+				OR EXISTS(SELECT 1 FROM kubernetes_resource_statuses rst WHERE rst.id = kubernetes_resources.id AND (rst.attribute LIKE ? OR rst.attribute LIKE ?)))`,
+				allNamespaces, `%proxy%`, `%proxy%`, `%istio-proxy%`, `%istio/proxyv2%`, `%istio-proxy%`, `%istio/proxyv2%`)
 	} else {
 		query = query.Preload("KubernetesResourceMeta", "namespace IN ?", allNamespaces).
-			Where("EXISTS(SELECT 1 FROM kubernetes_resource_object_meta rom WHERE rom.id = kubernetes_resources.id AND rom.namespace IN ?)", allNamespaces)
+			Where("EXISTS(SELECT 1 FROM kubernetes_resource_object_meta rom WHERE rom.id = kubernetes_resources.id AND rom.namespace IN ?)", allNamespaces).
+			Where("EXISTS(SELECT 1 FROM kubernetes_resource_specs rsp WHERE rsp.attribute LIKE ? AND rsp.id = kubernetes_resources.id)", `%proxy%`).
+			Where("EXISTS(SELECT 1 FROM kubernetes_resource_statuses rst WHERE rst.attribute LIKE ? AND rst.id = kubernetes_resources.id)", `%proxy%`)
 	}
-	result := query.
-		Preload("Status").
-		Preload("Spec").
+	result := query.Preload("Status").Preload("Spec").
 		Where("cluster_id IN (?)", clusterIDs).
-		Where("EXISTS(SELECT 1 FROM kubernetes_resource_specs rsp WHERE rsp.attribute LIKE ? AND rsp.id = kubernetes_resources.id)", `%proxy%`).
-		Where("EXISTS(SELECT 1 FROM kubernetes_resource_statuses rst WHERE rst.attribute LIKE ? AND rst.id = kubernetes_resources.id)", `%proxy%`).
 		Find(&object, "kind = ?", "Pod")
 	if result.Error != nil {
 		return nil, ErrQuery(result.Error)
