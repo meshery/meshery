@@ -152,6 +152,14 @@ jobs:
         run: |
           echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
           echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          echo "moddir=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      # cache: false above also turns off setup-go's module cache.
+      - name: Restore Go module cache
+        id: restore-go-mod-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache.outputs.moddir }}
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'server/tools/go.sum') }}
       - name: Restore Go build cache
         id: restore-go-cache
         uses: actions/cache/restore@v4
@@ -180,11 +188,24 @@ jobs:
       # cache churn.
       # Pull requests can read master's caches.
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-hit != 'true' && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure') }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-hit != 'true' && steps.coverage.outcome == 'success' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.go-cache.outputs.dir }}
           key: ${{ steps.restore-go-cache.outputs.cache-primary-key }}
+      # Both unit test jobs share this cache, so fetch every module first.
+      - name: Download remaining Go modules
+        id: download-modules
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-mod-cache.outputs.cache-hit != 'true' }}
+        run: |
+          go mod download
+          go -C server/tools mod download
+      - name: Save Go module cache
+        if: ${{ !cancelled() && steps.download-modules.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go-cache.outputs.moddir }}
+          key: ${{ steps.restore-go-mod-cache.outputs.cache-primary-key }}
       - name: Convert Go test results to Allure
         if: ${{ !cancelled() }}
         run: |
@@ -272,6 +293,14 @@ jobs:
         run: |
           echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
           echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          echo "moddir=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      # cache: false above also turns off setup-go's module cache.
+      - name: Restore Go module cache
+        id: restore-go-mod-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache.outputs.moddir }}
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'server/tools/go.sum') }}
       - name: Restore Go build cache
         id: restore-go-cache
         uses: actions/cache/restore@v4
@@ -295,7 +324,7 @@ jobs:
       # cache churn.
       # Pull requests can read master's caches.
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-hit != 'true' && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure') }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-hit != 'true' && steps.coverage.outcome == 'success' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.go-cache.outputs.dir }}
