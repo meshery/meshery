@@ -116,6 +116,43 @@ describe("ExtensionComponent", () => {
     expect(screen.queryByText("Ada Lovelace")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["fails to load", respond({ error: "unavailable" }, 503), null],
+    [
+      "has loaded",
+      respond({ ...user, firstName: "Grace", lastName: "Hopper" }),
+      "Grace Hopper",
+    ],
+  ])(
+    "ignores a profile that arrives after logout when the next user %s",
+    async (_, nextProfile, nextName) => {
+      let sendLateProfile;
+      const lateProfile = new Promise((resolve) => {
+        sendLateProfile = () => resolve(respond(user));
+      });
+      mockApi({ "/api/user": lateProfile });
+      render(<ExtensionComponent />);
+      expect(await screen.findByText("Logout")).toBeInTheDocument();
+
+      mockApi({ "/token": respond("null") });
+      await receive("Unauthenticated");
+      expect(screen.getByText("Login")).toBeInTheDocument();
+
+      mockApi({ "/api/user": nextProfile });
+      await receive("Authenticated");
+      expect(await screen.findByText("Logout")).toBeInTheDocument();
+      if (nextName) {
+        expect(await screen.findByText(nextName)).toBeInTheDocument();
+      }
+
+      await act(async () => sendLateProfile());
+      expect(screen.queryByText("Ada Lovelace")).not.toBeInTheDocument();
+      if (nextName) {
+        expect(screen.getByText(nextName)).toBeInTheDocument();
+      }
+    },
+  );
+
   it("labels each design with its own catalog type", async () => {
     mockApi();
     render(<ExtensionComponent />);

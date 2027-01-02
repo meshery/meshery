@@ -122,11 +122,7 @@ const ExtensionsComponent = () => {
     let ws = new WebSocket("ws://127.0.0.1:7877/ws");
     ws.onmessage = (msg) => {
       if (msg.data === AuthenticatedMsg) setIsLoggedIn(true);
-      if (msg.data === UnauthenticatedMsg) {
-        setIsLoggedIn(false);
-        // Do not carry this profile into the next user's session.
-        setUser("");
-      }
+      if (msg.data === UnauthenticatedMsg) setIsLoggedIn(false);
     };
     return () => ws.close();
   }, []);
@@ -154,14 +150,20 @@ const ExtensionsComponent = () => {
   }, []);
 
   useEffect(() => {
+    let isCurrentSession = true;
     fetch(proxyUrl + "/token")
       .then((res) => res.text())
       .then((res) => {
+        if (!isCurrentSession) return;
         setToken(res);
         if (res !== "null") {
           setIsLoggedIn(true);
 
-          fetchJson(proxyUrl + "/api/user").then(setUser).catch(console.error);
+          fetchJson(proxyUrl + "/api/user")
+            .then((profile) => {
+              if (isCurrentSession) setUser(profile);
+            })
+            .catch(console.error);
           fetch(proxyUrl + "/api/system/version")
             .then((result) => result.text())
             .then((result) => setMesheryVersion(JSON.parse(result)?.build))
@@ -171,6 +173,12 @@ const ExtensionsComponent = () => {
         }
       })
       .catch(console.error);
+    return () => {
+      // Do not carry this profile into the next user's session, even if its
+      // response is still on the way.
+      isCurrentSession = false;
+      setUser("");
+    };
   }, [isLoggedIn]);
 
   useEffect(() => {
