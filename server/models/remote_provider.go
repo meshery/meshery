@@ -1308,11 +1308,11 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 	}
 	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, fmt.Errorf("parsing remote provider URL %q: %w", l.RemoteProviderURL+ep, err)
+		return nil, ErrUrlParse(err)
 	}
 	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodGet, remoteProviderURL.String(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("creating remote provider request for %q: %w", remoteProviderURL.String(), err)
+		return nil, ErrDoRequest(err, http.MethodGet, remoteProviderURL.String())
 	}
 
 	token, err := l.GetToken(req)
