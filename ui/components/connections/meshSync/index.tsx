@@ -413,22 +413,21 @@ export default function MeshSyncTable(props) {
               <ConnectionStyledSelect
                 labelId="demo-simple-select-label"
                 id="demo-simple-select"
-                defaultValue={MESHSYNC_STATES.DISCOVERED}
+                // Register is an action, not a state the resource moves to, so the
+                // dropdown always shows Discovered and Register can be chosen again.
+                value={MESHSYNC_STATES.DISCOVERED}
                 disabled={disabled}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const clickedValue = e.target.value;
-                  if (clickedValue !== MESHSYNC_STATES.DISCOVERED && clickedValue !== value) {
-                    setRegistrationModal((open) => !open);
-                  }
-                }}
-                onChange={() => {
+                // Keep clicks on the dropdown from expanding the table row.
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  if (e.target.value !== MESHSYNC_STATES.REGISTER) return;
                   callbackRef?.current?.(tableMeta);
                   setRegisterConnection({
                     capabilities: connectionCapabilities,
                     metadata: JsonParse(componentMetadata?.metadata),
                     resourceID: getColumnValue(tableMeta.rowData, 'id', columns),
                   });
+                  setRegistrationModal(true);
                 }}
                 disableUnderline
                 MenuProps={{
