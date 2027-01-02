@@ -44,11 +44,11 @@ function MesheryPatternsToolbar({
   return (
     <ToolWrapper>
       {width < 600 && isSearchExpanded ? null : (
-        <CreateButton style={{ display: 'flex' }}>
+        <CreateButton>
           {!selectedPattern.show && (patterns.length >= 0 || viewType === 'table') && (
             <div>
               {disableCreateImportDesignButton ? null : (
-                <div style={{ display: 'flex', order: '1', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <div style={{ display: 'flex' }}>
                     <TooltipButton
                       title="Create Design"
