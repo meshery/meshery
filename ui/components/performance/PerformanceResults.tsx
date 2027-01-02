@@ -30,8 +30,7 @@ import {
 } from '@sistent/sistent';
 
 import { DefaultTableCell, SortableTableCell } from '../connections/common';
-import { useDispatch, useSelector } from 'react-redux';
-import { isLocalProvider } from '@/utils/provider';
+import { useDispatch } from 'react-redux';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
 import {
   useGetPerformanceProfileResultsQuery,
@@ -531,7 +530,6 @@ function ProfileResults({
   const [tabValue, setTabValue] = useState(0);
   const [activeShare, setActiveShare] = useState<ActiveShare | null>(null);
   const theme = useTheme();
-  const { providerCapabilities } = useSelector((state) => state.ui);
   const dispatch = useDispatch();
   const searchTimeout = useRef();
   const { notify } = useNotification();
@@ -621,8 +619,8 @@ function ProfileResults({
   const options = {
     elevation: elevation,
     filter: false,
-    sort: !isLocalProvider(providerCapabilities),
-    search: !isLocalProvider(providerCapabilities),
+    sort: true,
+    search: true,
     filterType: 'textField',
     responsive: 'standard',
     resizableColumns: true,

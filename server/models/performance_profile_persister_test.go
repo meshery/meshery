@@ -78,7 +78,7 @@ func TestPerformanceProfileIndexPreservesQueries(t *testing.T) {
 		t.Fatalf("filter/order/pagination changed: filtered=%s second=%s lastRun=%s", before[2], before[1], before[3])
 	}
 	mrp := &MesheryResultsPersister{DB: db}
-	resultsBefore, err := mrp.GetResults(0, 10, ids[0].String(), nil)
+	resultsBefore, err := mrp.GetResults(0, 10, "", "", ids[0].String(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestPerformanceProfileIndexPreservesQueries(t *testing.T) {
 			t.Fatalf("list case %d changed after indexing: err=%v before=%s after=%s", i, err, before[i], raw)
 		}
 	}
-	resultsAfter, err := mrp.GetResults(0, 10, ids[0].String(), nil)
+	resultsAfter, err := mrp.GetResults(0, 10, "", "", ids[0].String(), nil)
 	if err != nil || string(resultsAfter) != string(resultsBefore) {
 		t.Fatalf("profile result page changed: err=%v before=%s after=%s", err, resultsBefore, resultsAfter)
 	}
@@ -103,7 +103,7 @@ func TestPerformanceProfileIndexPreservesQueries(t *testing.T) {
 		t.Fatalf("profile-scoped retrieval: %s", resultsAfter)
 	}
 	for i, want := range []int{1, 0} {
-		raw, err := mrp.GetResults(0, 10, ids[i+1].String(), nil)
+		raw, err := mrp.GetResults(0, 10, "", "", ids[i+1].String(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
