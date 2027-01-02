@@ -1,0 +1,298 @@
+id: 00000000-0000-0000-0000-000000000000
+name: Cassandra StatefulSet
+schemaVersion: designs.meshery.io/v1beta3
+version: 0.0.2
+metadata:
+  resolvedAliases: {}
+components:
+  - id: 9fa1554e-59f4-48ff-a29d-7abf564cfce3
+    schemaVersion: components.meshery.io/v1beta2
+    version: v1.0.0
+    displayName: cassandra
+    description: ""
+    format: ""
+    model: null
+    modelReference:
+      displayName: Kubernetes
+      id: 00000000-0000-0000-0000-000000000000
+      model:
+        version: v1.38.0-rc.1
+      name: kubernetes
+      registrant:
+        kind: github
+      version: v1.0.0
+    styles:
+      background-position-y: "4.5"
+      height: 20
+      padding: 12
+      primaryColor: '#326CE5'
+      secondaryColor: '#7aa1f0'
+      shape: round-triangle
+      svgColor: ui/public/static/img/meshmodels/kubernetes/color/service-color.svg
+      svgComplete: ""
+      svgWhite: ui/public/static/img/meshmodels/kubernetes/white/service-white.svg
+      width: 20
+    capabilities: null
+    status: enabled
+    metadata:
+      configurationUISchema: ""
+      genealogy: ""
+      instanceDetails: null
+      isAnnotation: false
+      isNamespaced: true
+      published: false
+    configuration:
+      metadata:
+        labels:
+          app: cassandra
+        name: cassandra
+      spec:
+        clusterIP: None
+        ports:
+          - port: 9042
+        selector:
+          app: cassandra
+    component:
+      version: v1
+      kind: Service
+      schema: ""
+    created_at: "0001-01-01T00:00:00Z"
+    updated_at: "0001-01-01T00:00:00Z"
+  - id: 22ed257f-fd3c-4204-b739-61186563ad45
+    schemaVersion: components.meshery.io/v1beta2
+    version: v1.0.0
+    displayName: cassandra
+    description: ""
+    format: ""
+    model: null
+    modelReference:
+      displayName: Kubernetes
+      id: 00000000-0000-0000-0000-000000000000
+      model:
+        version: v1.38.0-rc.1
+      name: kubernetes
+      registrant:
+        kind: github
+      version: v1.0.0
+    styles:
+      background-opacity: 0.2
+      height: 15
+      primaryColor: '#326CE5'
+      secondaryColor: '#7aa1f0'
+      shape: round-rectangle
+      svgColor: ui/public/static/img/meshmodels/kubernetes/color/statefulset-color.svg
+      svgComplete: ui/public/static/img/meshmodels/kubernetes/complete/statefulset-complete.svg
+      svgWhite: ui/public/static/img/meshmodels/kubernetes/white/statefulset-white.svg
+      width: 15
+    capabilities: null
+    status: enabled
+    metadata:
+      configurationUISchema: ""
+      genealogy: parent
+      instanceDetails: null
+      isAnnotation: false
+      isNamespaced: true
+      published: false
+    configuration:
+      metadata:
+        labels:
+          app: cassandra
+        name: cassandra
+      spec:
+        replicas: 3
+        selector:
+          matchLabels:
+            app: cassandra
+        serviceName: cassandra
+        template:
+          metadata:
+            labels:
+              app: cassandra
+          spec:
+            containers:
+              - env:
+                  - name: MAX_HEAP_SIZE
+                    value: 512M
+                  - name: HEAP_NEWSIZE
+                    value: 100M
+                  - name: POD_NAMESPACE
+                    valueFrom:
+                      fieldRef:
+                        fieldPath: metadata.namespace
+                  - name: CASSANDRA_SEEDS
+                    value: cassandra-0.cassandra.$(POD_NAMESPACE).svc.cluster.local
+                  - name: CASSANDRA_CLUSTER_NAME
+                    value: K8Demo
+                  - name: CASSANDRA_DC
+                    value: DC1-K8Demo
+                  - name: CASSANDRA_RACK
+                    value: Rack1-K8Demo
+                  - name: POD_IP
+                    valueFrom:
+                      fieldRef:
+                        fieldPath: status.podIP
+                image: gcr.io/google-samples/cassandra:v14
+                imagePullPolicy: Always
+                lifecycle:
+                  preStop:
+                    exec:
+                      command:
+                        - /bin/sh
+                        - -c
+                        - nodetool drain
+                livenessProbe:
+                  exec:
+                    command:
+                      - /bin/bash
+                      - -c
+                      - nodetool status
+                  failureThreshold: 3
+                  initialDelaySeconds: 15
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                name: cassandra
+                ports:
+                  - containerPort: 7000
+                    name: intra-node
+                  - containerPort: 7001
+                    name: tls-intra-node
+                  - containerPort: 7199
+                    name: jmx
+                  - containerPort: 9042
+                    name: cql
+                readinessProbe:
+                  exec:
+                    command:
+                      - /bin/bash
+                      - -c
+                      - /ready-probe.sh
+                  failureThreshold: 3
+                  initialDelaySeconds: 15
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                resources:
+                  limits:
+                    cpu: 500m
+                    memory: 1Gi
+                  requests:
+                    cpu: 500m
+                    memory: 1Gi
+                securityContext:
+                  capabilities:
+                    add:
+                      - IPC_LOCK
+                volumeMounts:
+                  - mountPath: /var/lib/cassandra
+                    name: cassandra-data
+            terminationGracePeriodSeconds: 1800
+        volumeClaimTemplates:
+          - metadata:
+              name: cassandra-data
+            spec:
+              accessModes:
+                - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 1Gi
+    component:
+      version: apps/v1
+      kind: StatefulSet
+      schema: ""
+    created_at: "0001-01-01T00:00:00Z"
+    updated_at: "0001-01-01T00:00:00Z"
+relationships:
+  - id: b2d1ffd5-14fb-40e2-a48a-14365a1e49aa
+    evaluationQuery: ""
+    kind: hierarchical
+    metadata:
+      description: ""
+      isAnnotation: false
+      styles:
+        primaryColor: ""
+        svgColor: ""
+        svgWhite: ""
+    model:
+      displayName: Kubernetes
+      id: 00000000-0000-0000-0000-000000000000
+      model:
+        version: v1.38.0-rc.1
+      name: kubernetes
+      registrant:
+        kind: github
+      version: v1.0.0
+    schemaVersion: relationships.meshery.io/v1beta2
+    selectors:
+      - allow:
+          from:
+            - id: 22ed257f-fd3c-4204-b739-61186563ad45
+              kind: StatefulSet
+              matchStrategyMatrix: null
+              model:
+                displayName: Kubernetes
+                id: f7663d5e-32d6-1ab8-b8b6-464b241126b9
+                model:
+                  version: v1.38.0-rc.1
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: v1.0.0
+              patch:
+                mutatorRef:
+                  - - app
+                patchStrategy: replace
+            - id: 9fa1554e-59f4-48ff-a29d-7abf564cfce3
+              kind: Service
+              matchStrategyMatrix: null
+              model:
+                displayName: Kubernetes
+                id: f7663d5e-32d6-1ab8-b8b6-464b241126b9
+                model:
+                  version: v1.38.0-rc.1
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: v1.0.0
+              patch:
+                mutatorRef:
+                  - - app
+                patchStrategy: replace
+          to:
+            - id: 22ed257f-fd3c-4204-b739-61186563ad45
+              kind: StatefulSet
+              matchStrategyMatrix: null
+              model:
+                displayName: Kubernetes
+                id: f7663d5e-32d6-1ab8-b8b6-464b241126b9
+                model:
+                  version: v1.38.0-rc.1
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: v1.0.0
+              patch:
+                mutatorRef:
+                  - - app
+                patchStrategy: replace
+            - id: 9fa1554e-59f4-48ff-a29d-7abf564cfce3
+              kind: Service
+              matchStrategyMatrix: null
+              model:
+                displayName: Kubernetes
+                id: f7663d5e-32d6-1ab8-b8b6-464b241126b9
+                model:
+                  version: v1.38.0-rc.1
+                name: kubernetes
+                registrant:
+                  kind: github
+                version: v1.0.0
+              patch:
+                mutatorRef:
+                  - - app
+                patchStrategy: replace
+        deny:
+          from: []
+          to: []
+    subType: matchlabels
+    status: approved
+    type: sibling
+    version: v1.0.0
