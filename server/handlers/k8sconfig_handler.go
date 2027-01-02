@@ -838,10 +838,6 @@ func readK8sConfigFromBody(w http.ResponseWriter, req *http.Request) (*[]byte, i
 
 	k8sfile, _, err := req.FormFile("k8sfile")
 	if err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if stderrors.As(err, &maxBytesErr) {
-			return nil, http.StatusRequestEntityTooLarge, ErrReadConfig(err)
-		}
 		return nil, http.StatusBadRequest, ErrFormFile(err)
 	}
 	defer func() {
