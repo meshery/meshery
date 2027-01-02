@@ -3,7 +3,7 @@ import { SistentThemeProvider } from '@sistent/sistent';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useGetPerformanceProfileResultsQuery, tableProps } = vi.hoisted(() => ({
+const { useGetPerformanceProfileResultsQuery, tableProps, providerState } = vi.hoisted(() => ({
   useGetPerformanceProfileResultsQuery: vi.fn(
     (_args: Record<string, unknown>, _opts?: unknown) => ({
       data: undefined,
@@ -13,6 +13,7 @@ const { useGetPerformanceProfileResultsQuery, tableProps } = vi.hoisted(() => ({
     }),
   ),
   tableProps: { current: null as any, renderShare: false, renderTable: false },
+  providerState: { current: {} as Record<string, unknown> },
 }));
 
 vi.mock('@meshery/schemas/mesheryApi', () => ({ useGetPerformanceProfileResultsQuery }));
@@ -43,7 +44,8 @@ vi.mock('@sistent/mui-datatables', async (importOriginal) => {
 });
 vi.mock('react-redux', () => ({
   useDispatch: () => dispatch,
-  useSelector: (selector: any) => selector({ ui: { providerCapabilities: {} } }),
+  useSelector: (selector: any) =>
+    selector({ ui: { providerCapabilities: providerState.current } }),
 }));
 const dispatch = vi.fn();
 vi.mock('../../utils/hooks/useNotification', () => ({
@@ -172,6 +174,7 @@ describe('PerformanceResults', () => {
     tableProps.current = null;
     tableProps.renderShare = false;
     tableProps.renderTable = false;
+    providerState.current = {};
   });
 
   afterEach(() => {
@@ -372,6 +375,13 @@ describe('PerformanceResults', () => {
       vi.advanceTimersByTime(500);
     });
     expect(lastQueryArgs()).toMatchObject({ page: '0', search: 'istio' });
+  });
+
+  it('keeps search and sorting enabled on the local provider', () => {
+    providerState.current = { providerType: 'local' };
+    render(<MesheryResults endpoint="/api/user/performance/profiles/profile-1/results" />);
+    expect(tableProps.current.options.search).toBe(true);
+    expect(tableProps.current.options.sort).toBe(true);
   });
 
   it('uses descriptive aria-labels for View Results and Node Details buttons and opens their modals on click', () => {
