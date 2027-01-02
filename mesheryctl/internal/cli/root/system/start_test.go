@@ -342,6 +342,109 @@ tokens:
 	assert.Equal(t, "Local", onDisk.Contexts["local"].Provider)
 }
 
+func TestPrepareStartContextResetKeepsMeshconfigSectionsFromEnvironment(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+	}{
+		{
+			name: "CONTEXTS set",
+			env:  map[string]string{"CONTEXTS": "unrelated"},
+		},
+		{
+			name: "TOKENS set",
+			env:  map[string]string{"TOKENS": "unrelated"},
+		},
+		{
+			name: "CONTEXTS and TOKENS set",
+			env: map[string]string{
+				"CONTEXTS": "unrelated",
+				"TOKENS":   "unrelated",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			configPath := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configPath, []byte(`contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+    platform: docker
+    channel: stable
+    version: latest
+current-context: local
+tokens:
+  - location: auth.json
+    name: default
+`), 0o600))
+
+			previousCfgFile, previousDefaultPath := utils.CfgFile, utils.DefaultConfigPath
+			utils.CfgFile, utils.DefaultConfigPath = configPath, configPath
+			t.Cleanup(func() {
+				utils.CfgFile, utils.DefaultConfigPath = previousCfgFile, previousDefaultPath
+			})
+			previousSilent := utils.SilentFlag
+			utils.SilentFlag = true
+			t.Cleanup(func() { utils.SilentFlag = previousSilent })
+			previousSystemStart := systemStart
+			systemStart = cmdSystemStart{Reset: true}
+			t.Cleanup(func() { systemStart = previousSystemStart })
+			previousTempContext := tempContext
+			tempContext = ""
+			t.Cleanup(func() { tempContext = previousTempContext })
+			previousFetch := fetchManifestsFunc
+			t.Cleanup(func() { fetchManifestsFunc = previousFetch })
+			utils.SetupMeshkitLoggerTesting(t, false)
+
+			// Write a distinct endpoint during manifest fetch because resetContextInConfig
+			// resets endpoint back to utils.TemplateContext.Endpoint (while preserving
+			// platform "docker", which already differs from TemplateContext.Platform "kubernetes").
+			fetchManifestsFunc = func(*config.MesheryCtlConfig) error {
+				v := viper.New()
+				v.SetConfigFile(configPath)
+				if err := v.ReadInConfig(); err != nil {
+					return err
+				}
+				cfg, err := config.GetMesheryCtl(v)
+				if err != nil {
+					return err
+				}
+				localCtx := cfg.Contexts["local"]
+				localCtx.Endpoint = "http://reloaded.example.com:9081"
+				cfg.Contexts["local"] = localCtx
+				v.Set("contexts", cfg.Contexts)
+				v.Set("current-context", cfg.CurrentContext)
+				v.Set("tokens", cfg.Tokens)
+				return v.WriteConfigAs(configPath)
+			}
+			for name, value := range tt.env {
+				t.Setenv(name, value)
+			}
+			t.Setenv("MESHERY_SERVER_CALLBACK_URL", "https://example.com/api/user/token")
+
+			// Mirror initConfig configuring the global viper before commands run.
+			viper.SetConfigFile(configPath)
+			config.ConfigureViperEnv(viper.GetViper())
+			require.NoError(t, viper.ReadInConfig())
+
+			mctlCfg, currCtx, _, callbackURL, _, err := prepareStartContext()
+			require.NoError(t, err)
+			require.NotNil(t, mctlCfg)
+			require.NotNil(t, currCtx)
+			assert.Equal(t, "local", mctlCfg.GetCurrentContextName())
+			assert.Equal(t, "http://reloaded.example.com:9081", currCtx.GetEndpoint())
+			assert.Equal(t, platformDocker, currCtx.GetPlatform())
+			assert.Equal(t, []config.Token{{Name: "default", Location: "auth.json"}}, mctlCfg.Tokens)
+			// Documented variables are still read from the environment.
+			assert.Equal(t, "https://example.com/api/user/token", callbackURL)
+		})
+	}
+}
+
 func TestImageRepository(t *testing.T) {
 	tests := []struct {
 		name  string
