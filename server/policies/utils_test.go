@@ -284,6 +284,21 @@ func TestResolvePaths(t *testing.T) {
 			t.Errorf("Expected 1 path with index 0 for empty array, got %v", results)
 		}
 	})
+
+	t.Run("wildcard expands []string elements", func(t *testing.T) {
+		strObj := map[string]interface{}{
+			"containers": []string{"nginx", "sidecar", "init"},
+		}
+		results := resolvePaths([]string{"containers", "_"}, strObj)
+		if len(results) != 3 {
+			t.Fatalf("Expected 3 paths, got %d: %v", len(results), results)
+		}
+		for i, expectedIdx := range []string{"0", "1", "2"} {
+			if results[i][1] != expectedIdx {
+				t.Errorf("Expected path %d index %s, got %s", i, expectedIdx, results[i][1])
+			}
+		}
+	})
 }
 
 func TestOrderCleanupActions(t *testing.T) {
