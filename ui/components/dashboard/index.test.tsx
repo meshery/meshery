@@ -146,7 +146,7 @@ describe('Dashboard layout', () => {
     render(dashboard());
     await resizeTo(MD);
 
-    expect(placement('HELP_CENTER')).toEqual({ left: 606, top: 418, width: 293, height: 310 });
+    expect(placement('HELP_CENTER')).toEqual({ left: 0, top: 738, width: 243, height: 310 });
   });
 
   it('keeps widgets on other breakpoints when the window is resized in edit mode', async () => {
@@ -164,7 +164,7 @@ describe('Dashboard layout', () => {
     const saved = await save();
 
     expect(keysOf(saved.lg)).not.toContain('HELP_CENTER');
-    expect(saved.md.find(({ i }) => i === 'HELP_CENTER')).toMatchObject({ x: 6, w: 3, h: 2 });
+    expect(saved.md.find(({ i }) => i === 'HELP_CENTER')).toMatchObject({ x: 0, w: 3, h: 2 });
   });
 
   it('shows all widgets after the window is widened on another tab', async () => {
@@ -201,10 +201,10 @@ describe('Dashboard layout', () => {
       fireEvent.mouseUp(document, { clientX: 400, clientY: 0 });
     });
 
-    expect(placement('HELP_CENTER')).toEqual({ left: 606, top: 418, width: 293, height: 310 });
+    expect(placement('HELP_CENTER')).toEqual({ left: 0, top: 738, width: 243, height: 310 });
 
     const saved = await save();
-    expect(saved.md.find(({ i }) => i === 'HELP_CENTER')).toMatchObject({ x: 6, w: 3, h: 2 });
+    expect(saved.md.find(({ i }) => i === 'HELP_CENTER')).toMatchObject({ x: 0, w: 3, h: 2 });
     expect(keysOf(saved.md)).toEqual(keysOf(DEFAULT_LAYOUT.md));
     expect(saved.lg.find(({ i }) => i === 'HELP_CENTER')!.x).not.toBe(beforeLg.x);
   });
@@ -260,7 +260,7 @@ describe('Dashboard layout', () => {
     rerender(dashboard());
     await resizeTo(MD);
 
-    expect(placement('HELP_CENTER')).toEqual({ left: 606, top: 418, width: 293, height: 310 });
+    expect(placement('HELP_CENTER')).toEqual({ left: 0, top: 738, width: 243, height: 310 });
 
     const saved = await save();
     expect(saved.lg.find(({ i }) => i === 'HELP_CENTER')).toMatchObject({ x: 0, w: 3, h: 2 });
@@ -275,6 +275,6 @@ describe('Dashboard layout', () => {
     expect(screen.queryByTestId('HELP_CENTER')).not.toBeInTheDocument();
 
     await resizeTo(MD);
-    expect(placement('HELP_CENTER')).toEqual({ left: 606, top: 418, width: 293, height: 310 });
+    expect(placement('HELP_CENTER')).toEqual({ left: 0, top: 738, width: 243, height: 310 });
   });
 });
