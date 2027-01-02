@@ -215,6 +215,87 @@ def _split_h3_sections(section_text: str) -> dict[str, str]:
     return subs
 
 
+# A soft line break may continue a code span or inline comment, but a new
+# Markdown block may not. Block comments, in contrast, can run through EOF.
+_INLINE_CHAR = r"""
+    (?: [^\n] | \n (?!
+        [ \t]*\n
+        | [ ]{0,3}(?:<!--|`{3,}|~{3,}|>|[#]{1,6}(?:[ \t]|$)|(?:[-+*]|1[.)])[ \t])
+    ))
+"""
+_CODE_OR_COMMENT = re.compile(
+    r"""
+    ^(?P<quotes>[ ]{0,3}>(?:[ ]{0,4}>)*[ \t]?)?
+    (?P<indent>[ \t]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)?)
+    (?P<fence>`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n|$)
+    |
+    # Indented code and quoted HTML attributes can contain literal comments.
+    ^(?:[ ]{4}|[ ]{0,3}\t)[^\n]*
+    |
+    <[A-Za-z][A-Za-z0-9-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>
+    |
+    # Preserve escape pairs and consume unmatched backtick runs whole.
+    \\[\\<`]
+    |
+    (?P<ticks>`+)(?!`) INLINE_CHAR*? (?<!`)(?P=ticks)(?!`)
+    |
+    `+
+    |
+    # An HTML block includes the rest of the line containing its terminator.
+    ^[ ]{0,3}(?P<block><!--.*?(?:-->[^\n]*|\Z))
+    |
+    (?P<inline><!-- INLINE_CHAR*? -->)
+    """.replace("INLINE_CHAR", _INLINE_CHAR),
+    re.MULTILINE | re.DOTALL | re.VERBOSE,
+)
+
+
+def _fence_end(text: str, opener: re.Match[str]) -> int:
+    """Skip the example until its closing fence or the end of its container."""
+    fence = opener["fence"]
+    depth = (opener["quotes"] or "").count(">")
+    # Match quote depth, not the exact spacing of markers such as >> and > >.
+    prefix = re.compile(
+        r"[ ]{0,3}>" + r"[ ]{0,4}>" * (depth - 1) + r"[ \t]?" if depth else ""
+    )
+    closing = re.compile(rf"{fence}{fence[0]}*[ \t]*")
+    indent = opener["indent"].expandtabs(4)
+    # Up to three spaces may belong to the fence itself inside a list.
+    required = len(indent) if indent.strip() else max(0, len(indent) - 3)
+    max_indent = len(indent) + 3 if required else 3
+    pos = opener.end()
+    while pos < len(text):
+        quote = prefix.match(text, pos)
+        if not quote:
+            break
+        end = text.find("\n", quote.end())
+        end = end if end != -1 else len(text)
+        line = text[quote.end():end].expandtabs(4)
+        content = line.lstrip(" ")
+        spaces = len(line) - len(content)
+        if content and spaces < required:
+            break
+        if spaces <= max_indent and closing.fullmatch(content):
+            return end
+        pos = end + 1
+    return min(pos, len(text))
+
+
+def _strip_html_comments(text: str) -> str:
+    """Keep literal comment markers inside Markdown code examples."""
+    parts = []
+    start = pos = 0
+    while match := _CODE_OR_COMMENT.search(text, pos):
+        pos = match.end()
+        if match["fence"]:
+            pos = _fence_end(text, match)
+        elif match["block"] or match["inline"]:
+            parts.append(text[start:match.start()])
+            start = pos
+    parts.append(text[start:])
+    return "".join(parts)
+
+
 def _parse_table_rows(
     text: str, label: str, errors: list[str]
 ) -> dict[str, str | None]:
@@ -263,6 +344,7 @@ def _compare_field_table(
 
 
 def check_sync(schema_text: str, doc_text: str) -> list[str]:
+    doc_text = _strip_html_comments(doc_text)
     schema = parse_schema(schema_text)
     sections = _split_top_sections(doc_text)
     errors: list[str] = []
