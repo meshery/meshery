@@ -508,6 +508,46 @@ test('cleanup leaves requests without trusted ownership comment or legacy marker
   assert.equal(core.outputs.disabled, undefined);
 });
 
+test('cleanup skips stale non-master base-change run when PR now targets master', async () => {
+  const core = makeCore();
+  const { github, graphqlCalls } = makeCleanupGithub({
+    comments: [makeComment(99, 'meshery-ci', `Owned\n\n${buildOwnershipMarker(SHA_A)}`)],
+    autoMergeRequest: {
+      enabledAt: '2027-01-01T00:00:00Z',
+      mergeMethod: 'MERGE',
+      commitBody: null,
+      enabledBy: { login: 'meshery-ci' },
+    },
+  });
+
+  await runWorkflowScript('disable_auto_merge', {
+    env: {
+      PR_NUMBER: '123',
+      VALIDATED_HEAD_SHA: SHA_A,
+      IS_VALID: 'false',
+    },
+    github,
+    context: {
+      repo: { owner: 'meshery', repo: 'meshery' },
+      payload: {
+        pull_request: {
+          number: 123,
+          base: { ref: 'feature-branch' },
+          head: { sha: SHA_A },
+        },
+      },
+    },
+    core,
+  });
+
+  assert.deepEqual(core.failed, []);
+  assert.equal(
+    graphqlCalls.some(({ query }) => query.includes('disablePullRequestAutoMerge')),
+    false,
+  );
+  assert.equal(core.outputs.disabled, undefined);
+});
+
 const enableContext = {
   repo: { owner: 'meshery', repo: 'meshery' },
   payload: { pull_request: { number: 123, head: { sha: SHA_A } } },
