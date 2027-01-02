@@ -67500,11 +67500,27 @@ paths:
         - System_API_System
       summary: Send an operation to a Meshery adapter
       description: >-
-        Sends the named operation to the adapter at the given location for the selected Kubernetes contexts. The
-        `deleteOp` form field decides whether the operation deletes: it is case-insensitive, and `on`, `true` or `1`
+        Sends the named operation to the adapter at the given location for the selected Kubernetes contexts.
+        The required `contexts` query parameter accepts repeated context IDs or the single value `contexts=all`
+        to select every connected context. The `deleteOp` form field decides whether the operation deletes: it is
+        case-insensitive, and `on`, `true` or `1`
         deletes, while an omitted or empty field, `false`, `0` or `off` applies. Any other `deleteOp` value is
         rejected with HTTP 400 before the adapter is contacted, so a typo cannot turn an apply into a delete.
       operationId: sendAdapterOperation
+      parameters:
+        - name: contexts
+          in: query
+          required: true
+          style: form
+          explode: true
+          description: >-
+            Kubernetes context IDs to target. Repeat `contexts` for multiple IDs. To target every connected context,
+            pass the single value `contexts=all`. At least one value is required.
+          schema:
+            type: array
+            minItems: 1
+            items:
+              type: string
       requestBody:
         required: true
         content:
