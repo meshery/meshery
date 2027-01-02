@@ -41,6 +41,11 @@ vi.mock('@sistent/sistent', () => ({
     isEventsLoading?: boolean;
     workspacePagePath?: string;
     handleWorkspaceChange?: (event: { target: { value: string } }) => void;
+    linkBuilders?: {
+      getUserPath?: (userId: string) => string | undefined;
+      getDesignPath?: (designId: string) => string | undefined;
+      getWorkspacePath?: (workspaceId: string) => string | undefined;
+    };
   }) => {
     activityCardSpy(props);
     return (
@@ -127,6 +132,20 @@ describe('WorkspaceActivityWidget', () => {
     eventsQueryReturn = { isError: true };
     render(<WorkspaceActivityWidget />);
     expect(screen.getByTestId('activity-card')).toHaveAttribute('data-activities', '0');
+  });
+
+  it('builds design and workspace paths and omits a per-user path', () => {
+    render(<WorkspaceActivityWidget />);
+    const { linkBuilders } = activityCardSpy.mock.calls.at(-1)?.[0] ?? {};
+    expect(linkBuilders?.getDesignPath?.('design-1')).toBe(
+      '/extension/meshmap?mode=design&design=design-1',
+    );
+    expect(linkBuilders?.getDesignPath?.('a/b')).toBe(
+      '/extension/meshmap?mode=design&design=' + encodeURIComponent('a/b'),
+    );
+    expect(linkBuilders?.getDesignPath?.('')).toBeUndefined();
+    expect(linkBuilders?.getWorkspacePath?.('ws-9')).toBe('/management/workspaces');
+    expect(linkBuilders?.getUserPath).toBeUndefined();
   });
 
   it('reflects loading state via card prop', () => {
