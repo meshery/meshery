@@ -42,6 +42,9 @@ export const ACTION_TYPES = {
   },
 };
 
+// `name` alone is not unique: several columns can read the same field.
+const columnKey = (col: { name: string; label: string }) => `${col.name}:${col.label}`;
+
 type ResourcesTableProps = {
   updateProgress?: (value: { showProgress: boolean }) => void;
   k8sConfig: unknown;
@@ -154,8 +157,6 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
 
   const { notify } = useNotification();
 
-  const [tableCols, updateCols] = useState(tableConfig.columns);
-
   // Inlined so the deps below cover every value the fetch reads; cleanup flag drops responses from superseded requests.
   useEffect(() => {
     if (!hasClusters) {
@@ -237,15 +238,17 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
     updateProgress,
   ]);
 
-  const [columnVisibility, setColumnVisibility] = useState(() => {
-    let showCols = updateVisibleColumns(tableConfig.colViews, width);
-    // Initialize column visibility based on the original columns' visibility
-    const initialVisibility = {};
-    tableConfig.columns.forEach((col) => {
-      initialVisibility[col.name] = showCols[col.name];
-    });
-    return initialVisibility;
-  });
+  const showCols = updateVisibleColumns(tableConfig.colViews, width);
+  const defaultVisibility = Object.fromEntries(
+    tableConfig.columns.map((col) => [columnKey(col), showCols[col.name] ?? true]),
+  );
+  const [storedVisibility, setColumnVisibility] = useState(defaultVisibility);
+  // The defaults cover columns that were added after the first render.
+  const columnVisibility = { ...defaultVisibility, ...storedVisibility };
+  const tableCols = tableConfig.columns.map((col) => ({
+    ...col,
+    options: { ...col.options, display: columnVisibility[columnKey(col)] },
+  }));
   const appendNameToQuery = (name) => {
     const currentQuery = { ...router.query, resourceName: name };
     router.push(
@@ -377,7 +380,7 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
                   />
                   <CustomColumnVisibilityControl
                     id="ref"
-                    columns={tableConfig.columns}
+                    columns={tableConfig.columns.map((col) => ({ ...col, name: columnKey(col) }))}
                     customToolsProps={{ columnVisibility, setColumnVisibility }}
                   />
                 </div>
@@ -387,8 +390,10 @@ const ResourcesTableInner = (props: ResourcesTableProps) => {
                 columns={tableConfig.columns}
                 options={options}
                 tableCols={tableCols}
-                updateCols={updateCols}
-                columnVisibility={columnVisibility}
+                // It looks visibility up by `name`; tableCols already carries it per column.
+                // Its date formatting for names like `createdAt` doesn't reach tableCols either.
+                // See https://github.com/layer5io/sistent/issues/1968
+                columnVisibility={undefined}
               />
             </>
           )}
