@@ -109,7 +109,7 @@ func SafeClose(co io.Closer, log logger.Handler) {
 func (l *RemoteProvider) DoRequest(req *http.Request, tokenString string) (*http.Response, error) {
 	resp, err := l.doRequestHelper(req, tokenString)
 	if err != nil {
-		return nil, ErrDoRequest(err, req.Method, req.URL.String())
+		return nil, ErrDoRequest(err, req.Method, safeProviderOrigin(req.URL))
 	}
 
 	if resp.StatusCode == 401 {
@@ -131,12 +131,12 @@ func (l *RemoteProvider) DoRequest(req *http.Request, tokenString string) (*http
 		l.Log.Info("token refresh successful")
 		retryReq, err := cloneRequestForRetry(req)
 		if err != nil {
-			return nil, ErrDoRequest(err, req.Method, req.URL.String())
+			return nil, ErrDoRequest(err, req.Method, safeProviderOrigin(req.URL))
 		}
 
 		resp, err := l.doRequestHelper(retryReq, newToken)
 		if err != nil {
-			return nil, ErrDoRequest(err, req.Method, req.URL.String())
+			return nil, ErrDoRequest(err, req.Method, safeProviderOrigin(req.URL))
 		}
 		return resp, nil
 	}
@@ -487,7 +487,7 @@ func (l *RemoteProvider) doRequestHelper(req *http.Request, token string) (*http
 	req.Header.Set("SystemID", viper.GetString("INSTANCE_ID")) // Adds the system id to the header for event tracking
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil, ErrTokenClientCheck(err)
+		return nil, ErrTokenClientCheck(redactURLErrors(err))
 	}
 	return resp, nil
 }
