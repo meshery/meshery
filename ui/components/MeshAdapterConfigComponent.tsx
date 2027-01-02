@@ -15,6 +15,7 @@ import _PromptComponent, { PromptRef } from './general/PromptComponent';
 
 import changeAdapterState from '@/graphql/mutations/AdapterStatusMutation';
 import { useNotification } from '../utils/hooks/useNotification';
+import { formatApiErrorWithContext } from '../utils/helpers/meshkitError';
 import { EVENT_TYPES } from '../lib/event-types';
 import BadgeAvatars from './general/CustomAvatar';
 import { Keys } from '@meshery/schemas/permissions';
@@ -448,7 +449,9 @@ const MeshAdapterConfigComponent = () => {
 
   const handleError = (msg) => (error) => {
     updateProgress({ showProgress: false });
-    notify({ message: msg, event_type: EVENT_TYPES.ERROR, details: error.toString() });
+    // Relay mutations report an array of errors.
+    const reason = Array.isArray(error) ? error[0] : error;
+    notify({ message: formatApiErrorWithContext(reason, msg), event_type: EVENT_TYPES.ERROR });
   };
 
   const configureTemplate = () => {
