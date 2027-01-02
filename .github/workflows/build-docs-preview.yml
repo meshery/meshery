@@ -108,7 +108,7 @@ jobs:
 
       - name: Test keyboard navigation in the built docs
         if: github.event.action != 'closed'
-        run: node --test docs/tests/skip-link.test.js
+        run: node --test docs/tests/skip-link.test.js docs/tests/rest-api-navigation.test.js
 
       - name: Test the current page link in the docs sidebar
         if: github.event.action != 'closed'
