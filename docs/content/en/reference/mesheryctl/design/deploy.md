@@ -24,7 +24,7 @@ a future release.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design deploy [flags]
+mesheryctl design deploy [design-name] [flags]
 
 </div>
 </div>

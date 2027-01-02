@@ -19,7 +19,7 @@ Apply design will trigger deploy of the design file.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design apply [flags]
+mesheryctl design apply [design-name] [flags]
 
 </div>
 </div>
