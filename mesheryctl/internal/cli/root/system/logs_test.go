@@ -237,7 +237,6 @@ func TestStreamPodLogsCancelPropagates(t *testing.T) {
 	}
 }
 
-// The --tail and --since limits reach the server for every container.
 // logBuffer is a buffer that the logger's two outputs can write to at the same time.
 type logBuffer struct {
 	mu  sync.Mutex
@@ -270,6 +269,7 @@ func captureLogs(t *testing.T) *logBuffer {
 	return buf
 }
 
+// The --tail and --since limits reach the server for every container.
 func TestPrintPodLogsLimits(t *testing.T) {
 	var got []string
 	client := newLogsTestClient(t, func(_ http.ResponseWriter, r *http.Request) {
