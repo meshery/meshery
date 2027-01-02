@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { momentLocalizer } from 'react-big-calendar';
+import { momentLocalizer, type View } from 'react-big-calendar';
 import overlap from 'react-big-calendar/lib/utils/layout-algorithms/overlap';
 import moment from 'moment';
 import 'react-big-calendar/lib/css/react-big-calendar.css';
@@ -123,26 +123,33 @@ function generateCalendarEventsFromResults(results) {
 }
 
 /**
- * generateDateRange generates date range from the given dates
- * in yyyy-mm-dd
- * @param {Date} [from] start date
- * @param {Date} [to] end date
+ * visibleRange returns the first and last day on screen from the payload
+ * react-big-calendar passes to onRangeChange: an array of days in day and week
+ * view, and { start, end } in month view.
+ */
+function visibleRange(range: Date[] | { start: Date; end: Date }): [Date, Date] {
+  // react-big-calendar never passes an empty array.
+  if (Array.isArray(range)) return [range[0], range[range.length - 1]] as [Date, Date];
+  return [range.start, range.end];
+}
+
+/**
+ * generateDateRange returns the dates to request, in yyyy-mm-dd, for the given
+ * visible days, padded by a day on each side. The extra day at the start keeps
+ * runs that began the evening before; the extra day at the end covers the last
+ * visible day whether a provider reads `to` as inclusive or exclusive.
+ * react-big-calendar hides events outside the view.
+ * @param {Date} from first visible day
+ * @param {Date} to last visible day
  * @returns {{
  *  start: string,
  *  end: string
  * }}
  */
-function generateDateRange(from, to) {
-  if (from && to) {
-    return {
-      start: moment(from).format('YYYY-MM-DD'),
-      end: moment(to).format('YYYY-MM-DD'),
-    };
-  }
-
+function generateDateRange(from: Date, to: Date) {
   return {
-    start: moment().startOf('M').format('YYYY-MM-DD'),
-    end: moment().add(1, 'M').startOf('M').format('YYYY-MM-DD'),
+    start: moment(from).subtract(1, 'day').format('YYYY-MM-DD'),
+    end: moment(to).add(1, 'day').format('YYYY-MM-DD'),
   };
 }
 
@@ -155,7 +162,9 @@ function generateDateRange(from, to) {
  * @returns
  */
 function PerformanceCalendar({ style }) {
-  const [time, setTime] = useState(generateDateRange());
+  const [view, setView] = useState<View>('day');
+  const [date, setDate] = useState(() => new Date());
+  const [time, setTime] = useState(() => generateDateRange(new Date(), new Date()));
   const [results, setResults] = useState([]);
   const [selectedEvent, setSelectedEvent] = useState();
   const dispatch = useDispatch();
@@ -205,6 +214,12 @@ function PerformanceCalendar({ style }) {
     setSelectedEvent(results[result.resource]);
   }
 
+  function handleDrillDown(day: Date) {
+    setView('day');
+    setDate(day);
+    setTime(generateDateRange(day, day));
+  }
+
   function ResultChart({ result }) {
     if (!result) return <div />;
 
@@ -236,15 +251,17 @@ function PerformanceCalendar({ style }) {
       <CalendarComponent
         events={generateCalendarEventsFromResults(results)}
         views={['month', 'week', 'day']}
-        defaultView="day"
+        view={view}
+        onView={setView}
         dayLayoutAlgorithm={layoutPerformanceRuns}
         step={stepMinutes}
         showMultiDayTimes
-        defaultDate={new Date()}
+        date={date}
+        onNavigate={(next) => setDate(next)}
+        onDrillDown={handleDrillDown}
         localizer={localizer}
         style={{ height: '100%' }}
-        // @ts-ignore
-        onRangeChange={(range) => setTime(generateDateRange(range.start, range.end))}
+        onRangeChange={(range) => setTime(generateDateRange(...visibleRange(range)))}
         onSelectEvent={(results) => handleEventClick(results)}
       />
 
