@@ -4,7 +4,7 @@ description: How to contribute to Meshery using git
 categories: [contributing]
 ---
 
-# Working by Forking
+## Working by Forking
 
 Just head over to the GitHub page and click the "Fork" button. It's just that simple. Once you've done that, you can use your favorite git client to clone your repo or just head straight to the command line:
 
@@ -14,7 +14,8 @@ Just head over to the GitHub page and click the "Fork" button. It's just that si
 git clone git@github.com:USERNAME/FORKED-PROJECT.git
 ```
 
-Keeping Your Fork Up to Date
+## Keeping Your Fork Up to Date
+
 While this isn't a necessary step, if you plan on doing anything more than just a tiny quick fix, you'll want to make sure you keep your fork up to date by tracking the original "upstream" repo that you forked. To do this, you'll need to add a remote:
 
 ## Add 'upstream' repo to list of remotes
@@ -54,11 +55,12 @@ git checkout master
 git merge upstream/master
 ```
 
-If there are no unique commits on the local master branch, git will simply perform a fast-forward. However, if you have been making changes on master (in the vast majority of cases you probably shouldn't be - see the next section, you may have to deal with conflicts. When doing so, be careful to respect the changes made upstream.
+If there are no unique commits on the local master branch, git will simply perform a fast-forward. However, if you have been making changes on master (in the vast majority of cases you probably shouldn't be - see the next section), you may have to deal with conflicts. When doing so, be careful to respect the changes made upstream.
 
 Now, your local master branch is up-to-date with everything modified upstream.
 
-**Create a Branch** (doing your work)
+## Create a Branch
+
 Whenever you begin work on a new feature or bugfix, it's important that you create a new branch. Not only is it proper git workflow, but it also keeps your changes organized and separated from the master branch so that you can easily submit and manage multiple pull requests for every task you complete.
 
 To create a new branch and start working on it, perform the following flow.
@@ -113,7 +115,7 @@ Now, it may be desirable to squash some of your smaller commits down into a smal
 ## Rebase all commits on your development branch
 
 ```sh
-git checkout
+git checkout feature/jdoe/567
 git rebase -i master
 ```
 
