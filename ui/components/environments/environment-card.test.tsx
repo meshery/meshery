@@ -371,6 +371,22 @@ describe('EnvironmentCard', () => {
     expect(screen.getByTestId('bulk-checkbox')).toBeDisabled();
   });
 
+  it('gives the card-back edit and delete icon buttons accessible names', () => {
+    render(
+      <EnvironmentCard
+        environmentDetails={baseEnvironment}
+        selectedEnvironments={[]}
+        onDelete={() => {}}
+        onEdit={() => {}}
+        onSelect={() => {}}
+        onAssignConnection={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+  });
+
   it('fires onEdit/onDelete callbacks when corresponding buttons are clicked', async () => {
     const user = userEvent.setup();
     const onEdit = vi.fn();
@@ -386,13 +402,11 @@ describe('EnvironmentCard', () => {
       />,
     );
 
-    const buttons = screen.getAllByRole('button');
-    // Edit button is the first non-popup that contains an EditIcon.
-    const editButton = buttons.find((b) => b.querySelector('[data-testid="edit-icon"]'));
-    const deleteButton = buttons.find((b) => b.querySelector('[data-testid="delete-icon"]'));
+    const editButton = screen.getByRole('button', { name: 'Edit' });
+    const deleteButton = screen.getByRole('button', { name: 'Delete' });
 
-    if (editButton) await user.click(editButton);
-    if (deleteButton) await user.click(deleteButton);
+    await user.click(editButton);
+    await user.click(deleteButton);
 
     expect(onEdit).toHaveBeenCalled();
     expect(onDelete).toHaveBeenCalled();
