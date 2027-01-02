@@ -4,7 +4,12 @@ vi.mock('uuid', () => ({
   v4: () => 'mocked-uuid-value',
 }));
 
-import { buildPerformanceRunUrl, generateTestName, generateUUID } from './helper';
+import {
+  buildPerformanceRunUrl,
+  generateTestName,
+  generateUUID,
+  getCalendarRangeBounds,
+} from './helper';
 
 describe('generateTestName', () => {
   it('returns the original name when one is supplied', () => {
@@ -65,5 +70,32 @@ describe('buildPerformanceRunUrl', () => {
   it('handles empty params string', () => {
     const url = buildPerformanceRunUrl('test-profile-id', []);
     expect(url).toBe('/api/user/performance/profiles/test-profile-id/run?cert=true');
+  });
+});
+
+describe('getCalendarRangeBounds', () => {
+  it('uses the single date for Day view', () => {
+    const day = new Date(2026, 10, 24);
+    expect(getCalendarRangeBounds([day])).toEqual({ start: day, end: day });
+  });
+
+  it('uses the first and last visible date for Week view', () => {
+    // Dec 29 2026 to Jan 4 2027, a week that crosses a month boundary.
+    const week = Array.from({ length: 7 }, (_, i) => new Date(2026, 11, 29 + i));
+    expect(getCalendarRangeBounds(week)).toEqual({ start: week[0], end: week[6] });
+  });
+
+  it('passes start and end through for Month view', () => {
+    const start = new Date(2026, 9, 26);
+    const end = new Date(2026, 11, 6);
+    expect(getCalendarRangeBounds({ start, end })).toEqual({ start, end });
+  });
+
+  it('returns null for an empty array', () => {
+    expect(getCalendarRangeBounds([])).toBeNull();
+  });
+
+  it('returns null for a missing range', () => {
+    expect(getCalendarRangeBounds(undefined)).toBeNull();
   });
 });
