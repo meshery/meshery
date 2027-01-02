@@ -126,6 +126,7 @@ export const userApi = api
         query: () => '/api/provider/capabilities',
         method: 'GET',
         transformResponse: normalizeProviderCapabilities,
+        providesTags: [Tags.PROVIDER_CAP],
       }),
       getUserProfileSummaryById: builder.query({
         query: (queryArg) => ({
