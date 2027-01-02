@@ -15,7 +15,7 @@ aliases:
     </div>
 </div>
 
-### Key Features
+## Key Features
 
 - **Greenfield and Brownfield Support**: MeshSync discovers infrastructure whether you're starting from scratch (greenfield) with Meshery performing the initial deployment of your infrastructure or bringing in Meshery to manage your existing infrastructure (brownfield).
 - **Real-time / Event-driven Status**: MeshSync uses Kubernetes [shared informers](https://pkg.go.dev/k8s.io/client-go/informers) to subscribe for updates from the cluster and listen for state changes, understanding that changes to managed infrastructure may be done out of band of Meshery.
@@ -91,11 +91,11 @@ When it starts, MeshSync serves two HTTP endpoints on port `11000`:
   [Broker configuration guide]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#health-endpoints-and-probes" >}})
   for its semantics.
 
-# Scalability and Performance
+## Scalability and Performance
 
 One Meshery Operator and one MeshSync are deployed to each Kubernetes cluster under management. MeshSync uses a single [`DynamicSharedInformerFactory`](https://pkg.go.dev/k8s.io/client-go/dynamic/dynamicinformer) scoped to all namespaces, registering one informer per watched resource type. Discovery is watch-driven with no periodic resync; MeshSync re-lists a resource type only on start, on an explicit resync request, or when a CRD change triggers a rebuild.
 
-## Tiered Discovery (roadmap)
+### Tiered Discovery (roadmap)
 
 {{% alert color="warning" title="Not yet implemented" %}}
 Tiered discovery is a design goal, not current behavior. MeshSync today performs <strong>flat</strong> discovery: it watches its configured set of resource types across all namespaces at full fidelity. The whitelist/blacklist described in the <a href="#meshsync-faqs">FAQs</a> is the current mechanism for controlling discovery scope; it is a coarse include/exclude of resource types, not a tunable depth.
@@ -103,7 +103,7 @@ Tiered discovery is a design goal, not current behavior. MeshSync today performs
 
 Kubernetes clusters may grow very large with numerous objects within them. The intent of tiered discovery is to successively refine infrastructure identification - a cheap first pass to detect what is present, followed by progressively deeper passes only against what was found - so that discovery of large clusters stays fast and cheap. Until then, operators on large or busy clusters should scope discovery with a whitelist and be aware that CRD churn triggers a full re-discovery (see [Troubleshooting]({{< ref "guides/troubleshooting/meshery-operator-meshsync.md" >}})).
 
-## Event-Driven Implementation
+### Event-Driven Implementation
 
 Meshery's event-driven approach makes it suitable for managing both small and large clusters. [Meshery Broker]({{< ref "concepts/architecture/broker/index.md" >}}) uses NATS as the messaging bus between MeshSync and Meshery Server.
 
@@ -111,7 +111,7 @@ Meshery's event-driven approach makes it suitable for managing both small and la
 MeshSync publishes to <strong>core NATS</strong> subjects (fire-and-forget, at-most-once). Events are <strong>not</strong> persisted broker-side today, so if Meshery Server is disconnected when an event is published, that event is not replayed on reconnect - the current snapshot is instead rebuilt by re-listing the cluster on the next resync. Durable, replayable delivery (for example via NATS JetStream) is on the roadmap.
 {{% /alert %}}
 
-## Broker connection
+### Broker connection
 
 In operator mode, [Meshery Operator]({{< ref "concepts/architecture/operator/index.md" >}})
 wires MeshSync to the Broker: it derives the Broker's address from the
@@ -124,19 +124,19 @@ re-reconciles MeshSync so it reconnects to the new address automatically. To
 point MeshSync at an externally managed NATS instead, set
 `spec.broker.custom.url` on the `MeshSync` resource.
 
-# MeshSync deployment mode
+## MeshSync deployment mode
 
 MeshSync operates in one of two modes: operator or embedded.
 
-## Operator mode
+### Operator mode
 
 When it runs in operator mode, it is managed by the <a href="{{< ref "concepts/architecture/operator/index.md" >}}">Meshery Operator</a>.
 
-## Embedded mode (default)
+### Embedded mode (default)
 
 When it runs in embedded mode, it is integrated into the Meshery server as a library and no additional resources are deployed to the managed cluster. This is the default mode.
 
-## Mode selection and switch
+### Mode selection and switch
 
 The user selects the deployment mode per context when creating a new Kubernetes connection (submitting a kubeconfig). Connections without an explicit mode use Meshery Server's `MESHSYNC_DEFAULT_DEPLOYMENT_MODE` setting, which itself defaults to `embedded`. The trade-offs between the modes, and the full precedence rules, are covered in [Configuring Meshery Operator, MeshSync, and Broker]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#choosing-a-deployment-mode" >}}).
 
@@ -146,7 +146,7 @@ When the deployment mode is switched from operator to embedded: Meshery Server s
 
 When the deployment mode is switched from embedded to operator: the MeshSync library routine is stopped for the managed cluster, and the operator is deployed to the managed cluster.
 
-# Output modes: broker and file
+## Output modes: broker and file
 
 Independent of operator/embedded deployment, MeshSync can emit its output in one of two ways, selected with the `--output` flag (default `broker`):
 
@@ -155,7 +155,7 @@ Independent of operator/embedded deployment, MeshSync can emit its output in one
 
 File mode also honors flags to bound the capture: `--outputNamespaces` and `--outputResources` (comma-separated filters, applied to both modes), `--outputFile`, and `--stopAfter` (a duration after which MeshSync exits). These filters are applied to MeshSync's *output*; the informers themselves still watch all namespaces.
 
-# Common tasks
+## Common tasks
 
 **Check MeshSync health:**
 
@@ -185,9 +185,9 @@ kubectl -n meshery get deploy meshery-meshsync \
 kubectl -n meshery rollout restart deploy/meshery-meshsync
 ```
 
-# MeshSync FAQs
+## MeshSync FAQs
 
-## How to configure MeshSync's resource discovery behavior: Can specific, "uninteresting" resources be blacklisted?
+### How to configure MeshSync's resource discovery behavior: Can specific, "uninteresting" resources be blacklisted?
 
 Yes. MeshSync reads its discovery filter from the `watch-list` section of the
 `MeshSync` **custom resource** (not the CRD schema) - `meshery-meshsync` in
@@ -227,13 +227,13 @@ Check the [**Meshery Troubleshooting Guide**]({{< ref "guides/troubleshooting/me
 {{% /alert %}}
 
 
-# Roadmap
+## Roadmap
 
-## Non-Kubernetes Deployments
+### Non-Kubernetes Deployments
 
 Even if you're not using Kubernetes, Meshery empowers you to manage your infrastructure efficiently, providing a unified solution for different deployment environments.
 
-# Recap
+## Recap
 
 MeshSync maintains an up-to-date snapshot of your cluster, ensuring you always have an accurate view of your infrastructure. This snapshot is refreshed in real-time through event-based updates. Whether you're starting fresh or adopting Meshery into existing setups, MeshSync supports both greenfield and brownfield discovery of your environment.
 
