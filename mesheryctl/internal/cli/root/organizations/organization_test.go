@@ -193,4 +193,18 @@ func TestOrganizationCount(t *testing.T) {
 
 		assert.Equal(t, fmt.Sprintf("Total number of organizations: %d", raw.TotalCount), strings.TrimSpace(utils.StripAnsiEscapeCodes(out)))
 	})
+
+	t.Run("displays total organization count for legacy non-UUID organization IDs", func(t *testing.T) {
+		_, filename, _, ok := runtime.Caller(0)
+		require.True(t, ok)
+		fixturesDir := filepath.Join(filepath.Dir(filename), "fixtures")
+		apiResponse := utils.NewGoldenFile(t, "list.organization.legacy-id.response.golden", fixturesDir).Load()
+
+		setupOrgCountHTTPMock(t, 200, apiResponse)
+
+		out, err := executeOrgCountCommand(t, []string{"--count"})
+		require.NoError(t, err)
+
+		assert.Equal(t, "Total number of organizations: 1", strings.TrimSpace(utils.StripAnsiEscapeCodes(out)))
+	})
 }

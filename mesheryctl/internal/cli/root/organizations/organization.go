@@ -6,7 +6,6 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/meshery/meshery/server/models"
 	"github.com/spf13/cobra"
 )
 
@@ -41,7 +40,7 @@ mesheryctl organization list
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if count {
-			orgs, err := api.Fetch[*models.OrganizationsPage](fmt.Sprintf("%s?pagesize=all", organizationsApiPath))
+			orgs, err := api.Fetch[*organizationsPage](fmt.Sprintf("%s?pagesize=all", organizationsApiPath))
 			if err != nil {
 				return err
 			}
