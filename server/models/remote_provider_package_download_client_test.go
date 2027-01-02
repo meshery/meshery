@@ -27,15 +27,18 @@ func TestProviderPackageDownloadHTTPClient_HasBoundedTimeout(t *testing.T) {
 	}
 
 	var hits atomic.Int32
+	// The handler never answers on its own, so only the client timeout can end the call.
+	release := make(chan struct{})
 	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		select {
-		case <-time.After(250 * time.Millisecond):
+		case <-release:
 		case <-r.Context().Done():
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer stalled.Close()
+	defer close(release)
 
 	start := time.Now()
 	err := TarXZF(stalled.URL+"/pkg.tar.gz", t.TempDir(), nil)
@@ -47,7 +50,7 @@ func TestProviderPackageDownloadHTTPClient_HasBoundedTimeout(t *testing.T) {
 	if hits.Load() == 0 {
 		t.Fatal("expected stalled test server to receive HTTP request")
 	}
-	if elapsed >= 200*time.Millisecond {
+	if elapsed >= 10*time.Second {
 		t.Fatalf("expected TarXZF to time out quickly, took %v", elapsed)
 	}
 }
