@@ -115,8 +115,7 @@ func TestGetUserDetails_FieldOnlyRefreshKeepsLocalVersionForLaterNewerRemoteCopy
 }
 
 // WriteToPersister stamps UpdatedAt on update (a local edit); the
-// preserving variant, used for remote-originated writes rather than local
-// edits, must not.
+// preserving variant persists the supplied UpdatedAt unchanged.
 func TestSessionPreferencePersister_WritePreservingUpdatedAt(t *testing.T) {
 	persister := newTestSessionPreferencePersister(t)
 	userID := uuid.Must(uuid.NewV4()).String()
