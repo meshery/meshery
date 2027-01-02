@@ -44,8 +44,7 @@ vi.mock('@sistent/mui-datatables', async (importOriginal) => {
 });
 vi.mock('react-redux', () => ({
   useDispatch: () => dispatch,
-  useSelector: (selector: any) =>
-    selector({ ui: { providerCapabilities: providerState.current } }),
+  useSelector: (selector: any) => selector({ ui: { providerCapabilities: providerState.current } }),
 }));
 const dispatch = vi.fn();
 vi.mock('../../utils/hooks/useNotification', () => ({
