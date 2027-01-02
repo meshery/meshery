@@ -140,16 +140,21 @@ export const useUpdateConnectionByIdMutation = () => {
 // delivered via the SSE stream in lib/controllersStatusSubscription.ts. The
 // schemas trigger takes `{ connectionId }`; these wrappers accept a bare id so
 // callers stay simple.
-const wrapConnectionIdLazyQuery = (endpoint: {
-  useLazyQuery: () => readonly [
-    (arg: { connectionId: string }, preferCacheValue?: boolean) => unknown,
-    ...unknown[],
-  ];
+//
+// The trigger type is preserved generically (`Trigger` is inferred from the
+// endpoint's `useLazyQuery`), so the wrapped trigger returns exactly what
+// RTK Query returns — including its `.unwrap()` — instead of `unknown`.
+// Collapsing it to `unknown` made every caller's `.unwrap()` a type error
+// that only `tsc` would catch, not the compiler.
+const wrapConnectionIdLazyQuery = <
+  Trigger extends (arg: { connectionId: string }, preferCacheValue?: boolean) => unknown,
+>(endpoint: {
+  useLazyQuery: () => readonly [Trigger, ...unknown[]];
 }) => {
   return () => {
     const [trigger, result, lastPromiseInfo] = endpoint.useLazyQuery();
     const wrappedTrigger = useCallback(
-      (connectionId: string, preferCacheValue?: boolean) =>
+      (connectionId: string, preferCacheValue?: boolean): ReturnType<Trigger> =>
         trigger({ connectionId }, preferCacheValue),
       [trigger],
     );

@@ -47,6 +47,7 @@ import { ConnectionActionMenu } from './ConnectionActionMenu';
 import { ConnectionTableToolbar } from './ConnectionTableToolbar';
 import dynamic from 'next/dynamic';
 import type { ConfigurableConnection } from './ConnectionConfigureModal';
+import { resolveOperatorContextId, resolveOperatorPendingKey } from './operatorContextId';
 
 // Lazy-loaded: it pulls in the RJSF/theme chain, which we keep out of the
 // table's static import graph (smaller bundle + avoids eager theme init).
@@ -778,6 +779,8 @@ const ConnectionTable = ({
           isOpen={Boolean(controllersConfigConnection)}
           connectionId={String(controllersConfigConnection.id)}
           connectionName={controllersConfigConnection.name}
+          contextId={resolveOperatorContextId(controllersConfigConnection)}
+          pendingKey={resolveOperatorPendingKey(controllersConfigConnection)}
           onClose={() => setControllersConfigConnection(null)}
         />
       )}
