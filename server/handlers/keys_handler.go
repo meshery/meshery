@@ -70,7 +70,7 @@ func (h *Handler) GetUsersKeys(w http.ResponseWriter, req *http.Request, _ *mode
 		return
 	}
 
-	resp, err := provider.GetUsersKeys(token, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"), orgID)
+	resp, err := provider.GetUsersKeys(token, q.Get("page"), pageSizeQueryParam(q), q.Get("search"), q.Get("order"), q.Get("filter"), orgID)
 	if err != nil {
 		handlerErr := ErrGetUsersKeys(err)
 		h.logErr(handlerErr)
