@@ -228,7 +228,7 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 			h.log.Error(wrappedErr)
 			writeMeshkitError(w, wrappedErr, http.StatusInternalServerError)
 			if event != nil {
-				go h.persistAndPublish(provider, token, userUUID, event)
+				h.persistAndPublish(provider, token, userUUID, event)
 			}
 			return
 		}

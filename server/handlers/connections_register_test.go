@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -1297,4 +1298,95 @@ func TestProcessConnectionRegistration_KubernetesKind_AlreadyLinkedToSameConnect
 	if got := mctx.K8sContextSnapshot().ConnectionID; got != ownerID.String() {
 		t.Fatalf("MachineCtx.K8sContext.ConnectionID = %q, want %q", got, ownerID.String())
 	}
+}
+
+// blockingEventsProvider holds every PersistEvent call until release is closed
+// and records the events whose write finished.
+type blockingEventsProvider struct {
+	*models.DefaultLocalProvider
+	started   chan struct{}
+	release   chan struct{}
+	persisted []events.Event
+}
+
+func (p *blockingEventsProvider) PersistEvent(event events.Event, _ string) (models.PersistedEvent, error) {
+	close(p.started)
+	<-p.release
+	p.persisted = append(p.persisted, event)
+	return models.PersistedEvent{Event: &event}, nil
+}
+
+// When the state machine rejects the registration event, the handler returns
+// only after the error event is persisted. A write left running in the
+// background can outlive the request and use a database that is already closed.
+func TestProcessConnectionRegistration_PersistsSendEventFailureBeforeReturning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		id := core.Uuid(uuid.Must(uuid.NewV4()))
+		user := &models.User{ID: uuid.Must(uuid.NewV4())}
+		log := newTestLogger(t)
+		// A machine without states has no transition for any event, so
+		// SendEvent fails before it reads or writes the connection.
+		h := &Handler{
+			log: log,
+			ConnectionToStateMachineInstanceTracker: &machines.ConnectionToStateMachineInstanceTracker{
+				ConnectToInstanceMap: map[core.Uuid]*machines.StateMachine{
+					id: {ID: id, UserID: user.ID, Name: "github", Log: log, CurrentState: machines.DISCOVERED},
+				},
+			},
+		}
+		provider := &blockingEventsProvider{
+			DefaultLocalProvider: &models.DefaultLocalProvider{},
+			started:              make(chan struct{}),
+			release:              make(chan struct{}),
+		}
+
+		body, err := json.Marshal(connectionv1beta3.ConnectionRegistrationEvent{
+			ID:     &id,
+			Kind:   "github",
+			Status: connectionv1beta3.ConnectionRegistrationEventStatusConnect,
+		})
+		if err != nil {
+			t.Fatalf("marshal registration event: %v", err)
+		}
+		ctx := context.WithValue(context.Background(), models.UserCtxKey, user)
+		req := httptest.NewRequest(http.MethodPost, "/api/integrations/connections/register", bytes.NewReader(body)).WithContext(ctx)
+		rec := httptest.NewRecorder()
+
+		returned := make(chan struct{})
+		go func() {
+			defer close(returned)
+			h.ProcessConnectionRegistration(rec, req, nil, user, provider)
+		}()
+
+		// Wait returns once every goroutine is blocked or has exited, so the
+		// handler is either held by the pending write or has returned without it.
+		synctest.Wait()
+		select {
+		case <-provider.started:
+		default:
+			t.Error("the error event was not sent to the provider")
+		}
+		select {
+		case <-returned:
+			t.Error("the handler returned before the error event was persisted")
+		default:
+		}
+
+		close(provider.release)
+		synctest.Wait()
+
+		if len(provider.persisted) != 1 || provider.persisted[0].Severity != events.Error {
+			t.Errorf("persisted events = %+v, want one error event", provider.persisted)
+		}
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("status = %d, want %d; body = %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+		}
+		var resp map[string]interface{}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal error response: %v", err)
+		}
+		if code, _ := resp["code"].(string); code != ErrSendMachineEventCode {
+			t.Errorf("error code = %q, want %q; body = %s", code, ErrSendMachineEventCode, rec.Body.String())
+		}
+	})
 }
