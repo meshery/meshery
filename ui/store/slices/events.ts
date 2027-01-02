@@ -29,6 +29,7 @@ const initialState = {
     empty_message: 'No notifications found',
   },
   isNotificationCenterOpen: false,
+  view_version: 0,
 };
 
 export const isSerializable = (value, seen = new Set()) => {
@@ -152,7 +153,7 @@ export const eventsSlice = createSlice({
   initialState: eventsEntityAdapter.getInitialState(initialState),
   reducers: {
     clearEvents: (state) => {
-      state.events = [];
+      eventsEntityAdapter.removeAll(state);
     },
 
     setEvents: (state, action) => {
@@ -232,7 +233,8 @@ export const eventsSlice = createSlice({
 
     clearCurrentView: (state) => {
       state.current_view = initialState.current_view;
-      state.events = [];
+      state.view_version = (state.view_version ?? 0) + 1;
+      eventsEntityAdapter.removeAll(state);
     },
 
     setCurrentView: (state, action) => {
@@ -250,10 +252,10 @@ export const eventsSlice = createSlice({
       state.view_to_fetch_on_open = initialState.view_to_fetch_on_open;
       state.current_view = initialState.current_view;
       state.ui = initialState.ui;
+      state.view_version = (state.view_version ?? 0) + 1;
     },
 
     openNotificationCenter: (state, action) => {
-      console.log('Opening notification center with view:', action.payload);
       state.isNotificationCenterOpen = true;
       const viewToOpen = isSerializable(action.payload.view_to_open)
         ? action.payload.view_to_open
@@ -294,15 +296,18 @@ export const {
 export default eventsSlice.reducer;
 
 // Monotonic token identifying the latest in-flight load. A filter change or a
-// newer page load claims a fresh token; any earlier request whose result
-// arrives late is superseded and its success/error is ignored, so a stale
-// failure cannot overwrite the current view (e.g. re-flag an obsolete filter).
+// newer page load claims a fresh token; clearCurrentView and
+// closeNotificationCenter bump state.view_version. Any earlier request whose
+// result arrives late is superseded and its success/error is ignored, so a
+// stale response cannot overwrite a reset or newer view.
 let latestRequestId = 0;
 
 export const loadEvents = (fetch, page, filters) => async (dispatch, getState) => {
   const currentView = getState().events.current_view;
+  const viewVersion = getState().events.view_version;
   const requestId = ++latestRequestId;
-  const isSuperseded = () => requestId !== latestRequestId;
+  const isSuperseded = () =>
+    requestId !== latestRequestId || getState().events.view_version !== viewVersion;
   try {
     // RTK Query's lazy trigger resolves with { error } on failure instead of
     // throwing, so a failed request must be detected here explicitly. Treating
@@ -376,11 +381,11 @@ export const updateEventStatus =
     );
   };
 
-// does a soft deletion on ui
+// does a soft deletion on ui, and unchecks the event so bulk actions skip it
 export const deleteEvent =
   ({ id }) =>
   (dispatch) => {
-    dispatch(updateEvent({ id, changes: { is_deleted: true } }));
+    dispatch(updateEvent({ id, changes: { is_deleted: true, checked: false } }));
     //mutator({ id });
   };
 
@@ -393,6 +398,7 @@ export const deleteEvents =
           id,
           changes: {
             is_deleted: true,
+            checked: false,
           },
         })),
       ),
@@ -420,7 +426,7 @@ export const selectEventById = (state, id) => {
 };
 
 export const selectIsEventChecked = (state, id) => {
-  return Boolean(selectEventById(state, id).checked);
+  return Boolean(selectEventById(state, id)?.checked);
 };
 
 export const selectAreAllEventsChecked = (state) => {
@@ -432,6 +438,9 @@ export const selectAreAllEventsChecked = (state) => {
 
 export const selectIsEventVisible = (state, id) => {
   const event = selectEventById(state, id);
+  if (!event) {
+    return false;
+  }
   const currentFilters = state.events.current_view?.filters || {};
   const shouldBeInCurrentFilteredView = currentFilters.status
     ? currentFilters.status == event.status

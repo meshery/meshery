@@ -55,12 +55,12 @@
 <table class="table table-striped" >
   <th>Kubernetes Version</th>
 
-  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/istio.svg" | relURL }}" /><a href="{{ .Site.Params.repo }}-istio">meshery-istio</a></th>
-  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/linkerd.svg" | relURL }}" /><a href="{{ .Site.Params.repo }}-linkerd">meshery-linkerd</a></th>
-  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kuma.svg" | relURL }}" /><a href="{{ .Site.Params.repo }}-kuma">meshery-kuma</a></th>
-  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/traefik-mesh.svg" | relURL }}" /><a href="{{ .Site.Params.repo }}-traefik-mesh">meshery-traefik-mesh</a></th>
-  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/cilium.svg" | relURL }}" /><a href="{{ .Site.Params.repo }}-cilium">meshery-cilium</a></th>
-  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/consul.svg" | relURL }}" /><a href="{{ .Site.Params.repo }}-consul">meshery-consul</a></th>
+  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/istio.svg" | relURL }}" alt="" /><a href="{{ .Site.Params.repo }}-istio">meshery-istio</a></th>
+  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/linkerd.svg" | relURL }}" alt="" /><a href="{{ .Site.Params.repo }}-linkerd">meshery-linkerd</a></th>
+  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/kuma.svg" | relURL }}" alt="" /><a href="{{ .Site.Params.repo }}-kuma">meshery-kuma</a></th>
+  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/traefik-mesh.svg" | relURL }}" alt="" /><a href="{{ .Site.Params.repo }}-traefik-mesh">meshery-traefik-mesh</a></th>
+  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/cilium.svg" | relURL }}" alt="" /><a href="{{ .Site.Params.repo }}-cilium">meshery-cilium</a></th>
+  <th><img style="height: 1.5rem; vertical-align: text-bottom;" src="{{ "project/compatibility-matrix/images/service-meshes/consul.svg" | relURL }}" alt="" /><a href="{{ .Site.Params.repo }}-consul">meshery-consul</a></th>
 </table>
 
 <script>
@@ -71,26 +71,26 @@
         if (percentage >= 90.00){
           percentContainer[i].innerHTML = `
             <div class = "tooltipss" style="text-align:center">
-              <img src = "/assets/img/passing.svg" class = "yellowCheckbox" >
+              <img src = "/assets/img/passing.svg" class = "yellowCheckbox" alt="Passing (${percentage}%)" >
               <span class = "tooltiptext">${percentage}%</span>
             </div>
           `
         }
         else if(percentage >=1 && percentage<=89.99){
           percentContainer[i].innerHTML = `<div class = "tooltipss" style="text-align:center">
-              <img src = "/assets/img/YellowCheck.svg" class = "yellowCheckbox" >
+              <img src = "/assets/img/YellowCheck.svg" class = "yellowCheckbox" alt="Partial (${percentage}%)" >
               <span class = "tooltiptext">${percentage}%</span>
             </div>`
         }
         else if(percentage < 0){
            percentContainer[i].innerHTML = `<div class = "tooltipss" style="text-align:center">
-              <img src = "{{ "assets/img/na-icon.svg" | relURL }}" class = "yellowCheckbox" >
+              <img src = "{{ "assets/img/na-icon.svg" | relURL }}" class = "yellowCheckbox" alt="Not Applicable" >
               <span class = "tooltiptext">Not Applicable</span>
             </div>`
         }
         else{
            percentContainer[i].innerHTML = `<div class = "tooltipss" style="text-align:center">
-              <img src = "{{ "assets/img/failing.svg" | relURL }}" class = "yellowCheckbox" >
+              <img src = "{{ "assets/img/failing.svg" | relURL }}" class = "yellowCheckbox" alt="Failing (${percentage}%)" >
               <span class = "tooltiptext">${percentage}%</span>
             </div>`
         }

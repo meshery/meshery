@@ -34,11 +34,11 @@ import (
 var deleteCmd = &cobra.Command{
 	Use:   "delete",
 	Short: "Delete design file",
-	Long: `delete design file will trigger deletion of the design file.
+	Long: `Delete a design by ID, exact name, unique ID prefix, file, or URL.
 	When a positional target is passed, it is resolved with the following precedence:
 	1. Existing local file path
 	2. Remote URL
-	3. Design ID or name lookup
+	3. Design lookup by full ID, exact name, or unique ID prefix. Full IDs are matched case-insensitively and take precedence over names; exact names take precedence over ID prefixes. Name prefixes are not accepted, and duplicate exact names are rejected.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/design/delete`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed("file") && strings.TrimSpace(file) == "" {
@@ -68,6 +68,9 @@ mesheryctl design delete [file | URL]
 // delete a design by ID
 mesheryctl design delete [ID]
 
+// delete a design by its exact name
+mesheryctl design delete [design-name]
+
 // delete a design using --file
 mesheryctl design delete -f [file | URL]
 	`,
@@ -88,12 +91,15 @@ mesheryctl design delete -f [file | URL]
 			} else if utils.IsValidUrl(target) {
 				targetFile = target
 			} else {
-				pattern, isID, err = utils.ValidId(mctlCfg.GetBaseMesheryURL(), target, "pattern")
+				pattern, isID, err = resolveDesignTarget(mctlCfg.GetBaseMesheryURL(), target)
 				if err != nil {
 					if errors.GetCode(err) == utils.ErrNotFoundCode {
 						return ErrDesignNotFound(target)
 					}
-					if errors.GetCode(err) == utils.ErrAmbiguousIDCode {
+					if errors.GetCode(err) == utils.ErrAmbiguousIDCode ||
+						errors.GetCode(err) == utils.ErrAmbiguousNameCode ||
+						errors.GetCode(err) == utils.ErrDuplicateNameCode ||
+						errors.GetCode(err) == utils.ErrIDLookupUnstableCode {
 						return err
 					}
 					// If the server is unreachable or another network error occurs,
@@ -123,15 +129,15 @@ mesheryctl design delete -f [file | URL]
 		var patternFileByt []byte
 		// If file path not a valid URL, treat it like a local file path
 		if !utils.IsValidUrl(targetFile) {
-			content, err := os.ReadFile(targetFile)
+			content, err := readDesignFile(targetFile)
 			if err != nil {
-				return utils.ErrFileRead(fmt.Errorf(errInvalidPathMsg, targetFile))
+				return err
 			}
 
 			patternFileByt = content
 		} else {
 			// Else treat it like a URL
-			patternFileByt, err = fetchDesignFromGithub(targetFile)
+			patternFileByt, err = fetchDesignFile(targetFile)
 			if err != nil {
 				return err
 			}
@@ -154,7 +160,7 @@ mesheryctl design delete -f [file | URL]
 
 		res, err := utils.MakeRequest(req)
 		if err != nil {
-			return utils.ErrRequestResponse(err)
+			return err
 		}
 
 		defer func() { _ = res.Body.Close() }()
@@ -167,6 +173,10 @@ mesheryctl design delete -f [file | URL]
 
 		return nil
 	},
+}
+
+func resolveDesignTarget(baseURL, target string) (string, bool, error) {
+	return utils.ResolveDesignTarget(baseURL, target)
 }
 
 func init() {

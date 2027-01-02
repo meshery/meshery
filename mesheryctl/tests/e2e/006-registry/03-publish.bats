@@ -34,7 +34,8 @@ require_spreadsheet_credentials() {
 @test "given invalid spreadsheet credentials when running mesheryctl registry publish then an error is displayed" {
     run $MESHERYCTL_BIN registry publish website "invalid-cred" "invalid-id" "$TESTDATA_DIR/models" "$TESTDATA_DIR/imgs"
     assert_failure
-    assert_output --partial "Invalid JWT Token"
+    assert_output --partial "Invalid Google Sheets credential"
+    assert_output --partial "mesheryctl-1290"
 }
 
 @test "given an invalid output format when running mesheryctl registry publish website then an error is displayed" {

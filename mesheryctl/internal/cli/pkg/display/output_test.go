@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	ghodssyaml "github.com/ghodss/yaml"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
 
@@ -66,13 +71,7 @@ func Test_Given_OutputFormatter_When_Display_Then_Content_Is_Displayed_Without_E
 
 func Test_Given_JSONOutputFormatterSaver_With_Filepath_When_Save_Then_File_Is_Created(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
-	tmpFile, err := os.CreateTemp("", "meshery_output_*.json")
-	assert.NoError(t, err)
-	tmpFilePath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer func() {
-		assert.NoError(t, os.Remove(tmpFilePath))
-	}()
+	tmpFilePath := filepath.Join(t.TempDir(), "output.json")
 
 	jsonFormatter := JSONOutputFormatter[testStruct]{
 		Data: data,
@@ -84,7 +83,7 @@ func Test_Given_JSONOutputFormatterSaver_With_Filepath_When_Save_Then_File_Is_Cr
 	}
 
 	saver := NewJSONOutputFormatterSaver(jsonFormatter).WithFilePath(tmpFilePath)
-	err = saver.Save()
+	err := saver.Save()
 	assert.NoError(t, err)
 
 	content, err := os.ReadFile(tmpFilePath)
@@ -115,20 +114,14 @@ func Test_Given_JSONOutputFormatterSaver_With_NoFilepath_When_Save_Then_Error_Is
 
 func Test_Given_YAMLOutputFormatterSaver_With_Filepath_When_Save_Then_File_Is_Created(t *testing.T) {
 	utils.SetupMeshkitLoggerTesting(t, false)
-	tmpFile, err := os.CreateTemp("", "meshery_output_*.yaml")
-	assert.NoError(t, err)
-	tmpFilePath := tmpFile.Name()
-	_ = tmpFile.Close()
-	defer func() {
-		assert.NoError(t, os.Remove(tmpFilePath))
-	}()
+	tmpFilePath := filepath.Join(t.TempDir(), "output.yaml")
 
 	yamlFormatter := YAMLOutputFormatter[testStruct]{
 		Data: data,
 	}
 
 	saver := NewYAMLOutputFormatterSaver(yamlFormatter).WithFilePath(tmpFilePath)
-	err = saver.Save()
+	err := saver.Save()
 	assert.NoError(t, err)
 
 	content, err := os.ReadFile(tmpFilePath)
@@ -168,6 +161,38 @@ func TestYAMLOutputFormatterSaver_Save_WriteError(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func Test_Given_UnwritablePath_When_Save_Then_File_Error_Is_Reported_Once(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	parent := filepath.Join(t.TempDir(), "missing")
+	path := filepath.Join(parent, "out")
+	_, missing := os.Lstat(parent)
+	require.True(t, os.IsNotExist(missing))
+	var pathErr *os.PathError
+	require.ErrorAs(t, missing, &pathErr)
+
+	savers := map[string]OutputFormatterSaver[testStruct]{
+		"json": NewJSONOutputFormatterSaver(JSONOutputFormatter[testStruct]{Data: data}),
+		"yaml": NewYAMLOutputFormatterSaver(YAMLOutputFormatter[testStruct]{Data: data}),
+	}
+
+	wrapMessages := map[string]string{
+		"json": "failed to save output as JSON file",
+		"yaml": "failed to save output as yaml file",
+	}
+
+	for format, saver := range savers {
+		t.Run(format, func(t *testing.T) {
+			err := saver.WithFilePath(path).Save()
+
+			assert.Equal(t, utils.ErrCreateFileCode, meshkiterrors.GetCode(err))
+			assert.ErrorContains(t, err, path)
+			assert.ErrorContains(t, err, pathErr.Err.Error())
+			assert.ErrorContains(t, err, wrapMessages[format])
+			assert.Equal(t, 1, strings.Count(err.Error(), "Failed to create the file at path"), err.Error())
+		})
+	}
+}
+
 // ValidateOutputFormat ignores case, so both factories must accept every
 // spelling it lets through.
 func Test_Given_MixedCaseFormat_When_Factories_New_Then_Formatter_And_Saver_Are_Created(t *testing.T) {
@@ -194,4 +219,136 @@ func Test_Given_UnsupportedFormat_When_Factories_New_Then_Error_Is_Returned(t *t
 	saverFactory := OutputFormatterSaverFactory[testStruct]{}
 	_, err = saverFactory.New("XML", NewJSONOutputFormatter(data))
 	assert.Error(t, err)
+}
+
+// testMetadata mirrors the schema metadata types (for example
+// ComponentDefinition_Metadata): unknown keys live in AdditionalProperties,
+// which is hidden from YAML encoders and written only by MarshalJSON.
+type testMetadata struct {
+	Genealogy            string                 `json:"genealogy" yaml:"genealogy"`
+	AdditionalProperties map[string]interface{} `json:"-" yaml:"-"`
+}
+
+func (m testMetadata) MarshalJSON() ([]byte, error) {
+	object := map[string]interface{}{"genealogy": m.Genealogy}
+	for key, value := range m.AdditionalProperties {
+		object[key] = value
+	}
+	return json.Marshal(object)
+}
+
+type testEntityWithMetadata struct {
+	Name     string       `json:"name" yaml:"name"`
+	Metadata testMetadata `json:"metadata" yaml:"metadata"`
+}
+
+var entityWithAdditionalProperties = testEntityWithMetadata{
+	Name: "Valid",
+	Metadata: testMetadata{
+		Genealogy: "parent",
+		AdditionalProperties: map[string]interface{}{
+			"source_uri":     "models/example/v1.0.0/components/Example.json",
+			"styleOverrides": map[string]interface{}{"fill": "#ffffff", "visible": true},
+		},
+	},
+}
+
+func Test_Given_AdditionalProperties_When_YAML_Display_Then_Output_Matches_JSON(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	var jsonBuf, yamlBuf bytes.Buffer
+	assert.NoError(t, NewJSONOutputFormatter(entityWithAdditionalProperties).WithOutput(&jsonBuf).Display())
+	assert.NoError(t, NewYAMLOutputFormatter(entityWithAdditionalProperties).WithOutput(&yamlBuf).Display())
+
+	assert.Contains(t, yamlBuf.String(), "source_uri")
+	assert.Contains(t, yamlBuf.String(), "styleOverrides")
+
+	yamlAsJSON, err := ghodssyaml.YAMLToJSON(yamlBuf.Bytes())
+	assert.NoError(t, err)
+	assert.JSONEq(t, jsonBuf.String(), string(yamlAsJSON))
+}
+
+func Test_Given_AdditionalProperties_When_YAML_Save_Then_File_Matches_JSON(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+	filePath := t.TempDir() + "/entity.yaml"
+
+	var jsonBuf bytes.Buffer
+	assert.NoError(t, NewJSONOutputFormatter(entityWithAdditionalProperties).WithOutput(&jsonBuf).Display())
+
+	saver := NewYAMLOutputFormatterSaver(YAMLOutputFormatter[testEntityWithMetadata]{
+		Data: entityWithAdditionalProperties,
+	}).WithFilePath(filePath)
+	assert.NoError(t, saver.Save())
+
+	content, err := os.ReadFile(filePath)
+	assert.NoError(t, err)
+	assert.Contains(t, string(content), "source_uri")
+	assert.Contains(t, string(content), "styleOverrides")
+
+	yamlAsJSON, err := ghodssyaml.YAMLToJSON(content)
+	assert.NoError(t, err)
+	assert.JSONEq(t, jsonBuf.String(), string(yamlAsJSON))
+}
+
+// Raw runes that a YAML reader folds into line breaks or rejects must survive
+// the JSON to YAML conversion unchanged.
+func Test_Given_YAML_Unsafe_Runes_When_YAML_Display_Then_Values_Round_Trip(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	input := testStruct{
+		Name:    "nel\u0085del\u007fc1\u0090nonchar\uffff<&>",
+		Content: "line one\nline two",
+	}
+
+	var buf bytes.Buffer
+	assert.NoError(t, NewYAMLOutputFormatter(input).WithOutput(&buf).Display())
+
+	var got testStruct
+	assert.NoError(t, yaml.Unmarshal(buf.Bytes(), &got))
+	assert.Equal(t, input, got)
+}
+
+// Integers outside the signed and unsigned 64-bit ranges must keep their
+// digits in YAML output instead of being rounded through float64.
+func Test_Given_YAML_With_Integers_Beyond_64_Bits_When_Display_Then_Digits_Are_Preserved(t *testing.T) {
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	input := map[string]any{
+		"build":        json.Number("9007199254740993"),
+		"beyondInt64":  json.Number("-9223372036854775809"),
+		"beyondUint64": json.Number("18446744073709551617"),
+		"page":         json.Number("0"),
+		"metadata": map[string]any{
+			"name": "nel\u0085del\u007fc1\u0090nonchar\uffff<&>",
+		},
+	}
+
+	var buf bytes.Buffer
+	assert.NoError(t, NewYAMLOutputFormatter(input).WithOutput(&buf).Display())
+
+	output := buf.String()
+	assert.Contains(t, output, "build: 9007199254740993\n")
+	assert.Contains(t, output, "beyondInt64: -9223372036854775809\n")
+	assert.Contains(t, output, "beyondUint64: 18446744073709551617\n")
+	assert.Contains(t, output, "page: 0\n")
+	assert.Less(t, strings.Index(output, "beyondInt64:"), strings.Index(output, "beyondUint64:"))
+	assert.Less(t, strings.Index(output, "beyondUint64:"), strings.Index(output, "build:"))
+	assert.NotContains(t, output, "e+19")
+	assert.NotContains(t, output, "e+18")
+
+	var got map[string]any
+	assert.NoError(t, yaml.Unmarshal(buf.Bytes(), &got))
+	metadata, ok := got["metadata"].(map[string]any)
+	assert.True(t, ok)
+	assert.Equal(t, "nel\u0085del\u007fc1\u0090nonchar\uffff<&>", metadata["name"])
+}
+
+func Test_JSONOutputFormatter_VerboseLoggerDoesNotCorruptOutput(t *testing.T) {
+	buf := utils.SetupMeshkitLoggerTesting(t, true)
+	err := NewJSONOutputFormatter(data).WithOutput(buf).Display()
+	assert.NoError(t, err)
+
+	var got testStruct
+	assert.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+	assert.Equal(t, data, got)
 }

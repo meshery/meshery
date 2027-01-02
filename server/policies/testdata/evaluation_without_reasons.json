@@ -1,0 +1,253 @@
+{
+  "design": {
+    "id": "00000000-0000-0000-0000-000000000000",
+    "name": "",
+    "schemaVersion": "",
+    "version": "",
+    "components": [
+      {
+        "id": "f3abb425-565b-511d-a5db-8d36d362464e",
+        "schemaVersion": "",
+        "version": "",
+        "displayName": "web",
+        "description": "",
+        "format": "",
+        "model": null,
+        "modelReference": {
+          "displayName": "",
+          "id": "00000000-0000-0000-0000-000000000000",
+          "model": {
+            "version": ""
+          },
+          "name": "kubernetes",
+          "registrant": {
+            "kind": ""
+          },
+          "version": ""
+        },
+        "styles": null,
+        "capabilities": null,
+        "status": null,
+        "metadata": {
+          "configurationUISchema": "",
+          "genealogy": "",
+          "instanceDetails": null,
+          "isAnnotation": false,
+          "isNamespaced": false,
+          "published": false
+        },
+        "configuration": {
+          "metadata": {
+            "name": "web"
+          },
+          "spec": {
+            "claimName": "data"
+          }
+        },
+        "component": {
+          "version": "",
+          "kind": "Deployment",
+          "schema": ""
+        },
+        "created_at": "0001-01-01T00:00:00Z",
+        "updated_at": "0001-01-01T00:00:00Z"
+      }
+    ],
+    "relationships": []
+  },
+  "schemaVersion": "",
+  "trace": {
+    "componentsAdded": null,
+    "componentsRemoved": null,
+    "componentsUpdated": null,
+    "policyActions": null,
+    "relationshipsAdded": null,
+    "relationshipsRemoved": [
+      {
+        "id": "b66dda2d-99f2-5ef6-b810-4588666e9b53",
+        "evaluationQuery": null,
+        "kind": "edge",
+        "model": {
+          "displayName": "",
+          "id": "00000000-0000-0000-0000-000000000000",
+          "model": {
+            "version": ""
+          },
+          "name": "kubernetes",
+          "registrant": {
+            "kind": ""
+          },
+          "version": ""
+        },
+        "schemaVersion": "",
+        "selectors": [
+          {
+            "allow": {
+              "from": [
+                {
+                  "id": "f3abb425-565b-511d-a5db-8d36d362464e",
+                  "kind": "Deployment",
+                  "matchStrategyMatrix": null,
+                  "model": {
+                    "displayName": "",
+                    "id": "00000000-0000-0000-0000-000000000000",
+                    "model": {
+                      "version": ""
+                    },
+                    "name": "kubernetes",
+                    "registrant": {
+                      "kind": ""
+                    },
+                    "version": ""
+                  },
+                  "patch": {
+                    "mutatedRef": [
+                      [
+                        "configuration",
+                        "spec",
+                        "claimName"
+                      ]
+                    ]
+                  }
+                }
+              ],
+              "to": [
+                {
+                  "id": "ffdc2eef-e4b1-5c23-adc9-d126a6d5f8bc",
+                  "kind": "PersistentVolumeClaim",
+                  "matchStrategyMatrix": null,
+                  "model": {
+                    "displayName": "",
+                    "id": "00000000-0000-0000-0000-000000000000",
+                    "model": {
+                      "version": ""
+                    },
+                    "name": "kubernetes",
+                    "registrant": {
+                      "kind": ""
+                    },
+                    "version": ""
+                  },
+                  "patch": {
+                    "mutatorRef": [
+                      [
+                        "configuration",
+                        "metadata",
+                        "name"
+                      ]
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "subType": "reference",
+        "status": "deleted",
+        "type": "non-binding",
+        "version": ""
+      }
+    ],
+    "relationshipsUpdated": null
+  },
+  "actions": [
+    {
+      "op": "update_relationship",
+      "value": {
+        "id": "b66dda2d-99f2-5ef6-b810-4588666e9b53",
+        "path": "/status",
+        "value": "deleted"
+      }
+    },
+    {
+      "op": "delete_relationship",
+      "value": {
+        "id": "b66dda2d-99f2-5ef6-b810-4588666e9b53",
+        "relationship": {
+          "evaluationQuery": null,
+          "id": "b66dda2d-99f2-5ef6-b810-4588666e9b53",
+          "kind": "edge",
+          "model": {
+            "displayName": "",
+            "id": "00000000-0000-0000-0000-000000000000",
+            "model": {
+              "version": ""
+            },
+            "name": "kubernetes",
+            "registrant": {
+              "kind": ""
+            },
+            "version": ""
+          },
+          "schemaVersion": "",
+          "selectors": [
+            {
+              "allow": {
+                "from": [
+                  {
+                    "id": "f3abb425-565b-511d-a5db-8d36d362464e",
+                    "kind": "Deployment",
+                    "matchStrategyMatrix": null,
+                    "model": {
+                      "displayName": "",
+                      "id": "00000000-0000-0000-0000-000000000000",
+                      "model": {
+                        "version": ""
+                      },
+                      "name": "kubernetes",
+                      "registrant": {
+                        "kind": ""
+                      },
+                      "version": ""
+                    },
+                    "patch": {
+                      "mutatedRef": [
+                        [
+                          "configuration",
+                          "spec",
+                          "claimName"
+                        ]
+                      ]
+                    }
+                  }
+                ],
+                "to": [
+                  {
+                    "id": "ffdc2eef-e4b1-5c23-adc9-d126a6d5f8bc",
+                    "kind": "PersistentVolumeClaim",
+                    "matchStrategyMatrix": null,
+                    "model": {
+                      "displayName": "",
+                      "id": "00000000-0000-0000-0000-000000000000",
+                      "model": {
+                        "version": ""
+                      },
+                      "name": "kubernetes",
+                      "registrant": {
+                        "kind": ""
+                      },
+                      "version": ""
+                    },
+                    "patch": {
+                      "mutatorRef": [
+                        [
+                          "configuration",
+                          "metadata",
+                          "name"
+                        ]
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "status": "deleted",
+          "subType": "reference",
+          "type": "non-binding",
+          "version": ""
+        }
+      }
+    }
+  ]
+}

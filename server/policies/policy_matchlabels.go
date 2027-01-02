@@ -24,7 +24,7 @@ func (p *MatchLabelsPolicy) IsImplicatedBy(rel *relationship.RelationshipDefinit
 }
 
 func (p *MatchLabelsPolicy) IsInvalid(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
-	return fromOrToComponentsDontExist(rel, design)
+	return fromOrToComponentsDontExist(rel, design) || isOutdatedTagSet(rel, design)
 }
 
 func (p *MatchLabelsPolicy) AlreadyExists(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
@@ -37,6 +37,98 @@ func (p *MatchLabelsPolicy) IdentifyRelationship(relDef *relationship.Relationsh
 
 func (p *MatchLabelsPolicy) SideEffects(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) []PolicyAction {
 	return nil
+}
+
+// tagSetLabelsPath is where the shipped TagSets definitions read labels from. A
+// relationship in a design no longer carries its definition's Match.Refs.
+var tagSetLabelsPath = []string{"configuration", "metadata", "labels"}
+
+// isOutdatedTagSet reports whether an approved TagSet no longer lists exactly
+// the components that share its label. Identified TagSets are left alone because
+// approvals are limited per evaluation, so they may still be waiting for theirs.
+func isOutdatedTagSet(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
+	if getRelStatus(rel) != StatusApproved {
+		return false
+	}
+	field, members, ok := tagSetLabelAndMembers(rel)
+	if !ok {
+		return false
+	}
+
+	// Values are compared the way identifyMatchlabels groups them. Otherwise a
+	// TagSet could be removed and identified again on every evaluation.
+	var shared string
+	sharedKnown := false
+	otherValues := make(map[string]bool)
+	for _, comp := range design.Components {
+		labels, _ := asStringInterfaceMap(configurationForComponentAtPath(tagSetLabelsPath, comp, design))
+		value, hasLabel := labels[field]
+		valueKey := canonicalSeed(value)
+		if !members[comp.ID] {
+			if hasLabel {
+				otherValues[valueKey] = true
+			}
+			continue
+		}
+		if !hasLabel || (sharedKnown && valueKey != shared) {
+			return true
+		}
+		shared, sharedKnown = valueKey, true
+	}
+	return sharedKnown && otherValues[shared]
+}
+
+// tagSetLabelAndMembers returns the label and the component IDs of a TagSet. ok
+// is false when the selectors don't all carry the single-label mutatorRef that
+// identifyMatchlabelRelationships sets.
+func tagSetLabelAndMembers(rel *relationship.RelationshipDefinition) (field string, members map[uuid.UUID]bool, ok bool) {
+	if rel.Selectors == nil || len(*rel.Selectors) != 1 {
+		return "", nil, false
+	}
+	allow := (*rel.Selectors)[0].Allow
+	members = make(map[uuid.UUID]bool, len(allow.From))
+	for _, items := range [][]relationship.SelectorItem{allow.From, allow.To} {
+		for _, item := range items {
+			patch := item.RelationshipDefinitionSelectorsPatch
+			if item.ID == nil || patch == nil || patch.MutatorRef == nil {
+				return "", nil, false
+			}
+			ref := *patch.MutatorRef
+			if len(ref) != 1 || len(ref[0]) != 1 || (len(members) > 0 && ref[0][0] != field) {
+				return "", nil, false
+			}
+			field = ref[0][0]
+			members[*item.ID] = true
+		}
+	}
+	return field, members, len(members) > 0
+}
+
+// tagSetSharedLabelValue returns the canonical label value shared by a TagSet's
+// members, the same way isOutdatedTagSet reads configuration.metadata.labels.
+func tagSetSharedLabelValue(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) (string, bool) {
+	field, members, ok := tagSetLabelAndMembers(rel)
+	if !ok || design == nil {
+		return "", false
+	}
+	var shared string
+	known := false
+	for _, comp := range design.Components {
+		if comp == nil || !members[comp.ID] {
+			continue
+		}
+		labels, _ := asStringInterfaceMap(configurationForComponentAtPath(tagSetLabelsPath, comp, design))
+		value, hasLabel := labels[field]
+		if !hasLabel {
+			return "", false
+		}
+		valueKey := canonicalSeed(value)
+		if known && valueKey != shared {
+			return "", false
+		}
+		shared, known = valueKey, true
+	}
+	return shared, known
 }
 
 // matchLabelGroup represents a group of components sharing a label field+value.
@@ -82,7 +174,7 @@ func identifyMatchlabels(design *pattern.PatternFile, relDef *relationship.Relat
 		touched := make(map[bucketKey]bool)
 		for _, path := range *sel.Match.Refs {
 			cfg := configurationForComponentAtPath(path, comp, design)
-			cfgMap, ok := cfg.(map[string]interface{})
+			cfgMap, ok := asStringInterfaceMap(cfg)
 			if !ok {
 				continue
 			}

@@ -1,6 +1,8 @@
 package planner
 
 import (
+	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -77,7 +79,8 @@ func (e *execution) run(t *testing.T, plan *Plan, fails map[string]bool) {
 
 	go func() {
 		done <- plan.Execute(
-			func(id string, _ component.ComponentDefinition) bool {
+			context.Background(),
+			func(_ context.Context, id string, _ component.ComponentDefinition) bool {
 				e.mx.Lock()
 				e.dispatched = append(e.dispatched, names[id])
 				e.mx.Unlock()
@@ -398,5 +401,275 @@ func TestCreatePlanRejectsCyclicDependencies(t *testing.T) {
 
 	if feasible {
 		t.Error("Plan.IsFeasible() = true, want false for a dependency cycle")
+	}
+}
+
+func TestCreatePlanRejectsMissingComponentIDs(t *testing.T) {
+	for _, invert := range []bool{false, true} {
+		a := newComponent("web-a")
+		b := newComponent("web-b")
+		c := newComponent("web-c")
+		a.ID = uuid.Nil
+		b.ID = uuid.Nil
+		c.ID = uuid.Nil
+
+		design := newDesign("missing-ids", a, b, c)
+		plan, err := CreatePlan(design, nil, invert)
+		if plan != nil {
+			t.Errorf("CreatePlan(invert=%v) returned a plan for components with nil IDs, want none", invert)
+		}
+
+		if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+			t.Errorf("CreatePlan(invert=%v) error code = %s, want %s", invert, got, ErrInvalidComponentIDCode)
+		}
+
+		desc := errors.GetLDescription(err)
+		for _, name := range []string{"web-a", "web-b", "web-c"} {
+			if !strings.Contains(desc, name) {
+				t.Errorf("CreatePlan(invert=%v) error description %q does not name component %q", invert, desc, name)
+			}
+		}
+	}
+}
+
+// newDefinition builds the custom resource definition of kind in group.
+func newDefinition(displayName, group, kind string) *component.ComponentDefinition {
+	comp := newComponent(displayName)
+	comp.Component = component.Component{Kind: "CustomResourceDefinition", Version: "apiextensions.k8s.io/v1"}
+	comp.Configuration = map[string]interface{}{
+		"spec": map[string]interface{}{"group": group, "names": map[string]interface{}{"kind": kind}},
+	}
+
+	return comp
+}
+
+func newResource(displayName, apiVersion, kind string) *component.ComponentDefinition {
+	comp := newComponent(displayName)
+	comp.Component = component.Component{Kind: kind, Version: apiVersion}
+
+	return comp
+}
+
+// The cluster refuses a custom resource until it knows its kind, so the order
+// holds without a declared dependency. An undeploy needs the reverse: removing
+// a definition removes its custom resources with it.
+func TestCreatePlanOrdersCustomResourcesBehindTheirDefinition(t *testing.T) {
+	for _, invert := range []bool{false, true} {
+		design := newDesign(
+			"custom-resources",
+			newResource("widget", "example.com/v1", "Widget"),
+			newDefinition("widgets.example.com", "example.com", "Widget"),
+			newResource("old widget", "example.com/v1beta1", "Widget"),
+		)
+
+		plan, err := CreatePlan(design, nil, invert)
+		if err != nil {
+			t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+		}
+
+		run := newExecution()
+		run.run(t, plan, nil)
+
+		order := run.order()
+		want := 0
+		if invert {
+			want = 2
+		}
+		if len(order) != 3 || order[want] != "widgets.example.com" {
+			t.Errorf("invert=%v: dispatched %v, want the definition at position %d", invert, order, want)
+		}
+	}
+}
+
+func TestCreatePlanRejectsDuplicateComponentIDs(t *testing.T) {
+	sharedID := uuid.Must(uuid.NewV4())
+
+	for _, invert := range []bool{false, true} {
+		frontend := newComponent("frontend")
+		backend := newComponent("backend")
+		db := newComponent("db")
+		frontend.ID = sharedID
+		backend.ID = sharedID
+
+		design := newDesign("duplicate-ids", frontend, backend, db)
+		plan, err := CreatePlan(design, nil, invert)
+		if plan != nil {
+			t.Errorf("CreatePlan(invert=%v) returned a plan for components sharing an ID, want none", invert)
+		}
+
+		if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+			t.Errorf("CreatePlan(invert=%v) error code = %s, want %s", invert, got, ErrInvalidComponentIDCode)
+		}
+
+		desc := errors.GetLDescription(err)
+		for _, want := range []string{"frontend", "backend", sharedID.String()} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("CreatePlan(invert=%v) error description %q does not contain %q", invert, desc, want)
+			}
+		}
+		if strings.Contains(desc, `"db"`) {
+			t.Errorf("CreatePlan(invert=%v) error description %q unexpectedly names unaffected component \"db\"", invert, desc)
+		}
+	}
+}
+
+func TestCreatePlanRejectsMissingComponentIDWithoutDisplayName(t *testing.T) {
+	a := &component.ComponentDefinition{
+		ID:          uuid.Nil,
+		DisplayName: uuid.Nil.String(),
+		Component:   component.Component{Kind: "Namespace"},
+	}
+	b := &component.ComponentDefinition{
+		ID:        uuid.Nil,
+		Component: component.Component{Kind: "Deployment"},
+	}
+
+	design := newDesign("unnamed-missing-ids", a, b)
+	plan, err := CreatePlan(design, nil, false)
+	if plan != nil {
+		t.Error("CreatePlan() returned a plan for unnamed components with nil IDs, want none")
+	}
+
+	if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+		t.Errorf("CreatePlan() error code = %s, want %s", got, ErrInvalidComponentIDCode)
+	}
+
+	desc := errors.GetLDescription(err)
+	for _, want := range []string{"Namespace (at index 0)", "Deployment (at index 1)"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("CreatePlan() error description %q does not contain %q", desc, want)
+		}
+	}
+}
+
+func TestCreatePlanRejectsNilComponentEntry(t *testing.T) {
+	valid := newComponent("web-a")
+	design := newDesign("nil-entry", valid, nil)
+
+	for _, invert := range []bool{false, true} {
+		plan, err := CreatePlan(design, nil, invert)
+		if plan != nil {
+			t.Errorf("CreatePlan(invert=%v) returned a plan when design contains a nil component entry, want none", invert)
+		}
+
+		if got := errorCode(t, err); got != ErrInvalidComponentIDCode {
+			t.Errorf("CreatePlan(invert=%v) error code = %s, want %s", invert, got, ErrInvalidComponentIDCode)
+		}
+
+		desc := errors.GetLDescription(err)
+		if !strings.Contains(desc, "the following component entry/entries are nil: component at index 1") {
+			t.Errorf("CreatePlan(invert=%v) error description %q does not report nil component entry \"component at index 1\"", invert, desc)
+		}
+		if strings.Contains(desc, "have no id (nil UUID)") {
+			t.Errorf("CreatePlan(invert=%v) error description %q misreports a nil component entry as a missing id", invert, desc)
+		}
+		if strings.Contains(desc, `"web-a"`) {
+			t.Errorf("CreatePlan(invert=%v) error description %q unexpectedly names valid component \"web-a\"", invert, desc)
+		}
+	}
+}
+
+// Only the custom resources of a definition wait for it. The rest of the design
+// does not, or one refused definition would withhold all of it.
+func TestCreatePlanLeavesOtherComponentsIndependentOfADefinition(t *testing.T) {
+	design := newDesign(
+		"unrelated",
+		newDefinition("widgets.example.com", "example.com", "Widget"),
+		newResource("widget", "example.com/v1", "Widget"),
+		newResource("widget of another group", "example.org/v1", "Widget"),
+		newResource("gadget", "example.com/v1", "Gadget"),
+		newResource("web", "apps/v1", "Deployment"),
+		newResource("config", "v1", "ConfigMap"),
+	)
+
+	plan, err := CreatePlan(design, nil, false)
+	if err != nil {
+		t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+	}
+
+	run := newExecution()
+	run.run(t, plan, map[string]bool{"widgets.example.com": true})
+
+	if len(run.withheld) != 1 || run.withheld["widget"] == "" {
+		t.Errorf("withheld %v, want only \"widget\"", run.withheld)
+	}
+}
+
+// A design may name a definition like another component. A declared dependency
+// on that name is ambiguous, but this one is not declared by name.
+func TestCreatePlanResolvesADefinitionThatSharesItsName(t *testing.T) {
+	design := newDesign(
+		"shared-name",
+		newDefinition("widget", "example.com", "Widget"),
+		newResource("widget", "example.com/v1", "Widget"),
+	)
+
+	plan, err := CreatePlan(design, nil, false)
+	if err != nil {
+		t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+	}
+
+	if from, to := design.Components[0].ID.String(), design.Components[1].ID.String(); len(plan.Edges[from]) != 1 || plan.Edges[from][0] != to {
+		t.Errorf("edges %v, want the resource behind its definition", plan.Edges)
+	}
+}
+
+// Removing a definition also removes the custom resources that the undeploy was
+// told to leave alone.
+func TestCreatePlanKeepsTheDefinitionOfAnIgnoredCustomResource(t *testing.T) {
+	ignored := component.Ignored
+	definition := newDefinition("widgets.example.com", "example.com", "Widget")
+
+	for _, tc := range []struct {
+		name     string
+		resource *component.ComponentDefinition
+		note     bool
+		invert   bool
+		rejected bool
+	}{
+		{name: "undeploy", resource: newResource("widget", "example.com/v1", "Widget"), invert: true, rejected: true},
+		{name: "deploy", resource: newResource("widget", "example.com/v1", "Widget")},
+		{name: "undeploy, resource of another kind", resource: newResource("gadget", "example.com/v1", "Gadget"), invert: true},
+		{name: "undeploy, annotation", resource: newResource("widget", "example.com/v1", "Widget"), note: true, invert: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.resource.Status = &ignored
+			tc.resource.Metadata.IsAnnotation = tc.note
+
+			_, err := CreatePlan(newDesign("ignored", definition), []*component.ComponentDefinition{tc.resource}, tc.invert)
+			if !tc.rejected {
+				if err != nil {
+					t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+				}
+				return
+			}
+			if got := errorCode(t, err); got != ErrIgnoredDependencyCode {
+				t.Errorf("CreatePlan() error code = %s, want %s", got, ErrIgnoredDependencyCode)
+			}
+		})
+	}
+
+	// With the definition ignored as well, nothing removes it.
+	definition.Status = &ignored
+	set := []*component.ComponentDefinition{newResource("widget", "example.com/v1", "Widget"), definition}
+	set[0].Status = &ignored
+	if _, err := CreatePlan(newDesign("both ignored", newComponent("web")), set, true); err != nil {
+		t.Errorf("CreatePlan() returned an unexpected error: %v", err)
+	}
+}
+
+// A definition that is not filled in yet defines no kind to wait for.
+func TestCreatePlanAcceptsAnIncompleteDefinition(t *testing.T) {
+	empty := newComponent("empty")
+	empty.Component = component.Component{Kind: "CustomResourceDefinition"}
+	design := newDesign("incomplete", empty, newDefinition("no kind", "example.com", ""), newResource("nothing", "", ""))
+
+	plan, err := CreatePlan(design, nil, false)
+	if err != nil {
+		t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+	}
+
+	if len(plan.Edges) != 0 {
+		t.Errorf("edges %v, want none", plan.Edges)
 	}
 }

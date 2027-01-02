@@ -1,0 +1,217 @@
+{
+  "design": {
+    "id": "11111111-1111-1111-1111-111111111111",
+    "name": "explain",
+    "schemaVersion": "",
+    "version": "0.0.2",
+    "metadata": {
+      "resolvedAliases": {}
+    },
+    "components": [
+      {
+        "id": "22222222-2222-2222-2222-222222222222",
+        "schemaVersion": "",
+        "version": "",
+        "displayName": "web",
+        "description": "",
+        "format": "",
+        "model": null,
+        "modelReference": {
+          "displayName": "",
+          "id": "00000000-0000-0000-0000-000000000000",
+          "model": {
+            "version": "v1.25.0"
+          },
+          "name": "kubernetes",
+          "registrant": {
+            "kind": ""
+          },
+          "version": "v1.25.0"
+        },
+        "styles": null,
+        "capabilities": null,
+        "status": null,
+        "metadata": {
+          "configurationUISchema": "",
+          "genealogy": "",
+          "instanceDetails": null,
+          "isAnnotation": false,
+          "isNamespaced": false,
+          "published": false
+        },
+        "configuration": {
+          "spec": {
+            "claimName": "dta"
+          }
+        },
+        "component": {
+          "version": "apps/v1",
+          "kind": "Deployment",
+          "schema": ""
+        },
+        "created_at": "0001-01-01T00:00:00Z",
+        "updated_at": "0001-01-01T00:00:00Z"
+      },
+      {
+        "id": "33333333-3333-3333-3333-333333333333",
+        "schemaVersion": "",
+        "version": "",
+        "displayName": "data",
+        "description": "",
+        "format": "",
+        "model": null,
+        "modelReference": {
+          "displayName": "",
+          "id": "00000000-0000-0000-0000-000000000000",
+          "model": {
+            "version": "v1.25.0"
+          },
+          "name": "kubernetes",
+          "registrant": {
+            "kind": ""
+          },
+          "version": "v1.25.0"
+        },
+        "styles": null,
+        "capabilities": null,
+        "status": null,
+        "metadata": {
+          "configurationUISchema": "",
+          "genealogy": "",
+          "instanceDetails": null,
+          "isAnnotation": false,
+          "isNamespaced": false,
+          "published": false
+        },
+        "configuration": {
+          "metadata": {
+            "name": "data"
+          }
+        },
+        "component": {
+          "version": "v1",
+          "kind": "PersistentVolumeClaim",
+          "schema": ""
+        },
+        "created_at": "0001-01-01T00:00:00Z",
+        "updated_at": "0001-01-01T00:00:00Z"
+      }
+    ],
+    "relationships": []
+  },
+  "schemaVersion": "",
+  "trace": {
+    "componentsAdded": null,
+    "componentsRemoved": null,
+    "componentsUpdated": null,
+    "policyActions": null,
+    "relationshipsAdded": null,
+    "relationshipsRemoved": [
+      {
+        "id": "44444444-4444-4444-4444-444444444444",
+        "evaluationQuery": null,
+        "kind": "edge",
+        "model": {
+          "displayName": "",
+          "id": "00000000-0000-0000-0000-000000000000",
+          "model": {
+            "version": "v1.0.0"
+          },
+          "name": "kubernetes",
+          "registrant": {
+            "kind": ""
+          },
+          "version": "v1.0.0"
+        },
+        "schemaVersion": "relationships.meshery.io/v1beta2",
+        "selectors": [
+          {
+            "allow": {
+              "from": [
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "kind": "Deployment",
+                  "matchStrategyMatrix": null,
+                  "patch": null
+                }
+              ],
+              "to": [
+                {
+                  "id": "55555555-5555-5555-5555-555555555555",
+                  "kind": "PersistentVolumeClaim",
+                  "matchStrategyMatrix": null,
+                  "patch": null
+                }
+              ]
+            }
+          }
+        ],
+        "subType": "reference",
+        "status": "deleted",
+        "type": "non-binding",
+        "version": "v1.0.0"
+      }
+    ],
+    "relationshipsUpdated": null
+  },
+  "actions": [
+    {
+      "op": "update_relationship",
+      "value": {
+        "id": "44444444-4444-4444-4444-444444444444",
+        "path": "/status",
+        "value": "deleted"
+      }
+    },
+    {
+      "op": "delete_relationship",
+      "value": {
+        "id": "44444444-4444-4444-4444-444444444444",
+        "relationship": {
+          "evaluationQuery": null,
+          "id": "44444444-4444-4444-4444-444444444444",
+          "kind": "edge",
+          "model": {
+            "displayName": "",
+            "id": "00000000-0000-0000-0000-000000000000",
+            "model": {
+              "version": "v1.0.0"
+            },
+            "name": "kubernetes",
+            "registrant": {
+              "kind": ""
+            },
+            "version": "v1.0.0"
+          },
+          "schemaVersion": "relationships.meshery.io/v1beta2",
+          "selectors": [
+            {
+              "allow": {
+                "from": [
+                  {
+                    "id": "22222222-2222-2222-2222-222222222222",
+                    "kind": "Deployment",
+                    "matchStrategyMatrix": null,
+                    "patch": null
+                  }
+                ],
+                "to": [
+                  {
+                    "id": "55555555-5555-5555-5555-555555555555",
+                    "kind": "PersistentVolumeClaim",
+                    "matchStrategyMatrix": null,
+                    "patch": null
+                  }
+                ]
+              }
+            }
+          ],
+          "status": "deleted",
+          "subType": "reference",
+          "type": "non-binding",
+          "version": "v1.0.0"
+        }
+      }
+    }
+  ]
+}

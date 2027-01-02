@@ -1,9 +1,33 @@
+export type ConnectionMetadataMap =
+  | Record<string, { icon?: string } | undefined>
+  | null
+  | undefined;
+
 export function getFallbackImageBasedOnKind(kind) {
   const fallbackComponent = {
     meshery: 'static/img/meshery-logo/meshery-logo.png',
     kubernetes: 'static/img/integrations/kubernetes.svg',
   };
   return fallbackComponent[kind];
+}
+
+/**
+ * Resolves a connection chip icon URL in priority order: per-connection
+ * `kindLogo`, the connection-definition icon stored in `connectionMetadataState`,
+ * then the static per-kind fallback.
+ */
+export function getConnectionIconSrc(
+  kind?: string,
+  connectionMetadataState?: ConnectionMetadataMap,
+  kindLogo?: string,
+): string | undefined {
+  const resolvedKind = kind?.trim();
+  return (
+    normalizeStaticImagePath(kindLogo) ||
+    normalizeStaticImagePath(resolvedKind ? connectionMetadataState?.[resolvedKind]?.icon : '') ||
+    normalizeStaticImagePath(resolvedKind ? getFallbackImageBasedOnKind(resolvedKind) : '') ||
+    undefined
+  );
 }
 
 export function normalizeStaticImagePath(path) {

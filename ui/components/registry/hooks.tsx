@@ -1,21 +1,43 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { OVERVIEW, MODELS, GRAFANA, PROMETHEUS, REGISTRY } from '../../constants/navigator';
 import { useRouter } from 'next/router';
-import { useRef } from 'react';
 
 export const useMeshModelComponentRouter = () => {
   const router = useRouter();
-  const { query } = router;
+  const { asPath, pathname, query } = router;
+  const shouldRedirectToModels = query.settingsCategory === REGISTRY && !query.tab;
+  const redirectAttemptRef = useRef<{ pathname: string } | null>(null);
 
-  if (query.settingsCategory === REGISTRY && !query.tab) {
-    router.push({
-      pathname: router.pathname,
-      query: {
-        ...query,
-        tab: MODELS,
-      },
-    });
-  }
+  useEffect(() => {
+    if (!shouldRedirectToModels) {
+      redirectAttemptRef.current = null;
+      return;
+    }
+    if (redirectAttemptRef.current?.pathname === pathname) return;
+    const attempt = { pathname };
+    redirectAttemptRef.current = attempt;
+
+    void Promise.resolve(
+      router.push({
+        pathname,
+        query: {
+          ...query,
+          tab: MODELS,
+        },
+      }),
+    )
+      .then((navigated) => {
+        if (navigated === false && redirectAttemptRef.current === attempt) {
+          redirectAttemptRef.current = null;
+        }
+      })
+      .catch(() => {
+        if (redirectAttemptRef.current === attempt) {
+          redirectAttemptRef.current = null;
+        }
+      });
+  }, [shouldRedirectToModels, pathname, asPath]);
+
   const searchQuery = query.searchText || null;
   const selectedTab = query.tab === GRAFANA || query.tab === PROMETHEUS ? OVERVIEW : query.tab;
   const selectedPageSize = query.pagesize || 25;

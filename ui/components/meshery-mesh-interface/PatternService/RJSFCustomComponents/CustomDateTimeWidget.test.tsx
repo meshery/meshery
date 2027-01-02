@@ -38,4 +38,23 @@ describe('CustomDateTimeWidget', () => {
     props.onChange('2025-05-14');
     expect(onChange).toHaveBeenCalledWith('utc:2025-05-14');
   });
+
+  it('preserves empty string and undefined without converting through localToUTC', () => {
+    baseInputMock.mockClear();
+    const onChange = vi.fn();
+    render(
+      <CustomDateTimeWidget
+        value="2024-01-01T00:00:00Z"
+        options={{ emptyValue: '' }}
+        onChange={onChange}
+      />,
+    );
+    const props = baseInputMock.mock.calls[0][0];
+
+    props.onChange('');
+    expect(onChange).toHaveBeenLastCalledWith('');
+
+    props.onChange(undefined);
+    expect(onChange).toHaveBeenLastCalledWith(undefined);
+  });
 });

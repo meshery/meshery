@@ -39,4 +39,26 @@ describe('buildIngressClassColumns', () => {
     expect(cfg.name).toBe('IngressClass');
     expect(cfg.columns.length).toBeGreaterThan(0);
   });
+  // Oracle: IngressClass (networking.k8s.io/v1) is a cluster-scoped Kubernetes resource, so
+  // metadata.namespace is never set and no Namespace column or view belongs here.
+  it('has no Namespace column or view for the cluster-scoped IngressClass kind', () => {
+    const cfg = buildIngressClassColumns({
+      switchView: () => {},
+      meshSyncResources: [],
+      k8sConfig: {},
+      connectionMetadataState: {},
+      workloadType: 'IngressClass',
+      ping: () => {},
+    });
+    const columnNames = cfg.columns.map((c: { name: string }) => c.name);
+    const viewNames = cfg.colViews.map(([name]: [string, string]) => name);
+
+    expect(columnNames).not.toContain('metadata.namespace');
+    expect(viewNames).not.toContain('metadata.namespace');
+    // Every configured view maps to a real column, and the useful columns remain.
+    for (const name of viewNames) expect(columnNames).toContain(name);
+    expect(columnNames).toEqual(
+      expect.arrayContaining(['metadata.name', 'cluster_id', 'metadata.creationTimestamp']),
+    );
+  });
 });

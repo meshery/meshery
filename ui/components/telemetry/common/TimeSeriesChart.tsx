@@ -2,6 +2,8 @@ import React, { useMemo } from 'react';
 import {
   Area,
   AreaChart,
+  Bar,
+  BarChart,
   CartesianGrid,
   Legend,
   Line,
@@ -13,7 +15,7 @@ import {
 } from 'recharts';
 import { Box, Typography, useTheme } from '@sistent/sistent';
 import type { ChartSeries } from './types';
-import { formatValue } from './time';
+import { formatValue, partitionChartSeries } from './time';
 
 interface TimeSeriesChartProps {
   series: ChartSeries[];
@@ -22,6 +24,7 @@ interface TimeSeriesChartProps {
   height?: number | string;
   // when true, render filled areas instead of plain lines
   filled?: boolean;
+  bar?: boolean;
 }
 
 type Row = Record<string, number>;
@@ -33,9 +36,15 @@ const formatClockTick = (ts: number) => {
 
 const formatFullTime = (ts: number) => new Date(ts * 1000).toLocaleString();
 
+export const NativeHistogramNotice = () => (
+  <Typography role="status" variant="caption">
+    Series containing native histogram samples cannot be displayed.
+  </Typography>
+);
+
 /**
  * TimeSeriesChart renders one or more metric series as a responsive,
- * theme-aware time-series line/area chart using recharts. Series are aligned on
+ * theme-aware time-series line, area, or bar chart using recharts. Series are aligned on
  * a shared timestamp axis so they share one X scale.
  */
 const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
@@ -43,8 +52,10 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
   unit,
   height = '100%',
   filled = false,
+  bar = false,
 }) => {
   const theme = useTheme();
+  const { numericSeries, hasHistograms } = useMemo(() => partitionChartSeries(series), [series]);
 
   const palette = useMemo(
     () => [
@@ -58,11 +69,11 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
     [theme],
   );
 
-  // Align all series on the union of their timestamps so recharts can render
+  // Align the displayed series on the union of their timestamps so recharts can render
   // them against one shared X scale.
   const data = useMemo<Row[]>(() => {
     const byTs = new Map<number, Row>();
-    series.forEach((s, i) => {
+    numericSeries.forEach((s, i) => {
       const key = `s${i}`;
       s.points.forEach(([ts, val]) => {
         let row = byTs.get(ts);
@@ -74,12 +85,13 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
       });
     });
     return Array.from(byTs.values()).sort((a, b) => a.ts - b.ts);
-  }, [series]);
+  }, [numericSeries]);
 
-  const showLegend = series.length > 0 && series.length <= 12;
-  const Chart = filled ? AreaChart : LineChart;
+  const showLegend = numericSeries.length > 0 && numericSeries.length <= 12;
+  const Chart = bar ? BarChart : filled ? AreaChart : LineChart;
 
   if (data.length === 0) {
+    if (hasHistograms) return <NativeHistogramNotice />;
     return (
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height }}>
         <Typography variant="caption" color="textSecondary">
@@ -89,8 +101,18 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
     );
   }
 
-  return (
-    <ResponsiveContainer width="100%" height={height}>
+  // Numeric time axes center bars on their timestamps. Leave half a sample
+  // interval and a small pixel inset for rounding at each edge, or use a band
+  // for a single timestamp.
+  const singleBar = bar && data.length === 1;
+  const barPadding =
+    bar && !singleBar
+      ? data.reduce((min, row, i) => (i ? Math.min(min, row.ts - data[i - 1].ts) : min), Infinity) /
+        2
+      : 0;
+
+  const plot = (
+    <ResponsiveContainer width="100%" height={hasHistograms ? '100%' : height}>
       <Chart data={data} margin={{ top: 8, right: 16, bottom: 0, left: 4 }}>
         <CartesianGrid
           strokeDasharray="3 3"
@@ -99,9 +121,16 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
         />
         <XAxis
           dataKey="ts"
-          type="number"
-          scale="time"
-          domain={['dataMin', 'dataMax']}
+          padding={bar && !singleBar ? { left: 2, right: 2 } : undefined}
+          type={singleBar ? 'category' : 'number'}
+          scale={singleBar ? 'band' : 'time'}
+          domain={
+            singleBar
+              ? undefined
+              : barPadding
+                ? [data[0].ts - barPadding, data[data.length - 1].ts + barPadding]
+                : ['dataMin', 'dataMax']
+          }
           tickFormatter={formatClockTick}
           tick={{ fontSize: 11, fill: theme.palette.text.secondary }}
           stroke={theme.palette.border.strong}
@@ -124,10 +153,12 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
           formatter={(value: number, name: string) => [formatValue(Number(value), unit), name]}
         />
         {showLegend && <Legend wrapperStyle={{ fontSize: 11 }} />}
-        {series.map((s, i) => {
+        {numericSeries.map((s, i) => {
           const key = `s${i}`;
           const color = palette[i % palette.length];
-          return filled ? (
+          return bar ? (
+            <Bar key={key} dataKey={key} name={s.name} fill={color} isAnimationActive={false} />
+          ) : filled ? (
             <Area
               key={key}
               type="monotone"
@@ -158,9 +189,18 @@ const TimeSeriesChart: React.FC<TimeSeriesChartProps> = ({
       </Chart>
     </ResponsiveContainer>
   );
+
+  return hasHistograms ? (
+    <Box sx={{ display: 'flex', flexDirection: 'column', height }}>
+      <NativeHistogramNotice />
+      <Box sx={{ flex: 1, minHeight: 0 }}>{plot}</Box>
+    </Box>
+  ) : (
+    plot
+  );
 };
 
-// Memoized: recharts is the most expensive thing on the page. Series/unit/filled
+// Memoized: recharts is the most expensive thing on the page. Series/unit/filled/bar
 // are referentially stable (computed in memoized parents), so this skips
 // re-rendering charts when the page re-renders for unrelated reasons (drawer
 // open/close, toolbar changes, polling).

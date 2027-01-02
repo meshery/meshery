@@ -126,9 +126,9 @@ Wrong names you will see in stale docs: `selector` (singular), `core.meshery.io/
 
 ## `evaluationQuery`
 
-Deprecated (the schema says so). Set it to `""`, as every one of the ~3,860 in-tree definitions does. The evaluation engine enters through the fixed policy package `data.relationship_evaluation_policy` and dispatches on `kind`/`type`/`subType`; it never reads this field.
+Deprecated (the schema says so). Set it to `""`, as every one of the ~3,860 in-tree definitions does. The Go evaluation engine in `server/policies` selects a policy by `kind`/`type`/`subType`; it never reads this field.
 
-If legacy tooling forces you to name a rule, the historical default is `{kind}_{subType}_relationship` (lowercase, from `GetDefaultEvaluationQuery()` in meshery/schemas) — note there is no `{type}` segment, and a Rego rule name allows only letters, digits, and underscores, so a hyphenated type such as `non-binding` can never appear in one.
+If legacy tooling forces you to name a rule, the historical default is `{kind}_{subType}_relationship` (lowercase, from `GetDefaultEvaluationQuery()` in meshery/schemas) — note there is no `{type}` segment.
 
 ## Create a new definition
 

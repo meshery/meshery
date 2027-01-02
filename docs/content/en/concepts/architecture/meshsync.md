@@ -36,10 +36,15 @@ The resources that are present inside the cluster are discovered efficiently wit
 
 ### Greenfield: Tracking newly created resources
 
-Resources created through Meshery - by deploying a [Design]({{< ref "concepts/logical/designs.md" >}}) - are applied to the cluster carrying exactly the metadata their design declares, and MeshSync discovers them through the same watch pipeline as every other resource.
+Resources created through Meshery by deploying a [Design]({{< ref "concepts/logical/designs.md" >}}) are stamped with identifying metadata before they are applied, and MeshSync discovers them through the same watch pipeline as every other resource.
 
-{{% alert color="warning" title="Earmarking: not yet implemented" %}}
-Automatically earmarking Meshery-created resources - tagging them with an identifying label or annotation (for example, a design identifier) so that they can be positively attributed to the design that created them - is a design goal, not current behavior. Meshery Server does not currently inject identifying labels or annotations into the resources it deploys.
+{{% alert color="info" title="Earmarking: current behavior and limits" %}}
+During deployment, Meshery Server calls `orchestration.EnrichComponentWithMesheryMetadata` (`server/models/pattern/stages/provision.go`) to add the `design.meshery.io/id` label along with the `design.meshery.io/version` and `component.meshery.io/id` annotations to each top-level resource's `metadata`. MeshSync parses `design.meshery.io/id` into `KubernetesResource.PatternResource`.
+
+Three limits apply today:
+- Controller-created child resources (`ReplicaSet` and `Pod`) do not receive the `design.meshery.io/id` label (though `ReplicaSet` keeps the annotations copied by the Deployment controller, and `EndpointSlice` mirrors labels from its `Service`).
+- Dependent Helm charts installed through `HandleDependents` do not receive Meshery labels or annotations.
+- Until `meshery/meshery` bumps past `meshery/meshsync#649` (awaiting a release in `meshery/meshsync#806`), `model.ParseList` returns the nil UUID for valid `design.meshery.io/id` labels. Remove this bullet when that bump merges.
 {{% /alert %}}
 
 ## Identifying Infrastructure under Management
@@ -71,6 +76,8 @@ MeshSync registers a Kubernetes informer per watched resource type and listens f
 
 MeshSync also watches the cluster's `CustomResourceDefinition` set: when a CRD is added or removed, MeshSync updates its pipeline and re-runs discovery so that newly installed custom resources begin to be tracked.
 
+When Meshery processes a `DELETED` event, it removes the stored resource and any associated metadata, spec, status, labels, and annotations in one transaction. Cleanup also removes rows that still reference the resource ID after the resource row is gone, so a resource discovered again under that ID starts with its own data.
+
 ### Publish and request subjects
 
 In operator (broker) mode, MeshSync publishes resource events to the NATS subject `meshery.meshsync.core` and answers requests on `meshery.meshsync.request`. It supports request/reply for a full store snapshot (`informer-store`), an on-demand resync, its running version (`meshsync-meta`), pod log streaming (`meshery.meshsync.logs`), and interactive `exec` sessions into pods (`meshery.meshsync.exec`). These primitives back the ad hoc connectivity tests and pod-level troubleshooting available from Meshery clients.
@@ -80,11 +87,9 @@ In operator (broker) mode, MeshSync publishes resource events to the NATS subjec
 When it starts, MeshSync serves two HTTP endpoints on port `11000`:
 
 - `GET /healthz` - liveness; always returns `200` while the process is alive.
-- `GET /readyz` - readiness; returns `200` once MeshSync has established its connection to the Broker (broker mode), and `503` before that.
-
-{{% alert color="info" title="Readiness caveat" %}}
-`/readyz` reflects that MeshSync has <strong>connected to the Broker</strong>, not that its informer caches have finished syncing. A <code>200</code> from <code>/readyz</code> therefore means "connected", not necessarily "cluster snapshot fully primed".
-{{% /alert %}}
+- `GET /readyz` - startup readiness; see the
+  [Broker configuration guide]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#health-endpoints-and-probes" >}})
+  for its semantics.
 
 # Scalability and Performance
 
@@ -164,7 +169,7 @@ kubectl -n meshery rollout status deploy/meshery-meshsync
 ```bash
 kubectl -n meshery port-forward deploy/meshery-meshsync 11000:11000 &
 curl -sS http://127.0.0.1:11000/healthz   # liveness: "ok"
-curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz   # 200 once connected to Broker
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz   # 200 after initial Broker connection
 ```
 
 **Verify which Broker MeshSync is connected to:**

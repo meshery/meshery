@@ -17,8 +17,9 @@ export interface TimeWindow {
   step: number;
 }
 
-// A single rendered series for a chart.
 export interface ChartSeries {
+  // Marks an excluded series so the UI can show the unsupported-data notice.
+  hasNativeHistograms?: boolean;
   name: string;
   // points are [epochSeconds, value]; value may be NaN for gaps.
   points: Array<[number, number]>;
@@ -27,7 +28,10 @@ export interface ChartSeries {
 // The minimal panel shape the presentational Panel component renders. Both the
 // Grafana Panel and the Prometheus MetricPanel are structurally compatible.
 export interface PanelMeta {
+  statCalculation?: StatCalculation | 'unsupported';
   title?: string;
   type: string;
   unit?: string;
 }
+
+export type StatCalculation = 'min' | 'max' | 'last' | 'lastNotNull';

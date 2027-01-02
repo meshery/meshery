@@ -1,11 +1,7 @@
 package policies
 
 import (
-	"context"
-	"encoding/json"
 	"math"
-	"os"
-	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -14,7 +10,6 @@ import (
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
-	"github.com/open-policy-agent/opa/v1/rego"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -145,8 +140,7 @@ func TestIdentifyInventoryAdditions_PodImpliesNamespace(t *testing.T) {
 }
 
 // If a Namespace named "default" already exists, no add_component action
-// must be emitted — the rego rule's `every` guard avoids creating a
-// duplicate parent.
+// must be emitted, so that the design does not get a duplicate parent.
 func TestIdentifyInventoryAdditions_SkipsWhenParentAlreadyPresent(t *testing.T) {
 	t.Parallel()
 	design, pod := makePodWithNamespace(t, "default")
@@ -410,9 +404,8 @@ func TestInventoryCandidateKey(t *testing.T) {
 // Cross-model regression: if the relationship has a different model on the
 // to-side than the from-side (e.g. azure-event-grid EventSubscription →
 // azure-storage StorageAccount), the auto-added parent must inherit the
-// to-side model. This is the exact case where my originally-suggested
-// "use mutated_component.model" Rego edit would have broken behavior; this
-// test pins the correct contract.
+// to-side model. Taking the model from the mutated component would
+// break this case.
 func TestIdentifyInventoryAdditions_PreservesToSideModelForCrossModelRelationships(t *testing.T) {
 	t.Parallel()
 	id, err := uuid.NewV4()
@@ -456,145 +449,4 @@ func TestIdentifyInventoryAdditions_IgnoresNonInventoryRelationships(t *testing.
 
 	actions := identifyInventoryAdditions(design, []*relationship.RelationshipDefinition{notInventory})
 	assert.Empty(t, actions, "alias relationships must not produce inventory add_component actions")
-}
-
-// Cross-engine parity — runs the same Pod-references-default-Namespace
-// fixture through BOTH the Rego engine (data.relationship_evaluation_policy.identify_additions)
-// AND the Go engine (identifyInventoryAdditions), then asserts the emitted
-// new component carries the same Kind, Model.Name, and DisplayName.
-//
-// Pins the behavioral contract that USE_GO_POLICY_ENGINE produces the same
-// auto-added component as the OPA path. Without this test, future
-// divergence (intentional or accidental) would only surface as user-visible
-// bugs once again.
-func TestParity_RegoAndGoEngineEmitEquivalentInventoryAdditions(t *testing.T) {
-	t.Parallel()
-
-	// --- Go engine ---
-	design, _ := makePodWithNamespace(t, "default")
-	rel := kubernetesInventoryRelationship()
-
-	goActions := identifyInventoryAdditions(design, []*relationship.RelationshipDefinition{rel})
-	require.Len(t, goActions, 1, "Go engine must emit one add_component for one missing parent")
-	require.NotNil(t, goActions[0].Component)
-	goNew := goActions[0].Component
-
-	// --- Rego engine ---
-	policiesDir := "../../models/meshery-core/0.7.2/v1.0.0/policies"
-	files, err := collectRegoFiles(policiesDir)
-	require.NoError(t, err)
-	var modules []func(*rego.Rego)
-	for _, file := range files {
-		if strings.Contains(file, "/tests/") || strings.HasSuffix(file, ".template") {
-			continue
-		}
-		content, readErr := os.ReadFile(file)
-		require.NoError(t, readErr)
-		modules = append(modules, rego.Module(file, string(content)))
-	}
-
-	// Mirror the rego's expected input shape — selector JSON keys match
-	// the kubernetes hierarchical-parent-inventory relationship JSON.
-	regoInput := map[string]interface{}{
-		"design_file": map[string]interface{}{
-			"components": []interface{}{
-				map[string]interface{}{
-					"id":        "pod-1",
-					"component": map[string]interface{}{"kind": "Pod"},
-					"model": map[string]interface{}{
-						"name":    "kubernetes",
-						"version": "v1.25.0",
-						"model":   map[string]interface{}{"version": "v1.25.0"},
-					},
-					"configuration": map[string]interface{}{
-						"metadata": map[string]interface{}{"namespace": "default"},
-					},
-				},
-			},
-			"relationships": []interface{}{},
-		},
-		"relationship": map[string]interface{}{
-			"kind":    "hierarchical",
-			"type":    "parent",
-			"subType": "inventory",
-			"selectors": []interface{}{
-				map[string]interface{}{
-					"allow": map[string]interface{}{
-						"from": []interface{}{
-							map[string]interface{}{
-								"kind":  "*",
-								"model": map[string]interface{}{"name": "*", "version": "", "model": map[string]interface{}{"version": ""}},
-								"patch": map[string]interface{}{
-									"mutatedRef": []interface{}{[]interface{}{"configuration", "metadata", "namespace"}},
-								},
-							},
-						},
-						"to": []interface{}{
-							map[string]interface{}{
-								"kind":  "Namespace",
-								"model": map[string]interface{}{"name": "kubernetes", "version": "", "model": map[string]interface{}{"version": ""}},
-								"patch": map[string]interface{}{
-									"mutatorRef": []interface{}{[]interface{}{"displayName"}},
-								},
-							},
-						},
-					},
-					"deny": map[string]interface{}{"from": []interface{}{}, "to": []interface{}{}},
-				},
-			},
-		},
-	}
-
-	opts := append(modules,
-		rego.Query("data.relationship_evaluation_policy.identify_additions(input.design_file, input.relationship)"),
-		rego.Input(regoInput),
-	)
-
-	rs, err := rego.New(opts...).Eval(context.Background())
-	require.NoError(t, err)
-	require.NotEmpty(t, rs)
-	require.NotEmpty(t, rs[0].Expressions)
-
-	results, ok := rs[0].Expressions[0].Value.([]interface{})
-	require.True(t, ok)
-	require.Len(t, results, 1, "rego engine must emit one add_component for one missing parent")
-
-	regoNew, ok := results[0].(map[string]interface{})
-	require.True(t, ok)
-
-	// --- Compare ---
-	regoKind := regoNew["component"].(map[string]interface{})["kind"]
-	regoModel := regoNew["model"].(map[string]interface{})["name"]
-	regoDisplay := regoNew["displayName"]
-
-	assert.Equal(t, "Namespace", goNew.Component.Kind)
-	assert.Equal(t, regoKind, goNew.Component.Kind, "Go and Rego must agree on the auto-added Kind")
-
-	require.NotNil(t, goNew.Model)
-	assert.Equal(t, "kubernetes", goNew.Model.Name)
-	assert.Equal(t, regoModel, goNew.Model.Name, "Go and Rego must agree on the auto-added Model.Name")
-
-	assert.Equal(t, "default", string(goNew.DisplayName))
-	assert.Equal(t, regoDisplay, string(goNew.DisplayName), "Go and Rego must agree on the auto-added DisplayName")
-
-	// Sanity: full JSON serialization of the relevant fields. Catches
-	// future field divergences that escape the explicit assertions above.
-	type comparisonShape struct {
-		Kind        string `json:"kind"`
-		ModelName   string `json:"modelName"`
-		DisplayName string `json:"displayName"`
-	}
-	goShape := comparisonShape{
-		Kind:        goNew.Component.Kind,
-		ModelName:   goNew.Model.Name,
-		DisplayName: string(goNew.DisplayName),
-	}
-	regoShape := comparisonShape{
-		Kind:        regoKind.(string),
-		ModelName:   regoModel.(string),
-		DisplayName: regoDisplay.(string),
-	}
-	gj, _ := json.Marshal(goShape)
-	rj, _ := json.Marshal(regoShape)
-	assert.Equal(t, string(rj), string(gj), "Go and Rego engine outputs diverge — auto-added component shape mismatch")
 }

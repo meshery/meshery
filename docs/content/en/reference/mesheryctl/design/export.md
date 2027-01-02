@@ -16,6 +16,7 @@ Export a design from Meshery
 
 The 'export' command allows you to export a specific design from your Meshery server.
 You can specify the design by its name or ID and optionally define the type of design.
+A design name or ID is required; an empty or blank name is rejected.
 The command also supports specifying an output directory where the exported design will be saved.
 By default, the exported design will be saved in the current directory. The different types of design
 type allowed are oci, original, and current. The default design type is current.
@@ -76,7 +77,7 @@ mesheryctl design export [design-name | ID] --type [design-type] --output ./expo
 <div class='codeblock'>
   -h, --help            help for export
   -o, --output string   Specify the output directory to save the design
-      --type string     Type of export: current (Meshery design YAML), original (the source the design was imported from) or oci (OCI image tarball)
+      --type string     Type of export: current (Meshery design YAML), original (the source the design was imported from, or the Meshery design YAML for a design created in Meshery) or oci (OCI image tarball)
 
 </div>
 </pre>

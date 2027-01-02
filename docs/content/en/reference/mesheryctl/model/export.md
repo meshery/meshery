@@ -15,11 +15,12 @@ Export registered models
 ## Synopsis
 
 Export the registered model to the specified output type
+Provide either a model name or --model-id, not both.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model export [flags]
+mesheryctl model export [model-name] [flags]
 
 </div>
 </div>
@@ -27,21 +28,31 @@ mesheryctl model export [flags]
 
 ## Examples
 
-Export a model by name 
+Export a model by name (default output type is oci)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model export [model-name] -o [oci|tar]  (default is oci)
+mesheryctl model export [model-name] -o [oci|tar]
 
 </div>
 </div>
 </pre> 
 
-Export a model by name in JSON type
+Export a model by ID
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model export [model-name] -t [yaml|json] (default is YAML)
+mesheryctl model export --model-id [model-id]
+
+</div>
+</div>
+</pre> 
+
+Export a model by name in JSON type (default is YAML)
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl model export [model-name] -t [yaml|json]
 
 </div>
 </div>
@@ -71,7 +82,7 @@ Export a model version by name in YAML type
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
+mesheryctl model export meshery-core --version 0.7.2
 
 </div>
 </div>
@@ -84,10 +95,11 @@ mesheryctl model export [model-name] --version [version (ex: v0.7.3)]
   -c, --discard-components       (optional) whether to discard components in the exported model definition (default = false)
   -r, --discard-relationships    (optional) whether to discard relationships in the exported model definition (default = false)
   -h, --help                     help for export
+      --model-id string          (optional) ID of the model to export; mutually exclusive with [model-name]
   -t, --output-format string     (optional) format to display in [json|yaml] (default = yaml) (default "yaml")
   -l, --output-location string   (optional) output location (default = current directory) (default "./")
   -o, --output-type string       (optional) format to display in [oci|tar] (default = oci) (default "oci")
-      --version string           (optional) model version to export (default = "", format: vX.X.X)
+      --version string           (optional) exact registered model version (e.g. 0.7.2 or v0.7.2)
 
 </div>
 </pre>

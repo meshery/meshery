@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  */
 const loadConfig = async () => {
   vi.resetModules();
-  return (await import('../playwright.config.js')).default;
+  return (await import('../playwright.config')).default;
 };
 
 describe('Playwright worker allocation', () => {

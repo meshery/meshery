@@ -46,9 +46,10 @@ import { WorkspaceModalContext } from '@/utils/context/WorkspaceModalContextProv
 import {
   useAssignDesignToWorkspaceMutation,
   useAssignViewToWorkspaceMutation,
-  useGetWorkspacesQuery,
+  useGetWorkspacesForMoveModalQuery,
 } from '@/rtk-query/workspace';
 import { useNotification } from '@/utils/hooks/useNotification';
+import { EVENT_TYPES } from 'lib/event-types';
 
 const MainDesignsContent = ({
   page,
@@ -306,11 +307,17 @@ const MainDesignsContent = ({
                   }}
                   canChangeVisibility={canChangeVisibility}
                   onVisibilityChange={async (value, selectedItem) => {
-                    await handleUpdatePatternVisibility({
+                    const { error } = await handleUpdatePatternVisibility({
                       value,
                       selectedResource: selectedItem,
                       updatePatterns,
                     });
+                    if (error) {
+                      notify({
+                        message: `Error while updating the visibility of "${selectedItem.name}": ${error}`,
+                        event_type: EVENT_TYPES.ERROR,
+                      });
+                    }
                     refetch();
                   }}
                   MenuComponent={
@@ -393,7 +400,7 @@ const MainDesignsContent = ({
           workspaceContentMoveModal={moveModal}
           selectedContent={selectedDesign}
           refetch={refetch}
-          useGetWorkspacesQuery={useGetWorkspacesQuery}
+          useGetWorkspacesQuery={useGetWorkspacesForMoveModalQuery}
           WorkspaceModalContext={WorkspaceModalContext}
           assignDesignToWorkspace={assignDesignToWorkspace}
           assignViewToWorkspace={assignViewToWorkspace}

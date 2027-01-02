@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -46,6 +47,29 @@ func TestObjectGetNested(t *testing.T) {
 	}
 }
 
+func TestMatchSelectorKind(t *testing.T) {
+	tests := []struct {
+		kind, pattern string
+		expected      bool
+	}{
+		{"Issuer", "", true},
+		{"ClusterIssuer", "", true},
+		{"Issuer", "*", true},
+		{"Issuer", "Issuer", true},
+		{"ClusterIssuer", "Issuer", false},
+		{"Issuer", "ClusterIssuer", false},
+		{"Deployment", "Deploy.*", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.kind+"_"+tt.pattern, func(t *testing.T) {
+			if got := matchSelectorKind(tt.kind, tt.pattern); got != tt.expected {
+				t.Errorf("matchSelectorKind(%q, %q) = %v, want %v", tt.kind, tt.pattern, got, tt.expected)
+			}
+		})
+	}
+}
+
 func TestMatchName(t *testing.T) {
 	tests := []struct {
 		name, pattern string
@@ -55,6 +79,7 @@ func TestMatchName(t *testing.T) {
 		{"Namespace", "Namespace", true},
 		{"Namespace", "Service", false},
 		{"Deployment", "Deploy.*", true},
+		{"Deployment", "[", false},
 	}
 
 	for _, tt := range tests {
@@ -67,6 +92,46 @@ func TestMatchName(t *testing.T) {
 	}
 }
 
+func TestCompileRegexCacheBounded(t *testing.T) {
+	regexCacheMu.Lock()
+	regexCache = make(map[string]compiledRegexEntry)
+	regexCacheMu.Unlock()
+
+	t.Cleanup(func() {
+		regexCacheMu.Lock()
+		regexCache = make(map[string]compiledRegexEntry)
+		regexCacheMu.Unlock()
+	})
+
+	const maxEntries = regexCacheMaxEntries
+
+	first, err := compileRegexCached("cache-reuse-pattern")
+	if err != nil {
+		t.Fatalf("compileRegexCached returned error: %v", err)
+	}
+	reused, err := compileRegexCached("cache-reuse-pattern")
+	if err != nil {
+		t.Fatalf("compileRegexCached returned error: %v", err)
+	}
+	if first != reused {
+		t.Fatal("compileRegexCached did not reuse the compiled regexp")
+	}
+
+	for i := 0; i < maxEntries*2; i++ {
+		pattern := fmt.Sprintf("cache-pattern-%d", i)
+		if _, err := compileRegexCached(pattern); err != nil {
+			t.Fatalf("compileRegexCached(%q) returned error: %v", pattern, err)
+		}
+	}
+
+	regexCacheMu.Lock()
+	entryCount := len(regexCache)
+	regexCacheMu.Unlock()
+	if entryCount > maxEntries {
+		t.Errorf("regex cache has %d entries, maximum is %d", entryCount, maxEntries)
+	}
+}
+
 func TestMatchValues(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -76,9 +141,20 @@ func TestMatchValues(t *testing.T) {
 	}{
 		{"equal_match", "test", "test", "equal", true},
 		{"equal_mismatch", "test", "other", "equal", false},
+		{"equal_both_nil", nil, nil, "equal", false},
+		{"equal_from_nil", nil, "test", "equal", false},
+		{"equal_to_nil", "test", nil, "equal", false},
 		{"equal_as_strings", 42, "42", "equal_as_strings", true},
+		{"equal_as_strings_both_nil", nil, nil, "equal_as_strings", false},
+		{"to_contains_from_nil_from", nil, "existing", "to_contains_from", false},
+		{"to_contains_from_nil_to", "existing", nil, "to_contains_from", false},
+		{"to_contains_from_subset", map[string]interface{}{"app": "web"}, map[string]interface{}{"app": "web", "tier": "fe"}, "to_contains_from", true},
+		{"to_contains_from_nested_nil_mismatch", map[string]interface{}{"app": nil}, map[string]interface{}{"app": "web"}, "to_contains_from", false},
 		{"not_null_both", "a", "b", "not_null", true},
 		{"not_null_nil", nil, "b", "not_null", false},
+		{"not_null_both_nil", nil, nil, "not_null", false},
+		{"unknown_strategy_equal_values", "a", "a", "not_nul", false},
+		{"unknown_strategy_nil_values", nil, nil, "not_nul", false},
 	}
 
 	for _, tt := range tests {
@@ -355,4 +431,3 @@ func TestCanonicalSeedTypedStructIsAddressIndependent(t *testing.T) {
 		t.Fatalf("canonicalSeed leaked pointer addresses for typed struct:\n  a=%s\n  b=%s", a, b)
 	}
 }
-

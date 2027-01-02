@@ -163,12 +163,18 @@ module.exports = {
 };
 ```
 
-Three consequences worth knowing:
+Four consequences worth knowing:
 
 - **A missing key is a hard failure.** If a bundle `require()`s something absent from
   `resolve`, remote-component throws *"… does not exist in dependencies"* and the extension
   does not mount. Adding a new third-party dependency to an extension therefore requires a
   matching entry here.
+- **The `@mui/icons-material` root is a curated subset.** It provides only the icons listed
+  under that key, not the whole package. Any other icon imported from the package root is
+  `undefined` in the extension, with no resolver error. Add the icon to that entry and to the
+  snapshot in `ui/__tests__/architecture/remote-icons-entry.test.ts`, which must match it
+  exactly, or import the icon by path (`@mui/icons-material/<Name>`) with a matching per-icon
+  key.
 - **CSS subpath imports need stub entries.** Bundles do side-effect-only imports such as
   `require('@xterm/xterm/css/xterm.css')`. The actual stylesheets are injected globally in
   `ui/pages/_app.tsx`, so the config maps those subpaths to `{}` — a key must exist or the
@@ -222,7 +228,7 @@ unrelated store update.
 | Group | Keys |
 | --- | --- |
 | Contract | `contractVersion` |
-| Components | `PatternServiceFormCore`, `InfoModal`, `ViewInfoModal`, `ExportModal`, `GenericRJSFModal`, `RJSForm`, `TypingFilter`, `CreateModelModal`, `ImportModelModal`, `ValidateDesign`, `DryRunDesign`, `DeployStepper`, `UnDeployStepper`, `MesheryPerformanceComponent`, `StructuredDataFormatter`, `RelationshipEvaluationResponseFormatter`, `ThemeTogglerCore`, `_PromptComponent` |
+| Components | `PatternServiceFormCore`, `InfoModal`, `ViewInfoModal`, `ExportModal`, `GenericRJSFModal`, `RJSForm`, `TypingFilter`, `CreateModelModal`, `ImportModelModal`, `ValidateDesign`, `DryRunDesign`, `DryRunStepper`, `DeployStepper`, `UnDeployStepper`, `MesheryPerformanceComponent`, `StructuredDataFormatter`, `RelationshipEvaluationResponseFormatter`, `ThemeTogglerCore`, `_PromptComponent` |
 | Hooks | `hooks.CAN`, `hooks.useHasPermission`, `hooks.useFilterK8sContexts`, `hooks.useDynamicComponent`, and `useNotificationHook` at top level |
 | State | `providerCapabilities`, `selectedK8sContexts`, `currentOrganization`, `mesheryStore` |
 | Callbacks | `openWorkspaceModal`, `openRegistryModal`, `SetCurrentLoadedResourceInOrgWorkspaceSession` |
@@ -249,13 +255,13 @@ store exposure the same way.
 **`ProviderUiAccessControlClass` is a class, not an instance.** The host passes the class;
 the extension constructs it with the raw `/api/provider/capabilities` payload
 (`new CapabilitiesRegistryClass(capabilitiesRegistry)`). `ProviderUiAccessControl`
-(`ui/utils/disabledComponents.js`) answers the provider-driven questions —
+(`ui/utils/disabledComponents.ts`) answers the provider-driven questions —
 `isNavigatorComponentEnabled`, `isHeaderComponentEnabled`, `isExtensionComponentEnabled` —
 which in a restricted (playground) environment walk `restrictedAccess.allowedComponents` to
 decide whether a given piece of UI may render at all.
 
-**`ValidateDesign`, `DryRunDesign`, `DeployStepper` and `UnDeployStepper` deep-link each
-error by default.** Their `canNavigateToErrors` prop defaults to `true`: each listed error
+**`ValidateDesign`, `DryRunDesign`, `DryRunStepper`, `DeployStepper` and `UnDeployStepper`
+deep-link each error by default.** Their `canNavigateToErrors` prop defaults to `true`: each listed error
 is a link (a keyboard-operable `role="button"`) that sends `TAP_ON_ERROR` to the
 `validationMachine` it was given, and the machine emits it to the embedding designer.
 Kanvas Designer listens for that event on the injected `designValidationMachine` and opens
@@ -265,6 +271,10 @@ designer to navigate into, so they pass `canNavigateToErrors={false}` and render
 plain text (`ui/components/designs/patterns/design-lifecycle-handlers.tsx`). The
 presentational `ValidationResults` and `FormatDryRunResponse`, which the notification center
 renders for stored events, default to `false`.
+
+Dry run results open in the **Compatibility Matrix** view when the server returns a dry run
+response, and errors there are not links. To navigate from a component error, switch to
+**List View**.
 
 Never infer navigability from the validator's state. It was once derived from the schema
 validator's `returnAddress`, which names who receives validation *replies*, not who handles
@@ -620,13 +630,14 @@ is indistinguishable from an event nobody receives.
 | --- | --- | --- |
 | Extension area is blank, no console error | Bundle has no CommonJS default export | The host's own error panel now reports this; rebuild with `output.library.type = "commonjs2"` |
 | React: *"Element type is invalid … got: undefined"* | Same as above, from an older host, or a double-wrapped injected component | Bundle export shape; `normalizeInjectedValue` on the extension side |
+| React: *"Element type is invalid … got: undefined"* where an icon should render | Icon imported from the `@mui/icons-material` root but not listed in the host's entry | [The shared runtime](#the-shared-runtime) |
 | *"… does not exist in dependencies"* | Bundle `require()`s a package absent from the shared runtime | `ui/remote-component.config.js` |
 | "Invalid hook call" inside the extension | Two React copies — the bundle shipped its own instead of externalizing it | Extension build config; `resolve.react` in the shared runtime |
 | A host action does nothing in the extension | Event literal renamed on one side, or published while the extension was unmounted | `MESHERY_EXTENSION_EVENT`; the `isExtensionOpen()` guard |
 | An injected value is `undefined` in the extension | Capability renamed or dropped, or missing from the `useMemo` deps | `buildExtensionInjectProps`; run the gate test |
 | A feature works locally, fails in CI | `node_modules/@sistent/sistent` overwritten with a local dist | Re-run `npm ci` and retest |
 | Validation or dry-run errors in Kanvas Designer do not open the failing component | A host caller passed `canNavigateToErrors={false}`, or the designer stopped listening for `TAP_ON_ERROR` on `designValidationMachine` | `ValidateDesign.tsx`, `DryRun.tsx`; `validationUiEventsListener` in Kanvas |
-| Permission-gated UI misbehaves | `ProviderUiAccessControl` constructed from the wrong payload | `ui/utils/disabledComponents.js`; `capabilitiesRegistry` vs `providerCapabilities` |
+| Permission-gated UI misbehaves | `ProviderUiAccessControl` constructed from the wrong payload | `ui/utils/disabledComponents.ts`; `capabilitiesRegistry` vs `providerCapabilities` |
 
 ## File reference
 
@@ -641,7 +652,7 @@ is indistinguishable from an event nobody receives.
 | `ui/store/index.ts` | Subscribes the Redux store to `DispatchToMesheryStore`. |
 | `ui/store/slices/mesheryUi.ts` | Publishes `K8sContextsUpdated`. |
 | `ui/utils/can.ts` | Wires `createCanShow` to the bus for permission/capability events. |
-| `ui/utils/disabledComponents.js` | `ProviderUiAccessControl` — provider-driven UI gating. |
+| `ui/utils/disabledComponents.ts` | `ProviderUiAccessControl` — provider-driven UI gating. |
 | `@sistent/sistent` → `mesheryExtensionContract` | The contract itself. Authoritative. |
 | `meshery-extensions/ui/src/App.tsx` | Extension-side entry point; destructures `injectProps`. |
 | `meshery-extensions/ui/src/globals/mesherySdk.ts` | Extension-side accessors and local typing of the contract. |

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createActor } from 'xstate';
+import { createActor, waitFor } from 'xstate';
 
 // designValidator pulls in `@/rtk-query/meshModel`, `@/rtk-query/design`, and
 // `@/rtk-query/utils` which transitively boot the redux store + RTK query API
@@ -25,6 +25,7 @@ vi.mock('@/utils/utils', () => ({
 }));
 
 import { getComponentDefinition } from '@/rtk-query/meshModel';
+import { initiateQuery } from '@/rtk-query/utils';
 import { processDesign } from '@/utils/utils';
 import {
   designValidationMachine,
@@ -347,4 +348,180 @@ describe('designValidationMachine TAP_ON_ERROR', () => {
     expect(listener).toHaveBeenCalledTimes(1);
     actor.stop();
   });
+});
+
+describe('designValidationMachine relay errors', () => {
+  afterEach(() => {
+    vi.mocked(getComponentDefinition).mockReset();
+    vi.mocked(processDesign).mockReset();
+    vi.mocked(processDesign).mockImplementation(() => ({ components: [] }));
+    vi.restoreAllMocks();
+  });
+
+  it('logs a rejected component lookup at error level and returns to idle', async () => {
+    const failure = new Error('component definition lookup failed');
+    vi.mocked(getComponentDefinition).mockRejectedValueOnce(failure);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const actor = createActor(designValidationMachine).start();
+
+    try {
+      actor.send(
+        designValidatorCommands.validateDesignComponent({
+          component: {
+            id: 'c-1',
+            component: { kind: 'Deployment', version: 'apps/v1' },
+            modelReference: { name: 'kubernetes' },
+          },
+          returnAddress: 'addr-1',
+        }),
+      );
+      expect(actor.getSnapshot().matches('validateComponentSchema')).toBe(true);
+
+      await waitFor(actor, (state) => state.matches('idle'), { timeout: 1000 });
+
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        'error while relaying validateComponentSchema',
+        expect.objectContaining({ error: failure }),
+      );
+    } finally {
+      actor.stop();
+    }
+  });
+
+  it('logs a failed whole-design preparation at error level and returns to idle', async () => {
+    const failure = new Error('design preparation failed');
+    vi.mocked(processDesign).mockImplementationOnce(() => {
+      throw failure;
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const actor = createActor(designValidationMachine).start();
+
+    try {
+      actor.send(
+        designValidatorCommands.validateDesignSchema({
+          design: { components: [] },
+          returnAddress: 'addr-2',
+        }),
+      );
+      expect(actor.getSnapshot().matches('validateDesignSchema')).toBe(true);
+
+      await waitFor(actor, (state) => state.matches('idle'), { timeout: 1000 });
+
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        'error while relaying validateDesignSchema',
+        expect.objectContaining({ error: failure }),
+      );
+    } finally {
+      actor.stop();
+    }
+  });
+});
+
+describe('designValidationMachine DRY_RUN_DESIGN', () => {
+  afterEach(() => {
+    vi.mocked(getComponentDefinition).mockReset();
+    vi.mocked(processDesign).mockReset();
+    vi.mocked(processDesign).mockImplementation(() => ({ components: [] }));
+    vi.mocked(initiateQuery).mockReset();
+  });
+
+  // The Dry Run step follows ValidateDesign in the stepper, so it can be reached
+  // while the machine is still loading component definitions.
+  it('runs a dry run requested while a design validation is resolving', async () => {
+    vi.mocked(processDesign).mockImplementation(() => ({
+      components: [
+        {
+          component: { kind: 'Deployment', version: 'apps/v1' },
+          modelReference: { name: 'kubernetes' },
+        },
+      ],
+    }));
+    vi.mocked(getComponentDefinition).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(initiateQuery).mockResolvedValue({ data: {} });
+
+    const actor = createActor(designValidationMachine).start();
+    actor.send(designValidatorCommands.validateDesignSchema({ design: { components: [] } }));
+    actor.send(
+      designValidatorCommands.dryRunDesignDeployment({
+        design: { id: 'd-1' },
+        k8sContexts: ['ctx-1'],
+        includeDependencies: false,
+      }),
+    );
+
+    await vi.waitFor(() =>
+      expect(initiateQuery).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ selectedK8sContexts: ['ctx-1'], dryRun: true }),
+      ),
+    );
+    expect(actor.getSnapshot().matches('validateDesignSchema')).toBe(true);
+    actor.stop();
+  });
+
+  it('keeps the newer results when a second request arrives while one is pending', async () => {
+    const pending: ((value: unknown) => void)[] = [];
+    vi.mocked(initiateQuery).mockImplementation(
+      () => new Promise((resolve) => pending.push(resolve)),
+    );
+    const failureIn = (contextId: string) => ({
+      data: { dryRunResponse: { web: { [contextId]: { success: false } } } },
+    });
+    const dryRun = (contextId: string) =>
+      designValidatorCommands.dryRunDesignDeployment({
+        design: { id: 'd-1' },
+        k8sContexts: [contextId],
+        includeDependencies: false,
+      });
+
+    const actor = createActor(designValidationMachine).start();
+    actor.send(dryRun('ctx-old'));
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    actor.send(dryRun('ctx-new'));
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+
+    // The older response arrives last, the order that could overwrite the newer one.
+    pending[1](failureIn('ctx-new'));
+    pending[0](failureIn('ctx-old'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const results = actor.getSnapshot().context.dryRunValidator.getSnapshot()
+      .context.validationResults;
+    expect(results[0].contextId).toBe('ctx-new');
+    actor.stop();
+  });
+});
+
+describe('designValidationMachine VALIDATE_DESIGN_SCHEMA', () => {
+  afterEach(() => {
+    vi.mocked(getComponentDefinition).mockReset();
+    vi.mocked(processDesign).mockReset();
+    vi.mocked(processDesign).mockImplementation(() => ({ components: [] }));
+  });
+
+  const component = {
+    id: 'c-1',
+    component: { kind: 'Deployment', version: 'apps/v1' },
+    modelReference: { name: 'kubernetes' },
+  };
+
+  it.each(['design', 'component'])(
+    'takes a new design while a %s lookup is still pending',
+    (pendingType) => {
+      vi.mocked(processDesign).mockImplementation(() => ({ components: [component] }));
+      vi.mocked(getComponentDefinition).mockImplementation(() => new Promise(() => {}));
+
+      const actor = createActor(designValidationMachine).start();
+      actor.send(
+        pendingType === 'design'
+          ? designValidatorCommands.validateDesignSchema({ design: { id: 'design-a' } })
+          : designValidatorCommands.validateDesignComponent({ component }),
+      );
+      actor.send(designValidatorCommands.validateDesignSchema({ design: { id: 'design-b' } }));
+
+      expect(actor.getSnapshot().matches('validateDesignSchema')).toBe(true);
+      expect(processDesign).toHaveBeenLastCalledWith({ id: 'design-b' });
+      actor.stop();
+    },
+  );
 });

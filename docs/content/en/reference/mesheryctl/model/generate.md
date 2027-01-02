@@ -14,7 +14,10 @@ Generate models from a file
 
 ## Synopsis
 
-Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name
+Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name.
+
+For CSV input, omit --model to generate all publishable models. To generate one model,
+pass its name with --model or -m. Empty or whitespace-only names are rejected.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>

@@ -85,10 +85,12 @@ type MesheryCloneFilterRequestBody struct {
 // cross-repo coordination is tracked as part of the per-resource
 // Phase 3 migration for filter.
 type MesheryFilterRequestBody struct {
-	URL        string                `json:"url,omitempty"`
-	Path       string                `json:"path,omitempty"`
-	Save       bool                  `json:"save,omitempty"`
-	Config     string                `json:"config,omitempty"`
+	URL  string `json:"url,omitempty"`
+	Path string `json:"path,omitempty"`
+	Save bool   `json:"save,omitempty"`
+	// Config is nil when the request omits it, so a save that updates an
+	// existing filter without sending a configuration keeps the stored one.
+	Config     *string               `json:"config,omitempty"`
 	FilterData *MesheryFilterPayload `json:"filterData,omitempty"`
 }
 

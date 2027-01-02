@@ -2,12 +2,16 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 
 	"github.com/meshery/meshery/server/models"
 	"github.com/sirupsen/logrus"
 )
+
+const maxServerEventConfigurationPayloadSize = 1 << 20 // 1MB
 
 type LogLevelResponse struct {
 	// Status of the operation (success/error)
@@ -78,46 +82,71 @@ func (h *Handler) ServerEventConfigurationHandler(w http.ResponseWriter, req *ht
 	}
 }
 
+func (h *Handler) currentEventLogLevel() string {
+	if h == nil || h.log == nil {
+		return ""
+	}
+	return h.log.GetLevel().String()
+}
+
+func (h *Handler) writeLogLevelError(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	if err := json.NewEncoder(w).Encode(LogLevelResponse{
+		Status:    "error",
+		LogLevel:  h.currentEventLogLevel(),
+		Available: getAvailableLogLevels(),
+	}); err != nil {
+		h.logErr(err)
+	}
+}
+
 func (h *Handler) ServerEventConfigurationSet(w http.ResponseWriter, req *http.Request,
 	prefObj *models.Preference, user *models.User, provider models.Provider) {
 
-	var logLevelReq LogLevelRequest
-	if err := json.NewDecoder(req.Body).Decode(&logLevelReq); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		if err := json.NewEncoder(w).Encode(LogLevelResponse{
-			Status:    "error",
-			LogLevel:  h.log.GetLevel().String(),
-			Available: getAvailableLogLevels(),
-		}); err != nil {
-			h.log.Error(err)
+	if req == nil || req.Body == nil {
+		h.writeLogLevelError(w)
+		return
+	}
+	defer func() {
+		_ = req.Body.Close()
+	}()
+
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxServerEventConfigurationPayloadSize))
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			h.logErr(ErrRequestBody(err))
+			writeMeshkitError(w, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
 		}
+		h.writeLogLevelError(w)
+		return
+	}
+
+	var logLevelReq LogLevelRequest
+	if err := json.Unmarshal(body, &logLevelReq); err != nil {
+		h.writeLogLevelError(w)
 		return
 	}
 
 	requestedLevel := strings.ToLower(strings.TrimSpace(logLevelReq.LogLevel))
 	level, err := logrus.ParseLevel(requestedLevel)
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		if err := json.NewEncoder(w).Encode(LogLevelResponse{
-			Status:    "error",
-			LogLevel:  h.log.GetLevel().String(),
-			Available: getAvailableLogLevels(),
-		}); err != nil {
-			h.log.Error(err)
-		}
+		h.writeLogLevelError(w)
 		return
 	}
 
-	h.log.SetLevel(level)
+	if h != nil && h.log != nil {
+		h.log.SetLevel(level)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(LogLevelResponse{
 		Status:    "success",
 		LogLevel:  level.String(),
 		Available: getAvailableLogLevels(),
 	}); err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 	}
 }
 
@@ -126,9 +155,9 @@ func (h *Handler) ServerEventConfigurationGet(w http.ResponseWriter, req *http.R
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(LogLevelResponse{
-		LogLevel:  h.log.GetLevel().String(),
+		LogLevel:  h.currentEventLogLevel(),
 		Available: getAvailableLogLevels(),
 	}); err != nil {
-		h.log.Error(err)
+		h.logErr(err)
 	}
 }

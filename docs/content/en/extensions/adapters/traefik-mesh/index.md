@@ -15,7 +15,7 @@ aliases:
 - /extensibility/adapters/traefik-mesh
 ---
 
-### Sample Applications
+## Sample Applications
 
 The Meshery Adapter for Traefik Mesh includes some sample applications operations. Meshery can be used to deploy any of these sample applications.
 

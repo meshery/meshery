@@ -5,7 +5,7 @@ categories: [contributing]
 ---
 
 {{% alert color="info" title="Important" %}}
-Before contributing, please review the [Documentation Contribution Flow](https://github.com/meshery/meshery/blob/master/CONTRIBUTING.md#documentation-contribution-flow).
+Before contributing, please review the [General Contribution Flow]({{< ref "project/contributing/_index.md" >}}#general-contribution-flow).
 {{% /alert %}}
 
 Use the following steps to set up your development environment depending on your Operating System of choice, fork the repository, install dependencies and run the site locally.  You can then make changes, test locally, sign-off and commit, and push the changes made for review.
@@ -26,7 +26,7 @@ Meshery documentation is built using the following components:
 ## Set up your development environment
 
 {{% alert color="info" title="Hugo" %}}
-The Meshery Docs site is built using Hugo - a fast static site generator. Hugo is installed automatically as an npm dependency, so you only need Node.js and Go installed on your system.
+The Meshery Docs site is built using Hugo - a fast static site generator. Hugo is installed automatically as an npm dependency, so you only need Node.js, Go, and Dart Sass installed on your system.
 {{% /alert %}}
 
 ### Prerequisites
@@ -36,6 +36,10 @@ The following tools are required to build and run the Meshery documentation site
 - [Node.js](https://nodejs.org/) (LTS recommended)
 - [Go](https://go.dev/dl/) (required for Hugo modules)
 - [Dart Sass](https://gohugo.io/functions/css/sass/#dart-sass) (required to transpile the site's stylesheets)
+
+{{% alert color="light" title="Note" %}}
+The commands below use `make`. If `make` is not available on your system (for example, on Windows), run `npm install` in place of `make setup` and `npm run site` in place of `make site`.
+{{% /alert %}}
 
 {{% alert color="light" title="Note" %}}
 In case of any installation issues, use the [discussion forum](https://discuss.meshery.io/).
@@ -65,6 +69,33 @@ In case of any installation issues, use the [discussion forum](https://discuss.m
   </div></pre>
 
   This runs `npm install`, which installs Hugo Extended and all other required dependencies.
+
+### Reduce the first download (optional)
+
+The first time you serve the site, Hugo downloads the full Git history of [layer5io/docs](https://github.com/layer5io/docs), which is about 2.3 GB. It shows only `downloading modules` while this runs, so it can look stuck.
+
+To avoid this, use a small local copy of the module. Run these commands from the _docs_ folder:
+
+```bash
+# Get only the needed folders, at the commit pinned in go.mod
+# (if go.mod pins a tagged release, such as v1.2.0, replace the checkout
+# line below with: git -C "$HOME/layer5-docs" checkout v1.2.0)
+git clone --filter=tree:0 --no-checkout https://github.com/layer5io/docs "$HOME/layer5-docs"
+git -C "$HOME/layer5-docs" sparse-checkout set assets/scss layouts
+git -C "$HOME/layer5-docs" checkout "$(awk '/layer5io\/docs/ {print $2}' go.mod | cut -d- -f3)"
+
+# Use the local copy, without changing go.mod
+export GOWORK="$HOME/layer5-docs/go.work"
+go work init .
+go work edit -replace github.com/layer5io/docs="$HOME/layer5-docs"
+unset GOWORK
+```
+
+Then set this variable in each terminal where you build or serve the site:
+
+```bash
+export HUGO_MODULE_WORKSPACE="$HOME/layer5-docs/go.work"
+```
 
 ### Serve the site
 
@@ -126,13 +157,13 @@ Gitpod will automatically clone and open the repository for you in a browser-bas
   </code>
   </div></pre>
 
-You should be able to access the site on port `1313`. If you want to access it in your localhost read the [docs for port-forwarding using ssh](https://www.gitpod.io/docs/configure/workspaces/ports#local-port-forwarding-via-ssh).
+You should be able to access the site on port `1313`. If you want to access it in your localhost, read the [docs for port-forwarding using ssh](https://www.gitpod.io/docs/configure/workspaces/ports#local-port-forwarding-via-ssh).
 
 ### Using GitHub Codespaces
 
 - Ensure you have an account on <a href="https://www.github.com/" class="meshery-light">GitHub</a>
 - Open your forked Meshery repository on GitHub.
-- Click on the "**Code**" button of your forked repository it will give you the option to open the project in GitHub Codespaces.
+- Click on the "**Code**" button of your forked repository; it will give you the option to open the project in GitHub Codespaces.
 
 {{% alert color="dark" title="About GitHub Codespaces" %}}
 GitHub Codespaces will automatically clone and open the repository for you in a browser-based version of Visual Studio Code. It comes with pre-installed tools which are quite helpful to spin up the development environment for [Meshery](https://github.com/meshery/meshery).
@@ -153,7 +184,7 @@ GitHub Codespaces will automatically clone and open the repository for you in a 
   </code>
   </div></pre>
 
-You should be able to access the site on port `1313`. If you want to access it in your localhost just click the `code` button on your forked repository and select open with Visual Studio Code under your GitHub Codespace this will launch a GitHub Codespace instance in your local machine and connects with the remote GitHub Codespace environment after that run `cd docs` then `make setup && make site` and it will start the development server on port `1313`.
+You should be able to access the site on port `1313`. If you want to access it in your localhost, click the `code` button on your forked repository and select open with Visual Studio Code under your GitHub Codespace. This launches a GitHub Codespace instance on your local machine and connects it to the remote GitHub Codespace environment. After that, run `cd docs` and then `make setup && make site` to start the development server on port `1313`.
 
 ### Make Necessary Changes
 - Make changes as required based on the issue you are solving.
@@ -277,18 +308,19 @@ The following is a concise summary of the steps to contribute to Meshery documen
 5. Add redirect link on the old page (only when a new page is created that replaces the old page). In Hugo, use the `aliases` frontmatter field.
 6. Run site locally to preview changes.
    `make site`
+   Once you open the pull request, CI also builds a preview and comments its link on the pull request (`https://meshery.github.io/docs-preview/pr-preview/pr-<number>/`).
 7. Commit, [sign-off]({{< ref "project/contributing/_index.md" >}}), and push changes to your remote branch.
    `git push origin <my-changes>`
 8. Open a pull request (in your web browser) against the repo: https://github.com/meshery/meshery.
 
-### Navigation Table of Contents in Sidebar (toc)
+### Navigation Sidebar
 
 The sidebar is generated from the content tree under `content/en/`. There is no navigation data file to edit: a page appears in the sidebar because of where its file lives.
 
 - A directory with an `_index.md` is a **section**. It shows as a parent entry in the sidebar.
 - Pages and subdirectories inside that directory show as its children. Nesting directories nests sidebar entries.
 
-For example, these files:
+For example, these files, with each `title` set to the label shown below:
 
 ```
 content/en/group1/_index.md
@@ -310,14 +342,15 @@ produce this sidebar:
       Thing 3
 ```
 
-Use front matter to control how a page or section is listed:
+Use front matter to control how a page or section is listed. `layouts/partials/sidebar-nav-tree.html` prints `.LinkTitle` and sorts siblings by `weight`, then by title.
 
 | Field | Effect |
 |---|---|
-| `title` | The sidebar label, unless `linkTitle` is set. |
+| `title` | The sidebar label, unless `linkTitle` is set. Also the page heading. |
 | `linkTitle` | A shorter label for the sidebar. The page heading still uses `title`. |
 | `weight` | Order within the parent section, lowest first. Entries with the same weight are sorted by title. An entry with no weight counts as `0`, so it sorts after negative weights and before positive ones. |
-| `toc_hide: true` | Keeps the page or section out of the sidebar. The page is still published. |
+| `toc_hide: true` | Keeps the page or section out of the sidebar. The page is still published and reachable by URL. |
+| `manualLink` | Points the sidebar entry at another URL instead of the page itself. Use `manualLinkRelref` instead for a docs path; Hugo resolves it with `relref`. If both are set, `manualLink` wins. The visible label stays `linkTitle` or `title`. |
 
 ```yaml
 ---
@@ -327,7 +360,9 @@ weight: 20
 ---
 ```
 
-To add a page to the sidebar, create the Markdown file in the section it belongs to and set `weight` if its position matters. The sidebar itself is rendered by `layouts/partials/sidebar-tree.html`.
+To add a page to the sidebar, create the Markdown file in the section it belongs to and set `weight` if its position matters.
+
+`layouts/partials/sidebar-nav-tree.html` renders the tree. `layouts/partials/sidebar-tree.html` calls that partial. When the site has at least `sidebar_cache_limit` pages (2,000 by default; the published docs site does), `sidebar-tree.html` publishes the tree once as a fingerprinted `sidebar/nav-*.html`. `layouts/partials/sidebar.html` fetches that file, mounts it, and marks the current page active in the browser. Below the limit the same tree is rendered inline, and the active entry is marked during the build. A sidebar change therefore shows up on every page at once, and a page's own HTML does not grow with the size of the docs. See [Publishing Meshery Docs]({{< ref "project/contributing/build-and-release.md#publishing-meshery-docs" >}}) for why this matters.
 
 ### Alerts
 
@@ -387,12 +422,12 @@ Control image display in documentation pages using the following methods.
 
 Using the Markdown image syntax:
 
-{{< code code="[![Image Title](../../../assets/img/your-image.png)](../../../assets/img/your-image.png)" >}}
+{{< code code="[![Image Title](./images/your-image.png)](./images/your-image.png)" >}}
 
 This renders as:
 
-{{< code code=`<a href=\"/assets/img/your-image.png\">
-    <img src=\"/assets/img/your-image.png\" alt=\"Image Title\">
+{{< code code=`<a href="./images/your-image.png">
+    <img src="./images/your-image.png" alt="Image Title">
 </a>` >}}
 
 **Effect:**
@@ -404,8 +439,8 @@ This renders as:
 
 If you need to specify dimensions, use:
 
-{{< code code=`<a href=\"/assets/img/your-image.png\">
-    <img src=\"/assets/img/your-image.png\" style=\"width:500px; height:auto;\" alt=\"Image Title\">
+{{< code code=`<a href="./images/your-image.png">
+    <img src="./images/your-image.png" style="width:500px; height:auto;" alt="Image Title">
 </a>` >}}
 
 **Effect:**
@@ -425,27 +460,27 @@ You can include block quotes to emphasize text.
 
 Integration pages ([example]({{< ref "extensions/models/aws/index.md" >}})) are automatically generated, however, integration specific documentation is often needed.
 
-[modelscustominfo](https://github.com/meshery/meshery/tree/master/docs/data/modelscustominfo) collection holds custom markdown files. Follow these steps:
+The [modelscustominfo](https://github.com/meshery/meshery/tree/master/docs/data/modelscustominfo) directory holds this custom content as Hugo data files. Follow these steps:
 
-1. Create a file inside the `modelscustominfo` collection.
-2. Ensure the file includes frontmatter with the `title` key, set to the title of the integration.
+1. Create a YAML file in `docs/data/modelscustominfo/`.
+2. Name the file after the `title` of the model page, in lowercase, with spaces replaced by hyphens. The model page layouts look up the file using this key, and they keep every other character in the title, including punctuation, so match the title exactly apart from case and spaces.
+3. Put the content under a single `content` key. The value is HTML, and it is rendered on the model page below the list of components.
 
-The content that follows the frontmatter in this file will be automatically parsed and rendered on the integration page
+{{% alert color="warning" title="Use YAML, not Markdown" %}}
+Hugo reads every file in `data/` as a data file. A Markdown (`.md`) file in `data/modelscustominfo/` stops the whole site build with `unmarshal of format "" is not supported`.
+{{% /alert %}}
 
 Example:
 
-file: `modelscustominfo/aad.md`
+file: `data/modelscustominfo/aws-ec2.yml`
 
 ```yaml
----
-title: Azure Active Directory (AAD)
----
-<h2>Azure Active Directory (AAD)</h2>
-
+content: |
+  <h1>How to Deploy AWS EC2 Instances with Meshery</h1>
+  <p>Learn how to configure, deploy, and manage AWS EC2 instances using Meshery.</p>
 ```
 
-In this example, the heading "<b>Azure Active Directory</b>" will be displayed on the integration page:
-[Azure Active Directory Integration Page]({{< ref "extensions/models/aad-pod-identity/index.md" >}})
+The AWS EC2 model page has the title `AWS EC2`, so its file is `aws-ec2.yml`. The HTML in `content` is displayed on the [AWS EC2 Integration Page]({{< ref "extensions/models/aws-ec2-controller/index.md" >}}).
 
 ### Suggested Reading
 

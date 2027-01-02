@@ -153,6 +153,25 @@ describe('VersionedModelComponentTree', () => {
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'error' }));
   });
 
+  it.each([
+    [
+      'the reason from the API error',
+      { status: 500, data: { error: 'database unavailable' } },
+      'There was an error fetching components data: database unavailable',
+    ],
+    [
+      'no reason when the error has none',
+      { status: 500, data: {} },
+      'There was an error fetching components data',
+    ],
+  ])('shows %s', (_name, error, message) => {
+    queryReturn = { data: { components: [] }, isLoading: false, isError: true, error };
+
+    render(<VersionedModelComponentTree {...baseProps} />);
+
+    expect(notify).toHaveBeenCalledWith({ message, event_type: 'error' });
+  });
+
   it('syncs showDetailsData when route UUID matches model.version path', () => {
     queryReturn = {
       data: { components: [{ id: 'c1', displayName: 'X' }] },

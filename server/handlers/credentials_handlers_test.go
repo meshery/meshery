@@ -649,3 +649,178 @@ func TestDeleteUserCredential_NilProvider_ReturnsInternalServerError(t *testing.
 		t.Fatalf("expected %s, got %s", ErrNilProviderCode, decoded.Code)
 	}
 }
+
+// TestSaveAndUpdateUserCredential_RejectUnsafeKubeCredential pins issue #24218:
+// a Kubernetes credential secret must not carry an exec plugin, an
+// auth-provider or a certificate, key or token file path, in either the
+// canonical {auth, cluster} shape or the legacy {credentialName, secret} wrapper.
+// The provider must never see it, and the response must not echo the command or
+// the path.
+func TestSaveAndUpdateUserCredential_RejectUnsafeKubeCredential(t *testing.T) {
+	cluster := `"cluster":{"name":"c","cluster":{"server":"https://127.0.0.1:1"}}`
+	secrets := map[string]string{
+		"exec":                `{"auth":{"name":"u","user":{"exec":{"apiVersion":"client.authentication.k8s.io/v1","command":"leak-cmd","args":["/leak/path"]}}},` + cluster + `}`,
+		"auth-provider":       `{"auth":{"name":"u","user":{"auth-provider":{"name":"oidc"}}},` + cluster + `}`,
+		"tokenFile":           `{"auth":{"name":"u","user":{"tokenFile":"/leak/path"}},` + cluster + `}`,
+		"client-key":          `{"auth":{"name":"u","user":{"client-key":"/leak/path"}},` + cluster + `}`,
+		"ca path":             `{"auth":{"name":"u","user":{"token":"t"}},"cluster":{"name":"c","cluster":{"server":"https://k","certificate-authority":"/leak/path"}}}`,
+		"legacy wrapper exec": `{"credentialName":"x","secret":{"auth":{"name":"u","user":{"exec":{"apiVersion":"client.authentication.k8s.io/v1","command":"leak-cmd"}}},` + cluster + `}}`,
+	}
+	for name, secret := range secrets {
+		for _, method := range []string{http.MethodPost, http.MethodPut} {
+			t.Run(name+" "+method, func(t *testing.T) {
+				body := `{"id":"abcdefab-abcd-abcd-abcd-abcdefabcdef","name":"k","type":"kubernetes","secret":` + secret + `}`
+				h := newTestHandler(t, map[string]models.Provider{}, "")
+				p := newCredentialSpyProvider()
+				req := httptest.NewRequest(method, "/api/integrations/credentials", bytes.NewBufferString(body))
+				req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+				rec := httptest.NewRecorder()
+				user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+				if method == http.MethodPost {
+					h.SaveUserCredential(rec, req, nil, user, p)
+				} else {
+					h.UpdateUserCredential(rec, req, nil, user, p)
+				}
+
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("status = %d, want 400 (body=%q)", rec.Code, rec.Body.String())
+				}
+				if p.observedSave.Load() != nil || p.observedUpdate.Load() != nil {
+					t.Fatalf("the provider was asked to store an unsafe credential")
+				}
+				if strings.Contains(rec.Body.String(), "leak-cmd") || strings.Contains(rec.Body.String(), "/leak/path") {
+					t.Fatalf("response echoes the credential: %s", rec.Body.String())
+				}
+				if got := decodeErrorBody(t, rec.Body.Bytes()).Code; got != models.ErrUnsafeKubeCredentialCode {
+					t.Fatalf("error code = %q, want %q", got, models.ErrUnsafeKubeCredentialCode)
+				}
+			})
+		}
+	}
+
+	t.Run("embedded data is stored", func(t *testing.T) {
+		body := `{"name":"k","type":"kubernetes","secret":{"auth":{"name":"u","user":{"token":"t","client-key-data":"Yg=="}},` + cluster + `}}`
+		h := newTestHandler(t, map[string]models.Provider{}, "")
+		p := newCredentialSpyProvider()
+		req := httptest.NewRequest(http.MethodPost, "/api/integrations/credentials", bytes.NewBufferString(body))
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+		rec := httptest.NewRecorder()
+		h.SaveUserCredential(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, p)
+		if rec.Code != http.StatusCreated || p.observedSave.Load() == nil {
+			t.Fatalf("status = %d, saved = %v (body=%q)", rec.Code, p.observedSave.Load() != nil, rec.Body.String())
+		}
+	})
+}
+
+// TestGetUserCredentials_RejectsNonNumericPaging pins that an unparsable
+// `page` or `pageSize` is a 400 instead of being silently read as zero and
+// replaced by the defaults. The discarded strconv.Atoi errors made malformed
+// requests look like page 0 with the default page size.
+func TestGetUserCredentials_RejectsNonNumericPaging(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		query     string
+		wantParam string
+		wantValue string
+	}{
+		{"non-numeric page", "page=abc", "page", "abc"},
+		{"non-numeric pageSize", "page=1&pageSize=xyz", "pageSize", "xyz"},
+		{"non-numeric page_size", "page=1&page_size=xyz", "page_size", "xyz"},
+		{"non-numeric legacy alias next to pageSize", "pageSize=20&page_size=xyz", "page_size", "xyz"},
+		{"non-numeric deprecated pagesize", "page=1&pagesize=abc", "pagesize", "abc"},
+		{"non-numeric pagesize next to pageSize", "pageSize=20&pagesize=abc", "pagesize", "abc"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			p := newCredentialSpyProvider()
+
+			req := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials?"+tc.query, nil)
+			rec := httptest.NewRecorder()
+
+			h.GetUserCredentials(rec, req, nil, &models.User{}, p)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			if got := p.observedList.Load(); got != nil {
+				t.Fatalf("provider was invoked with page/pageSize %v, want no call", *got)
+			}
+			body := decodeErrorBody(t, rec.Body.Bytes())
+			if body.Code != ErrInvalidPagingParamCode {
+				t.Fatalf("error code = %q, want %q (body=%q)", body.Code, ErrInvalidPagingParamCode, rec.Body.String())
+			}
+			wantLong := fmt.Sprintf("query parameter %q must be an integer, got %q", tc.wantParam, tc.wantValue)
+			if len(body.LongDescription) != 1 || body.LongDescription[0] != wantLong {
+				t.Fatalf("longDescription = %q, want [%q] (body=%q)", body.LongDescription, wantLong, rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestGetUserCredentials_PagingDefaultsAndPrecedence pins that empty paging
+// parameters still fall back to the defaults and that a valid camelCase
+// pageSize wins over a valid legacy page_size.
+func TestGetUserCredentials_PagingDefaultsAndPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		query        string
+		wantPage     int
+		wantPageSize int
+	}{
+		{"no paging parameters", "", 0, 10},
+		{"empty paging values", "page=&pageSize=", 0, 10},
+		{"valid page and pageSize", "page=2&pageSize=25", 2, 25},
+		{"pageSize wins over page_size", "pageSize=20&page_size=5", 0, 20},
+		{"deprecated pagesize is honoured", "pagesize=30", 0, 25},
+		{"pageSize wins over pagesize", "pageSize=20&pagesize=5", 0, 20},
+		{"zero pageSize falls back to default", "pageSize=0", 0, 10},
+		{"negative pageSize falls back to default", "pageSize=-5", 0, 10},
+		{"negative page is clamped to zero", "page=-1&pageSize=5", 0, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			p := newCredentialSpyProvider()
+
+			req := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials?"+tc.query, nil)
+			rec := httptest.NewRecorder()
+
+			h.GetUserCredentials(rec, req, nil, &models.User{}, p)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusOK, rec.Body.String())
+			}
+			got := p.observedList.Load()
+			if got == nil {
+				t.Fatal("provider GetUserCredentials was not invoked")
+			}
+			if got[0] != tc.wantPage || got[1] != tc.wantPageSize {
+				t.Fatalf("page/pageSize = %v, want [%d %d]", *got, tc.wantPage, tc.wantPageSize)
+			}
+		})
+	}
+}
+
+// TestGetUserCredentials_TruncatesEchoedPagingValue pins that a hostile long
+// value is not reflected back in full in the 400 response.
+func TestGetUserCredentials_TruncatesEchoedPagingValue(t *testing.T) {
+	long := strings.Repeat("a", 200)
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	p := newCredentialSpyProvider()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/integrations/credentials?pageSize="+long, nil)
+	rec := httptest.NewRecorder()
+
+	h.GetUserCredentials(rec, req, nil, &models.User{}, p)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+	raw := rec.Body.String()
+	if strings.Contains(raw, strings.Repeat("a", 33)) {
+		t.Fatalf("error body reflects more than 32 bytes of the input: %q", raw)
+	}
+	if !strings.Contains(raw, strings.Repeat("a", 32)+"...") {
+		t.Fatalf("error body does not carry the truncated value: %q", raw)
+	}
+}

@@ -100,11 +100,33 @@ vi.mock('./hooks', () => ({
 }));
 
 vi.mock('./MesheryTreeViewModel', () => ({
-  default: (props: any) => <div data-testid="models-tree" data-len={props.data.length} />,
+  default: (props: any) => (
+    <div
+      data-testid="models-tree"
+      data-len={props.data.length}
+      data-selected={JSON.stringify(props.selected)}
+    >
+      <button type="button" onClick={() => props.handleSelect(null, ['m1'])}>
+        select-m1
+      </button>
+      <button type="button" onClick={() => props.handleSelect(null, [])}>
+        clear-selection
+      </button>
+      <button type="button" onClick={() => props.handleSelect(null, '')}>
+        clear-selection-empty-string
+      </button>
+    </div>
+  ),
 }));
 
 vi.mock('./MesheryTreeViewRegistrants', () => ({
-  default: (props: any) => <div data-testid="registrants-tree" data-len={props.data.length} />,
+  default: (props: any) => (
+    <div
+      data-testid="registrants-tree"
+      data-len={props.data.length}
+      data-expanded={JSON.stringify(props.expanded)}
+    />
+  ),
 }));
 
 vi.mock('./ComponentTree', () => ({
@@ -212,6 +234,20 @@ describe('MesheryTreeView', () => {
     expect(expand).toBeDisabled();
   });
 
+  it('expands and collapses from the labeled toolbar buttons', async () => {
+    const user = userEvent.setup();
+    render(<MesheryTreeView {...makeProps({ view: 'Registrants' })} />);
+
+    await user.click(screen.getByRole('button', { name: 'Expand All' }));
+    expect(screen.getByTestId('registrants-tree')).toHaveAttribute(
+      'data-expanded',
+      '["m1","m1.1"]',
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Collapse All' }));
+    expect(screen.getByTestId('registrants-tree')).toHaveAttribute('data-expanded', '[]');
+  });
+
   it('routes via setSearchText when the search input changes', async () => {
     const setSearchText = vi.fn();
     render(<MesheryTreeView {...makeProps({ setSearchText })} />);
@@ -229,6 +265,36 @@ describe('MesheryTreeView', () => {
 
     rerender(<MesheryTreeView {...makeProps({ view: 'Relationships' })} />);
     expect(screen.queryByTestId('switch')).not.toBeInTheDocument();
+  });
+
+  it('clears selection without throwing or updating route when nodeIds is empty', async () => {
+    const user = userEvent.setup();
+    render(<MesheryTreeView {...makeProps({ view: 'Models' })} />);
+
+    await user.click(screen.getByRole('button', { name: 'select-m1' }));
+    expect(screen.getByTestId('models-tree')).toHaveAttribute('data-selected', '["m1"]');
+    expect(handleUpdateSelectedRoute).toHaveBeenCalledTimes(1);
+
+    handleUpdateSelectedRoute.mockClear();
+    await user.click(screen.getByRole('button', { name: 'clear-selection' }));
+
+    expect(screen.getByTestId('models-tree')).toHaveAttribute('data-selected', '[]');
+    expect(handleUpdateSelectedRoute).not.toHaveBeenCalled();
+  });
+
+  it('clears selection without updating route when nodeIds is an empty string', async () => {
+    const user = userEvent.setup();
+    render(<MesheryTreeView {...makeProps({ view: 'Models' })} />);
+
+    await user.click(screen.getByRole('button', { name: 'select-m1' }));
+    expect(screen.getByTestId('models-tree')).toHaveAttribute('data-selected', '["m1"]');
+    expect(handleUpdateSelectedRoute).toHaveBeenCalledTimes(1);
+
+    handleUpdateSelectedRoute.mockClear();
+    await user.click(screen.getByRole('button', { name: 'clear-selection-empty-string' }));
+
+    expect(screen.getByTestId('models-tree')).toHaveAttribute('data-selected', '[]');
+    expect(handleUpdateSelectedRoute).not.toHaveBeenCalled();
   });
 
   it('disables the Duplicates switch when there are no records', () => {

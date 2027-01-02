@@ -14,7 +14,7 @@ Search registered components
 
 ## Synopsis
 
-Search components registered in Meshery Server based on kind
+Search components registered in Meshery Server based on kind. The query text is required and cannot contain only whitespace. Leading and trailing whitespace is automatically trimmed.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -63,7 +63,7 @@ mesheryctl component search [query-text] [--page 1]
 <div class='codeblock'>
   -h, --help           help for search
   -p, --page int       (optional) List next set of components with --page (default = 1) (default 1)
-  -s, --pagesize int   (optional) List next set of components with --pagesize (default = 10) (default 10)
+  -s, --pagesize int   (optional) Number of components per page (default = 10) (default 10)
 
 </div>
 </pre>

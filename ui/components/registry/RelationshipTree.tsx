@@ -100,7 +100,7 @@ const RelationshipTree = ({
   // Top-level Relationships view — needs its own SimpleTreeView root.
   return (
     <SimpleTreeView
-      aria-label="controlled"
+      aria-label="Relationships"
       slots={{ collapseIcon: MinusSquare, expandIcon: PlusSquare, endIcon: DotSquare }}
       onExpandedItemsChange={handleToggle}
       onSelectedItemsChange={handleSelect}

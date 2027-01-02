@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { getFallbackImageBasedOnKind, normalizeStaticImagePath } from '../fallback';
+import {
+  getConnectionIconSrc,
+  getFallbackImageBasedOnKind,
+  normalizeStaticImagePath,
+} from '../fallback';
 
 describe('getFallbackImageBasedOnKind', () => {
   it('returns the meshery logo for the meshery kind', () => {
@@ -16,6 +20,39 @@ describe('getFallbackImageBasedOnKind', () => {
     expect(getFallbackImageBasedOnKind('istio')).toBeUndefined();
     expect(getFallbackImageBasedOnKind('')).toBeUndefined();
     expect(getFallbackImageBasedOnKind(undefined as unknown as string)).toBeUndefined();
+  });
+});
+
+describe('getConnectionIconSrc', () => {
+  it('prefers kindLogo over connectionMetadataState and static fallback', () => {
+    expect(
+      getConnectionIconSrc(
+        'kubernetes',
+        { kubernetes: { icon: 'static/img/from-def.svg' } },
+        'static/img/from-row.svg',
+      ),
+    ).toBe('/static/img/from-row.svg');
+  });
+
+  it('uses connectionMetadataState icon and encodes inline SVG definitions', () => {
+    const svg = '<svg viewBox="0 0 1 1"></svg>';
+    expect(getConnectionIconSrc('kubernetes', { kubernetes: { icon: svg } })).toBe(
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+    );
+  });
+
+  it('skips empty or placeholder values and falls back to the static per-kind icon', () => {
+    expect(getConnectionIconSrc('kubernetes', { kubernetes: { icon: 'null' } }, '   ')).toBe(
+      '/static/img/integrations/kubernetes.svg',
+    );
+    expect(getConnectionIconSrc('kubernetes', null)).toBe(
+      '/static/img/integrations/kubernetes.svg',
+    );
+  });
+
+  it('returns undefined when no definition or fallback exists for the kind', () => {
+    expect(getConnectionIconSrc('custom-kind', {})).toBeUndefined();
+    expect(getConnectionIconSrc(undefined, { kubernetes: { icon: 'foo.svg' } })).toBeUndefined();
   });
 });
 

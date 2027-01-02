@@ -33,15 +33,13 @@ Before using Telemetry, register at least one Grafana or Prometheus connection:
 1. Create a [Credential]({{< ref "concepts/logical/credentials.md" >}}) holding your Grafana API key / service-account token, or your Prometheus token (if your Prometheus requires authentication).
 2. [Register the connection]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}) of kind **Grafana** or **Prometheus**, pointing at the instance URL and selecting the credential.
 
-Once a connection reaches the **Connected** or **Registered** state, it becomes selectable in the Telemetry connection picker.
+A connection must be in the **Connected** state to be used by Telemetry (non-connected connections, such as **Registered**, **Disconnected**, or **Maintenance**, are rejected). If Charts or Metrics cannot load the connection list, select **Retry** to request it again.
 
 ## Shared controls
 
 Both Telemetry modes share a common set of controls:
 
-- **Connection picker** - choose which registered Grafana/Prometheus connection to view.
+- **Connection picker** - choose which connected Grafana/Prometheus connection to view.
 - **Connection status** - a live indicator pings the connection and shows whether it is reachable, along with the detected server version.
 - **Time range** - a relative time-range selector (from the last 5 minutes up to the last 7 days) applied to every panel.
 - **Refresh** - refresh on demand, or set an auto-refresh interval.
-
-All panels on a board or grid are loaded in a single batched request per refresh, keeping the view responsive even with many panels.

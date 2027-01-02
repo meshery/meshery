@@ -1,0 +1,24 @@
+# Which Models go into the benchmark, and how "newest version" is decided.
+schema: 1
+source:
+  repo: https://github.com/meshery/meshery
+  models_path: models
+
+# Version policy (see docs/version_and_snapshot_policy.md).
+#   highest-semver      : pick the highest semantic version found in each model's
+#                         model.json -> model.version (NOT the directory name).
+#   include_prerelease  : false -> ignore -alpha/-beta/-rc builds.
+# The highest version *including* pre-releases is always recorded next to the choice,
+# so a reviewer can see where the two policies disagree.
+version_policy:
+  rule: highest-semver
+  include_prerelease: false
+
+# Every model referenced by an expected component must be listed here.
+models:
+  - kubernetes
+  - kube-prometheus-stack
+  - aws-ec2-controller
+  - aws-rds-controller
+  - aws-iam-controller
+  - aws-lambda-controller

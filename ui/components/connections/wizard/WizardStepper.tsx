@@ -35,11 +35,12 @@ type WizardStepperProps = {
  */
 const WizardStepperInner = ({ steps, activeIndex, children }: WizardStepperProps) => {
   const stepper = useStepper({ steps });
+  const { setActiveStep } = stepper;
 
-  // `stepper.setActiveStep` is stable; re-run only when the target changes.
+  // `setActiveStep` is stable; re-run only when the target changes.
   useEffect(() => {
-    stepper.setActiveStep(activeIndex);
-  }, [activeIndex]);
+    setActiveStep(activeIndex);
+  }, [activeIndex, setActiveStep]);
 
   return <CustomizedStepper {...stepper}>{children}</CustomizedStepper>;
 };

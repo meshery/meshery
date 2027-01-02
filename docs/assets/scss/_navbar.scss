@@ -15,6 +15,26 @@ header {
   }
 }
 
+.docs-skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 11; // Above the fixed navbar.
+  padding: 0.5rem 1rem;
+  color: var(--color-secondary-dark);
+  background: var(--color-primary-light);
+  border-radius: 4px;
+
+  &:not(:focus) {
+    transform: translateY(calc(-100% - 1rem));
+  }
+
+  &:focus {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+}
+
 // Scroll behavior fixes
 html {
   scroll-padding-top: var(--navbar-height);

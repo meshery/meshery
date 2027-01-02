@@ -8,6 +8,14 @@ import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
 
+function parseServiceAttribute(value?: string | null) {
+  try {
+    return JSON.parse(value?.trim() || 'null');
+  } catch {
+    return null;
+  }
+}
+
 export const buildServiceColumns = ({
   switchView,
   meshSyncResources,
@@ -15,22 +23,8 @@ export const buildServiceColumns = ({
   connectionMetadataState,
   workloadType,
   ping,
-}) => ({
-  name: 'Service',
-  colViews: [
-    ['id', 'na'],
-    ['metadata.name', 'xs'],
-    ['apiVersion', 'na'],
-    ['spec.attribute', 's'],
-    ['spec.attribute', 's'],
-    ['status.attribute', 'na'],
-    ['spec.attribute', 'm'],
-    ['metadata.namespace', 'm'],
-    ['cluster_id', 'xs'],
-    ['metadata.creationTimestamp', 'l'],
-    ['status.attribute', 's'],
-  ],
-  columns: [
+}) => {
+  const columns = [
     {
       name: 'id',
       label: 'ID',
@@ -88,7 +82,7 @@ export const buildServiceColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          const attribute = parseServiceAttribute(val);
           let type = attribute?.type;
           return <>{type}</>;
         },
@@ -103,7 +97,7 @@ export const buildServiceColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          const attribute = parseServiceAttribute(val);
           let clusterIP = attribute?.clusterIP;
           return <>{clusterIP}</>;
         },
@@ -117,22 +111,19 @@ export const buildServiceColumns = ({
         customHeadRender: function CustomHead({ ...column }) {
           return <DefaultTableCell columnData={column} />;
         },
-        customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
-          let loadBalancer = attribute?.loadBalancer;
-          let ingresses = loadBalancer?.ingress;
-          return (
-            <>
-              {ingresses?.map((ingress, i) => {
-                return (
-                  <React.Fragment key={i}>
-                    {ingress.ip || ingress.hostname}
-                    {i < ingresses.length - 1 && ','}
-                  </React.Fragment>
-                );
-              })}
-            </>
-          );
+        customBodyRender: function CustomBody(value, tableMeta) {
+          const spec = parseServiceAttribute(tableMeta.rowData[specColumnIndex]);
+          if (spec?.type === 'ExternalName') return spec.externalName ?? '';
+
+          const externalIPs = spec?.externalIPs ?? [];
+          if (spec?.type === 'ClusterIP' || spec?.type === 'NodePort') return externalIPs.join(',');
+
+          const status = parseServiceAttribute(value);
+          const ingress = status?.loadBalancer?.ingress ?? [];
+          return [
+            ...ingress.map(({ ip, hostname }) => ip || hostname).filter(Boolean),
+            ...externalIPs,
+          ].join(',');
         },
       },
     },
@@ -145,7 +136,7 @@ export const buildServiceColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val, tableMeta) {
-          let attribute = JSON.parse(val);
+          const attribute = parseServiceAttribute(val);
           let ports = attribute?.ports;
 
           const showViewAll = ports?.length > 1;
@@ -154,13 +145,24 @@ export const buildServiceColumns = ({
               <div style={{ display: 'flex' }}>
                 {ports?.slice(0, 1).map((p, i) => (
                   <div key={i}>
-                    {`${p.port}/${p.targetPort}:${p.protocol}`}
+                    {`${p.port}/${p.targetPort}:${p.protocol}${p.nodePort != null ? ` (NodePort: ${p.nodePort})` : ''}`}
                     {ports.length > 1 && i === 0 && ','}
                   </div>
                 ))}
                 {showViewAll && (
-                  <span
+                  // A native button keeps the action in the tab order and makes
+                  // Enter and Space activate it; the reset styles preserve the
+                  // previous link-like look.
+                  <button
+                    type="button"
+                    aria-label={`View all ports for ${
+                      meshSyncResources[tableMeta.rowIndex]?.metadata?.name ?? 'this service'
+                    }`}
                     style={{
+                      background: 'none',
+                      border: 0,
+                      padding: 0,
+                      font: 'inherit',
                       color: 'inherit',
                       textDecorationLine: 'underline',
                       cursor: 'pointer',
@@ -170,7 +172,7 @@ export const buildServiceColumns = ({
                     onClick={() => switchView(SINGLE_VIEW, meshSyncResources[tableMeta.rowIndex])}
                   >
                     View all
-                  </span>
+                  </button>
                 )}
               </div>
             </>
@@ -251,5 +253,24 @@ export const buildServiceColumns = ({
         },
       },
     },
-  ],
-});
+  ];
+  const specColumnIndex = columns.findIndex(({ name }) => name === 'spec.attribute');
+
+  return {
+    name: 'Service',
+    colViews: [
+      ['id', 'na'],
+      ['metadata.name', 'xs'],
+      ['apiVersion', 'na'],
+      ['spec.attribute', 's'],
+      ['spec.attribute', 's'],
+      ['status.attribute', 'na'],
+      ['spec.attribute', 'm'],
+      ['metadata.namespace', 'm'],
+      ['cluster_id', 'xs'],
+      ['metadata.creationTimestamp', 'l'],
+      ['status.attribute', 's'],
+    ],
+    columns,
+  };
+};

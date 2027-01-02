@@ -222,7 +222,8 @@ export const useNotificationHandlers = () => {
    * When the error is not a MeshKit envelope (network failure, legacy
    * endpoint, etc.) the helper falls back to the prior single-line behavior
    * — `error.data` / `error.message` / the supplied fallback title — so it
-   * is safe to call unconditionally.
+   * is safe to call unconditionally. Empty and whitespace-only error text
+   * is ignored in favor of the fallback title or a default message.
    */
   const notifyApiError = useCallback(
     (error: unknown, fallbackTitle?: string) => {

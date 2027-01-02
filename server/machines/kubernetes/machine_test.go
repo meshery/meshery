@@ -2,12 +2,18 @@ package kubernetes
 
 import (
 	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/schemas/models/core"
 )
 
@@ -260,4 +266,338 @@ func TestWithConnectedK8sContext_SkipsDisconnectedMachine(t *testing.T) {
 	if called {
 		t.Fatal("callback was called for a disconnected machine")
 	}
+}
+
+func TestMachineCtxLifecycleContextCancelledOnDisconnect(t *testing.T) {
+	m := &MachineCtx{}
+
+	ctx1 := m.LifecycleContext()
+	if ctx1.Err() != nil {
+		t.Fatalf("expected initial LifecycleContext to be active, got %v", ctx1.Err())
+	}
+
+	// Calling SetDisconnected(false) while already connected must NOT cancel active ctx1.
+	m.SetDisconnected(false)
+	if ctx1.Err() != nil {
+		t.Fatalf("expected active LifecycleContext to stay active on SetDisconnected(false), got %v", ctx1.Err())
+	}
+
+	// Derived applyCtx simulates ConnectAction's 2m apply context.
+	applyCtx, cancelApply := context.WithTimeout(ctx1, 2*time.Minute)
+	defer cancelApply()
+
+	m.SetDisconnected(true)
+	select {
+	case <-applyCtx.Done():
+	case <-time.After(1 * time.Second):
+		t.Fatal("expected applyCtx derived from LifecycleContext to cancel immediately on SetDisconnected(true)")
+	}
+
+	// Subsequent LifecycleContext while disconnected stays cancelled.
+	if err := m.LifecycleContext().Err(); err == nil {
+		t.Fatal("expected LifecycleContext while disconnected to be cancelled")
+	}
+
+	// Reconnecting issues a fresh active context distinct from ctx1 while ctx1 stays cancelled.
+	m.SetDisconnected(false)
+	ctx2 := m.LifecycleContext()
+	if ctx2.Err() != nil {
+		t.Fatalf("expected fresh LifecycleContext after SetDisconnected(false), got %v", ctx2.Err())
+	}
+	if ctx2 == ctx1 {
+		t.Fatal("expected reconnected LifecycleContext to be a new context instance")
+	}
+	if ctx1.Err() == nil {
+		t.Fatal("expected previous epoch lifecycle context to remain cancelled after reconnect")
+	}
+}
+
+type mockFlushProvider struct {
+	models.Provider
+	tokenCh chan string
+}
+
+func (m *mockFlushProvider) LoadAllK8sContext(token string) ([]*models.K8sContext, error) {
+	m.tokenCh <- token
+	return nil, errors.New("stop flush")
+}
+
+func TestDisconnectAndDeleteDetachHTTPCancellation(t *testing.T) {
+	type detachObservation struct {
+		err         error
+		token       string
+		hasDeadline bool
+		k8sCtxID    string
+	}
+
+	flushTokenCh := make(chan string, 1)
+	provider := &mockFlushProvider{tokenCh: flushTokenCh}
+
+	reqCtx, cancelReq := context.WithCancel(
+		context.WithValue(
+			context.WithValue(context.Background(), models.TokenCtxKey, "test-token"),
+			models.ProviderCtxKey,
+			models.Provider(provider),
+		),
+	)
+	// Simulate HTTP handler returning and cancelling reqCtx immediately.
+	cancelReq()
+
+	// 1. DisconnectAction on a fresh connected MachineCtx
+	discObservedCh := make(chan detachObservation, 1)
+	mDisc := &MachineCtx{
+		K8sContext: models.K8sContext{ID: "ctx-disconnect-test"},
+		detachFromClusterFn: func(detachCtx context.Context, k8sCtx models.K8sContext) {
+			tok, _ := detachCtx.Value(models.TokenCtxKey).(string)
+			_, ok := detachCtx.Deadline()
+			discObservedCh <- detachObservation{
+				err:         detachCtx.Err(),
+				token:       tok,
+				hasDeadline: ok,
+				k8sCtxID:    k8sCtx.ID,
+			}
+		},
+	}
+	discLifecycle := mDisc.LifecycleContext()
+	da := &DisconnectAction{}
+	if _, _, err := da.Execute(reqCtx, mDisc, nil); err != nil {
+		t.Fatalf("DisconnectAction.Execute failed: %v", err)
+	}
+	if !mDisc.IsDisconnected() {
+		t.Fatal("expected MachineCtx to be marked disconnected after DisconnectAction")
+	}
+	if discLifecycle.Err() == nil {
+		t.Fatal("expected LifecycleContext to be cancelled after DisconnectAction")
+	}
+
+	select {
+	case obs := <-discObservedCh:
+		if obs.err != nil {
+			t.Fatalf("expected DisconnectAction detach context to remain active after reqCtx cancellation, got %v", obs.err)
+		}
+		if obs.token != "test-token" {
+			t.Fatalf("expected DisconnectAction detach context to preserve TokenCtxKey, got %q", obs.token)
+		}
+		if !obs.hasDeadline {
+			t.Fatal("expected DisconnectAction detach context to have a bounded timeout")
+		}
+		if obs.k8sCtxID != "ctx-disconnect-test" {
+			t.Fatalf("expected DisconnectAction detach k8sCtx.ID %q, got %q", "ctx-disconnect-test", obs.k8sCtxID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for DisconnectAction async detach goroutine")
+	}
+
+	// 2. DeleteAction on a fresh connected MachineCtx
+	delObservedCh := make(chan detachObservation, 1)
+	mDel := &MachineCtx{
+		K8sContext: models.K8sContext{ID: "ctx-delete-test"},
+		detachFromClusterFn: func(detachCtx context.Context, k8sCtx models.K8sContext) {
+			tok, _ := detachCtx.Value(models.TokenCtxKey).(string)
+			_, ok := detachCtx.Deadline()
+			delObservedCh <- detachObservation{
+				err:         detachCtx.Err(),
+				token:       tok,
+				hasDeadline: ok,
+				k8sCtxID:    k8sCtx.ID,
+			}
+		},
+	}
+	delLifecycle := mDel.LifecycleContext()
+	del := &DeleteAction{}
+	if _, _, err := del.Execute(reqCtx, mDel, nil); err != nil {
+		t.Fatalf("DeleteAction.Execute failed: %v", err)
+	}
+	if !mDel.IsDisconnected() {
+		t.Fatal("expected MachineCtx to be marked disconnected after DeleteAction")
+	}
+	if delLifecycle.Err() == nil {
+		t.Fatal("expected LifecycleContext to be cancelled after DeleteAction")
+	}
+
+	select {
+	case obs := <-delObservedCh:
+		if obs.err != nil {
+			t.Fatalf("expected DeleteAction detach context to remain active after reqCtx cancellation, got %v", obs.err)
+		}
+		if obs.token != "test-token" {
+			t.Fatalf("expected DeleteAction detach context to preserve TokenCtxKey, got %q", obs.token)
+		}
+		if !obs.hasDeadline {
+			t.Fatal("expected DeleteAction detach context to have a bounded timeout")
+		}
+		if obs.k8sCtxID != "ctx-delete-test" {
+			t.Fatalf("expected DeleteAction detach k8sCtx.ID %q, got %q", "ctx-delete-test", obs.k8sCtxID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for DeleteAction async detach goroutine")
+	}
+
+	select {
+	case gotToken := <-flushTokenCh:
+		if gotToken != "test-token" {
+			t.Fatalf("expected FlushMeshSyncData to receive preserved TokenCtxKey %q, got %q", "test-token", gotToken)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for DeleteAction FlushMeshSyncData goroutine")
+	}
+}
+
+func TestDetachFromClusterAsyncDoesNotHoldSetupLock(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	m := &MachineCtx{
+		K8sContext: models.K8sContext{ID: "ctx-lock-repro"},
+		detachFromClusterFn: func(context.Context, models.K8sContext) {
+			close(started)
+			<-release
+		},
+	}
+
+	m.detachFromClusterAsync(context.Background(), m.K8sContext)
+	<-started
+	defer close(release)
+
+	done := make(chan struct{})
+	go func() {
+		_ = m.IsSetupInProgress()
+		_ = m.IsRetryPending()
+		_ = m.LifecycleContext()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("setupLock accessors blocked while detachFromClusterAsync was running")
+	}
+}
+
+func TestDetachFromClusterAsyncStaleEpochDoesNotTearDownNewEpoch(t *testing.T) {
+	var detachCalls atomic.Int32
+	detachCh := make(chan struct{}, 4)
+
+	m := &MachineCtx{
+		K8sContext: models.K8sContext{ID: "ctx-epoch"},
+		detachFromClusterFn: func(context.Context, models.K8sContext) {
+			detachCalls.Add(1)
+			detachCh <- struct{}{}
+		},
+	}
+
+	// Simulate an active epoch 1 connection, then hold controllerLock so the
+	// disconnect goroutine cannot run before a reconnect advances the epoch.
+	m.SetDisconnected(false)
+	m.controllerLock.Lock()
+
+	da := &DisconnectAction{}
+	if _, _, err := da.Execute(context.Background(), m, nil); err != nil {
+		m.controllerLock.Unlock()
+		t.Fatalf("DisconnectAction.Execute failed: %v", err)
+	}
+
+	// Reconnect advances to epoch 2 before epoch 1's async detach executes.
+	m.SetDisconnected(false)
+	m.controllerLock.Unlock()
+
+	// Wait briefly to ensure the stale epoch 1 goroutine gets a chance to run and skip.
+	select {
+	case <-detachCh:
+		t.Fatal("stale detachFromClusterAsync executed after a newer connected epoch started")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := detachCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 detach calls for superseded epoch, got %d", got)
+	}
+
+	// A disconnect in the current epoch must still run detach.
+	if _, _, err := da.Execute(context.Background(), m, nil); err != nil {
+		t.Fatalf("second DisconnectAction.Execute failed: %v", err)
+	}
+	select {
+	case <-detachCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for current-epoch DisconnectAction detach")
+	}
+}
+
+type concurrentDetachProvider struct {
+	*mockConnectProvider
+}
+
+func (p *concurrentDetachProvider) LoadAllK8sContext(string) ([]*models.K8sContext, error) {
+	return nil, errors.New("stop flush")
+}
+
+func TestDetachConcurrentWithConnectAndDeleteDoesNotRace(t *testing.T) {
+	log, err := logger.New("test", logger.Options{})
+	if err != nil {
+		t.Fatalf("failed to create test logger: %v", err)
+	}
+
+	connID := uuid.Must(uuid.NewV4())
+	userUUID := core.Uuid(uuid.Must(uuid.NewV4()))
+	provider := &concurrentDetachProvider{
+		mockConnectProvider: &mockConnectProvider{
+			connection: &connections.Connection{
+				ID:     connID,
+				Kind:   "kubernetes",
+				Status: connections.CONNECTED,
+			},
+		},
+	}
+	mch := models.NewMesheryControllersHelper(
+		log,
+		controllers.OperatorDeploymentConfig{},
+		nil,
+		nil,
+		provider,
+		nil,
+	)
+	m := &MachineCtx{
+		K8sContext: models.K8sContext{
+			ID:           "ctx-concurrent-detach",
+			Name:         "test-cluster",
+			ConnectionID: connID.String(),
+		},
+		MesheryCtrlsHelper: mch,
+		log:                log,
+		OperatorTracker:    models.NewOperatorTracker(true),
+	}
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, models.ProviderCtxKey, models.Provider(provider))
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "test-token")
+	ctx = context.WithValue(ctx, models.UserCtxKey, &models.User{ID: userUUID})
+
+	ca := &ConnectAction{}
+	da := &DisconnectAction{}
+	del := &DeleteAction{}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func(iter int) {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				switch (iter + j) % 3 {
+				case 0:
+					_, _, _ = ca.Execute(ctx, m, nil)
+				case 1:
+					_, _, _ = da.Execute(ctx, m, nil)
+				case 2:
+					_, _, _ = del.Execute(ctx, m, nil)
+				}
+				_ = m.IsSetupInProgress()
+				_ = m.IsRetryPending()
+				_ = m.LifecycleContext()
+				for _, handler := range mch.GetControllerHandlersForEachContext() {
+					_ = handler
+				}
+				_ = mch.GetOperatorsStatusMap()
+			}
+		}(i)
+	}
+	wg.Wait()
+	m.detachWG.Wait()
 }

@@ -118,6 +118,27 @@ func TestCreateWorkspace(t *testing.T) {
 			ExpectedResponse: "create.workspace.success.output.golden",
 			ExpectError:      false,
 		},
+		{
+			Name:             "given whitespace-only orgId when workspace create then report orgId as missing",
+			Args:             []string{"create", "-n", validWorkspaceName, "-d", workspaceDescription, "--orgId", "   "},
+			URL:              "/api/workspaces",
+			HttpMethod:       "POST",
+			Fixture:          "",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --orgId ''")),
+		},
+		{
+			Name:             "given orgId with surrounding whitespace when workspace create then workspace is created",
+			Args:             []string{"create", "-n", validWorkspaceName, "-d", workspaceDescription, "--orgId", "  " + testOrgId + "  "},
+			URL:              "/api/workspaces",
+			HttpMethod:       "POST",
+			HttpStatusCode:   201,
+			Fixture:          "create.workspace.api.response.golden",
+			ExpectedResponse: "create.workspace.success.output.golden",
+			ExpectError:      false,
+		},
 	}
 
 	mesheryctlflags.InitValidators(WorkSpaceCmd)

@@ -6,6 +6,8 @@ categories: [configuration]
 
 Export a registered [Model]({{< ref "concepts/logical/models/index.md" >}}) to back it up, inspect its definitions, or move it to another Meshery Server. The export contains the model definition and, unless you leave them out, its [components]({{< ref "concepts/logical/components.md" >}}) and [relationships]({{< ref "concepts/logical/relationships/index.md" >}}).
 
+If Meshery Server cannot write the model, component, or relationship definitions, the export fails with an HTTP 500 error instead of returning an incomplete archive.
+
 ## Export a model with Meshery CLI
 
 You need [`mesheryctl` installed]({{< ref "installation/mesheryctl/_index.md" >}}) and logged in to your Meshery Server.
@@ -16,14 +18,19 @@ Run:
 mesheryctl model export <model-name>
 ```
 
+To select a model by ID instead, run `mesheryctl model export --model-id <model-id>`. Provide either a model name or `--model-id`, not both.
+
+A model name matches exactly first; partial matching is used only when no model has that exact name. If more than one model matches, the command fails and lists every candidate, so you can retry with an exact name, `--version`, or `--model-id`.
+
 By default, `mesheryctl` writes an OCI image with YAML definitions to the current directory. Change that with these flags:
 
 | Flag | What it does |
 | --- | --- |
+| `--model-id <model-id>` | Export the model with this ID instead of selecting it by name. Mutually exclusive with `<model-name>`. |
 | `-o, --output-type <oci\|tar>` | Package as an OCI image (`oci`, the default) or a compressed archive (`tar`). |
 | `-t, --output-format <yaml\|json>` | Write the definitions as YAML (the default) or JSON. |
 | `-l, --output-location <dir>` | Write the file to this directory instead of the current one. |
-| `--version <vX.Y.Z>` | Export this version of the model instead of the latest. |
+| `--version <X.Y.Z\|vX.Y.Z>` | Export this exact registered version of the model. The file name includes the version, for example `istio-base-1.16.0.tar`. |
 | `-c, --discard-components` | Leave out the components. |
 | `-r, --discard-relationships` | Leave out the relationships. |
 
@@ -33,12 +40,16 @@ For example:
 # OCI image with JSON definitions
 mesheryctl model export istio-base -t json
 
-# Compressed archive of version v1.20.0 in ./exports
-mesheryctl model export istio-base -o tar --version v1.20.0 -l ./exports
+# Compressed archive of the registered istio-base version 1.16.0 in ./exports
+mesheryctl model export istio-base -o tar --version 1.16.0 -l ./exports
 
 # Only the model definition
 mesheryctl model export istio-base --discard-components --discard-relationships
 ```
+
+### Replacing an archive
+
+See [Replacing saved output]({{< ref "reference/mesheryctl/_index.md#replacing-saved-output" >}}) for destination permissions, platform restrictions, and recovery after a failed replacement.
 
 ## Export a model with Meshery UI
 

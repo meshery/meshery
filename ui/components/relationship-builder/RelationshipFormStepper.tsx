@@ -23,10 +23,13 @@ import {
 } from '@/assets/icons';
 import { downloadFileFromContent } from '@/utils/fileDownloader';
 import RJSFWrapper from '../meshery-mesh-interface/PatternService/RJSF_wrapper';
+import cloneDeep from 'lodash/cloneDeep';
 import omit from 'lodash/omit';
 import { useMeshModelComponents } from '@/utils/hooks/useMeshModelComponents';
 import pick from 'lodash/pick';
+import validator from '@/utils/rjsfValidator';
 import SelectorsForm from './SelectorsForm';
+import { modelOptionLabel, relationshipModelReference } from './relationshipModel';
 
 const StyledSummaryBox = styled(Box)(({ theme }) => ({
   backgroundColor: theme.palette.background.blur?.heavy,
@@ -39,16 +42,24 @@ const StyledDocsRedirectLink = styled('a')(({ theme }) => ({
   textDecoration: 'underline',
 }));
 
+const relationshipSchema =
+  RelationshipDefinitionV1Beta2OpenApiSchema.components.schemas.RelationshipDefinition;
+const editorSchema = cloneDeep(relationshipSchema);
+const editableProperties = omit(editorSchema.properties, [
+  'capabilities',
+  'schemaVersion',
+  'selectors',
+  'model',
+  'model_id',
+]);
+const propertiesSchema = {
+  ...editorSchema,
+  properties: editableProperties,
+  required: editorSchema.required.filter((field) => field in editableProperties),
+};
+const propertyNames = Object.keys(editableProperties);
+
 const RelationshipFormStepper = React.memo(({ handleClose }) => {
-  const RelationshipDefinitionSchema =
-    RelationshipDefinitionV1Beta2OpenApiSchema.components.schemas.RelationshipDefinition;
-
-  const filteredSchema = omit(RelationshipDefinitionSchema, [
-    'properties.capabilities',
-    'properties.selectors',
-  ]);
-  const selectorsSchema = pick(RelationshipDefinitionSchema.properties, ['selectors']);
-
   // -> added zIndex so dropdown appears above the modal (mui default zIndex:1300)
   const globalStyles = (
     <GlobalStyles
@@ -70,81 +81,44 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
   );
 
   const [relationshipName, setRelationshipName] = React.useState('');
-  const [formData, setFormData] = React.useState({});
+  const [formData, setFormData] = React.useState<Record<string, any>>({
+    schemaVersion: 'relationships.meshery.io/v1beta2',
+  });
   const [jsonOutput, setJsonOutput] = React.useState('');
-  const formRef = React.useRef();
+  const [validationMessages, setValidationMessages] = React.useState<string[]>([]);
 
   const [selectedCategory, setSelectedCategory] = React.useState(null);
-  const [selectedModel, setSelectedModel] = React.useState(null);
-  const { models, meshmodelComponents, getModelFromCategory, getComponentsFromModel, categories } =
-    useMeshModelComponents();
+  const selectedModel = formData.model;
+  const catalog = useMeshModelComponents({ groupVersions: false });
+  const { models, getModelFromCategory, categories } = catalog;
 
-  const handleFormChange = (formData) => {
-    if (selectedModel && selectedCategory) {
-      const modelData = models[selectedCategory]?.find((model) => model.name === selectedModel);
+  const updateDocument = (edit: React.SetStateAction<typeof formData>) => {
+    setValidationMessages([]);
+    setFormData(edit);
+  };
 
-      if (modelData) {
-        formData = {
-          ...formData,
-          model: {
-            ...formData.model,
-            id: modelData.id,
-            name: modelData.name,
-            schemaVersion: modelData.schemaVersion,
-            subCategory: modelData.subCategory,
-            status: modelData.status,
-            version: modelData.version,
-            displayName: modelData.displayName,
-            registrant: modelData.registrant,
-            metadata: modelData.metadata,
-          },
-        };
-      }
-    }
-
-    setFormData(formData);
+  const handleFormChange = (data) => {
+    updateDocument((previous) => ({
+      ...omit(previous, propertyNames),
+      ...pick(data, propertyNames),
+    }));
   };
 
   const handleDownload = () => {
-    const jsonContent = JSON.stringify(formData, null, 2);
-    downloadFileFromContent(
-      jsonContent,
-      `${relationshipName || 'relationship'}.json`,
-      'application/json',
-    );
+    downloadFileFromContent(jsonOutput, `${relationshipName}.json`, 'application/json');
   };
 
   const handleCategoryChange = (event) => {
     setSelectedCategory(event.target.value);
     getModelFromCategory(event.target.value);
-    setSelectedModel(null);
+    updateDocument((previous) => omit(previous, 'model'));
   };
 
   const handleModelChange = (event) => {
-    if (event.target.value) {
-      getComponentsFromModel(event.target.value);
-      setSelectedModel(event.target.value);
-
-      const modelData = models[selectedCategory]?.find(
-        (model) => model.name === event.target.value,
-      );
-      if (modelData) {
-        setFormData((prevData) => ({
-          ...prevData,
-          model: {
-            ...formData.model,
-            id: modelData.id,
-            name: modelData.name,
-            schemaVersion: modelData.schemaVersion,
-            subCategory: modelData.subCategory,
-            status: modelData.status,
-            version: modelData.version,
-            displayName: modelData.displayName,
-            registrant: modelData.registrant,
-            metadata: modelData.metadata,
-          },
-        }));
-      }
+    const record = models[selectedCategory]?.find((model) => model.id === event.target.value);
+    if (record) {
+      const reference = relationshipModelReference(record);
+      updateDocument((previous) => ({ ...previous, model: reference }));
     }
   };
 
@@ -239,16 +213,12 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
                         style: { zIndex: 1500 },
                         getContentAnchorEl: null,
                       },
-                      renderValue: (selected) => {
-                        if (!selected || selected.length === 0) {
-                          return <em>Select Model</em>;
-                        }
-                        return selected;
-                      },
+                      renderValue: () =>
+                        selectedModel ? modelOptionLabel(selectedModel) : <em>Select Model</em>,
                       displayEmpty: true,
                     }}
                     id="model-selector"
-                    value={selectedModel || ''}
+                    value={selectedModel?.id || ''}
                     onChange={handleModelChange}
                     fullWidth
                     variant="outlined"
@@ -257,9 +227,9 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
                     <MenuItem value="" disabled>
                       <em>Select Model</em>
                     </MenuItem>
-                    {models?.[selectedCategory]?.map((model, idx) => (
-                      <MenuItem key={`${model.name}-${idx}`} value={model.name}>
-                        {model.displayName}
+                    {models?.[selectedCategory]?.map((model) => (
+                      <MenuItem key={model.id} value={model.id}>
+                        {modelOptionLabel(model)}
                       </MenuItem>
                     ))}
                   </TextField>
@@ -293,23 +263,21 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
               <Typography>Define your relationship properties using the form below.</Typography>
             </Box>
 
-            {selectedModel && meshmodelComponents[selectedModel] && (
+            {selectedModel && (
               <Box sx={{ mb: 3, mt: 2 }}>
                 <Typography variant="subtitle1" mb={1}>
-                  Selected Model: <strong>{selectedModel}</strong>
-                </Typography>
-                <Typography variant="body2" color="textSecondary">
-                  The form below will be pre-populated with some values from your selected model.
+                  Selected Model: <strong>{modelOptionLabel(selectedModel)}</strong>
                 </Typography>
               </Box>
             )}
 
             <Box>
               <RJSFWrapper
-                jsonSchema={filteredSchema}
-                formData={formData}
+                jsonSchema={propertiesSchema}
+                formData={pick(formData, propertyNames)}
                 onChange={handleFormChange}
-                formRef={formRef}
+                debounceChanges={false}
+                experimental_defaultFormStateBehavior={{ emptyObjectFields: 'skipEmptyDefaults' }}
                 className="relationship-form-wrapper"
                 liveValidate={false}
                 focusOnFirstError={false}
@@ -329,10 +297,20 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
         component: (
           <div>
             <SelectorsForm
-              selectorsSchema={selectorsSchema.selectors}
+              catalog={catalog}
+              selectorsSchema={editorSchema.properties.selectors}
               formData={formData}
-              onChange={handleFormChange}
+              onChange={updateDocument}
             />
+            {validationMessages.length > 0 && (
+              <div role="alert">
+                <ul>
+                  {validationMessages.map((message, index) => (
+                    <li key={index}>{message}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         ),
         icon: FilterAltIcon,
@@ -363,7 +341,7 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
                   },
                 }}
               >
-                {jsonOutput || 'No JSON preview available. Please go back and try again.'}
+                {jsonOutput}
               </pre>
             </StyledSummaryBox>
             <Box sx={{ mt: 2, display: 'flex', justifyContent: 'center' }}>
@@ -412,8 +390,25 @@ const RelationshipFormStepper = React.memo(({ handleClose }) => {
       canGoNext: () => true,
       nextButtonText: 'Next',
       nextAction: () => {
-        const jsonContent = JSON.stringify(formData, null, 2);
-        setJsonOutput(jsonContent);
+        const { errors } = validator.validateFormData(formData, relationshipSchema);
+        const messages = errors.map(({ property, message }) => `${property} ${message}`);
+        const group = formData.selectors?.[0];
+        for (const side of ['allow', 'deny']) {
+          for (const direction of ['from', 'to']) {
+            group?.[side]?.[direction]?.forEach((selector, index) => {
+              if (!selector.kind?.trim()) {
+                messages.push(
+                  `${side} ${direction} row ${index + 1}: enter a kind (or * for any kind) or remove the row.`,
+                );
+              }
+            });
+          }
+        }
+        if (messages.length) {
+          setValidationMessages(messages);
+          return;
+        }
+        setJsonOutput(JSON.stringify(formData, null, 2));
         relationshipStepper.handleNext();
       },
     },

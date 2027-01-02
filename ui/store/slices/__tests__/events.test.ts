@@ -1,9 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
 import eventsReducer, {
+  clearCurrentView,
+  clearEvents,
   pushEvent,
   pushEvents,
   setEvents,
   setLoadError,
+  selectEvents,
+  selectIsEventChecked,
+  selectIsEventVisible,
   toggleNotificationCenter,
   closeNotificationCenter,
   openNotificationCenter,
@@ -251,6 +256,45 @@ describe('events slice', () => {
     state = eventsReducer(state, pushEvents([makeEvent()]));
     expect(state.current_view.load_error).toBe(false);
   });
+
+  it('clearEvents empties normalized ids and entities', () => {
+    let state = eventsReducer(undefined, { type: 'unknown' });
+    state = eventsReducer(
+      state,
+      setEvents([makeEvent({ id: 'evt-1' }), makeEvent({ id: 'evt-2' })]),
+    );
+    expect(state.ids).toEqual(['evt-1', 'evt-2']);
+
+    state = eventsReducer(state, clearEvents());
+    expect(state.ids).toEqual([]);
+    expect(state.entities).toEqual({});
+    expect(selectEvents({ events: state })).toEqual([]);
+  });
+
+  it('clearCurrentView resets view metadata and empties normalized events', () => {
+    let state = eventsReducer(undefined, { type: 'unknown' });
+    state = eventsReducer(state, setEvents([makeEvent({ id: 'evt-1' })]));
+    state = eventsReducer(state, clearCurrentView());
+    expect(state.current_view.page).toBe(0);
+    expect(state.current_view.filters).toEqual({ initial: true });
+    expect(state.ids).toEqual([]);
+    expect(state.entities).toEqual({});
+    expect(selectEvents({ events: state })).toEqual([]);
+  });
+
+  it('selectIsEventChecked returns false safely for missing event ids and true when checked', () => {
+    let state = eventsReducer(undefined, { type: 'unknown' });
+    state = eventsReducer(state, pushEvent(makeEvent({ id: 'evt-1', checked: true })));
+    expect(selectIsEventChecked({ events: state }, 'missing-id')).toBe(false);
+    expect(selectIsEventChecked({ events: state }, 'evt-1')).toBe(true);
+  });
+
+  it('selectIsEventVisible returns false safely for missing event ids', () => {
+    let state = eventsReducer(undefined, { type: 'unknown' });
+    state = eventsReducer(state, pushEvent(makeEvent({ id: 'evt-1', status: 'unread' })));
+    expect(selectIsEventVisible({ events: state }, 'missing-id')).toBe(false);
+    expect(selectIsEventVisible({ events: state }, 'evt-1')).toBe(true);
+  });
 });
 
 describe('events thunks – failed page handling', () => {
@@ -364,6 +408,124 @@ describe('events thunks – failed page handling', () => {
 
     // The late failure from the superseded request must be ignored.
     expect(dispatched.some((a) => a.type === 'events/setLoadError')).toBe(false);
+  });
+
+  const makeReducerRunner = () => {
+    let state = eventsReducer(undefined, { type: 'init' });
+    const dispatched: any[] = [];
+    const getState = () => ({ events: state });
+    const dispatch = (action: any) => {
+      if (typeof action === 'function') return action(dispatch, getState);
+      dispatched.push(action);
+      state = eventsReducer(state, action);
+      return action;
+    };
+    return { getState, dispatch, dispatched };
+  };
+
+  it.each([
+    {
+      name: 'late success after closeNotificationCenter',
+      reset: closeNotificationCenter,
+      open: true,
+      page: 1,
+      filters: { status: 'read', severity: ['error'] },
+      settle: (resolve: (v: unknown) => void) =>
+        resolve({ data: { events: [makeEvent({ id: 'stale-evt-1', status: 'read' })] } }),
+    },
+    {
+      name: 'late error after closeNotificationCenter',
+      reset: closeNotificationCenter,
+      open: true,
+      page: 0,
+      filters: { status: 'unread' },
+      settle: (resolve: (v: unknown) => void) => resolve({ error: { status: 500 } }),
+    },
+    {
+      name: 'late thrown exception after closeNotificationCenter',
+      reset: closeNotificationCenter,
+      open: true,
+      page: 0,
+      filters: { status: 'unread' },
+      settle: (_resolve: (v: unknown) => void, reject: (r?: unknown) => void) =>
+        reject(new Error('network down')),
+    },
+    {
+      name: 'late success after clearCurrentView',
+      reset: clearCurrentView,
+      open: false,
+      page: 2,
+      filters: { status: 'read' },
+      settle: (resolve: (v: unknown) => void) =>
+        resolve({ data: { events: [makeEvent({ id: 'ghost-evt-2', status: 'read' })] } }),
+    },
+    {
+      name: 'late error after clearCurrentView',
+      reset: clearCurrentView,
+      open: false,
+      page: 1,
+      filters: { status: 'read' },
+      settle: (resolve: (v: unknown) => void) => resolve({ error: { status: 503 } }),
+    },
+  ])('ignores a $name', async ({ reset, open, page, filters, settle }) => {
+    const { getState, dispatch, dispatched } = makeReducerRunner();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    if (open) dispatch(openNotificationCenter({}));
+
+    let resolveFetch!: (value: unknown) => void;
+    let rejectFetch!: (reason?: unknown) => void;
+    const fetch = vi.fn().mockReturnValue(
+      new Promise((resolve, reject) => {
+        resolveFetch = resolve;
+        rejectFetch = reject;
+      }),
+    );
+    const pending = dispatch(loadEvents(fetch, page, filters));
+
+    dispatch(reset());
+    dispatched.length = 0;
+
+    settle(resolveFetch, rejectFetch);
+    await pending;
+
+    expect(dispatched).toEqual([]);
+    expect(getState().events.isNotificationCenterOpen).toBe(false);
+    expect(getState().events.current_view).toMatchObject({
+      page: 0,
+      filters: { initial: true },
+      load_error: false,
+      failed_request: null,
+    });
+    expect(getState().events.ids).toEqual([]);
+    errSpy.mockRestore();
+  });
+
+  it('applies a new loadEvents request started after closeNotificationCenter', async () => {
+    const { getState, dispatch } = makeReducerRunner();
+    dispatch(openNotificationCenter({}));
+
+    let resolveOld!: (value: unknown) => void;
+    const oldFetch = vi.fn().mockReturnValue(
+      new Promise((resolve) => {
+        resolveOld = resolve;
+      }),
+    );
+    const oldPending = dispatch(loadEvents(oldFetch, 1, { status: 'old' }));
+
+    dispatch(closeNotificationCenter());
+    dispatch(openNotificationCenter({}));
+
+    const freshFetch = vi
+      .fn()
+      .mockResolvedValue({ data: { events: [makeEvent({ id: 'fresh-evt' })] } });
+    await dispatch(loadEvents(freshFetch, 0, { status: 'unread' }));
+
+    resolveOld({ data: { events: [makeEvent({ id: 'stale-evt' })] } });
+    await oldPending;
+
+    expect(getState().events.current_view.page).toBe(0);
+    expect(getState().events.current_view.filters).toEqual({ status: 'unread' });
+    expect(getState().events.ids).toEqual(['fresh-evt']);
   });
 });
 

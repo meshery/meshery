@@ -278,4 +278,35 @@ describe('mesheryUi slice', () => {
     expect(setK8sContextsAction({ selectedK8sContexts: [] }).type).toBe('core/setK8sContexts');
     expect(updateProgressAction({ showProgress: false }).type).toBe('core/updateProgress');
   });
+
+  it('updates organization, workspace, and keys in Redux even when sessionStorage throws', () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
+    Object.defineProperty(window, 'sessionStorage', {
+      configurable: true,
+      get() {
+        const err = new Error('Access denied');
+        err.name = 'SecurityError';
+        throw err;
+      },
+    });
+
+    try {
+      const org = { id: 'org-2', name: 'New Org' };
+      const workspace = { id: 'ws-2', name: 'New Workspace' };
+      const keys = [{ id: 'k-1', function: 'View' }];
+
+      let state = mesheryUiReducer(undefined, { type: 'init' } as any);
+      state = mesheryUiReducer(state, setOrganization({ organization: org }));
+      state = mesheryUiReducer(state, setWorkspace({ workspace }));
+      state = mesheryUiReducer(state, setKeys({ keys }));
+
+      expect(state.organization).toEqual(org);
+      expect(state.workspace).toEqual(workspace);
+      expect(state.keys).toEqual(keys);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(window, 'sessionStorage', originalDescriptor);
+      }
+    }
+  });
 });

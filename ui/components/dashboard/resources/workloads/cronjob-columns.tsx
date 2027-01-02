@@ -85,9 +85,11 @@ export const buildCronJobColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
-          let schedule = attribute?.schedule;
-          return <>{schedule}</>;
+          const attribute = JSON.parse(val);
+          const schedule = attribute?.schedule;
+          const timeZone = attribute?.timeZone;
+
+          return <>{timeZone ? `${schedule} (${timeZone})` : schedule}</>;
         },
       },
     },

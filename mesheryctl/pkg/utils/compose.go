@@ -18,7 +18,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,7 @@ import (
 	"github.com/docker/compose/v2/pkg/compose"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
+	"k8s.io/client-go/util/homedir"
 )
 
 // ComposeClient is a wrapper around the docker compose library
@@ -63,6 +66,47 @@ func NewComposeClient() (*ComposeClient, error) {
 		service: service,
 		cli:     dockerCli,
 	}, nil
+}
+
+// HostVolumes returns the volumes of a built-in service in a form Docker can
+// mount on this machine. Only Windows needs a change, see windowsVolumes.
+func HostVolumes(volumes []string) []string {
+	if runtime.GOOS != "windows" {
+		return volumes
+	}
+	return windowsVolumes(homedir.HomeDir(), volumes)
+}
+
+// windowsVolumes puts the home folder into volumes that start with $HOME.
+// Windows normally does not set HOME, and compose then mounts an empty folder
+// instead of the user's .kube folder. HostVolumes finds the home folder the way
+// kubectl does. As on other systems, KUBECONFIG is not read.
+//
+// A volume with $HOME on both sides is left out. That is the .minikube mount: it
+// repeats the host path because a minikube kubeconfig holds absolute certificate
+// paths, but a Windows path cannot exist inside a Linux container and Docker
+// refuses to start one with such a mount.
+func windowsVolumes(home string, volumes []string) []string {
+	// Not expected in practice: HomeDir falls back to USERPROFILE, and mesheryctl
+	// exits at startup when that is not set (SetFileLocation). There is no folder
+	// to put in, so the volumes stay as they are.
+	if home == "" {
+		return volumes
+	}
+	// compose reads a single $ as the start of a variable
+	home = strings.ReplaceAll(home, "$", "$$")
+
+	converted := make([]string, 0, len(volumes))
+	for _, volume := range volumes {
+		if path, ok := strings.CutPrefix(volume, "$HOME/"); ok {
+			if strings.Contains(path, ":$HOME/") {
+				continue
+			}
+			volume = home + "/" + path
+		}
+		converted = append(converted, volume)
+	}
+	return converted
 }
 
 // LoadProject loads a compose project from the given file path
@@ -124,6 +168,16 @@ func (c *ComposeClient) Stop(ctx context.Context, composefile string) error {
 	project, err := LoadProject(ctx, composefile)
 	if err != nil {
 		return err
+	}
+
+	// With no containers there is nothing to stop, and compose-go has a data race
+	// when Compose builds the project from an empty container list.
+	containers, err := c.service.Ps(ctx, project.Name, api.PsOptions{All: true})
+	if err != nil {
+		return err
+	}
+	if len(containers) == 0 {
+		return nil
 	}
 
 	stopOptions := api.StopOptions{}
@@ -215,10 +269,36 @@ func (l *LogConsumer) Register(containerName string) {
 	// Skip registration
 }
 
+// LogsOptions selects which logs ComposeClient.Logs prints. The zero value
+// prints all existing logs.
+type LogsOptions struct {
+	Follow bool
+	// Tail limits the existing lines printed per container; nil prints all of them.
+	Tail *int64
+	// Since prints only logs newer than this duration; 0 sets no time limit.
+	Since time.Duration
+}
+
+// composeLogOptions converts opts to the options of the compose library, which
+// takes Tail and Since as strings and treats an empty string as no limit.
+func composeLogOptions(opts LogsOptions, services []string) api.LogOptions {
+	logOptions := api.LogOptions{
+		Follow:   opts.Follow,
+		Services: services,
+	}
+	if opts.Tail != nil {
+		logOptions.Tail = strconv.FormatInt(*opts.Tail, 10)
+	}
+	if opts.Since > 0 {
+		logOptions.Since = opts.Since.String()
+	}
+	return logOptions
+}
+
 // Logs streams logs from containers (equivalent to docker-compose logs -f).
 // When services are given, only their logs are streamed, and a service that
 // isn't in the project is an error.
-func (c *ComposeClient) Logs(ctx context.Context, composefile string, follow bool, out io.Writer, services ...string) error {
+func (c *ComposeClient) Logs(ctx context.Context, composefile string, opts LogsOptions, out io.Writer, services ...string) error {
 	project, err := LoadProject(ctx, composefile)
 	if err != nil {
 		return err
@@ -233,12 +313,7 @@ func (c *ComposeClient) Logs(ctx context.Context, composefile string, follow boo
 
 	logConsumer := &LogConsumer{Out: out}
 
-	logOptions := api.LogOptions{
-		Follow:   follow,
-		Services: services,
-	}
-
-	return c.service.Logs(ctx, project.Name, logConsumer, logOptions)
+	return c.service.Logs(ctx, project.Name, logConsumer, composeLogOptions(opts, services))
 }
 
 // IsMesheryRunning checks if meshery containers are running using the compose library
@@ -249,8 +324,8 @@ func (c *ComposeClient) IsMesheryRunning(ctx context.Context, composefile string
 	}
 
 	for _, container := range containers {
-		if container.Name == "meshery" || container.Service == "meshery" {
-			return container.State == "running", nil
+		if (container.Name == "meshery" || container.Service == "meshery") && container.State == "running" {
+			return true, nil
 		}
 	}
 
@@ -273,7 +348,7 @@ func (c *ComposeClient) GetPsOutput(ctx context.Context, composefile string) (st
 			"name":  "meshery",
 			"label": "com.docker.compose.project",
 		}
-		containersSummary, err := dockerClient.ContainerList(context.Background(), container.ListOptions{All: true, Filters: setContainerListOptionsFilter(listOptionFilters)})
+		containersSummary, err := dockerClient.ContainerList(ctx, container.ListOptions{All: true, Filters: setContainerListOptionsFilter(listOptionFilters)})
 		if err != nil {
 			return "", err
 		}

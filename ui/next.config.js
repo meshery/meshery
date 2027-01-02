@@ -67,6 +67,7 @@ const nextConfig = {
       '/management/environments': { page: '/management/environments' },
       '/management/connections': { page: '/management/connections' },
       '/management/credentials': { page: '/management/credentials' },
+      '/telemetry': { page: '/telemetry' },
       '/telemetry/metrics': { page: '/telemetry/metrics' },
       '/telemetry/charts': { page: '/telemetry/charts' },
       '/management/workspaces': { page: '/management/workspaces' },

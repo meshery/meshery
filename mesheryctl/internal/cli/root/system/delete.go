@@ -33,7 +33,7 @@ var deleteUsageMsg = "Usage: mesheryctl system delete [flags]\nRun 'mesheryctl s
 var deleteCmd = &cobra.Command{
 	Use:   "delete",
 	Short: "Delete Meshery containers",
-	Long: `Delete Meshery containers. This command removes all Meshery containers created by docker-compose.
+	Long: `Delete Meshery containers. This command stops and removes all Meshery containers created by docker-compose.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/delete`,
 	Example: `
 // Delete Meshery containers
@@ -42,7 +42,7 @@ mesheryctl system delete
 // Delete Meshery containers without confirmation
 mesheryctl system delete -y
 `,
-	Args: func(cmd *cobra.Command, args []string) error {
+	Args: func(_ *cobra.Command, args []string) error {
 		if len(args) != 0 {
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", deleteUsageMsg))
 		}
@@ -118,6 +118,12 @@ func deleteContainers() error {
 		composeClient, err := utils.NewComposeClient()
 		if err != nil {
 			return utils.ErrDockerComposeClient(err)
+		}
+
+		// Stop the containers first: Compose only removes stopped containers, and
+		// skips running ones without an error.
+		if err := composeClient.Stop(context.Background(), utils.DockerComposeFile); err != nil {
+			return utils.ErrDockerComposeStop(err)
 		}
 
 		// Remove all Docker containers (equivalent to docker compose rm)

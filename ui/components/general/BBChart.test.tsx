@@ -1,5 +1,5 @@
 import React from 'react';
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 const generateMock = vi.fn();
@@ -47,9 +47,17 @@ describe('BBChart', () => {
     expect(generateMock).toHaveBeenCalledTimes(2);
   });
 
-  it('stops click propagation through the container', () => {
-    const { container } = render(<BBChart options={{} as any} />);
-    const div = container.querySelector('div[style*="width"]');
-    expect(div).not.toBeNull();
+  it('does not follow or click the link around the chart', () => {
+    const onLinkClick = vi.fn();
+    const { container } = render(
+      <a href="#connections" onClick={onLinkClick}>
+        <BBChart options={{} as any} />
+      </a>,
+    );
+    const chart = container.querySelector('div[style*="width"]');
+    expect(chart).not.toBeNull();
+    const notPrevented = fireEvent.click(chart!);
+    expect(notPrevented).toBe(false);
+    expect(onLinkClick).not.toHaveBeenCalled();
   });
 });

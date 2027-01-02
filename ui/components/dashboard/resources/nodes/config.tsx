@@ -10,6 +10,7 @@ import useKubernetesHook from '@/utils/hooks/useKubernetesHook';
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
+import { safeJsonParse } from '../../../../utils/json-utils';
 
 export const useNodeTableConfig = (
   switchView,
@@ -91,7 +92,7 @@ export const useNodeTableConfig = (
             return <DefaultTableCell columnData={column} />;
           },
           customBodyRender: function CustomBody(val) {
-            let attribute = JSON.parse(val);
+            let attribute = safeJsonParse(val);
             let capacity = attribute?.capacity;
             return <>{capacity?.cpu}</>;
           },
@@ -106,9 +107,12 @@ export const useNodeTableConfig = (
             return <DefaultTableCell columnData={column} />;
           },
           customBodyRender: function CustomBody(val) {
-            let attribute = JSON.parse(val);
+            let attribute = safeJsonParse(val);
             let capacity = attribute?.capacity;
-            let memory = getResourceStr(resourceParsers['memory'](capacity?.memory), 'memory');
+            if (!capacity?.memory) {
+              return <></>;
+            }
+            let memory = getResourceStr(resourceParsers['memory'](capacity.memory), 'memory');
             return <>{memory}</>;
           },
         },
@@ -157,7 +161,7 @@ export const useNodeTableConfig = (
             return <DefaultTableCell columnData={column} />;
           },
           customBodyRender: function CustomBody(val) {
-            let attribute = JSON.parse(val);
+            let attribute = safeJsonParse(val);
             let addresses = attribute?.addresses || [];
             let internalIP =
               addresses?.find((address) => address.type === 'InternalIP')?.address || '';
@@ -174,7 +178,7 @@ export const useNodeTableConfig = (
             return <DefaultTableCell columnData={column} />;
           },
           customBodyRender: function CustomBody(val) {
-            let attribute = JSON.parse(val);
+            let attribute = safeJsonParse(val);
             let addresses = attribute?.addresses || [];
             let externalIP = addresses?.find((address) => address.type === 'ExternalIP')
               ?.address || <span style={{ display: 'flex', justifyContent: 'center' }}>-</span>;
@@ -200,17 +204,9 @@ export const useNodeTableConfig = (
         name: 'status.attribute',
         label: 'Conditions',
         options: {
-          sort: true,
-          sortThirdClickReset: true,
-          customHeadRender: function CustomHead({ index, ...column }, sortColumn, columnMeta) {
-            return (
-              <SortableTableCell
-                index={index}
-                columnData={column}
-                columnMeta={columnMeta}
-                onSort={() => sortColumn(index)}
-              />
-            );
+          sort: false,
+          customHeadRender: function CustomHead({ ...column }) {
+            return <DefaultTableCell columnData={column} />;
           },
           customBodyRender: function CustomBody(val) {
             let status = getStatus(val);

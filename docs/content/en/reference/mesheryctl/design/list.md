@@ -15,6 +15,7 @@ List designs
 ## Synopsis
 
 Display list of all available designs.
+With --catalog, list the designs published to the catalog instead.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -77,10 +78,21 @@ mesheryctl design list --count
 </div>
 </pre> 
 
+Display the designs published to the catalog
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design list --catalog
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+      --catalog        (optional) List the designs published to the catalog instead of your own
   -c, --count          (optional) Display count only
   -h, --help           help for list
   -p, --page int       (optional) List next set of designs with --page (default 1)

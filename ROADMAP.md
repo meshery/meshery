@@ -111,7 +111,7 @@ Milestones on Meshery's high-level roadmap:
 
 - [Server/UI] Consolidation of built-in load generators
 
-### [v0.9.0](./docs/_releases/roadmap-v0.9.md)
+### v0.9.0
 
 - [Server] Extensible Policies
 - [Server] GitOps: PR as an Action, Expand Flux and ArgoCD Integrations
@@ -125,7 +125,7 @@ Milestones on Meshery's high-level roadmap:
 
 _See [(detailed v0.9.0 roadmap)](https://discuss.meshery.io/t/meshery-v0-9-roadmap/6296)_
 
-### [v0.8.0](./docs/_releases/roadmap-v0.8.md)
+### v0.8.0
 
 **Lifecycle Management**
 
@@ -157,7 +157,7 @@ Code coverage goal: 25%
 
 _See [(detailed v0.8.0 roadmap)](https://discuss.meshery.io/t/meshery-v0-8-0-roadmap/4336)_
 
-### [v0.7.0](./docs/_releases/roadmap-v0.7.md)
+### v0.7.0
 
 **Sustainability**
 

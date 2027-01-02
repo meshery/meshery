@@ -66,7 +66,7 @@ function initLightbox() {
             e.preventDefault();
             e.stopPropagation();
             var link = e.target.closest("a[href]");
-            openLightbox(link ? link.href : e.target.getAttribute("src"), e.target.getAttribute("alt") || "");
+            openLightbox(link ? link.href : e.target.currentSrc || e.target.getAttribute("src"), e.target.getAttribute("alt") || "");
         }
     });
 

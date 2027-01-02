@@ -30,6 +30,8 @@ import {
 } from '@meshery/schemas';
 import FinishFlagIcon from '@/assets/icons/FinishFlagIcon';
 import FinishModelGenerateStep from './FinishModelGenerateStep';
+import { useNotification } from '@/utils/hooks/useNotification';
+import { EVENT_TYPES } from 'lib/event-types';
 
 const StyledHeadingBox = styled(Box)({
   display: 'flex',
@@ -106,11 +108,19 @@ const CsvStepper = React.memo(({ handleClose }: CsvStepperProps) => {
   };
 
   const theme = useTheme();
+  const { notify } = useNotification();
   const handleDownload = async (fileName: string) => {
     try {
-      // Convert GitHub raw URL
       const rawUrl = `${CSV_TEMPLATE_BASE_URL}${fileName}`;
       const response = await fetch(rawUrl);
+      // A 4xx/5xx body is an error page, not a template; never save it as a .csv.
+      if (!response.ok) {
+        notify({
+          message: `Could not download ${fileName} template (HTTP ${response.status}). Please try again later.`,
+          event_type: EVENT_TYPES.ERROR,
+        });
+        return;
+      }
       const blob = await response.blob();
 
       // Create a download link
@@ -128,6 +138,10 @@ const CsvStepper = React.memo(({ handleClose }: CsvStepperProps) => {
       window.URL.revokeObjectURL(downloadUrl);
     } catch (error) {
       console.error('Error downloading the file:', error);
+      notify({
+        message: `Could not download ${fileName} template. Please try again later.`,
+        event_type: EVENT_TYPES.ERROR,
+      });
     }
   };
 

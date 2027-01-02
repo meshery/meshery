@@ -39,11 +39,43 @@ setup() {
     run $MESHERYCTL_BIN system config gke extra-arg
 
     assert_failure
-    assert_output --partial "more than one config name provided"
+    assert_output --partial "too many arguments specified"
 }
 
-@test "[TC-1013][cut=Kubernetes Connection][tg=Connection Lifecycle] given no GKE cluster credentials when running mesheryctl system config gke then an error is displayed" {
-    PATH=/dev/null run $MESHERYCTL_BIN system config gke
+@test "[TC-1013][cut=Kubernetes Connection][tg=Connection Lifecycle] given multiple arguments when running mesheryctl system config then an error message is displayed" {
+    run $MESHERYCTL_BIN system config invalid1 invalid2
 
     assert_failure
+    assert_output --partial "expected one argument received multiple arguments"
+}
+
+@test "[TC-1013][cut=Kubernetes Connection][tg=Connection Lifecycle] given no provider when running mesheryctl system config then the supported providers are listed" {
+    run $MESHERYCTL_BIN system config
+
+    assert_failure
+    assert_output --partial "Usage: mesheryctl system config [aks|eks|gke|minikube]"
+}
+
+@test "[TC-1013][cut=Kubernetes Connection][tg=Connection Lifecycle] given an unreachable cluster when running mesheryctl system config gke then an error is displayed" {
+    printf '#!/bin/sh\nexit 1\n' > "$BATS_TEST_TMPDIR/kubectl"
+    chmod +x "$BATS_TEST_TMPDIR/kubectl"
+    run env PATH="$BATS_TEST_TMPDIR:$PATH" "$MESHERYCTL_BIN" system config gke
+
+    assert_failure
+    assert_output --partial "failed to connect to Kubernetes API server"
+    assert_output --partial "mesheryctl-1237"
+}
+
+@test "[TC-1013][cut=Kubernetes Connection][tg=Connection Lifecycle] given an unknown flag when running mesheryctl system config gke then an error is displayed" {
+    run $MESHERYCTL_BIN system config gke --unknown-flag
+
+    assert_failure
+    assert_output --partial "unknown flag: --unknown-flag"
+}
+
+@test "[TC-1013][cut=Kubernetes Connection][tg=Connection Lifecycle] given --token without a value when running mesheryctl system config gke then an error is displayed" {
+    run $MESHERYCTL_BIN system config gke --token
+
+    assert_failure
+    assert_output --partial "flag needs an argument: --token"
 }

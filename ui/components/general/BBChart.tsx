@@ -15,7 +15,16 @@ const BBChart = ({ options }: { options: ChartOptions }) => {
 
   return (
     <ErrorBoundary>
-      <div ref={chartRef} style={{ width: '100%' }} onClick={(e) => e.stopPropagation()}></div>
+      <div
+        ref={chartRef}
+        style={{ width: '100%' }}
+        onClick={(e) => {
+          // preventDefault stops an enclosing link from being followed;
+          // stopPropagation alone does not.
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+      ></div>
     </ErrorBoundary>
   );
 };

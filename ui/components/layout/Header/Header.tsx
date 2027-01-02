@@ -23,9 +23,8 @@ import {
   Box,
   CustomTooltip,
   TextField,
-  ClickAwayListener,
   IconButton,
-  Slide,
+  Popover,
   Grid2,
   Hidden,
   NoSsr,
@@ -114,6 +113,7 @@ const K8sContextConnectionChip_ = ({
             display: 'flex',
             justifyContent: 'flex-start',
             alignItems: 'center',
+            minWidth: 0,
           }}
         >
           {selectable && (
@@ -153,8 +153,6 @@ function K8sContextMenu({
   const hasK8sPermission = useHasPermission(Keys.IdentityAccessManagementViewAllKubernetesClusters);
   const [showFullContextMenu, setShowFullContextMenu] = useState(false);
   const anchorRef = React.useRef(null);
-  // The dropdown slides up from below; its translate distance scales with the
-  // number of context rows it will render so it ends up flush against the badge.
   // useRef (not createRef) so the same ref instance survives re-renders.
   const deleteCtxtRef = React.useRef<ConnectionStateTransitionModalRef | null>(null);
   const { notify } = useNotification();
@@ -168,21 +166,18 @@ function K8sContextMenu({
   // Same filter shape as KubernetesSubscription / the connections table:
   // plain kind=kubernetes (not JSON-encoded) and pageSize=all so status dots
   // resolve for every cluster in the switcher.
-  const { data: connectionData } = useGetConnectionsQuery({
-    kind: CoreConnectionKinds.kubernetes,
-    pageSize: 'all',
-  });
+  const { data: connectionData } = useGetConnectionsQuery(
+    {
+      kind: CoreConnectionKinds.kubernetes,
+      pageSize: 'all',
+    },
+    { skip: !hasK8sPermission },
+  );
 
   const connections = connectionData?.connections || [];
 
-  const styleSlider = {
-    position: 'absolute',
-    left: '-7rem',
-    zIndex: '-1',
-    top: '60px',
-  };
-
   const handleKubernetesDelete = async (name, connectionID) => {
+    setShowFullContextMenu(false);
     // The shared transition modal explains what deleting this connection means
     // by resolving the Kubernetes connection definition's transition copy for
     // (current state → deleted); pass the connection's current state so that
@@ -238,9 +233,6 @@ function K8sContextMenu({
           }}
           aria-controls={showFullContextMenu ? 'menu-list-grow' : undefined}
           aria-haspopup="true"
-          style={{
-            marginRight: '0.5rem',
-          }}
           permissionKey={Keys.IdentityAccessManagementViewAllKubernetesClusters}
           permissionAction="hide"
         >
@@ -270,107 +262,111 @@ function K8sContextMenu({
           </CBadgeContainer>
         </IconButton>
 
-        <Slide
-          direction="down"
-          style={styleSlider}
-          timeout={400}
-          in={showFullContextMenu}
-          mountOnEnter
-          unmountOnExit
+        <Popover
+          open={showFullContextMenu && hasK8sPermission}
+          anchorEl={anchorRef.current}
+          onClose={() => setShowFullContextMenu(false)}
+          anchorOrigin={{
+            vertical: 'bottom',
+            horizontal: 'right',
+          }}
+          transformOrigin={{
+            vertical: 'top',
+            horizontal: 'right',
+          }}
+          slotProps={{
+            paper: {
+              sx: {
+                mt: 1,
+                maxWidth: 'calc(100vw - 16px)',
+              },
+            },
+          }}
         >
-          <div>
-            {hasK8sPermission && (
-              <ClickAwayListener
-                onClickAway={(e) => {
-                  if (anchorRef.current && anchorRef.current.contains(e.target as Node)) {
-                    return;
-                  }
-                  setShowFullContextMenu(false);
+          <CMenuContainer id="menu-list-grow">
+            <div>
+              <TextField
+                id="search-ctx"
+                label="Search"
+                size="small"
+                variant="outlined"
+                onChange={(ev) => searchContexts(ev.target.value)}
+                style={{
+                  width: '100%',
+                  backgroundColor: 'rgba(102, 102, 102, 0.12)',
+                  margin: '1px 0px',
                 }}
-              >
-                <CMenuContainer id="menu-list-grow">
-                  <div>
-                    <TextField
-                      id="search-ctx"
-                      label="Search"
-                      size="small"
-                      variant="outlined"
-                      onChange={(ev) => searchContexts(ev.target.value)}
-                      style={{
-                        width: '100%',
-                        backgroundColor: 'rgba(102, 102, 102, 0.12)',
-                        margin: '1px 0px',
-                      }}
-                      InputProps={{
-                        endAdornment: <SearchIcon style={iconMedium} width={24} />,
-                      }}
-                    />
+                InputProps={{
+                  endAdornment: <SearchIcon style={iconMedium} width={24} />,
+                }}
+              />
+            </div>
+            <div>
+              {contexts?.totalCount > 0 && (
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginTop: '1rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center' }}>
+                    <>
+                      <Checkbox
+                        checked={activeContexts.includes('all')}
+                        onChange={() =>
+                          activeContexts.includes('all')
+                            ? setActiveContexts([])
+                            : setActiveContexts('all')
+                        }
+                        icon={
+                          <FilterAllIcon
+                            fill={theme.palette.background.brand.default}
+                            style={{ opacity: 0.4 }}
+                          />
+                        }
+                        inputProps={{ 'aria-label': 'select all contexts' }}
+                      />
+                    </>
+                    <span style={{ fontWeight: 'bolder', whiteSpace: 'nowrap' }}>select all</span>
                   </div>
-                  <div>
-                    {contexts?.totalCount > 0 && (
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          marginTop: '1rem',
+                  <CustomTooltip title="Configure Connections">
+                    <div>
+                      <IconButton
+                        size="small"
+                        onClick={() => {
+                          setShowFullContextMenu(false);
+                          setIsConnectionOpenModal(true);
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center' }}>
-                          <>
-                            <Checkbox
-                              checked={activeContexts.includes('all')}
-                              onChange={() =>
-                                activeContexts.includes('all')
-                                  ? setActiveContexts([])
-                                  : setActiveContexts('all')
-                              }
-                              icon={
-                                <FilterAllIcon
-                                  fill={theme.palette.background.brand.default}
-                                  style={{ opacity: 0.4 }}
-                                />
-                              }
-                              inputProps={{ 'aria-label': 'select all contexts' }}
-                            />
-                          </>
-                          <span style={{ fontWeight: 'bolder', whiteSpace: 'nowrap' }}>
-                            select all
-                          </span>
-                        </div>
-                        <CustomTooltip title="Configure Connections">
-                          <div>
-                            <IconButton size="small" onClick={() => setIsConnectionOpenModal(true)}>
-                              <SettingsIcon style={{ ...iconSmall }} />
-                            </IconButton>
-                          </div>
-                        </CustomTooltip>
-                      </div>
-                    )}
-                    {contexts?.contexts?.map((ctx) => {
-                      return (
-                        <K8sContextConnectionChip
-                          key={ctx.id}
-                          ctx={ctx}
-                          selectable
-                          onDelete={handleKubernetesDelete}
-                          selected={activeContexts.includes(ctx.id)}
-                          onSelectChange={() => setActiveContexts(ctx.id)}
-                          meshsyncControllerState={meshsyncControllerState}
-                          connectionMetadataState={connectionMetadataState}
-                          connections={connections}
-                        />
-                      );
-                    })}
-                    <Box sx={{ marginTop: '1rem' }}>
-                      <MesherySettingsEnvButtons onOpened={() => setShowFullContextMenu(false)} />
-                    </Box>
-                  </div>
-                </CMenuContainer>
-              </ClickAwayListener>
-            )}
-          </div>
-        </Slide>
+                        <SettingsIcon style={{ ...iconSmall }} />
+                      </IconButton>
+                    </div>
+                  </CustomTooltip>
+                </div>
+              )}
+              {contexts?.contexts?.map((ctx) => {
+                return (
+                  <K8sContextConnectionChip
+                    key={ctx.id}
+                    ctx={ctx}
+                    selectable
+                    onDelete={handleKubernetesDelete}
+                    selected={activeContexts.includes(ctx.id)}
+                    onSelectChange={() => setActiveContexts(ctx.id)}
+                    meshsyncControllerState={meshsyncControllerState}
+                    connectionMetadataState={connectionMetadataState}
+                    connections={connections}
+                  />
+                );
+              })}
+              <Box sx={{ marginTop: '1rem' }}>
+                <MesherySettingsEnvButtons onOpened={() => setShowFullContextMenu(false)} />
+              </Box>
+            </div>
+          </CMenuContainer>
+        </Popover>
       </div>
       <ConnectionStateTransitionModal ref={deleteCtxtRef} />
       <ConnectionModal
@@ -419,7 +415,7 @@ const Header = ({
       <>
         <HeaderAppBar id="top-navigation-bar" color="primary" position="sticky">
           <StyledToolbar disableGutters isDrawerCollapsed={onDrawerCollapse}>
-            <Grid2 container size="grow" sx={{ alignItems: 'center' }}>
+            <Grid2 container size="grow" sx={{ alignItems: 'center', flexWrap: 'nowrap' }}>
               <Hidden smUp>
                 <Grid2 style={{ display: 'none' }}>
                   <MenuIconButton aria-label="Open drawer" onClick={onDrawerToggle}>
@@ -431,7 +427,7 @@ const Header = ({
                 container
                 component={PageTitleWrapper}
                 size="grow"
-                sx={{ alignItems: 'center' }}
+                sx={{ alignItems: 'center', flexWrap: 'nowrap', minWidth: 0 }}
               >
                 {/* Extension Point for   Logo */}
                 <div
@@ -470,22 +466,16 @@ const Header = ({
                   )}
                 </ErrorBoundary>
                 <UserInfoContainer>
-                  <UserSpan
-                    sx={{
-                      display: {
-                        xs: 'none',
-                        sm: 'inline-flex',
-                      },
-                    }}
-                    style={{ position: 'relative' }}
-                  >
-                    <K8sContextMenu
-                      contexts={contexts}
-                      activeContexts={activeContexts}
-                      setActiveContexts={setActiveContexts}
-                      searchContexts={searchContexts}
-                    />
-                  </UserSpan>
+                  <CustomTooltip title={contexts?.totalCount > 1 ? 'Clusters' : 'Cluster'}>
+                    <UserSpan sx={{ display: 'inline-flex' }}>
+                      <K8sContextMenu
+                        contexts={contexts}
+                        activeContexts={activeContexts}
+                        setActiveContexts={setActiveContexts}
+                        searchContexts={searchContexts}
+                      />
+                    </UserSpan>
+                  </CustomTooltip>
                   <CustomTooltip title="Notifications">
                     <div data-testid="notification-button">
                       <NotificationDrawerButton />

@@ -17,7 +17,7 @@ export const TooltipIconButton = ({ children, onClick, title, ...props }) => {
   return (
     <CustomTooltip title={title} placement="top" interactive>
       <div>
-        <IconButton onClick={onClick} {...props}>
+        <IconButton onClick={onClick} aria-label={title} {...props}>
           {children}
         </IconButton>
       </div>

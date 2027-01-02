@@ -71,13 +71,14 @@ const ConnectionWizardModal = ({
     onComplete: onClose,
   });
 
+  const { reset: resetWizard } = wizard;
+
   // Reset wizard state whenever the modal closes.
   useEffect(() => {
     if (!isOpen) {
-      wizard.reset();
+      resetWizard();
     }
-    // wizard.reset is stable; avoid re-running on every render.
-  }, [isOpen]);
+  }, [isOpen, resetWizard]);
 
   const steps = useMemo(
     () =>

@@ -18,8 +18,6 @@ import (
 
 var ModelsPath = "../../models"
 
-const PoliciesPath = "../../models/meshery-core/0.7.2/v1.0.0/policies"
-
 // versionInfo holds information about a version directory
 type versionInfo struct {
 	dirName string
@@ -161,7 +159,7 @@ func SeedComponents(log logger.Handler, hc *HandlerConfig, regm *meshmodel.Regis
 	}
 
 	for _, dirPath := range modelDirPaths {
-		dir := registration.NewDir(dirPath)
+		dir := NewModelDir(dirPath)
 		regHelper.Register(dir)
 	}
 

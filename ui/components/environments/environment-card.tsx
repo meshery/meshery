@@ -86,13 +86,18 @@ const EnvironmentCard = ({
   onAssignConnection,
 }) => {
   const theme = useTheme();
-  const { data: environmentConnections } = useGetEnvironmentConnectionsQuery(
-    {
-      environmentId: environmentDetails.id,
-    },
-    { skip: !environmentDetails.id },
-  );
-  const environmentConnectionsCount = environmentConnections?.totalCount || 0;
+  const { data: environmentConnections, isError: isEnvironmentConnectionsError } =
+    useGetEnvironmentConnectionsQuery(
+      {
+        environmentId: environmentDetails.id,
+      },
+      { skip: !environmentDetails.id },
+    );
+  const hasEnvironmentConnectionsCount =
+    !isEnvironmentConnectionsError && typeof environmentConnections?.totalCount === 'number';
+  const environmentConnectionsCount = hasEnvironmentConnectionsCount
+    ? environmentConnections.totalCount
+    : '—';
 
   // this allows to handle cases when deletedAt is:
   // - null or undefined (not deleted)
@@ -175,25 +180,18 @@ const EnvironmentCard = ({
               >
                 <AllocationButton onClick={(e) => e.stopPropagation()}>
                   <TransferButton
-                    title="Assigned Connections"
+                    title={
+                      isEnvironmentConnectionsError
+                        ? 'Connections unavailable'
+                        : hasEnvironmentConnectionsCount
+                          ? 'Assigned Connections'
+                          : 'Connections loading'
+                    }
                     count={environmentConnectionsCount}
                     onAssign={onAssignConnection}
                     permissionKey={Keys.WorkspaceManagementViewConnections}
                   />
                 </AllocationButton>
-                {/* temporary disable workspace allocation button  */}
-                {/* {false && (
-                  <AllocationButton onClick={(e) => e.stopPropagation()}>
-                    <TransferButton
-                      title="Assigned Workspaces"
-                      count={
-                        environmentDetails.workspaces ? environmentDetails.workspaces?.length : 0
-                      }
-                      onAssign={onAssignConnection}
-                      disabled={false} // TODO: re-enable with permissionKey={Keys.WorkspaceManagementViewWorkspace}
-                    />
-                  </AllocationButton>
-                )} */}
               </Grid2>
             </Grid2>
           </CardWrapper>

@@ -66,4 +66,30 @@ describe('buildCronJobColumns', () => {
     renderSuspend({ schedule: '*/5 * * * *' });
     expect(screen.getByText('False')).toBeInTheDocument();
   });
+
+  const renderSchedule = (attribute: unknown) => {
+    const cfg = buildCronJobColumns({
+      switchView: () => {},
+      meshSyncResources: [],
+      k8sConfig: {},
+      connectionMetadataState: {},
+      workloadType: 'CronJob',
+      ping: () => {},
+    });
+    const column = cfg.columns.find((c) => c.label === 'Schedule');
+    return render(<>{column?.options.customBodyRender(JSON.stringify(attribute))}</>);
+  };
+
+  it('shows the schedule with its configured time zone', () => {
+    renderSchedule({
+      schedule: '0 9 * * *',
+      timeZone: 'Asia/Kolkata',
+    });
+    expect(screen.getByText('0 9 * * * (Asia/Kolkata)')).toBeInTheDocument();
+  });
+
+  it('shows only the schedule when time zone is omitted', () => {
+    renderSchedule({ schedule: '0 9 * * *' });
+    expect(screen.getByText('0 9 * * *')).toBeInTheDocument();
+  });
 });

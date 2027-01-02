@@ -32,7 +32,7 @@ var linkDocReset = map[string]string{
 var resetCmd = &cobra.Command{
 	Use:   "reset",
 	Short: "Reset Meshery's configuration",
-	Long: `Reset Meshery to it's default configuration.
+	Long: `Reset Meshery to its default configuration.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/reset`,
 	Example: `
 // Resets meshery.yaml file with a copy from Meshery repo
@@ -46,12 +46,12 @@ mesheryctl system reset
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return resetMesheryConfig()
+		return resetMesheryConfig("")
 	},
 }
 
 // resets meshery config, skips conirmation if skipConfirmation is true
-func resetMesheryConfig() error {
+func resetMesheryConfig(platformOverride string) error {
 	var err error
 	userResponse := false
 	if utils.SilentFlag {
@@ -94,13 +94,34 @@ func resetMesheryConfig() error {
 	utils.Log.Infof("Platform: %s\n", currCtx.GetPlatform())
 
 	// Reset the config file to the default context
-	err = resetContextInConfig(mctlCfg.GetCurrentContextName(), currCtx.Platform)
+	platform := currCtx.Platform
+	if platformOverride != "" {
+		platform = platformOverride
+	}
+	err = resetContextInConfig(mctlCfg.GetCurrentContextName(), platform)
 	if err != nil {
 		return ErrSettingDefaultContextToConfig(err)
 	}
 
-	return fetchManifests(mctlCfg)
+	// Reload configuration from viper to reflect the reset context
+	mctlCfg, err = config.GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		return err
+	}
+
+	// If a temporary context was set via -c/--context, re-apply it to the refreshed in-memory config
+	if tempContext != "" {
+		err = mctlCfg.SetCurrentContext(tempContext)
+		if err != nil {
+			return ErrSettingTemporaryContext(err)
+		}
+	}
+
+	return fetchManifestsFunc(mctlCfg)
 }
+
+// fetchManifestsFunc allows tests to observe or mock manifest fetching without network calls.
+var fetchManifestsFunc = fetchManifests
 
 // resetContextInConfig replaces the named context with the default context,
 // keeping its platform. It writes to the meshconfig the command runs with:
@@ -157,7 +178,7 @@ func fetchManifests(mctlCfg *config.MesheryCtlConfig) error {
 		utils.Log.Info("...meshconfig has been reset to default settings.")
 
 	default:
-		return ErrUnsupportedPlatform(currCtx.Platform, utils.MesheryFolder)
+		return ErrUnsupportedPlatform(currCtx.Platform, utils.CfgFile)
 	}
 
 	return nil

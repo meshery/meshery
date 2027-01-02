@@ -1,0 +1,9 @@
+Name: Multi Endpoint Profile
+ID: 0bc8f57c-38a5-415d-a994-87a3791a931e
+Total Results: 3
+Endpoints: http://a.example/productpage, http://b.example/reviews
+Load Generators: fortio, wrk2
+Test run duration: 30s
+QPS: 25
+Infrastructure: istio
+Last Run: nil

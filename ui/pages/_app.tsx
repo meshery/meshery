@@ -26,6 +26,7 @@ import getPageContext from '../components/PageContext';
 import { subscribeToControllersStatus } from 'lib/controllersStatusSubscription';
 import { useLazyGetSystemSyncQuery, useLazyGetKubernetesContextsQuery } from '../rtk-query/system';
 import { useSyncCatalogContentPreference } from '@/utils/hooks/useSyncCatalogContentPreference';
+import { getSessionStorageItem } from '@/utils/sessionStorage';
 import { api } from '../rtk-query';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
@@ -56,6 +57,7 @@ import 'tippy.js/animations/perspective.css';
 import 'tippy.js/animations/perspective-subtle.css';
 import 'tippy.js/animations/perspective-extreme.css';
 import '@xterm/xterm/css/xterm.css';
+import ConsoleProvider from '@/components/console/ConsoleProvider';
 import {
   getControllerPollConnectionIDsFromContextIds,
   getK8sConfigIdsFromK8sConfig,
@@ -80,7 +82,12 @@ import { useThemePreference } from '@/theme/hooks';
 import { CssBaseline, NoSsr, SistentThemeProvider } from '@/theme';
 import { ErrorBoundary } from '@sistent/sistent';
 import { LoadSessionGuard } from '@/rtk-query/ability';
-import { useGetLoggedInUserQuery } from '@/rtk-query/user';
+import {
+  resolveSelectedOrganization,
+  useGetLoggedInUserQuery,
+  useGetSelectedOrganization,
+  useLazyGetUserPrefQuery,
+} from '@/rtk-query/user';
 import CustomErrorFallback from '@/components/shared/ErrorBoundary/ErrorBoundary';
 import { normalizeLoadTestPrefs } from '../lib/load-test-prefs';
 import {
@@ -120,7 +127,7 @@ export function isExtensionOpen() {
   return window.location.pathname.startsWith(mesheryExtensionRoute);
 }
 
-const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) => {
+export const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) => {
   const pageContext = useMemo(() => getPageContext(), []);
   const { k8sConfig } = useSelector((state) => state.ui);
   const { providerCapabilities } = useSelector((state) => state.ui);
@@ -129,6 +136,7 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
   const [fetchKubernetesContexts] = useLazyGetKubernetesContextsQuery();
   const [fetchOrganizations] = api.endpoints.getOrgs.useLazyQuery();
   const [fetchUserKeys] = api.endpoints.getUserKeys.useLazyQuery();
+  const [fetchUserPref] = useLazyGetUserPrefQuery();
   useSyncCatalogContentPreference();
   const dispatch = useDispatch();
   const [state, setState] = useState({
@@ -149,33 +157,33 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
   });
 
   // ── PermissionProvider: CASL adapter ──────────────────────
-  // Sistent permission checks are delegated to the existing CASL `ability` instance here.
-  // If CASL is replaced later, only this adapter should need to change.
+  // Sistent permission checks delegate to the existing CASL ability here.
+  // Replacing this adapter does not require changes in Sistent.
   const userHasPermission = useCallback(
     (key) => ability.can(key.id, _.lowerCase(key.function)),
     // `ability` is a module-level singleton; the reference never changes.
     // Re-creating this callback is intentionally avoided.
-
     [],
   );
 
   const { data: loggedInUser } = useGetLoggedInUserQuery({});
+  const { selectedOrganization } = useGetSelectedOrganization();
 
   const permissionUserContext = useMemo(() => {
     const firstName = loggedInUser?.firstName || loggedInUser?.first_name || '';
     const lastName = loggedInUser?.lastName || loggedInUser?.last_name || '';
     const userName = `${firstName} ${lastName}`.trim() || loggedInUser?.name || loggedInUser?.email;
 
-    // Show the provider/registration org (e.g. "Meshery Cloud", "Exoscale")
-    // identity regardless of which org they've switched to.
-    const orgName = providerCapabilities?.providerName || '';
+    // Prefer the provider/registration org (e.g. "Meshery Cloud", "Exoscale").
+    // Fall back to the selected organization when no provider identity exists.
+    const orgName = providerCapabilities?.providerName || selectedOrganization?.name || '';
 
     return {
       userName,
       orgName,
       roleNames: loggedInUser?.roleNames || [],
     };
-  }, [loggedInUser, providerCapabilities?.providerName]);
+  }, [loggedInUser, providerCapabilities?.providerName, selectedOrganization]);
 
   // Holds the live controller-status SSE subscription ({ dispose }) so
   // initSubscriptions can tear down the previous stream and the bootstrap
@@ -258,9 +266,13 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
 
   const initSubscriptions = useCallback(
     (contexts) => {
-      if (!k8sConfig?.length) {
-        return;
-      }
+      // Tear down any prior controller-status stream before deciding whether to
+      // open a new one, so removing the last cluster or losing eligibility
+      // never leaks an EventSource or leaves stale controller status in Redux.
+      const hadActiveSubscription = mesheryControllerSubscriptionRef.current !== null;
+      mesheryControllerSubscriptionRef.current?.dispose?.();
+      mesheryControllerSubscriptionRef.current = null;
+
       // Only watch controller status for connections that are BOTH in operator
       // mode AND connected: the operator/broker/meshsync controllers exist
       // in-cluster only in operator mode, and only a connected connection has
@@ -268,25 +280,35 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
       // nothing to poll. This re-scopes automatically — a mode/status change
       // invalidates the connections cache, refetching k8sConfig and re-running
       // initSubscriptions with the updated eligible set.
-      const connectionIDs = getControllerPollConnectionIDsFromContextIds(contexts, k8sConfig);
+      const connectionIDs = k8sConfig?.length
+        ? getControllerPollConnectionIDsFromContextIds(contexts, k8sConfig)
+        : [];
 
-      // Tear down any prior controller-status stream before opening a new one,
-      // so re-subscribing on a context change never leaks an EventSource.
-      mesheryControllerSubscriptionRef.current?.dispose?.();
-      mesheryControllerSubscriptionRef.current = null;
-
-      // No operator-mode connections → no controller-status stream to open.
+      // No eligible operator-mode connections → no controller-status stream to open.
       if (connectionIDs.length < 1) {
-        setState((prevState) => ({ ...prevState, mesheryControllerSubscription: null }));
+        if (hadActiveSubscription) {
+          setState((prevState) => ({ ...prevState, mesheryControllerSubscription: null }));
+          dispatch(setControllerState({ controllerState: null }));
+        }
         return;
       }
 
       // SSE stream (replaces the subscribeMesheryControllersStatus GraphQL
       // subscription). The server sends the full controller-status array on
       // every change, so we just replace the redux state — no client merge.
-      const mesheryControllerSubscription = subscribeToControllersStatus(connectionIDs, (data) => {
+      let active = true;
+      const rawSubscription = subscribeToControllersStatus(connectionIDs, (data) => {
+        if (!active) {
+          return;
+        }
         dispatch(setControllerState({ controllerState: data }));
       });
+      const mesheryControllerSubscription = {
+        dispose: () => {
+          active = false;
+          rawSubscription.dispose();
+        },
+      };
       mesheryControllerSubscriptionRef.current = mesheryControllerSubscription;
 
       setState((prevState) => ({ ...prevState, mesheryControllerSubscription }));
@@ -386,29 +408,32 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
     [dispatch],
   );
 
-  const updateAbility = useCallback(() => {
-    ability.update(
-      state.keys?.map((key) => ({ action: key.id, subject: _.lowerCase(key.function) })),
-    );
+  const updateAbility = useCallback((keys = state.keys) => {
+    ability.update(keys?.map((key) => ({ action: key.id, subject: _.lowerCase(key.function) })));
     setState((prevState) => ({ ...prevState, abilityUpdated: true }));
-  }, [state.keys]);
+  }, []);
 
   const loadAbility = useCallback(
     async (orgID, reFetchKeys) => {
-      const storedKeys = sessionStorage.getItem('keys');
+      const storedKeys = getSessionStorageItem('keys');
       if (storedKeys !== null && !reFetchKeys && storedKeys !== 'undefined') {
-        setState((prevState) => ({ ...prevState, keys: JSON.parse(storedKeys) }));
-        updateAbility();
+        try {
+          const parsedKeys = JSON.parse(storedKeys);
+          setState((prevState) => ({ ...prevState, keys: parsedKeys }));
+          updateAbility(parsedKeys);
+        } catch (err) {
+          console.log('There was an error parsing stored user keys:', err);
+        }
       } else {
         try {
           const result = await fetchUserKeys({ orgId: orgID }).unwrap();
           if (result) {
             setState((prevState) => ({ ...prevState, keys: result.keys }));
             dispatch(setKeys({ keys: result.keys }));
-            updateAbility();
+            updateAbility(result.keys);
           }
         } catch (err) {
-          console.log('There was an error fetching user keys:', err);
+          console.error('There was an error fetching user keys:', err);
         }
       }
     },
@@ -416,7 +441,7 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
   );
 
   const loadOrg = useCallback(async () => {
-    const currentOrg = sessionStorage.getItem('currentOrg');
+    const currentOrg = getSessionStorageItem('currentOrg');
     let reFetchKeys = false;
 
     if (currentOrg && currentOrg !== 'undefined') {
@@ -426,28 +451,36 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
     }
 
     try {
-      const result = await fetchOrganizations({}).unwrap();
+      // Every organization, so a session org past the server's default first
+      // page is found instead of being replaced by organizations[0]. This is the
+      // generated endpoint, so the key is camelCase pageSize.
+      const result = await fetchOrganizations({ pageSize: 'all' }).unwrap();
       let organizationToSet;
       const sessionOrg = currentOrg ? JSON.parse(currentOrg) : null;
+      const shouldResolveFromServer =
+        !currentOrg || result.organizations.findIndex((org) => org.id === sessionOrg.id) === -1;
 
-      if (currentOrg) {
-        const indx = result.organizations.findIndex((org) => org.id === sessionOrg.id);
-        if (indx === -1) {
-          organizationToSet = result.organizations[0];
+      if (shouldResolveFromServer) {
+        let userPrefs = null;
+        try {
+          userPrefs = await fetchUserPref().unwrap();
+        } catch (err) {
+          console.log('There was an error fetching user preferences:', err);
+        }
+        organizationToSet = resolveSelectedOrganization(
+          result.organizations,
+          userPrefs,
+        ).selectedOrganization;
+        if (organizationToSet) {
           reFetchKeys = true;
           await loadAbility(organizationToSet.id, reFetchKeys);
           setCurrentOrganization(organizationToSet);
         }
-      } else {
-        organizationToSet = result.organizations[0];
-        reFetchKeys = true;
-        await loadAbility(organizationToSet.id, reFetchKeys);
-        setCurrentOrganization(organizationToSet);
       }
     } catch (err) {
-      console.log('There was an error fetching available orgs:', err);
+      console.error('There was an error fetching available orgs:', err);
     }
-  }, [loadAbility, setCurrentOrganization, fetchOrganizations]);
+  }, [loadAbility, setCurrentOrganization, fetchOrganizations, fetchUserPref]);
 
   const loadConfigFromServer = useCallback(async () => {
     try {
@@ -462,7 +495,7 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
         }
       }
     } catch (error) {
-      console.log(`there was an error fetching user config data: ${error}`);
+      console.error(`there was an error fetching user config data: ${error}`);
     }
   }, [dispatch, fetchSystemSync]);
 
@@ -473,8 +506,6 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
       try {
         loadConfigFromServer();
         await loadOrg();
-
-        initSubscriptions([]);
 
         document.addEventListener('fullscreenchange', fullScreenChanged);
         await loadMeshModelComponent();
@@ -489,27 +520,26 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
     return () => {
       document.removeEventListener('fullscreenchange', fullScreenChanged);
       mesheryControllerSubscriptionRef.current?.dispose?.();
+      mesheryControllerSubscriptionRef.current = null;
     };
   }, []);
 
-  // Update effect for k8sConfig
+  // Redirect restricted Meshery UI sessions to the extension/playground route.
   useEffect(() => {
-    // in case the meshery-ui is restricted, the user will be redirected to signup/extension page
     if (
       typeof window !== 'undefined' &&
       isMesheryUIRestrictedAndThePageIsNotPlayground(providerCapabilities)
     ) {
       Router.push(mesheryExtensionRoute);
     }
+  }, [providerCapabilities]);
 
-    if (k8sConfig?.length > 0) {
-      // initSubscriptions disposes any existing stream and re-subscribes with
-      // the current connection set, so it is safe to call on every k8sConfig
-      // change.
-      const ids = getK8sConfigIdsFromK8sConfig(k8sConfig);
-      initSubscriptions(ids);
-    }
-  }, [k8sConfig, providerCapabilities]);
+  // Keep the controller-status SSE stream scoped to k8sConfig, including
+  // disposing it and clearing stale status when the last cluster is removed.
+  useEffect(() => {
+    const ids = getK8sConfigIdsFromK8sConfig(k8sConfig);
+    initSubscriptions(ids);
+  }, [k8sConfig, initSubscriptions]);
 
   const canShowNav = !state.isFullScreenMode && uiConfig?.components?.navigator !== false;
   const { extensionType } = useSelector((state) => state.ui);
@@ -560,47 +590,49 @@ const MesheryApp = ({ Component, pageProps, relayEnvironment, emotionCache }) =>
                                 maxSnack={10}
                               >
                                 <NotificationCenterProvider>
-                                  <MesheryProgressBar />
-                                  <KubernetesSubscription setAppState={setAppState} />
-                                  {!state.isFullScreenMode && (
-                                    <Header
-                                      onDrawerToggle={handleDrawerToggle}
-                                      onDrawerCollapse={isDrawerCollapsed}
-                                      contexts={state.k8sContexts}
-                                      activeContexts={state.activeK8sContexts}
-                                      setActiveContexts={setActiveContexts}
-                                      searchContexts={searchContexts}
-                                      updateExtensionType={updateCurrentExtensionType}
-                                      abilityUpdated={state.abilityUpdated}
-                                    />
-                                  )}
-                                  <StyledContentWrapper>
-                                    <StyledMainContent
-                                      id="meshery-main"
-                                      style={{
-                                        padding: extensionType === 'navigator' && '0px',
-                                      }}
-                                    >
-                                      <LocalizationProvider dateAdapter={AdapterMoment}>
-                                        <ErrorBoundary customFallback={CustomErrorFallback}>
-                                          <Component
-                                            pageContext={pageContext}
-                                            contexts={state.k8sContexts}
-                                            activeContexts={state.activeK8sContexts}
-                                            setActiveContexts={setActiveContexts}
-                                            searchContexts={searchContexts}
-                                            {...pageProps}
-                                          />
-                                        </ErrorBoundary>
-                                      </LocalizationProvider>
-                                    </StyledMainContent>
-                                    <Footer
-                                      handleMesheryCommunityClick={handleMesheryCommunityClick}
-                                      providerCapabilities={providerCapabilities}
-                                    />
-                                  </StyledContentWrapper>
-                                  {/* App-level Create Connection wizard (context switcher, telemetry, deep links). */}
-                                  <ConnectionWizardHost />
+                                  <ConsoleProvider>
+                                    <MesheryProgressBar />
+                                    <KubernetesSubscription setAppState={setAppState} />
+                                    {!state.isFullScreenMode && (
+                                      <Header
+                                        onDrawerToggle={handleDrawerToggle}
+                                        onDrawerCollapse={isDrawerCollapsed}
+                                        contexts={state.k8sContexts}
+                                        activeContexts={state.activeK8sContexts}
+                                        setActiveContexts={setActiveContexts}
+                                        searchContexts={searchContexts}
+                                        updateExtensionType={updateCurrentExtensionType}
+                                        abilityUpdated={state.abilityUpdated}
+                                      />
+                                    )}
+                                    <StyledContentWrapper>
+                                      <StyledMainContent
+                                        id="meshery-main"
+                                        style={{
+                                          padding: extensionType === 'navigator' && '0px',
+                                        }}
+                                      >
+                                        <LocalizationProvider dateAdapter={AdapterMoment}>
+                                          <ErrorBoundary customFallback={CustomErrorFallback}>
+                                            <Component
+                                              pageContext={pageContext}
+                                              contexts={state.k8sContexts}
+                                              activeContexts={state.activeK8sContexts}
+                                              setActiveContexts={setActiveContexts}
+                                              searchContexts={searchContexts}
+                                              {...pageProps}
+                                            />
+                                          </ErrorBoundary>
+                                        </LocalizationProvider>
+                                      </StyledMainContent>
+                                      <Footer
+                                        handleMesheryCommunityClick={handleMesheryCommunityClick}
+                                        providerCapabilities={providerCapabilities}
+                                      />
+                                    </StyledContentWrapper>
+                                    {/* App-level Create Connection wizard (context switcher, telemetry, deep links). */}
+                                    <ConnectionWizardHost />
+                                  </ConsoleProvider>
                                 </NotificationCenterProvider>
                               </SnackbarProvider>
                             </StyledAppContent>

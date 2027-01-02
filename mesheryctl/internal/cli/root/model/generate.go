@@ -42,7 +42,10 @@ var modelGenerateFlags cmdModelGenerateFlags
 var generateModelCmd = &cobra.Command{
 	Use:   "generate",
 	Short: "Generate models from a file",
-	Long: `Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name
+	Long: `Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name.
+
+For CSV input, omit --model to generate all publishable models. To generate one model,
+pass its name with --model or -m. Empty or whitespace-only names are rejected.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/generate`,
 	Example: ` 
 // Generate a model from a CSV directory
@@ -65,8 +68,19 @@ mesheryctl model generate -f [path-to-csv-directory] -m [model-name]
 			return utils.ErrInvalidArgument(fmt.Errorf(errGenerateMissingArgsMsg, errGenerateUsageMsg))
 		}
 
+		// RunE prefers --file, so a positional path given with it would be
+		// silently ignored. Reject the combination instead.
+		if (cmd.Flags().Changed("file") || modelGenerateFlags.File != "") && len(args) > 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("cannot specify both a positional argument and the --file flag\n\n%s", errGenerateUsageMsg))
+		}
+
 		if len(args) > 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments\n\n%s", errGenerateUsageMsg))
+		}
+
+		// An empty selector would generate every publishable model in the CSV.
+		if cmd.Flags().Changed("model") && strings.TrimSpace(modelGenerateFlags.Model) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("--model must not be blank"))
 		}
 
 		return nil

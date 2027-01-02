@@ -28,8 +28,9 @@ import (
 const listUsageMsg = "Usage: mesheryctl design list\nRun 'mesheryctl design list --help' to see detailed help message"
 
 type designListFlags struct {
-	Page     int `json:"page" validate:"gte=1"`
-	PageSize int `json:"pagesize" validate:"gte=1"`
+	Page     int  `json:"page" validate:"gte=1"`
+	PageSize int  `json:"pagesize" validate:"gte=1"`
+	Catalog  bool `json:"catalog" validate:"boolean"`
 }
 
 var (
@@ -47,6 +48,7 @@ var listCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List designs",
 	Long: `Display list of all available designs.
+With --catalog, list the designs published to the catalog instead.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/design/list
 `,
 	Args: func(_ *cobra.Command, args []string) error {
@@ -70,6 +72,9 @@ mesheryctl design list --pagesize [page-size]
 
 // Display only the count of all available designs
 mesheryctl design list --count
+
+// Display the designs published to the catalog
+mesheryctl design list --catalog
 	`,
 	Annotations: linkDocPatternList,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -102,8 +107,13 @@ mesheryctl design list --count
 			return []string{"DESIGN ID", "OWNER", "NAME", "CREATED", "UPDATED"}
 		}(provider)
 
+		urlPath := "api/pattern"
+		if designListFlagsInput.Catalog {
+			urlPath = "api/pattern/catalog"
+		}
+
 		designData := display.DisplayDataAsync{
-			UrlPath:          "api/pattern",
+			UrlPath:          urlPath,
 			DataType:         "design",
 			Header:           header,
 			Page:             designListFlagsInput.Page,
@@ -124,7 +134,8 @@ func processDesignData(data *models.PatternsAPIResponse) ([][]string, int64) {
 	for _, v := range data.Patterns {
 		designId := utils.FormatUUID(v.ID, "N/A")
 
-		designName := utils.TrimFileExtension(v.Name)
+		// Hide only a design-file suffix; other dots belong to the name.
+		designName := utils.TrimKnownExtension(v.Name, ".yaml", ".yml", ".json")
 		createdAt := formatTimeToString(v.CreatedAt, verbose)
 		updatedAt := formatTimeToString(v.UpdatedAt, verbose)
 
@@ -153,4 +164,5 @@ func init() {
 	listCmd.Flags().IntVarP(&designListFlagsInput.Page, "page", "p", 1, "(optional) List next set of designs with --page")
 	listCmd.Flags().IntVarP(&designListFlagsInput.PageSize, "pagesize", "", 10, "(optional) Number of designs to be displayed per page")
 	listCmd.Flags().BoolP("count", "c", false, "(optional) Display count only")
+	listCmd.Flags().BoolVarP(&designListFlagsInput.Catalog, "catalog", "", false, "(optional) List the designs published to the catalog instead of your own")
 }

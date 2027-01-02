@@ -1,6 +1,6 @@
 // This file bridges the v1beta1/pattern.PatternFile and
 // v1beta3/design.PatternFile representations with typed shallow field
-// copies. It exists because the evaluation-engine (rego policies,
+// copies. It exists because the evaluation-engine (server/policies,
 // EvaluationRequest / EvaluationResponse) is a documented carve-out that
 // still consumes v1beta1/pattern, while meshkit's HydratePattern /
 // DehydratePattern helpers operate exclusively on v1beta3/design.

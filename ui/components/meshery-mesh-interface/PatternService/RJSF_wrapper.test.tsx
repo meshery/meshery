@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 const rjsfFormMock = vi.fn();
@@ -25,7 +25,9 @@ vi.mock('./RJSF', () => ({
         data-testid="rjsf-form"
         data-is-loading={String(props.isLoading)}
         data-live-validate={String(props.liveValidate)}
-      />
+      >
+        <input aria-label="field" />
+      </div>
     );
   },
 }));
@@ -73,6 +75,20 @@ describe('RJSFWrapper', () => {
     expect(screen.getByTestId('custom-wrapper')).toBeInTheDocument();
   });
 
+  it('does not pass raw input events to onChange when the wrapper is a DOM element', () => {
+    const onChange = vi.fn();
+    render(
+      <RJSFWrapper
+        jsonSchema={{ type: 'object', properties: {} }}
+        formData={{}}
+        onChange={onChange}
+        RJSFWrapperComponent="div"
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('field'), { target: { value: 'a' } });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('calls onChange after the debounce timer fires', async () => {
     vi.useFakeTimers();
     const onChange = vi.fn();
@@ -87,6 +103,30 @@ describe('RJSFWrapper', () => {
       vi.advanceTimersByTime(500);
     });
     expect(onChange).toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('clears the 300ms loading timer on unmount', () => {
+    vi.useFakeTimers();
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const { unmount } = render(
+      <RJSFWrapper
+        jsonSchema={{ type: 'object', properties: {} }}
+        formData={{}}
+        onChange={vi.fn()}
+      />,
+    );
+
+    const loadingTimerIndex = setTimeoutSpy.mock.calls.findIndex((call) => call[1] === 300);
+    expect(loadingTimerIndex).toBeGreaterThanOrEqual(0);
+    const loadingTimerId = setTimeoutSpy.mock.results[loadingTimerIndex].value;
+
+    unmount();
+    expect(clearTimeoutSpy).toHaveBeenCalledWith(loadingTimerId);
+
+    setTimeoutSpy.mockRestore();
+    clearTimeoutSpy.mockRestore();
     vi.useRealTimers();
   });
 });

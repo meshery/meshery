@@ -35,6 +35,13 @@ _The Playground gives users full control over live Kubernetes clusters. Requirin
 
 _In other words, Meshery persists all of your design work to your user account._
 
+#### Question: How do I check who can open my Playground design?
+
+**Answer:** Open the design in Kanvas Designer and select **Share**. Under
+**General Access**, choose **Private** if you want the design link to work only
+for people who already have access. Check this setting before sharing a link to
+a design you created or imported.
+
 #### Question: Will I lose my Meshery deployments in the Cloud Native Playground?
 
 **Answer:** _Yes. We reset the Playground clusters daily, which removes any deployments you made. Your designs are not affected._

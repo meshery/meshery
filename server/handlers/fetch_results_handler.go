@@ -30,8 +30,7 @@ func (h *Handler) FetchResultsHandler(w http.ResponseWriter, req *http.Request, 
 	}
 	q := req.Form
 
-	if p == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 
@@ -69,8 +68,7 @@ func (h *Handler) FetchAllResultsHandler(w http.ResponseWriter, req *http.Reques
 	}
 	q := req.Form
 
-	if p == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 
@@ -119,8 +117,7 @@ func (h *Handler) GetResultHandler(w http.ResponseWriter, req *http.Request, _ *
 		return
 	}
 
-	if p == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 
@@ -191,8 +188,7 @@ func (h *Handler) FetchSmiResultsHandler(w http.ResponseWriter, req *http.Reques
 	}
 	q := req.Form
 
-	if p == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 
@@ -220,8 +216,7 @@ func (h *Handler) FetchSingleSmiResultHandler(w http.ResponseWriter, req *http.R
 	}
 	q := req.Form
 
-	if p == nil {
-		writeJSONError(w, "provider not initialized", http.StatusInternalServerError)
+	if !h.requireProvider(w, p) {
 		return
 	}
 
@@ -235,7 +230,9 @@ func (h *Handler) FetchSingleSmiResultHandler(w http.ResponseWriter, req *http.R
 		return
 	}
 
-	bdr, err := p.FetchSmiResult(req, q.Get("page"), q.Get("pageSize"), q.Get("search"), q.Get("order"), key)
+	pageSize := pageSizeQueryParam(q)
+
+	bdr, err := p.FetchSmiResult(req, q.Get("page"), pageSize, q.Get("search"), q.Get("order"), key)
 	if err != nil {
 		if h.log != nil {
 			h.log.Error(ErrFetchSMIResults(err))

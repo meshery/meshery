@@ -1,0 +1,20 @@
+version: 0.0.7
+name: aws-efs
+displayName: aws efs
+createdAt: "2026-10-27T10:24:44Z"
+description: This is just an experiment to understand motion.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/8e09b604-e558-4b12-9b0b-f0c92f55e935/0.0.7/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "Please do not use it in a production system. This is just for testing. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 6b998bab-ecb4-4595-96f8-ddad0f66e562
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

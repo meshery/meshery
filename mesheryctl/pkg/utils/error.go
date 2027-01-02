@@ -86,13 +86,19 @@ var (
 	ErrDockerComposeStopCode          = "mesheryctl-1228"
 	ErrGitHubAPIResponseCode          = "mesheryctl-1255"
 	ErrAmbiguousIDCode                = "mesheryctl-1256"
+	ErrAmbiguousNameCode              = "mesheryctl-1284"
+	ErrDuplicateNameCode              = "mesheryctl-1285"
+	ErrIDLookupUnstableCode           = "mesheryctl-1286"
 	ErrProviderNotFoundCode           = "mesheryctl-1259"
 	ErrProviderAmbiguousCode          = "mesheryctl-1260"
 	ErrIDLookupIncompleteCode         = "mesheryctl-1261"
 	ErrIDLookupPageLimitCode          = "mesheryctl-1262"
 	ErrRedirectChangesMethodCode      = "mesheryctl-1263"
+	ErrHTTPSDowngradeRedirectCode     = "mesheryctl-1312"
 	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
+	ErrVerifyTokenFileACLCode         = "mesheryctl-1283"
+	ErrGenerateModelDocsCode          = "mesheryctl-1304"
 )
 
 // RootError returns a formatted error message with a link to 'root' command usage page at
@@ -117,25 +123,6 @@ func SystemError(msg string) string {
 // in addition to the error message
 func SystemTokenError(msg string) string {
 	return formatError(msg, cmdToken)
-}
-
-func SystemLifeCycleError(msg string, cmd string) string {
-	switch cmd {
-	case "stop":
-		return formatError(msg, cmdSystemStop)
-	case "update":
-		return formatError(msg, cmdSystemUpdate)
-	case "reset":
-		return formatError(msg, cmdSystemReset)
-	case "status":
-		return formatError(msg, cmdSystemStatus)
-	case "restart":
-		return formatError(msg, cmdSystemRestart)
-	case "uninstall":
-		return formatError(msg, cmdSystemUninstall)
-	default:
-		return formatError(msg, cmdSystem)
-	}
 }
 
 // SystemContextSubError returns a formatted error message with a link to `context` command usage page
@@ -199,19 +186,6 @@ func SystemModelSubError(msg string, cmd string) string {
 		return formatError(msg, cmdModelImport)
 	default:
 		return formatError(msg, cmdModel)
-	}
-}
-
-func ComponentSubError(msg string, cmd string) string {
-	switch cmd {
-	case "list":
-		return formatError(msg, cmdComponentList)
-	case "view":
-		return formatError(msg, cmdComponentView)
-	case "search":
-		return formatError(msg, cmdComponentSearch)
-	default:
-		return formatError(msg, cmdComponent)
 	}
 }
 
@@ -321,12 +295,6 @@ var cmdUsageURLs = map[cmdType]string{
 	cmdPerf:                     perfUsageURL,
 	cmdMesh:                     meshUsageURL,
 	cmdSystem:                   systemUsageURL,
-	cmdSystemStop:               systemStopURL,
-	cmdSystemUpdate:             systemUpdateURL,
-	cmdSystemReset:              systemResetURL,
-	cmdSystemStatus:             systemStatusURL,
-	cmdSystemRestart:            systemRestartURL,
-	cmdSystemUninstall:          systemUninstallURL,
 	cmdExp:                      expUsageURL,
 	cmdFilter:                   filterUsageURL,
 	cmdFilterImport:             filterImportURL,
@@ -371,10 +339,6 @@ var cmdUsageURLs = map[cmdType]string{
 	cmdRelationshipView:         relationshipViewURL,
 	cmdRelationships:            relationshipUsageURL,
 	cmdRelationshipGenerateDocs: cmdRelationshipGenerateDocsURL,
-	cmdComponent:                componentUsageURL,
-	cmdComponentList:            componentListURL,
-	cmdComponentSearch:          componentSearchURL,
-	cmdComponentView:            componentViewURL,
 	cmdConnection:               connectionUsageURL,
 	cmdConnectionDelete:         connectionDeleteURL,
 	cmdConnectionList:           connectionListURL,
@@ -498,6 +462,53 @@ func ErrAmbiguousID(prefix string, matches []string) error {
 		[]string{fmt.Sprintf("%q matches %d IDs, including: %s", prefix, len(matches), strings.Join(matches[:min(10, len(matches))], ", "))},
 		[]string{"The provided ID prefix is shared by more than one item."},
 		[]string{"Provide more characters of the ID, or the full ID."})
+}
+
+// ErrAmbiguousName reports a name prefix shared by more than one resource.
+// It mirrors ErrAmbiguousID for callers resolving names. names and ids must
+// describe the same resources in the same order.
+func ErrAmbiguousName(prefix string, names, ids []string) error {
+	limit := min(10, len(ids))
+	matches := make([]string, 0, limit)
+	for i := 0; i < limit; i++ {
+		name := ""
+		if i < len(names) {
+			name = names[i]
+		}
+		matches = append(matches, fmt.Sprintf("%s (%s)", strconv.Quote(name), strconv.Quote(ids[i])))
+	}
+	return errors.New(ErrAmbiguousNameCode, errors.Alert,
+		[]string{"Ambiguous name prefix"},
+		[]string{"More than one item matches the provided name prefix", fmt.Sprintf("%q matches %d items, including: %s", prefix, len(ids), strings.Join(matches, ", "))},
+		[]string{"The provided name prefix is shared by more than one item."},
+		[]string{"Provide more characters of the name, or the full ID."})
+}
+
+// ErrDuplicateName reports that several resources share the exact name the
+// user provided. No longer name can identify one of them, so the full ID is
+// the only way to choose.
+func ErrDuplicateName(name string, ids []string) error {
+	limit := min(10, len(ids))
+	quoted := make([]string, 0, limit)
+	for _, id := range ids[:limit] {
+		quoted = append(quoted, strconv.Quote(id))
+	}
+	return errors.New(ErrDuplicateNameCode, errors.Alert,
+		[]string{"Duplicate name"},
+		[]string{"More than one item shares the provided name", fmt.Sprintf("%q is the name of %d items, including: %s", name, len(ids), strings.Join(quoted, ", "))},
+		[]string{"Several items share this name, so the name alone cannot identify one."},
+		[]string{"Provide the full ID of the item to use, instead of its name."})
+}
+
+// ErrIDLookupUnstable reports that the item list changed while mesheryctl was
+// reading it, so the pages do not describe one consistent list and a name
+// cannot be proven unique from them.
+func ErrIDLookupUnstable(fetched int64) error {
+	return errors.New(ErrIDLookupUnstableCode, errors.Alert,
+		[]string{"Item list changed during lookup"},
+		[]string{"The item list changed while mesheryctl was reading it", fmt.Sprintf("%d items fetched; the lookup may be incomplete", fetched)},
+		[]string{"Another client modified the list between page requests."},
+		[]string{"Retry the command once the list is no longer being modified, or provide the full ID instead of a name prefix."})
 }
 
 // ErrIDLookupIncomplete reports that a paginated ID lookup stopped before
@@ -762,12 +773,15 @@ func ErrFlagsInvalid(err error) error {
 		[]string{"Provide valid flag value and try again."})
 }
 
+// MeshKit joins the parts of each list with "." and no space
+// (errors.GetCause, errors.GetRemedy), so every part after the first starts
+// with a space. Keep those spaces unless that join changes.
 func ErrMesheryServerNotRunning(platform string) error {
 	return errors.New(ErrMesheryServerNotRunningCode, errors.Alert,
 		[]string{"Meshery Server is not running"},
 		[]string{fmt.Sprintf("Meshery Server is not available on platform: %s", platform)},
-		[]string{"Meshery Server is not running or is unreachable", "Docker or Kubernetes environment is not ready", "Network connectivity issues"},
-		[]string{"Start Meshery Server with `mesheryctl system start`", "Verify system readiness with `mesheryctl system check --preflight`", "Check your network connection and firewall settings"})
+		[]string{"Meshery Server is not running or is unreachable", " Docker or Kubernetes environment is not ready", " Network connectivity issues"},
+		[]string{"Start Meshery Server with `mesheryctl system start`", " Verify system readiness with `mesheryctl system check --preflight`", " Check your network connection and firewall settings"})
 }
 
 func ErrHandlePagination(err error) error {
@@ -782,19 +796,25 @@ func ErrHandlePagination(err error) error {
 }
 
 func ErrCreateFile(filepath string, err error) error {
-	return errors.New(ErrCreateFileCode, errors.Alert,
+	e := errors.New(ErrCreateFileCode, errors.Alert,
 		[]string{"Error creating file"},
-		[]string{fmt.Sprintf("Failed to create the file at path: %s", filepath), err.Error()},
+		[]string{"Failed to create the file at path"},
 		[]string{"Insufficient disk space", " Filepath could be invalid", " Lack of permissions to create file at the specified path"},
 		[]string{"Verify that the file path is valid", " Ensure there is sufficient disk space available", " Check your permissions for the specified path"})
+	// Path and cause go into the same part: MeshKit joins parts with "." and
+	// no space, and errorutil reads only the literal above.
+	e.LongDescription[0] += fmt.Sprintf(" %s: %v", filepath, err)
+	return e
 }
 
 func ErrRetrieveHomeDir(err error) error {
-	return errors.New(ErrRetrieveHomeDirCode, errors.Alert,
+	e := errors.New(ErrRetrieveHomeDirCode, errors.Alert,
 		[]string{"Error retrieving user home/root directory"},
-		[]string{"Failed to retrieve the home/root directory,", err.Error()},
+		[]string{"Failed to retrieve the home/root directory"},
 		[]string{"Operating system environment issue or insufficient permissions."},
 		[]string{"Ensure that the operating system environment is set up correctly and run the application with elevated privileges."})
+	e.LongDescription[0] += fmt.Sprintf(": %v", err)
+	return e
 }
 
 func ErrMarkFlagRequire(flagName string, err error) error {
@@ -1005,14 +1025,17 @@ func ErrDockerComposeLog(err error) error {
 		[]string{"Please ensure Docker is installed and running, and that the docker-compose file is present in the Meshery folder. If the issue persists, check the Docker and Docker Compose configuration and logs for more details."})
 }
 
+// MeshKit joins the parts of each list with "." and no space
+// (errors.GetCause, errors.GetRemedy), so every part after the first starts
+// with a space. Keep those spaces unless that join changes.
 func ErrMesheryCheckRunningStatus(err error) error {
 	return errors.New(
 		ErrMesheryCheckRunningStatusCode,
 		errors.Alert,
 		[]string{"Failed to check if Meshery is running"},
 		[]string{err.Error()},
-		[]string{"You are not on correct context. ", "Meshery is not reachable. ", "There might be some issue with your Docker or Kubernetes environment. "},
-		[]string{"Please ensure Meshery is installed. ", "Validate that you are in the correct context. "})
+		[]string{"You are not on correct context", " Meshery is not reachable", " There might be some issue with your Docker or Kubernetes environment"},
+		[]string{"Please ensure Meshery is installed", " Validate that you are in the correct context"})
 }
 func ErrDockerComposeStop(err error) error {
 	return errors.New(
@@ -1056,6 +1079,33 @@ func ErrRedirectChangesMethod(method, from string, statusCode int, to string) er
 		[]string{fmt.Sprintf("The server answered %s %s with %d %s, redirecting to %s. Following it would re-send the request as a GET without its body, so it was not followed.", method, from, statusCode, http.StatusText(statusCode), to)},
 		[]string{"The current context's endpoint is not the address Meshery Server answers on directly (for example an http:// endpoint behind a proxy that redirects to https), or the request path is not in the form the server routes (for example it contains a doubled slash)"},
 		[]string{"Set the current context's endpoint to the Meshery server base URL (scheme, host, and port), not the redirected resource path; check it with `mesheryctl system context view`"})
+}
+
+// ErrHTTPSDowngradeRedirect is returned when the server redirects an HTTPS
+// request to a non-HTTPS URL. Following the redirect would send credentials and
+// the request body over plaintext, so it is refused instead of being reported
+// as a connection failure.
+func ErrHTTPSDowngradeRedirect(from, to string) error {
+	return errors.New(ErrHTTPSDowngradeRedirectCode, errors.Alert,
+		[]string{"Refused redirect downgrade from HTTPS to HTTP"},
+		[]string{fmt.Sprintf("The server at %s redirected to %s. Following the redirect would send the request body and auth credentials over plaintext, so the redirect was refused.", from, to)},
+		[]string{"The Meshery Server endpoint in the current mesheryctl context redirects from https:// to http://"},
+		[]string{"Use an https:// endpoint that does not redirect to http://; check the current context with `mesheryctl system context view`"})
+}
+
+// ErrGenerateModelDocs is returned when generating the Markdown docs of a model fails
+// on a filesystem step. It keeps the failed operation, the path and the underlying cause.
+func ErrGenerateModelDocs(operation, path string, err error) error {
+	errMsg := "unknown error"
+	if err != nil {
+		errMsg = err.Error()
+	}
+	meshErr := errors.New(ErrGenerateModelDocsCode, errors.Alert,
+		[]string{"Failed to generate the model docs"},
+		[]string{fmt.Sprintf("%s %q failed: %s", operation, path, errMsg)},
+		[]string{"The output path may not exist or may not be writable", "The path may not be resolvable from the current working directory"},
+		[]string{"Check the permissions of the output path", "Run the command from the directory the output paths are relative to"})
+	return &meshkitWrappedError{meshErr: meshErr, cause: err}
 }
 
 // meshkitWrappedError pairs a structured MeshKit *errors.Error with the original
@@ -1119,5 +1169,25 @@ func ErrReplaceTokenFile(err error) error {
 		[]string{errMsg},
 		[]string{"The destination path may be locked by another process", "The filesystem may not support atomic rename"},
 		[]string{"Retry the operation", "Run `mesheryctl system login` to re-authenticate"})
+	return &meshkitWrappedError{meshErr: meshErr, cause: err}
+}
+
+// ErrVerifyTokenFileACL is returned when the Windows token file DACL verification fails.
+// It preserves the token file path, access masks, and underlying cause.
+func ErrVerifyTokenFileACL(path string, actualMask, expectedMask uint32, err error) error {
+	errMsg := "token file ACL verification failed"
+	if err != nil {
+		errMsg = err.Error()
+	}
+	details := fmt.Sprintf("Token file %q ACL verification failed: %s", path, errMsg)
+	if actualMask != 0 || expectedMask != 0 {
+		details = fmt.Sprintf("%s (actual access mask: %#x, expected access mask: %#x)", details, actualMask, expectedMask)
+	}
+
+	meshErr := errors.New(ErrVerifyTokenFileACLCode, errors.Alert,
+		[]string{"Failed to verify token file ACL restrictions"},
+		[]string{details},
+		[]string{"The token file access control list may have been modified by another process", "The token file may inherit insecure permissions from its parent directory"},
+		[]string{"Retry the operation", "Ensure the directory containing the token file is secure", "Run `mesheryctl system login` to re-authenticate"})
 	return &meshkitWrappedError{meshErr: meshErr, cause: err}
 }

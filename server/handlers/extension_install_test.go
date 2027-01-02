@@ -42,7 +42,8 @@ func TestInstallExtensionHandler_NilProvider_ReturnsInternalServerError(t *testi
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
 	errBody := decodeErrorBody(t, rec.Body.Bytes())
-	assert.Equal(t, "provider not initialized", errBody.Error)
+	assert.Equal(t, ErrNilProviderCode, errBody.Code)
+	assert.Equal(t, "Provider not initialized", errBody.Error)
 }
 
 // TestRemoveExtensionHandler_NilProvider_ReturnsInternalServerError verifies that
@@ -66,7 +67,8 @@ func TestRemoveExtensionHandler_NilProvider_ReturnsInternalServerError(t *testin
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
 	errBody := decodeErrorBody(t, rec.Body.Bytes())
-	assert.Equal(t, "provider not initialized", errBody.Error)
+	assert.Equal(t, ErrNilProviderCode, errBody.Code)
+	assert.Equal(t, "Provider not initialized", errBody.Error)
 }
 
 // TestInstallExtensionHandler_RemoteProviderReturnsNotImplemented verifies that

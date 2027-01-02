@@ -3,6 +3,7 @@ package models
 import (
 	"reflect"
 	"testing"
+	"time"
 )
 
 func newTestMapPreferencePersister(t *testing.T) *MapPreferencePersister {
@@ -71,6 +72,11 @@ func TestMapPreferencePersisterReadFromPersisterReturnsPersistedPreference(t *te
 		t.Fatal("expected persisted preference, got nil")
 	}
 
+	if got.UpdatedAt.IsZero() {
+		t.Error("expected persisted preference to have an UpdatedAt timestamp")
+	}
+
+	want.UpdatedAt = got.UpdatedAt
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ReadFromPersister() got = %+v, want %+v", got, want)
 	}
@@ -185,5 +191,51 @@ func TestMapPreferencePersisterCorruptedSessionFallback(t *testing.T) {
 
 	if !got.AnonymousUsageStats || !got.AnonymousPerfResults {
 		t.Error("expected default flags to be true for corrupted session fallback")
+	}
+}
+
+func TestMapPreferencePersisterWriteDoesNotMutateUpdatedAt(t *testing.T) {
+	persister := newTestMapPreferencePersister(t)
+	defer persister.db.Clear()
+
+	originalUpdatedAt := time.Date(
+		2025, time.January, 15, 10, 30, 0, 0, time.UTC,
+	)
+
+	pref := &Preference{
+		UpdatedAt:            originalUpdatedAt,
+		AnonymousUsageStats:  true,
+		AnonymousPerfResults: true,
+	}
+
+	writeStartedAt := time.Now()
+
+	if err := persister.WriteToPersister("user-timestamp", pref); err != nil {
+		t.Fatalf("WriteToPersister() error = %v", err)
+	}
+
+	writeFinishedAt := time.Now()
+
+	if !pref.UpdatedAt.Equal(originalUpdatedAt) {
+		t.Errorf(
+			"WriteToPersister() mutated input UpdatedAt: got %v, want %v",
+			pref.UpdatedAt,
+			originalUpdatedAt,
+		)
+	}
+
+	persisted, err := persister.ReadFromPersister("user-timestamp")
+	if err != nil {
+		t.Fatalf("ReadFromPersister() error = %v", err)
+	}
+
+	if persisted.UpdatedAt.Before(writeStartedAt) ||
+		persisted.UpdatedAt.After(writeFinishedAt) {
+		t.Errorf(
+			"persisted UpdatedAt = %v, want timestamp between %v and %v",
+			persisted.UpdatedAt,
+			writeStartedAt,
+			writeFinishedAt,
+		)
 	}
 }

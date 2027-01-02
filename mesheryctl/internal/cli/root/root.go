@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
+	"strings"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	mesheryctllogger "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/logger"
@@ -27,7 +29,9 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/connections"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/design"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/dev"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/environments"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/events"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/experimental"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/filter"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/model"
@@ -38,6 +42,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/system"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/workspaces"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	logrus "github.com/sirupsen/logrus"
 
 	"github.com/spf13/cobra"
@@ -74,7 +79,7 @@ mesheryctl --verbose
 		// Initialize a validator and add it to the command context
 		// This allows us to use the same validator instance across all subcommands and avoid initializing multiple instances of the validator
 		mesheryctlflags.InitValidators(cmd)
-		return nil
+		return checkExplicitConfig(cmd)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if len(args) == 0 {
@@ -96,17 +101,52 @@ func Execute() error {
 	// Removing printing command usage on error
 	RootCmd.SilenceUsage = true
 	err := RootCmd.Execute()
+	logErrorCode(err)
 	return err
 }
 
-func init() {
-	err := utils.SetFileLocation()
-	if err != nil {
-		log.Fatal(err)
+// logErrorCode prints the MeshKit error code of a failed command beneath the
+// "Error: <message>" line cobra has already printed for it.
+//
+// A MeshKit error's message already carries its probable cause and suggested
+// remediation, so cobra's line renders those; the code is the only structured
+// field it drops. The mesheryctl terminal log formatter drops it too, so
+// utils.Log.Error(err) would only repeat the message. Printing just the code
+// keeps the error rendered exactly once and leaves cobra's output, including
+// its usage hint for unknown commands, unchanged. Errors that are not MeshKit
+// errors carry no code and print nothing further.
+func logErrorCode(err error) {
+	if err == nil {
+		return
 	}
 
-	cobra.OnInitialize(setupLogger)
-	cobra.OnInitialize(initConfig)
+	code := meshkiterrors.GetCode(err)
+	if code == "" || code == strings.Join(meshkiterrors.NoneString, "") {
+		return
+	}
+
+	if utils.Log == nil {
+		_, _ = fmt.Fprintf(RootCmd.ErrOrStderr(), "Error code: %s\n", code)
+		return
+	}
+	utils.Log.Errorf("Error code: %s", code)
+}
+
+func init() {
+	// Resolve flag defaults now, but only require a home for Meshery commands.
+	locationErr := utils.SetFileLocation()
+
+	cobra.OnInitialize(func() {
+		// Exec plugins must work without a meshconfig and reserve stdout for client-go.
+		if cmd, _, _ := RootCmd.Find(os.Args[1:]); cmd == eksGetTokenCmd {
+			return
+		}
+		if locationErr != nil {
+			log.Fatal(locationErr)
+		}
+		setupLogger()
+		initConfig()
+	})
 
 	RootCmd.PersistentFlags().StringVar(&cfgFile, "config", utils.DefaultConfigPath, "path to config file")
 
@@ -121,6 +161,7 @@ func init() {
 		versionCmd,
 		system.SystemCmd,
 		design.DesignCmd,
+		dev.DevCmd,
 		perf.PerfCmd,
 		adapter.AdapterCmd,
 		experimental.ExpCmd,
@@ -129,7 +170,9 @@ func init() {
 		components.ComponentCmd,
 		model.ModelCmd,
 		environments.EnvironmentCmd,
+		events.EventCmd,
 		connections.ConnectionsCmd,
+		eksCmd,
 		organizations.OrgCmd,
 		relationships.RelationshipCmd,
 		workspaces.WorkSpaceCmd,
@@ -137,6 +180,27 @@ func init() {
 
 	RootCmd.AddCommand(availableSubcommands...)
 	RootCmd.SetHelpCommand(newHelpCommand())
+	checkConfigInOwnHooks(RootCmd)
+}
+
+// errUnknownSubcommand reports that cmd has no subcommand called name and
+// suggests close matches the way cobra does for an unknown top-level
+// command. The suggestion stays on the same line, because the MeshKit
+// error is printed as one line.
+func errUnknownSubcommand(cmd *cobra.Command, name string) error {
+	msg := fmt.Sprintf("unknown command %q for %q", name, cmd.CommandPath())
+	// Cobra applies the same default before suggesting top-level commands.
+	if cmd.SuggestionsMinimumDistance <= 0 {
+		cmd.SuggestionsMinimumDistance = 2
+	}
+	if suggestions := cmd.SuggestionsFor(name); !cmd.DisableSuggestions && len(suggestions) > 0 {
+		quoted := make([]string, len(suggestions))
+		for i, suggestion := range suggestions {
+			quoted[i] = strconv.Quote(suggestion)
+		}
+		msg += fmt.Sprintf(". Did you mean %s?", strings.Join(quoted, " or "))
+	}
+	return utils.ErrInvalidArgument(errors.New(msg))
 }
 
 func newHelpCommand() *cobra.Command {
@@ -144,14 +208,22 @@ func newHelpCommand() *cobra.Command {
 		Use:   "help [command]",
 		Short: "Show help for any command",
 		Long:  "Show help for any command.",
-		Run: func(c *cobra.Command, args []string) {
-			cmd, _, err := c.Root().Find(args)
-			if cmd == nil || err != nil {
-				c.Println(c.UsageString())
-				return
+		RunE: func(c *cobra.Command, args []string) error {
+			cmd, rest, err := c.Root().Find(args)
+			if err != nil {
+				// The same unknown command error, with suggestions, that
+				// mesheryctl <unknown> returns.
+				return err
+			}
+			// A word left over after a command with subcommands names a
+			// subcommand that does not exist, such as "model lst". Leaf
+			// commands, such as completion, take positional arguments.
+			if cmd.HasSubCommands() && len(rest) > 0 {
+				return errUnknownSubcommand(cmd, rest[0])
 			}
 			cmd.InitDefaultHelpFlag()
 			cmd.HelpFunc()(cmd, args)
+			return nil
 		},
 	}
 }
@@ -167,7 +239,8 @@ func initConfig() {
 	utils.SetKubeConfig()
 	// Allow user to override config file with use of --config global flag
 	if cfgFile != utils.DefaultConfigPath {
-		// Use config file from the flag.
+		// Use config file from the flag. checkExplicitConfig, run before the
+		// command, rejects a path that is not a file.
 		viper.SetConfigFile(cfgFile)
 		// Otherwise, use the default `config.yaml` config file
 	} else {
@@ -212,13 +285,87 @@ func initConfig() {
 
 	viper.SetConfigFile(cfgFile)
 
-	viper.AutomaticEnv() // read in environment variables that match
+	// Read matching environment variables, except for the meshconfig's own
+	// top-level keys: CONTEXTS and TOKENS are common names, and either would
+	// replace the whole section. viper passes each key through this replacer
+	// before the lookup, and no variable name can contain "=", so these keys
+	// and the ones nested under them never match.
+	viper.SetEnvKeyReplacer(strings.NewReplacer("CONTEXTS", "CONTEXTS=", "TOKENS", "TOKENS="))
+	viper.AutomaticEnv()
 
 	if err := viper.ReadInConfig(); err != nil {
 		utils.Log.Debugf("unable to read config file: %v", err)
 	} else {
 		utils.Log.Debug("Using config file:", viper.ConfigFileUsed())
 	}
+}
+
+// checkConfigFile returns an error unless path names an existing file.
+func checkConfigFile(path string) error {
+	stat, err := os.Stat(path)
+	if err != nil {
+		return utils.ErrReadConfigFile(err)
+	}
+	if stat.IsDir() {
+		return utils.ErrReadConfigFile(fmt.Errorf("%s is a directory", path))
+	}
+	return nil
+}
+
+// checkExplicitConfig returns an error when --config names a path that is
+// not a file, so the command does not run with an empty config. Commands
+// that do not read the meshconfig still run.
+func checkExplicitConfig(cmd *cobra.Command) error {
+	if cfgFile == utils.DefaultConfigPath || configFreeCommand(cmd) {
+		return nil
+	}
+	return checkConfigFile(cfgFile)
+}
+
+// configFreeCommand reports whether cmd does not read the meshconfig.
+// Without a subcommand, mesheryctl only prints help. Shell completion
+// (__complete) disables flag parsing, so --config never reaches it.
+func configFreeCommand(cmd *cobra.Command) bool {
+	return cmd == eksGetTokenCmd || !cmd.HasParent() || cmd.Name() == "help" || cmd.Name() == "completion"
+}
+
+// checkConfigInOwnHooks makes commands under c that define their own
+// persistent pre-run hook run checkExplicitConfig first: cobra runs only the
+// nearest such hook, so the root one is skipped for them.
+func checkConfigInOwnHooks(c *cobra.Command) {
+	for _, sub := range c.Commands() {
+		pre, preE := sub.PersistentPreRun, sub.PersistentPreRunE
+		if pre != nil || preE != nil {
+			sub.PersistentPreRun = nil
+			sub.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+				if err := checkExplicitConfig(cmd); err != nil {
+					return err
+				}
+				if preE != nil {
+					return preE(cmd, args)
+				}
+				pre(cmd, args)
+				return nil
+			}
+		}
+		checkConfigInOwnHooks(sub)
+	}
+}
+
+// Cobra parses flags before running OnInitialize. Look up the selected
+// command so -o is interpreted according to its own flags (it can also
+// mean a file path or organization ID).
+func structuredOutputRequested(args []string) bool {
+	cmd, _, err := RootCmd.Find(args)
+	if err != nil {
+		return false
+	}
+	output := cmd.Flags().Lookup("output-format")
+	if output == nil || !output.Changed {
+		return false
+	}
+	format := strings.TrimSpace(output.Value.String())
+	return strings.EqualFold(format, "json") || strings.EqualFold(format, "yaml")
 }
 
 func setupLogger() {
@@ -231,4 +378,7 @@ func setupLogger() {
 	}
 
 	utils.Log = mesheryctllogger.GetMeshkitLogger(logLevel)
+	if structuredOutputRequested(os.Args[1:]) || connections.DiagnosticsRequested() || system.SignupJSONOutputRequested() {
+		utils.Log.UpdateLogOutput(os.Stderr)
+	}
 }

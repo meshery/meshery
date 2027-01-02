@@ -1,6 +1,7 @@
 package grafana
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -8,6 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +23,8 @@ import (
 // instance can never hang a Meshery request indefinitely.
 const defaultTimeout = 30 * time.Second
 
+const boardSearchPath = "/api/search"
+
 // ErrResponseTooLarge identifies an upstream response that cannot be returned intact.
 var ErrResponseTooLarge = telemetry.ErrResponseTooLarge
 
@@ -27,10 +32,11 @@ var ErrResponseTooLarge = telemetry.ErrResponseTooLarge
 // scoped to a single Grafana instance + credential and is safe for concurrent
 // use.
 type Client struct {
-	baseURL    string
-	authHeader string
-	httpClient *http.Client
-	log        logger.Handler
+	baseURL      string
+	authHeader   string
+	httpClient   *http.Client
+	log          logger.Handler
+	requestSlots chan struct{}
 }
 
 // New builds a Client for the given Grafana base URL and secret.
@@ -112,9 +118,17 @@ func StatusCode(err error) int {
 
 // do issues a request against the Grafana API and returns the response body.
 // Non-2xx responses are surfaced as *apiError carrying the status and a trimmed body.
-func (c *Client) do(ctx context.Context, method, path string, query url.Values) ([]byte, error) {
+func (c *Client) do(ctx context.Context, method, path string, query url.Values, responseLimit int) ([]byte, error) {
 	if c.baseURL == "" {
 		return nil, fmt.Errorf("grafana: empty base URL")
+	}
+	if c.requestSlots != nil {
+		select {
+		case c.requestSlots <- struct{}{}:
+			defer func() { <-c.requestSlots }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	u := c.baseURL + path
 	if len(query) > 0 {
@@ -135,17 +149,25 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := telemetry.ReadBody(resp.Body)
+	failed := resp.StatusCode < 200 || resp.StatusCode >= 300
+	if failed {
+		// An upstream diagnostic is separate from the successful search pages.
+		responseLimit = telemetry.MaxResponseSize
+	}
+	body, err := telemetry.ReadBodyLimit(resp.Body, responseLimit)
 	if errors.Is(err, ErrResponseTooLarge) {
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if failed {
 			return nil, &apiError{StatusCode: resp.StatusCode, Method: method, Path: path, Body: ErrResponseTooLarge.Error(), Cause: ErrResponseTooLarge}
+		}
+		if path == boardSearchPath {
+			return nil, fmt.Errorf("grafana: %w from %s; narrow the dashboard name filter", ErrResponseTooLarge, path)
 		}
 		return nil, fmt.Errorf("grafana: %w from %s; reduce the query time range or number of series", ErrResponseTooLarge, path)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("grafana: read response from %s: %w", path, err)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if failed {
 		return nil, &apiError{
 			StatusCode: resp.StatusCode,
 			Method:     method,
@@ -159,7 +181,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values) 
 // Health verifies the instance is reachable and returns its reported version
 // and database status. A nil error means the instance answered successfully.
 func (c *Client) Health(ctx context.Context) (*HealthInfo, error) {
-	body, err := c.do(ctx, http.MethodGet, "/api/health", nil)
+	body, err := c.do(ctx, http.MethodGet, "/api/health", nil, telemetry.MaxResponseSize)
 	if err != nil {
 		return nil, err
 	}
@@ -176,31 +198,47 @@ func (c *Client) Health(ctx context.Context) (*HealthInfo, error) {
 func (c *Client) SearchBoards(ctx context.Context, query string) ([]BoardSummary, error) {
 	q := url.Values{}
 	q.Set("type", "dash-db")
-	q.Set("limit", "5000")
+	const pageSize = 5000
+	q.Set("limit", strconv.Itoa(pageSize))
 	if strings.TrimSpace(query) != "" {
 		q.Set("query", query)
 	}
-	body, err := c.do(ctx, http.MethodGet, "/api/search", q)
-	if err != nil {
-		return nil, err
-	}
-	var hits []rawSearchHit
-	if err := json.Unmarshal(body, &hits); err != nil {
-		return nil, fmt.Errorf("grafana: decode search response: %w", err)
-	}
-	boards := make([]BoardSummary, 0, len(hits))
-	for _, h := range hits {
-		if h.Type != "" && h.Type != "dash-db" {
-			continue
+	// Keep the original request deadline and response budget across pages.
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+	remaining := telemetry.MaxResponseSize
+	boards := make([]BoardSummary, 0)
+	seen := make(map[string]struct{})
+	for page := 1; ; page++ {
+		q.Set("page", strconv.Itoa(page))
+		body, err := c.do(ctx, http.MethodGet, boardSearchPath, q, remaining)
+		if err != nil {
+			return nil, err
 		}
-		boards = append(boards, BoardSummary{
-			UID:   h.UID,
-			Title: h.Title,
-			URL:   h.URL,
-			Tags:  h.Tags,
-		})
+		remaining -= len(body)
+		var hits []rawSearchHit
+		if err := json.Unmarshal(body, &hits); err != nil {
+			return nil, fmt.Errorf("grafana: decode search response: %w", err)
+		}
+		for _, h := range hits {
+			if h.Type != "" && h.Type != "dash-db" {
+				continue
+			}
+			if _, exists := seen[h.UID]; exists {
+				continue
+			}
+			seen[h.UID] = struct{}{}
+			boards = append(boards, BoardSummary{
+				UID:   h.UID,
+				Title: h.Title,
+				URL:   h.URL,
+				Tags:  h.Tags,
+			})
+		}
+		if len(hits) < pageSize {
+			return boards, nil
+		}
 	}
-	return boards, nil
 }
 
 // GetBoard fetches a single dashboard by UID and normalizes it to a Board.
@@ -208,7 +246,7 @@ func (c *Client) GetBoard(ctx context.Context, uid string) (*Board, error) {
 	if strings.TrimSpace(uid) == "" {
 		return nil, fmt.Errorf("grafana: empty board uid")
 	}
-	body, err := c.do(ctx, http.MethodGet, "/api/dashboards/uid/"+url.PathEscape(uid), nil)
+	body, err := c.do(ctx, http.MethodGet, "/api/dashboards/uid/"+url.PathEscape(uid), nil, telemetry.MaxResponseSize)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +259,7 @@ func (c *Client) GetBoard(ctx context.Context, uid string) (*Board, error) {
 
 // ListDatasources returns the datasources configured in the Grafana instance.
 func (c *Client) ListDatasources(ctx context.Context) ([]Datasource, error) {
-	body, err := c.do(ctx, http.MethodGet, "/api/datasources", nil)
+	body, err := c.do(ctx, http.MethodGet, "/api/datasources", nil, telemetry.MaxResponseSize)
 	if err != nil {
 		return nil, err
 	}
@@ -236,47 +274,45 @@ func (c *Client) ListDatasources(ctx context.Context) ([]Datasource, error) {
 // proxy and returns the raw Prometheus response body verbatim, so the UI can
 // render it without the server reshaping time-series data.
 //
-// dsUID is the target datasource UID; params carries the Prometheus query_range
-// parameters (query, start, end, step).
+// dsRef accepts a datasource UID or name. params carries the Prometheus
+// query_range parameters (query, start, end, step).
 func (c *Client) QueryRange(ctx context.Context, dsRef string, params url.Values) ([]byte, error) {
-	if strings.TrimSpace(dsRef) == "" {
-		return nil, fmt.Errorf("grafana: empty datasource uid")
+	return c.queryRangeWith(ctx, dsRef, params, func() ([]Datasource, error) {
+		return c.ListDatasources(ctx)
+	})
+}
+
+// retryResolvedQueryRange resolves a datasource reference that returned 404 by
+// name against sources and retries the range query once against the resolved
+// UID. When the resolved UID exists and the retry fails with anything other
+// than a plain 404 (such as a 400 PromQL error, 401/403 auth failure, 5xx
+// upstream error, oversized response, or transport/context error), that real
+// error is returned instead of being masked as DatasourceNotFoundError.
+func (c *Client) retryResolvedQueryRange(ctx context.Context, dsRef string, params url.Values, sources []Datasource, listErr error) ([]byte, error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
-	body, err := c.queryRangeByUID(ctx, dsRef, params)
-	if err == nil {
-		return body, nil
+	if errors.Is(listErr, ErrResponseTooLarge) {
+		return nil, listErr
 	}
-	// A 404 means Grafana has no datasource with that uid. Provisioned dashboards
-	// frequently reference datasources by name (or a stale uid) instead, so try to
-	// resolve the reference to a real uid and retry once before giving up.
-	var apiErr *apiError
-	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && !errors.Is(err, ErrResponseTooLarge) {
-		// dsRef may be a name (or stale uid) rather than a real uid. Resolve it
-		// against the live datasource list and retry once before giving up.
-		sources, listErr := c.ListDatasources(ctx)
-		if errors.Is(listErr, ErrResponseTooLarge) {
-			return nil, listErr
+	if uid := datasourceUIDByName(sources, dsRef); uid != "" && uid != dsRef {
+		body, retryErr := c.queryRangeByUID(ctx, uid, params)
+		if retryErr == nil || errors.Is(retryErr, ErrResponseTooLarge) || StatusCode(retryErr) != http.StatusNotFound {
+			return body, retryErr
 		}
-		if uid := datasourceUIDByName(sources, dsRef); uid != "" && uid != dsRef {
-			if body, retryErr := c.queryRangeByUID(ctx, uid, params); retryErr == nil || errors.Is(retryErr, ErrResponseTooLarge) {
-				return body, retryErr
-			}
-		}
-		// Still unresolved. Surface a typed error naming the reference and what
-		// datasources are actually available, so the user can see precisely why.
-		return nil, &DatasourceNotFoundError{Ref: dsRef, Available: datasourceIdentifiers(sources)}
 	}
-	return nil, err
+	// Still unresolved. Surface a typed error naming the reference and what
+	// datasources are actually available, so the user can see precisely why.
+	return nil, &DatasourceNotFoundError{Ref: dsRef, Available: datasourceIdentifiers(sources)}
 }
 
 func (c *Client) queryRangeByUID(ctx context.Context, uid string, params url.Values) ([]byte, error) {
 	path := "/api/datasources/proxy/uid/" + url.PathEscape(uid) + "/api/v1/query_range"
-	return c.do(ctx, http.MethodGet, path, params)
+	return c.do(ctx, http.MethodGet, path, params, telemetry.MaxResponseSize)
 }
 
-// batchConcurrency bounds how many query_range calls a single batch fans out to
-// Grafana at once, so one board with many panels can't open an unbounded number
-// of simultaneous connections to the upstream instance.
+// batchConcurrency limits concurrent requests to Grafana per batch, including
+// discovery and retries. Queries waiting for a shared lookup hold no slot.
 const batchConcurrency = 8
 
 // BatchQuery is a single resolved query within a batch. ID is an opaque,
@@ -301,10 +337,11 @@ type BatchResult struct {
 // QueryRangeBatch runs many Prometheus range queries against this Grafana
 // instance concurrently and returns one result per input query, in input order.
 //
-// A single failing query never fails the whole batch: its result simply carries
-// an Err while the others succeed. The datasource list is fetched at most once
-// and shared across name-resolution fallbacks. An oversized datasource list is
-// reported to queries needing a fallback; direct UID queries can still succeed.
+// Each result carries its own error. Each query tries its reference as a UID
+// without waiting for discovery. Only a 404 within the response size limit
+// triggers name resolution. These fallbacks share one datasource list lookup.
+// If the caller's context has ended when discovery finishes, the context error
+// takes precedence over the lookup result, including an oversized list error.
 //
 // start, end and step are the shared Prometheus query_range window for the batch.
 func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, queries []BatchQuery) []BatchResult {
@@ -313,30 +350,29 @@ func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, q
 		return results
 	}
 
-	// Resolve the datasource list once for the whole batch. Direct UID queries
-	// can still succeed if it exceeds the limit; name fallbacks report that error.
-	sources, listErr := c.ListDatasources(ctx)
+	batchClient := *c
+	batchClient.requestSlots = make(chan struct{}, batchConcurrency)
 
-	sem := make(chan struct{}, batchConcurrency)
+	listSources := sync.OnceValues(func() ([]Datasource, error) {
+		return batchClient.ListDatasources(ctx)
+	})
+
 	var wg sync.WaitGroup
 	for i, q := range queries {
 		wg.Add(1)
 		go func(i int, q BatchQuery) {
 			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				results[i] = BatchResult{ID: q.ID, Err: ctx.Err()}
-				return
-			}
-			defer func() { <-sem }()
 			params := url.Values{
 				"query": {q.Query},
 				"start": {start},
 				"end":   {end},
 				"step":  {step},
 			}
-			body, err := c.queryRangeWith(ctx, q.DS, params, sources, listErr)
+			body, err := batchClient.queryRangeWith(ctx, q.DS, params, listSources)
+			if err == nil && !telemetry.IsJSONObject(body) {
+				body = nil
+				err = fmt.Errorf("grafana: invalid JSON object response from datasource query")
+			}
 			results[i] = BatchResult{ID: q.ID, Body: body, Err: err}
 		}(i, q)
 	}
@@ -344,11 +380,8 @@ func (c *Client) QueryRangeBatch(ctx context.Context, start, end, step string, q
 	return results
 }
 
-// queryRangeWith runs a single range query against dsRef, reusing the already
-// resolved datasource list (sources) instead of fetching it per query. It mirrors
-// QueryRange's 404 -> resolve-name -> retry-once dance, surfacing a typed
-// DatasourceNotFoundError when the reference still can't be resolved.
-func (c *Client) queryRangeWith(ctx context.Context, dsRef string, params url.Values, sources []Datasource, listErr error) (json.RawMessage, error) {
+// queryRangeWith tries the reference as a UID before resolving it by name.
+func (c *Client) queryRangeWith(ctx context.Context, dsRef string, params url.Values, listSources func() ([]Datasource, error)) ([]byte, error) {
 	if strings.TrimSpace(dsRef) == "" {
 		return nil, fmt.Errorf("grafana: empty datasource uid")
 	}
@@ -358,15 +391,8 @@ func (c *Client) queryRangeWith(ctx context.Context, dsRef string, params url.Va
 	}
 	var apiErr *apiError
 	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && !errors.Is(err, ErrResponseTooLarge) {
-		if errors.Is(listErr, ErrResponseTooLarge) {
-			return nil, listErr
-		}
-		if uid := datasourceUIDByName(sources, dsRef); uid != "" && uid != dsRef {
-			if body, retryErr := c.queryRangeByUID(ctx, uid, params); retryErr == nil || errors.Is(retryErr, ErrResponseTooLarge) {
-				return body, retryErr
-			}
-		}
-		return nil, &DatasourceNotFoundError{Ref: dsRef, Available: datasourceIdentifiers(sources)}
+		sources, listErr := listSources()
+		return c.retryResolvedQueryRange(ctx, dsRef, params, sources, listErr)
 	}
 	return nil, err
 }
@@ -398,6 +424,49 @@ func datasourceIdentifiers(sources []Datasource) []string {
 	return out
 }
 
+const unsupportedStatCalculation = "unsupported"
+
+func statCalculation(panel rawPanel) string {
+	if panel.Type != "stat" || len(panel.Options) == 0 {
+		return ""
+	}
+	var options struct {
+		ReduceOptions struct {
+			Calcs  []string `json:"calcs"`
+			Fields string   `json:"fields"`
+			Values bool     `json:"values"`
+		} `json:"reduceOptions"`
+	}
+	err := json.Unmarshal(panel.Options, &options)
+	reduction := options.ReduceOptions
+	if err != nil || reduction.Fields != "" || reduction.Values || len(reduction.Calcs) > 1 {
+		return unsupportedStatCalculation
+	}
+	if len(reduction.Calcs) == 0 {
+		return ""
+	}
+	calc := reduction.Calcs[0]
+	switch calc {
+	case "min", "max", "last", "lastNotNull":
+	default:
+		return unsupportedStatCalculation
+	}
+	if len(panel.Transformations) > 0 {
+		var transformations []struct {
+			Disabled bool `json:"disabled"`
+		}
+		if err := json.Unmarshal(panel.Transformations, &transformations); err != nil {
+			return unsupportedStatCalculation
+		}
+		for _, transformation := range transformations {
+			if !transformation.Disabled {
+				return unsupportedStatCalculation
+			}
+		}
+	}
+	return calc
+}
+
 func normalizeBoard(d rawDashboard) *Board {
 	board := &Board{
 		UID:    d.UID,
@@ -407,17 +476,21 @@ func normalizeBoard(d rawDashboard) *Board {
 	}
 	for _, rp := range flattenPanels(d.Panels) {
 		p := Panel{
-			ID:      rp.ID,
-			Title:   rp.Title,
-			Type:    rp.Type,
-			GridPos: rp.GridPos,
-			Unit:    rp.FieldConfig.Defaults.Unit,
-			Targets: make([]Target, 0, len(rp.Targets)),
+			StatCalculation: statCalculation(rp),
+			ID:              rp.ID,
+			Title:           rp.Title,
+			Type:            rp.Type,
+			GridPos:         rp.GridPos,
+			Unit:            rp.FieldConfig.Defaults.Unit,
+			Targets:         make([]Target, 0, len(rp.Targets)),
 		}
 		panelDS := datasourceUID(rp.Datasource)
 		for _, rt := range rp.Targets {
-			if strings.TrimSpace(rt.Expr) == "" {
+			if rt.Hide || strings.TrimSpace(rt.Expr) == "" {
 				continue
+			}
+			if rt.Instant && p.StatCalculation != "" {
+				p.StatCalculation = unsupportedStatCalculation
 			}
 			dsUID := datasourceUID(rt.Datasource)
 			if dsUID == "" {
@@ -440,10 +513,22 @@ func normalizeBoard(d rawDashboard) *Board {
 			Query:      templateQueryString(rv.Query),
 			Multi:      rv.Multi,
 			IncludeAll: rv.IncludeAll,
-			Current:    currentValues(rv.Current.Value),
+			AllValue:   rv.AllValue,
+			Current:    currentValues(rv.Current.Value, rv.Type),
 		})
 	}
 	return board
+}
+
+// defaultPanelHeight matches the gridRow span fallback in the Meshery renderer,
+// ui/components/telemetry/dashboards/BoardView.tsx.
+const defaultPanelHeight = 8
+
+func renderedPanelHeight(p rawPanel) int {
+	if p.Type != "row" && p.GridPos.H == 0 {
+		return defaultPanelHeight
+	}
+	return p.GridPos.H
 }
 
 // flattenPanels drops row separators while recovering panels nested inside a
@@ -452,11 +537,83 @@ func normalizeBoard(d rawDashboard) *Board {
 // without descending, panels under a collapsed row would be silently lost.
 func flattenPanels(panels []rawPanel) []rawPanel {
 	out := make([]rawPanel, 0, len(panels))
-	for _, p := range panels {
+	if !slices.ContainsFunc(panels, func(p rawPanel) bool {
+		return p.Type == "row" && len(p.Panels) > 0
+	}) {
+		for _, p := range panels {
+			if p.Type != "row" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+
+	placements := make([]struct {
+		offset   int
+		children []rawPanel
+	}, len(panels))
+	order := make([]int, len(panels))
+	bySavedY := func(i, j int) int {
+		return cmp.Compare(panels[i].GridPos.Y, panels[j].GridPos.Y)
+	}
+	start := 0
+	for i, p := range panels {
+		order[i] = i
 		if p.Type == "row" {
-			out = append(out, flattenPanels(p.Panels)...)
+			placements[i].children = flattenPanels(p.Panels)
+			if len(placements[i].children) > 0 && p.GridPos == (GridPos{}) {
+				slices.SortStableFunc(order[start:i], bySavedY)
+				start = i + 1
+			}
+		}
+	}
+	slices.SortStableFunc(order[start:], bySavedY)
+
+	offset := 0
+	groupBottom := 0
+	previousBottom := 0
+	for _, i := range order {
+		p := panels[i]
+		if p.Type != "row" {
+			offset = max(offset, groupBottom-p.GridPos.Y)
+			placements[i].offset = offset
+			previousBottom = max(previousBottom, p.GridPos.Y+offset+renderedPanelHeight(p))
 			continue
 		}
+		children := placements[i].children
+		if len(children) == 0 {
+			continue
+		}
+		// A collapsed row can retain stale absolute Y coordinates from its
+		// expanded layout. Measure the group from its earliest child so that
+		// translating it to the new anchor preserves the spacing within it.
+		top := children[0].GridPos.Y
+		bottom := top
+		for _, child := range children {
+			top = min(top, child.GridPos.Y)
+			bottom = max(bottom, child.GridPos.Y+renderedPanelHeight(child))
+		}
+		anchor := max(previousBottom, groupBottom)
+		if p.GridPos == (GridPos{}) {
+			anchor++
+			offset = 0
+		} else {
+			headerBottom := p.GridPos.Y + renderedPanelHeight(p) + offset
+			anchor = max(anchor, headerBottom)
+			offset += anchor + bottom - top - headerBottom
+		}
+		for j := range children {
+			children[j].GridPos.Y += anchor - top
+		}
+		groupBottom = anchor + bottom - top
+	}
+
+	for i, p := range panels {
+		if p.Type == "row" {
+			out = append(out, placements[i].children...)
+			continue
+		}
+		p.GridPos.Y += placements[i].offset
 		out = append(out, p)
 	}
 	return out
@@ -464,19 +621,29 @@ func flattenPanels(panels []rawPanel) []rawPanel {
 
 // currentValues flattens a template variable's "current.value", which may be a
 // single string or an array of strings, into a string slice.
-func currentValues(raw json.RawMessage) []string {
+func currentValues(raw json.RawMessage, variableType string) []string {
 	if len(raw) == 0 {
 		return nil
 	}
-	var s string
+	var s *string
 	if err := json.Unmarshal(raw, &s); err == nil {
-		if s == "" {
+		if s == nil || (*s == "" && variableType != "textbox") {
 			return nil
 		}
-		return []string{s}
+		return []string{*s}
 	}
 	var arr []string
 	if err := json.Unmarshal(raw, &arr); err == nil {
+		if variableType != "textbox" && len(arr) > 0 {
+			const allSelection = "$__all"
+			allSelected := arr[0] == allSelection
+			arr = slices.DeleteFunc(arr, func(value string) bool {
+				return value == "" || (value == allSelection && !allSelected)
+			})
+			if len(arr) == 0 {
+				return nil
+			}
+		}
 		return arr
 	}
 	return nil

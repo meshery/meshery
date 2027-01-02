@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,9 @@ import (
 	"github.com/meshery/meshkit/models/controllers"
 	"github.com/meshery/meshkit/utils"
 	system "github.com/meshery/schemas/models/v1beta1/system"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // Controller-status SSE + REST handlers.
@@ -422,8 +426,66 @@ func (h *Handler) BrokerStatusHandler(w http.ResponseWriter, req *http.Request, 
 		ctrlHandlers := machinectx.MesheryCtrlsHelper.GetControllerHandlersForEachContext()
 		info = h.brokerInfo(ctrlHandlers[models.MesheryBroker], h.mesheryHoldsLiveBrokerConnection(machinectx))
 		info.ConnectionId = connectionUUID
+		info.Connections = h.brokerConnectionSummary(req.Context(), machinectx)
 	}
 	writeJSONMessage(w, info, http.StatusOK)
+}
+
+var brokerGVR = schema.GroupVersionResource{
+	Group:    "meshery.io",
+	Version:  "v1alpha1",
+	Resource: "brokers",
+}
+
+// brokerConnectionSummary reads status.connections from the meshery-broker CR
+// when available. Meshery Server always deploys the managed Broker CR as
+// "meshery-broker" in namespace "meshery" (matching models.controllersNamespace
+// and models.brokerCRName). Returns nil when the client is unavailable, the CR
+// is absent, or the deployed operator does not populate status.connections.
+func (h *Handler) brokerConnectionSummary(ctx context.Context, machinectx *kubernetes.MachineCtx) *system.BrokerConnectionSummary {
+	k8sClient := machinectx.Clientset()
+	if k8sClient == nil || k8sClient.DynamicKubeClient == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	brokerCR, err := k8sClient.DynamicKubeClient.
+		Resource(brokerGVR).
+		Namespace("meshery").
+		Get(callCtx, "meshery-broker", metav1.GetOptions{})
+	if err != nil || brokerCR == nil {
+		return nil
+	}
+	return parseBrokerConnectionSummary(brokerCR.Object)
+}
+
+func parseBrokerConnectionSummary(obj map[string]interface{}) *system.BrokerConnectionSummary {
+	connMap, found, err := unstructured.NestedMap(obj, "status", "connections")
+	if err != nil || !found || len(connMap) == 0 {
+		return nil
+	}
+
+	totalClients, _, _ := unstructured.NestedInt64(connMap, "totalClients")
+	reachableReplicas, _, _ := unstructured.NestedInt64(connMap, "reachableReplicas")
+	desiredReplicas, _, _ := unstructured.NestedInt64(connMap, "desiredReplicas")
+
+	summary := &system.BrokerConnectionSummary{
+		TotalClients:      int32(totalClients),
+		ReachableReplicas: int32(reachableReplicas),
+		DesiredReplicas:   int32(desiredReplicas),
+	}
+	if partial, hasPartial, err := unstructured.NestedBool(connMap, "partial"); err == nil && hasPartial {
+		p := partial
+		summary.Partial = &p
+	} else {
+		derived := summary.ReachableReplicas < summary.DesiredReplicas
+		summary.Partial = &derived
+	}
+	return summary
 }
 
 // isBrokerReachableStatus reports whether a meshkit status string means the

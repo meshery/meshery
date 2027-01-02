@@ -32,6 +32,22 @@ func TestDesignListCmd(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
+			Name:             "given --catalog when design list then the catalog designs are displayed",
+			Args:             []string{"list", "--catalog", "--page", "1"},
+			ExpectedResponse: "list.design.catalog.output.golden",
+			Fixture:          "list.design.catalog.api.response.golden",
+			URL:              "/api/pattern/catalog?page=0&pagesize=10",
+			ExpectError:      false,
+		},
+		{
+			Name:             "given --catalog and --count when design list then only the catalog count is displayed",
+			Args:             []string{"list", "--catalog", "--count"},
+			ExpectedResponse: "list.design.catalog.count.output.golden",
+			Fixture:          "list.design.catalog.api.response.golden",
+			URL:              "/api/pattern/catalog?page=0&pagesize=10",
+			ExpectError:      false,
+		},
+		{
 			Name:             "given extra positional arguments when design list then throw error",
 			Args:             []string{"list", "extra-arg"},
 			ExpectedResponse: "",
@@ -131,6 +147,24 @@ func TestProcessDesignDataNilFields(t *testing.T) {
 			isVerbose: false,
 			pattern:   models.MesheryPattern{ID: &designID, Name: "local-design.yml"},
 			wantRow:   []string{"12345678-90ab-cdef-1234-567890abcdef", "local-design", "N/A", "N/A"},
+		},
+		{
+			name:     "a dot that is not a file extension stays in the name",
+			provider: "None",
+			pattern:  models.MesheryPattern{ID: &designID, Name: "istio-1.20"},
+			wantRow:  []string{"12345678-90ab-cdef-1234-567890abcdef", "istio-1.20", "N/A", "N/A"},
+		},
+		{
+			name:     "a version suffix stays in the name",
+			provider: "None",
+			pattern:  models.MesheryPattern{ID: &designID, Name: "app.v2"},
+			wantRow:  []string{"12345678-90ab-cdef-1234-567890abcdef", "app.v2", "N/A", "N/A"},
+		},
+		{
+			name:     "a design file suffix is removed regardless of case",
+			provider: "None",
+			pattern:  models.MesheryPattern{ID: &designID, Name: "My-Design.YAML"},
+			wantRow:  []string{"12345678-90ab-cdef-1234-567890abcdef", "My-Design", "N/A", "N/A"},
 		},
 		{
 			name:      "remote provider verbose formats non-nil fields",

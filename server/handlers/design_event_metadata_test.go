@@ -128,7 +128,7 @@ func TestBuildPatternProcessEventMetadata_DeployOutcomes(t *testing.T) {
 		prereqID: append(provisionOutcome(true, nil, false), provisionOutcome(false, meshkitErr, true)...),
 	}
 
-	metadata := buildPatternProcessEventMetadata(response, "http://meshery.test", designID, "my-design", "0.0.2")
+	metadata := buildPatternProcessEventMetadata(summarizePatternProcessResponse(response), "http://meshery.test", designID, "my-design", "0.0.2")
 
 	assertNoBannedDesignEventMetadataKeys(t, metadata)
 	assertMetadataExcludes(t, metadata, "must-not-leak")
@@ -205,7 +205,7 @@ func TestBuildPatternProcessEventMetadata_DryRun(t *testing.T) {
 		},
 	}
 
-	metadata := buildPatternProcessEventMetadata(response, "", designID, "dry", "")
+	metadata := buildPatternProcessEventMetadata(summarizePatternProcessResponse(response), "", designID, "dry", "")
 
 	assertNoBannedDesignEventMetadataKeys(t, metadata)
 	assertMetadataExcludes(t, metadata, "must-not-leak")
@@ -234,4 +234,19 @@ func TestPatternErrorEventMetadata_CarriesOnlyIdentityAndError(t *testing.T) {
 	assert.ElementsMatch(t, []string{"designId", "designName", "designVersion", "designLink", "error"}, keys, strings.Join(keys, ","))
 	assert.Equal(t, "/extension/meshmap?mode=design&design="+designID.String(), metadata["designLink"])
 	assert.Equal(t, err, metadata["error"])
+}
+
+func TestIgnoredUndeployNotice(t *testing.T) {
+	ignored := component.Ignored
+	active := &component.ComponentDefinition{ID: uuid.Must(uuid.NewV4())}
+	worker := &component.ComponentDefinition{ID: uuid.Must(uuid.NewV4()), Status: &ignored, Configuration: map[string]interface{}{"key": "must-not-leak"}}
+	metadata := map[string]interface{}{}
+	assert.Empty(t, ignoredUndeployNotice([]*component.ComponentDefinition{active}, metadata))
+	assert.Empty(t, metadata)
+	notice := ignoredUndeployNotice([]*component.ComponentDefinition{active, worker}, metadata)
+	assert.Contains(t, notice, "enable them before undeploying")
+	assert.Equal(t, []string{worker.ID.String()}, metadata["ignoredComponentIds"])
+	assert.Equal(t, 1, metadata["ignoredComponentCount"])
+	assertNoBannedDesignEventMetadataKeys(t, metadata)
+	assertMetadataExcludes(t, metadata, "must-not-leak")
 }

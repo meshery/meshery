@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 
+# Teardown deletes TEMP_DATA_DIR, so don't reuse one set by the caller
+unset TEMP_DATA_DIR
+
 # Run suite setup
 source ./setup_suite.bash
 

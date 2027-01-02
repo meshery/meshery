@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ViewInfoModal_, ViewInfoModal, UserChip } from './ViewInfoModal';
 
 const notify = vi.fn();
+const notifyApiError = vi.fn();
 const mockUpdateView = vi.fn().mockReturnValue({ unwrap: () => Promise.resolve() });
 
 let mockViewQuery: any = {
@@ -43,26 +44,28 @@ vi.mock('@/rtk-query/user', () => ({
 
 vi.mock('@/utils/hooks/useNotification', () => ({
   useNotification: () => ({ notify }),
+  useNotificationHandlers: () => ({ notifyApiError }),
 }));
 
 vi.mock('lib/event-types', () => ({
   EVENT_TYPES: { INFO: 'info', ERROR: 'error' },
 }));
 
-vi.mock('./SpacesSwitcher/hooks', () => ({
+vi.mock('./SpacesSwitcher/hooks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./SpacesSwitcher/hooks')>()),
   handleUpdateViewVisibility: vi.fn(),
-  viewPath: (view: any) => `/views/${view?.id}`,
 }));
+
+// Load the real viewPath without loading unrelated editor and API dependencies.
+vi.mock('@/utils/utils', () => ({}));
+vi.mock('@/rtk-query/design', () => ({}));
+vi.mock('@/store/slices/mesheryUi', () => ({}));
 
 vi.mock('@/store/ProviderStoreWrapper', () => ({
   default: ({ children }: any) => <div data-testid="provider-wrapper">{children}</div>,
 }));
 
 vi.mock('css/icons.styles', () => ({ iconLarge: {} }));
-
-vi.mock('@/utils/Enum', () => ({
-  VIEW_VISIBILITY: { PUBLIC: 'public', PRIVATE: 'private' },
-}));
 
 vi.mock('@/assets/icons', () => ({
   Lock: () => <svg data-testid="lock" />,
@@ -168,10 +171,12 @@ vi.mock('@sistent/sistent', () => {
 describe('ViewInfoModal_', () => {
   beforeEach(() => {
     notify.mockReset();
+    notifyApiError.mockReset();
     mockUpdateView.mockClear();
     mockViewQuery = {
       data: {
         id: 'v1',
+        name: 'Production & QA',
         userId: 'user-1',
         visibility: 'public',
         createdAt: '2024-01-01T00:00:00Z',
@@ -199,6 +204,10 @@ describe('ViewInfoModal_', () => {
     viewName: 'My View',
     metadata: { notes: 'init' },
   };
+  const expectedViewLink = new URL(
+    '?mode=operator&type=view&id=v1&name=Production+%26+QA',
+    window.location.href,
+  ).href;
 
   it('renders modal with view name', () => {
     render(<ViewInfoModal_ {...baseProps} />);
@@ -276,6 +285,20 @@ describe('ViewInfoModal_', () => {
     });
   });
 
+  it('shows an error and stays open when saving fails', async () => {
+    const user = userEvent.setup();
+    const closeModal = vi.fn();
+    const error = { status: 500, data: 'server error' };
+    mockUpdateView.mockReturnValueOnce({ unwrap: () => Promise.reject(error) });
+
+    render(<ViewInfoModal_ {...baseProps} closeModal={closeModal} />);
+    await user.click(screen.getByTestId('save-button'));
+
+    expect(notifyApiError).toHaveBeenCalledWith(error, 'Failed to save view');
+    expect(closeModal).not.toHaveBeenCalled();
+    expect(screen.getByTestId('save-button')).toBeEnabled();
+  });
+
   it('refreshes the views list after changing visibility from the modal', async () => {
     const user = userEvent.setup();
     const refetch = vi.fn();
@@ -292,20 +315,43 @@ describe('ViewInfoModal_', () => {
     expect(screen.getByTestId('copy-button')).toBeDisabled();
   });
 
+  it('copies the view link inside the modal when the Clipboard API is unavailable', async () => {
+    const user = userEvent.setup();
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')!;
+    const originalExecCommand = document.execCommand;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    let copiedText: string | undefined;
+    document.execCommand = vi.fn((command: string) => {
+      const field = screen
+        .getByTestId('copy-button')
+        .parentElement?.querySelector('textarea[readonly]');
+      if (command !== 'copy' || !(field instanceof HTMLTextAreaElement)) return false;
+      copiedText = field.value.slice(field.selectionStart, field.selectionEnd);
+      return true;
+    });
+
+    try {
+      render(<ViewInfoModal_ {...baseProps} />);
+      await user.click(screen.getByTestId('copy-button'));
+      expect(copiedText).toBe(expectedViewLink);
+      expect(notify).toHaveBeenCalledWith({
+        message: 'Link copied to clipboard',
+        event_type: 'info',
+      });
+    } finally {
+      document.execCommand = originalExecCommand;
+      Object.defineProperty(navigator, 'clipboard', originalClipboard);
+    }
+  });
+
   it('copies the link to the clipboard when copy is clicked', async () => {
     const user = userEvent.setup();
-    const writeText = vi.fn();
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText },
-      writable: true,
-      configurable: true,
-    });
 
     render(<ViewInfoModal_ {...baseProps} />);
 
     await user.click(screen.getByTestId('copy-button'));
 
-    expect(writeText).toHaveBeenCalledWith('/views/v1');
+    await expect(navigator.clipboard.readText()).resolves.toBe(expectedViewLink);
     expect(notify).toHaveBeenCalledWith({
       message: 'Link copied to clipboard',
       event_type: 'info',

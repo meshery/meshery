@@ -15,6 +15,7 @@ var loadersKey = &contextKey{name: "dataloaders"}
 type Loaders struct {
 	ControlPlaneLoader *ControlPlaneBatchLoader
 	AddonLoader        *AddonBatchLoader
+	DataPlaneLoader    *DataPlaneBatchLoader
 }
 
 // Middleware injects freshly instantiated, request-scoped DataLoaders into the request context.
@@ -26,6 +27,7 @@ func Middleware(providerGetter func(ctx context.Context) models.GenericPersister
 			loaders := &Loaders{
 				ControlPlaneLoader: newControlPlaneBatchLoader(ctx, providerGetter),
 				AddonLoader:        newAddonBatchLoader(ctx, providerGetter),
+				DataPlaneLoader:    newDataPlaneBatchLoader(ctx, providerGetter),
 			}
 			r = r.WithContext(context.WithValue(ctx, loadersKey, loaders))
 			next.ServeHTTP(w, r)
@@ -46,4 +48,3 @@ func For(ctx context.Context) *Loaders {
 func WithLoaders(ctx context.Context, loaders *Loaders) context.Context {
 	return context.WithValue(ctx, loadersKey, loaders)
 }
-

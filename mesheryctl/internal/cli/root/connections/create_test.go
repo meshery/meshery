@@ -2,15 +2,19 @@ package connections
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
 
 // TestConnectionIDForContext exercises the connection-id resolution that backs
 // the `connection create` -> `connection view`/`connection delete` handoff. The
-// id must be resolved by an EXACT context-name match; a multi-context kubeconfig
-// registers every context in one response, so an arbitrary fallback could return
-// a different context's id than the one the user selected (the "arbitrary
-// conn-id" review fix). When the server does not echo the requested context the
+// id must be resolved by an EXACT context-name match; the response may list
+// other contexts, so an arbitrary fallback could return a different context's
+// id than the one the user selected (the "arbitrary conn-id" review fix). When the server does not echo the requested context the
 // function must return "" rather than guess.
 func TestConnectionIDForContext(t *testing.T) {
 	const (
@@ -181,6 +185,117 @@ func TestCreateConnectionArgs(t *testing.T) {
 			err := createConnectionCmd.Args(createConnectionCmd, tt.args)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Args() error = %v, wantErr = %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestRegisterEKSContextNativeSkipsUpload(t *testing.T) {
+	// Simulate legacy provisioning replacing the same context after native setup.
+	provisioned := utils.EKSProvisionResult{ContextName: "team"}
+	t.Setenv("MESHERYCTL_EKS_AUTH_MODE", "aws")
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	const data = `apiVersion: v1
+kind: Config
+contexts:
+- name: team
+  context: {cluster: team, user: team}
+users:
+- name: team
+  user:
+    exec:
+      command: aws
+      args: [eks, get-token]
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := RegisterEKSContext(path, provisioned)
+	if id != "" || err == nil || !strings.Contains(err.Error(), "kubeconfig was not uploaded") {
+		t.Fatalf("unexpected result: id=%q err=%v", id, err)
+	}
+}
+
+func TestRegisterEKSContext(t *testing.T) {
+	const requested = "arn:aws:eks:us-east-1:123456789012:cluster/test"
+
+	tests := []struct {
+		name         string
+		requested    string
+		contexts     []kubeconfigContext
+		connectionID string
+		wantError    string
+		wantRegister bool
+	}{
+		{
+			name:         "requested context registered",
+			requested:    requested,
+			contexts:     []kubeconfigContext{{ID: "id-unrelated", Name: "unrelated"}, {ID: "id-requested", Name: requested}},
+			connectionID: "connection-123",
+			wantRegister: true,
+		},
+		{
+			name:      "requested context skipped",
+			requested: requested,
+			contexts:  []kubeconfigContext{{ID: "id-unrelated", Name: "unrelated"}},
+			wantError: "not available",
+		},
+		{
+			name:      "no available contexts",
+			requested: requested,
+			wantError: "not available",
+		},
+		{
+			name:         "registration not confirmed",
+			requested:    requested,
+			contexts:     []kubeconfigContext{{ID: "id-requested", Name: requested}},
+			wantRegister: true,
+			wantError:    "did not confirm registration",
+		},
+		{
+			name:      "missing current context",
+			wantError: "no current context",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registered := false
+
+			discover := func(string) ([]kubeconfigContext, error) {
+				return tt.contexts, nil
+			}
+
+			register := func(_ string, context kubeconfigContext) (string, error) {
+				registered = true
+
+				if context != (kubeconfigContext{ID: "id-requested", Name: requested}) {
+					t.Fatalf("unexpected registered context: %+v", context)
+				}
+
+				return tt.connectionID, nil
+			}
+
+			id, err := registerEKSContext(
+				"kubeconfig.yaml",
+				tt.requested,
+				discover,
+				register,
+			)
+
+			if tt.wantError != "" {
+				if err == nil ||
+					!strings.Contains(err.Error(), tt.wantError) {
+					t.Fatalf("expected error containing %q, got %v",
+						tt.wantError, err)
+				}
+			} else if err != nil || id != tt.connectionID {
+				t.Fatalf("unexpected result: id=%q err=%v", id, err)
+			}
+
+			if registered != tt.wantRegister {
+				t.Fatalf("registered=%v, want %v",
+					registered, tt.wantRegister)
 			}
 		})
 	}

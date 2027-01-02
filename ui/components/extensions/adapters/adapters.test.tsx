@@ -41,8 +41,10 @@ vi.mock('@/graphql/mutations/AdapterStatusMutation', () => ({
   default: (...args: any[]) => changeAdapterStateMock(...args),
 }));
 
+const notificationState = { notify: notifyMock };
+
 vi.mock('../../../utils/hooks/useNotification', () => ({
-  useNotification: () => ({ notify: notifyMock }),
+  useNotification: () => ({ notify: notificationState.notify }),
 }));
 
 vi.mock('../../../lib/event-types', () => ({
@@ -64,6 +66,7 @@ describe('Adapters component', () => {
     fetchSystemSyncMock.mockReset();
     unwrapMock.mockReset();
     notifyMock.mockReset();
+    notificationState.notify = notifyMock;
     changeAdapterStateMock.mockReset();
     updateProgressMock.mockReset();
 
@@ -164,6 +167,62 @@ describe('Adapters component', () => {
     expect(switches[0]).toBeChecked();
   });
 
+  it('handles sync payload omitting meshAdapters without throwing or showing error toast', async () => {
+    fetchSystemSyncMock.mockReturnValue({
+      unwrap: () => Promise.resolve({}),
+    });
+
+    await act(async () => {
+      render(<Adapters />);
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getAllByText(/Meshery Adapter for Istio/i).length).toBeGreaterThan(0);
+    expect(notifyMock).not.toHaveBeenCalled();
+    expect(updateProgressMock).toHaveBeenLastCalledWith({ showProgress: false });
+    const switches = screen.getAllByTestId('switch-OperatorSwitch');
+    switches.forEach((sw) => expect(sw).not.toBeChecked());
+  });
+
+  it('handles sync payload with null meshAdapters without throwing or showing error toast', async () => {
+    fetchSystemSyncMock.mockReturnValue({
+      unwrap: () => Promise.resolve({ meshAdapters: null }),
+    });
+
+    await act(async () => {
+      render(<Adapters />);
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(notifyMock).not.toHaveBeenCalled();
+    expect(updateProgressMock).toHaveBeenLastCalledWith({ showProgress: false });
+    const switches = screen.getAllByTestId('switch-OperatorSwitch');
+    switches.forEach((sw) => expect(sw).not.toBeChecked());
+  });
+
+  it('handles null sync result without throwing or showing error toast', async () => {
+    fetchSystemSyncMock.mockReturnValue({
+      unwrap: () => Promise.resolve(null),
+    });
+
+    await act(async () => {
+      render(<Adapters />);
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(notifyMock).not.toHaveBeenCalled();
+    expect(updateProgressMock).toHaveBeenLastCalledWith({ showProgress: false });
+  });
+
   it('passes the deploy payload through to changeAdapterState on toggle', async () => {
     changeAdapterStateMock.mockImplementation((cb: any) => cb(null, new Error('fail')));
 
@@ -215,5 +274,19 @@ describe('Adapters component', () => {
     });
     expect(istioSwitch).not.toBeDisabled();
     expect(istioSwitch).toBeChecked();
+  });
+
+  it('syncs adapters only once on mount across rerenders', async () => {
+    let rerender!: (ui: React.ReactElement) => void;
+    await act(async () => {
+      ({ rerender } = render(<Adapters />));
+    });
+    expect(fetchSystemSyncMock).toHaveBeenCalledTimes(1);
+
+    notificationState.notify = vi.fn();
+    await act(async () => {
+      rerender(<Adapters />);
+    });
+    expect(fetchSystemSyncMock).toHaveBeenCalledTimes(1);
   });
 });

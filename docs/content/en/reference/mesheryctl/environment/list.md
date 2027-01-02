@@ -14,7 +14,15 @@ List registered environments
 
 ## Synopsis
 
-List detailed information of all registered environments
+List detailed information about registered environments.
+
+JSON and YAML output show one page at a time. An empty page is valid.
+A top-level null or extra data after the page produces an error on stderr
+and leaves stdout empty.
+
+JSON and YAML preserve the exact value of numbers, including integers
+beyond the 64-bit range.
+
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -67,15 +75,37 @@ mesheryctl environment list --orgId [orgId] --pagesize [pagesize]
 </div>
 </pre> 
 
+List environments as JSON for use in scripts
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl environment list --orgId [orgId] --output-format json
+
+</div>
+</div>
+</pre> 
+
+List only the environments whose name contains a text
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl environment list --orgId [orgId] --search [text]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -c, --count          (optional) Display count only
-  -h, --help           help for list
-      --orgId string   Organization ID
-      --page int       (optional) Page number of paginated results (default 1)
-      --pagesize int   (optional) Number of results per page (default 10)
+  -c, --count                  (optional) Display count only
+  -h, --help                   help for list
+      --orgId string           Organization ID
+  -o, --output-format string   (optional) format to display in [table|json|yaml] (default "table")
+      --page int               (optional) Page number of paginated results (default 1)
+      --pagesize int           (optional) Number of results per page (default 10)
+      --search string          (optional) list only the environments whose name contains this text
 
 </div>
 </pre>

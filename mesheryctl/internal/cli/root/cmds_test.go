@@ -88,6 +88,11 @@ func TestCmdsYmlDocumentedFlags(t *testing.T) {
 	}
 
 	for key, cmd := range rootMap {
+		// The docs shortcode publishes a "not found in data" row for an entry with no content.
+		if strings.TrimSpace(cmd.Name) == "" || strings.TrimSpace(cmd.Description) == "" {
+			t.Errorf("command %q in cmds.yml needs a name and a description", key)
+		}
+
 		var baseWords []string
 		if key != "global" && strings.TrimSpace(cmd.Name) != "" {
 			baseWords = strings.Fields(cmd.Name)

@@ -8,13 +8,14 @@ import {
   Typography,
   useTheme,
 } from '@sistent/sistent';
+import { isTelemetryNotConnectedError } from '@/utils/helpers/meshkitError';
 
 // The RTK Query ping hook shape both telemetry modules expose. Kept loose so
 // either module's generated hook satisfies it.
 type PingHook = (
   arg: { connectionID: string },
   opts: { skip?: boolean; refetchOnMountOrArgChange?: boolean },
-) => { isFetching: boolean; isError: boolean; error?: unknown };
+) => { isFetching: boolean; isError: boolean; isUninitialized?: boolean; error?: unknown };
 
 interface PingStatusProps {
   connectionID: string;
@@ -35,10 +36,14 @@ const PingStatus: React.FC<PingStatusProps> = ({
   productName = 'The service',
 }) => {
   const theme = useTheme();
-  const { isFetching, isError, error } = usePingQuery(
+  const { isFetching, isError, isUninitialized, error } = usePingQuery(
     { connectionID },
     { skip: !connectionID, refetchOnMountOrArgChange: true },
   );
+
+  if (!connectionID || isUninitialized) {
+    return null;
+  }
 
   let icon: React.ReactNode;
   let label: string;
@@ -48,10 +53,16 @@ const PingStatus: React.FC<PingStatusProps> = ({
     label = 'Checking…';
     tip = `Checking ${productName} reachability`;
   } else if (isError) {
-    icon = <ErrorIcon style={{ color: theme.palette.error.default, fontSize: 16 }} />;
-    label = 'Unreachable';
-    tip =
-      (error as any)?.data?.error || `${productName} is unreachable or the credential was rejected`;
+    icon = <ErrorIcon style={{ color: theme.palette.error.main, fontSize: 16 }} />;
+    if (isTelemetryNotConnectedError(error)) {
+      label = 'Not connected';
+      tip = `${productName} connection is not connected. Connect it from Lifecycle → Connections, then retry.`;
+    } else {
+      label = 'Unreachable';
+      tip =
+        (error as any)?.data?.error ||
+        `${productName} is unreachable or the credential was rejected`;
+    }
   } else {
     icon = <CheckCircleIcon style={{ color: theme.palette.success.main, fontSize: 16 }} />;
     label = 'Connected';

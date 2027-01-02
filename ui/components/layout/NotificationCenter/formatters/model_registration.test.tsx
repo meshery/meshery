@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sistent/sistent', () => ({
@@ -85,9 +85,32 @@ describe('ModelImportedSection', () => {
     expect(screen.getByText('core-mesh')).toBeInTheDocument();
     expect(screen.getByTestId('title-link')).toHaveAttribute(
       'href',
-      'settings?settingsCategory=Registry&tab=Models&searchText=core-mesh',
+      '/settings?settingsCategory=Registry&tab=Models&searchText=core-mesh',
     );
     expect(screen.getByText('PodComp')).toBeInTheDocument();
+  });
+
+  it('links to the Registry with the exact model name from a nested page', () => {
+    window.history.pushState({}, '', '/management/connections');
+
+    try {
+      render(
+        <ModelImportedSection
+          modelDetails={{
+            'R&D mesh #2': { Components: [], Relationships: [], Errors: [] },
+          }}
+        />,
+      );
+
+      const { pathname, searchParams } = new URL(
+        (screen.getByTestId('title-link') as HTMLAnchorElement).href,
+      );
+      expect(pathname).toBe('/settings');
+      expect(searchParams.get('tab')).toBe('Models');
+      expect(searchParams.get('searchText')).toBe('R&D mesh #2');
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
   });
 
   it('renders FILE NAME header with no TitleLink for yaml/yml/json entity files', () => {
@@ -210,5 +233,194 @@ describe('ModelImportedSection', () => {
     expect(screen.getByText('COMPONENTS:')).toBeInTheDocument();
     expect(screen.getByText('C1')).toBeInTheDocument();
     expect(screen.getByText('C2')).toBeInTheDocument();
+  });
+
+  it('probes component icon URLs only once when model and kind are unchanged across re-renders', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    (global as any).fetch = fetchMock;
+
+    const makeDetails = () => ({
+      'core-mesh': {
+        Components: [
+          { DisplayName: 'PodComp', Metadata: 'Pod', Model: 'core-mesh', Version: '1.0.0' },
+        ],
+        Relationships: [],
+        Errors: [],
+      },
+    });
+
+    const { rerender } = render(<ModelImportedSection modelDetails={makeDetails()} />);
+
+    await waitFor(() => {
+      expect(screen.getByAltText('PodComp')).toHaveAttribute(
+        'src',
+        '/ui/public/static/img/meshmodels/core-mesh/color/pod-color.svg',
+      );
+    });
+
+    // Parent re-renders with identical modelname and kind must not restart the probe loop.
+    rerender(<ModelImportedSection modelDetails={makeDetails()} />);
+    rerender(<ModelImportedSection modelDetails={makeDetails()} />);
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/ui/public/static/img/meshmodels/core-mesh/color/pod-color.svg',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it('aborts in-flight icon fetch and stops probing remaining candidates on unmount', async () => {
+    let resolveFirst!: (value: { ok: boolean }) => void;
+    let firstSignal: AbortSignal | undefined;
+
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      if (fetchMock.mock.calls.length === 1) {
+        firstSignal = init?.signal;
+        return new Promise<{ ok: boolean }>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return Promise.resolve({ ok: false });
+    });
+    (global as any).fetch = fetchMock;
+
+    const { unmount } = render(
+      <ModelImportedSection
+        modelDetails={{
+          'missing-mesh': {
+            Components: [{ DisplayName: 'Widget', Metadata: 'Widget', Model: 'missing-mesh' }],
+            Relationships: [],
+            Errors: [],
+          },
+        }}
+      />,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(firstSignal).toBeDefined();
+    expect(firstSignal?.aborted).toBe(false);
+
+    unmount();
+    expect(firstSignal?.aborted).toBe(true);
+
+    await act(async () => {
+      resolveFirst({ ok: false });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts previous probe and ignores stale response when model or kind changes', async () => {
+    const pending = new Map<
+      string,
+      { resolve: (value: { ok: boolean }) => void; signal?: AbortSignal }
+    >();
+
+    (global as any).fetch = vi.fn((url: string, init?: RequestInit) => {
+      return new Promise<{ ok: boolean }>((resolve) => {
+        pending.set(url, { resolve, signal: init?.signal });
+      });
+    });
+
+    const urlA = '/ui/public/static/img/meshmodels/model-a/color/kinda-color.svg';
+    const urlB = '/ui/public/static/img/meshmodels/model-b/color/kindb-color.svg';
+
+    const { rerender } = render(
+      <ModelImportedSection
+        modelDetails={{
+          m: {
+            Components: [{ DisplayName: 'Item', Metadata: 'KindA', Model: 'model-a' }],
+            Relationships: [],
+            Errors: [],
+          },
+        }}
+      />,
+    );
+
+    expect(pending.get(urlA)?.signal?.aborted).toBe(false);
+
+    rerender(
+      <ModelImportedSection
+        modelDetails={{
+          m: {
+            Components: [{ DisplayName: 'Item', Metadata: 'KindB', Model: 'model-b' }],
+            Relationships: [],
+            Errors: [],
+          },
+        }}
+      />,
+    );
+
+    expect(pending.get(urlA)?.signal?.aborted).toBe(true);
+
+    await act(async () => {
+      pending.get(urlB)!.resolve({ ok: true });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByAltText('Item')).toHaveAttribute('src', urlB);
+    });
+
+    // Late resolution from the superseded probe must not overwrite the current icon.
+    await act(async () => {
+      pending.get(urlA)!.resolve({ ok: true });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByAltText('Item')).toHaveAttribute('src', urlB);
+  });
+
+  it('resets the icon to the fallback when model or kind changes and all new candidates miss', async () => {
+    const urlA = '/ui/public/static/img/meshmodels/model-a/color/kinda-color.svg';
+    (global as any).fetch = vi.fn((url: string) => Promise.resolve({ ok: url === urlA }));
+
+    const { rerender } = render(
+      <ModelImportedSection
+        modelDetails={{
+          m: {
+            Components: [{ DisplayName: 'Item', Metadata: 'KindA', Model: 'model-a' }],
+            Relationships: [],
+            Errors: [],
+          },
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByAltText('Item')).toHaveAttribute('src', urlA);
+    });
+
+    rerender(
+      <ModelImportedSection
+        modelDetails={{
+          m: {
+            Components: [{ DisplayName: 'Item', Metadata: 'KindB', Model: 'model-b' }],
+            Relationships: [],
+            Errors: [],
+          },
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByAltText('Item')).toHaveAttribute('src', '/fallback.png');
+    });
+
+    // Confirm all four fallback candidates for model-b were attempted before settling on fallback.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect((global as any).fetch).toHaveBeenCalledTimes(5);
+    expect(screen.getByAltText('Item')).toHaveAttribute('src', '/fallback.png');
   });
 });

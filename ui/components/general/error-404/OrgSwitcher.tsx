@@ -30,6 +30,7 @@ import {
 import { useAccessibleOrgs } from '@/utils/hooks/useAccessibleOrgs';
 import { useNotification } from 'utils/hooks/useNotification';
 import { EVENT_TYPES } from 'lib/event-types';
+import { removeSessionStorageItem } from '@/utils/sessionStorage';
 
 interface OrgSwitcherProps {
   /**
@@ -57,18 +58,22 @@ const OrgSwitcher = ({ permissionKey }: OrgSwitcherProps) => {
     const id = e.target.value;
     try {
       await updateSelectedOrg(id).unwrap();
-      const selected = accessibleOrgs.find((org) => org.id === id);
-      dispatch(setOrganization({ organization: selected }));
-      if (typeof window !== 'undefined' && window.sessionStorage) {
-        sessionStorage.removeItem('keys');
-        sessionStorage.removeItem('currentWorkspace');
-      }
-      window.location.reload();
-    } catch (err) {
+    } catch {
       notify({
         message: 'Failed to switch organization. Please try again.',
         event_type: EVENT_TYPES.ERROR,
       });
+      return;
+    }
+
+    const selected = accessibleOrgs.find((org) => org.id === id);
+    dispatch(setOrganization({ organization: selected }));
+    if (!removeSessionStorageItem('keys')) {
+      removeSessionStorageItem('currentOrg');
+    }
+    removeSessionStorageItem('currentWorkspace');
+    if (typeof window !== 'undefined') {
+      window.location.reload();
     }
   };
 

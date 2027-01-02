@@ -20,7 +20,6 @@ import {
   useHasPermission,
 } from '@sistent/sistent';
 import CopyIcon from '../../assets/icons/CopyIcon';
-import _ from 'lodash';
 import {
   StatsWrapper,
   ProviderCard,
@@ -52,7 +51,9 @@ import {
   useGetUserPrefQuery,
   useUpdateUserPrefMutation,
   useUpdateUserPrefWithContextMutation,
+  isPreferenceSavedLocallyError,
 } from '@/rtk-query/user';
+import { PREFERENCE_SAVED_LOCALLY_WARNING } from '@/rtk-query/preferenceSyncError';
 import { ThemeTogglerCore } from '@/theme/hooks';
 import { SecondaryTab, SecondaryTabs } from '../dashboard/style';
 import { useDispatch, useSelector } from 'react-redux';
@@ -60,10 +61,7 @@ import { toggleCatalogContent, updateProgress } from '@/store/slices/mesheryUi';
 import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '../general/error-404/index';
 import { CATALOG_CONTENT_PREFERENCE_KEY } from '@/utils/hooks/useSyncCatalogContentPreference';
-
-interface ThemeTogglerProps {
-  handleUpdateUserPref: (_theme: string) => void;
-}
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 interface ThemeComponentProps {
   mode: 'light' | 'dark';
@@ -108,7 +106,7 @@ interface _UserData {
   };
 }
 
-const ThemeToggler: React.FC<ThemeTogglerProps> = ({ handleUpdateUserPref }) => {
+const ThemeToggler: React.FC = () => {
   const Component: React.FC<ThemeComponentProps> = ({ mode, toggleTheme }) => {
     return (
       <div>
@@ -117,7 +115,6 @@ const ThemeToggler: React.FC<ThemeTogglerProps> = ({ handleUpdateUserPref }) => 
           checked={mode === 'dark'}
           onChange={() => {
             toggleTheme();
-            handleUpdateUserPref(mode === 'dark' ? 'light' : 'dark');
           }}
         />
         Dark Mode
@@ -204,7 +201,15 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
           event_type: EVENT_TYPES.SUCCESS,
         });
       })
-      .catch(() => {
+      .catch((error) => {
+        if (isPreferenceSavedLocallyError(error)) {
+          lastSavedCatalogContentRef.current = catalogContent;
+          notify({
+            message: PREFERENCE_SAVED_LOCALLY_WARNING,
+            event_type: EVENT_TYPES.WARNING,
+          });
+          return;
+        }
         const saved = lastSavedCatalogContentRef.current;
         setCatalogContent(saved);
         dispatch(toggleCatalogContent({ catalogVisibility: saved }));
@@ -263,7 +268,19 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
           notify({ message: msg, event_type: val ? EVENT_TYPES.SUCCESS : EVENT_TYPES.INFO });
         }
       })
-      .catch(() => {
+      .catch((error) => {
+        if (isPreferenceSavedLocallyError(error)) {
+          // The backend committed this preference locally. Keep the UI in
+          // sync with that saved value, while warning that remote sync is pending.
+          lastSavedAnalyticsRef.current = JSON.parse(requestBody);
+          updateProgress({ showProgress: false });
+          notify({
+            message: PREFERENCE_SAVED_LOCALLY_WARNING,
+            event_type: EVENT_TYPES.WARNING,
+          });
+          return;
+        }
+
         // The switch was flipped before the request; put it back so it
         // matches the preference that is still saved.
         const saved = lastSavedAnalyticsRef.current;
@@ -329,12 +346,12 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
 
   const RemoteProviderInfoTab = () => {
     const [copied, setCopied] = useState<string | null>(null);
+    const [openTooltip, setOpenTooltip] = useState<string | null>(null);
     const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const requestIdRef = useRef<number>(0);
-    const copyToClipboard = (text: string, key: string): void => {
+    const copyToClipboard = (text: string, key: string, container: HTMLElement | null): void => {
       const requestId = ++requestIdRef.current;
-      navigator.clipboard
-        .writeText(text)
+      copyTextToClipboard(text, container ?? undefined)
         .then(() => {
           if (requestId !== requestIdRef.current) {
             return;
@@ -351,6 +368,10 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
         })
         .catch((error) => {
           console.error('error copying to clipboard:', error);
+          notify({
+            message: `Failed to copy ${convertToTitleCase(key)}`,
+            event_type: EVENT_TYPES.ERROR,
+          });
         });
     };
 
@@ -440,9 +461,27 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                             <CustomTooltip
                               title={copied === providerName ? 'Copied!' : 'Copy'}
                               placement="top"
+                              // The HTTP copy fallback blurs the button, which would close the tooltip.
+                              open={copied === providerName || openTooltip === providerName}
+                              onOpen={() => setOpenTooltip(providerName)}
+                              onClose={() =>
+                                setOpenTooltip((prev) => (prev === providerName ? null : prev))
+                              }
+                              describeChild
                             >
                               <IconButton
-                                onClick={() => copyToClipboard(provider, providerName)}
+                                aria-label={
+                                  copied === providerName
+                                    ? `Copied ${convertToTitleCase(providerName)}`
+                                    : `Copy ${convertToTitleCase(providerName)}`
+                                }
+                                onClick={(event) =>
+                                  copyToClipboard(
+                                    provider,
+                                    providerName,
+                                    event.currentTarget.parentElement,
+                                  )
+                                }
                                 style={{ padding: '0.25rem', float: 'right' }}
                               >
                                 <CopyIcon />
@@ -612,11 +651,6 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
     );
   };
 
-  const handleUpdateUserPref = (key, value) => {
-    const updates = _.set(_.cloneDeep(userData), key, value);
-    updateUserPrefWithContext(updates);
-  };
-
   if (!canViewUserPreferences) {
     return <DefaultError permissionKey={Keys.ExtensibilityViewMesheryUserPreferences} />;
   }
@@ -721,10 +755,7 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                   <FormLegend component="legend">Theme</FormLegend>
 
                   <FormGroup>
-                    <ThemeToggler
-                      handleUpdateUserPref={handleUpdateUserPref}
-                      classes={props.classes}
-                    />
+                    <ThemeToggler />
                   </FormGroup>
                 </FormGroupWrapper>
               </FormContainerWrapper>

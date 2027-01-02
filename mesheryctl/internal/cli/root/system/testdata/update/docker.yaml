@@ -1,0 +1,21 @@
+contexts:
+  pinned:
+    endpoint: http://localhost:9081
+    token: default
+    platform: docker
+    components: []
+    channel: stable
+    version: v1.0.80
+    provider: Layer5
+  latest:
+    endpoint: http://localhost:9081
+    token: default
+    platform: docker
+    components: []
+    channel: stable
+    version: latest
+    provider: Layer5
+current-context: pinned
+tokens:
+- name: default
+  location: auth.json

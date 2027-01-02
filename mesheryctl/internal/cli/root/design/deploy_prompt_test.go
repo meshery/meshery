@@ -50,7 +50,8 @@ func TestMultiplePatternsConfirmationShowsEachDesign(t *testing.T) {
 		{ID: &second, Name: "nginx", PatternFile: "name: nginx\nversion: 0.0.2\n"},
 	}
 
-	index := multiplepatternsConfirmation(designs)
+	index, err := multiplepatternsConfirmation(designs)
+	require.NoError(t, err)
 
 	require.NoError(t, stdoutW.Close())
 	out, err := io.ReadAll(stdoutR)

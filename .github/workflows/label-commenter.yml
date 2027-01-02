@@ -16,14 +16,20 @@ permissions:
 
 jobs:
   comment:
+    if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - name: Checkout repo 🛎️
+      - name: Checkout label-commenter config
         uses: actions/checkout@v6
         with:
           ref: master # Set your default branch
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: .github/label-commenter-config.yml
+          sparse-checkout-cone-mode: false
       - name: Label Commenter
         uses: peaceiris/actions-label-commenter@v1.10.0
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
 

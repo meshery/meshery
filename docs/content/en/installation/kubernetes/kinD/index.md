@@ -83,6 +83,37 @@ See [Helm Installation]({{< ref "installation/kubernetes/helm.md" >}}) guide.
 
 Meshery creates its service as type `LoadBalancer` by default, and KinD does not assign external addresses to `LoadBalancer` services on its own. The simplest option is `mesheryctl system dashboard --port-forward`. A KinD-specific option is [Cloud Provider KIND](https://kind.sigs.k8s.io/docs/user/loadbalancer/), a standalone binary that runs on your host, connects to your KinD cluster, and provisions load balancer containers for your services.
 
+<details>
+<summary>Use Cloud Provider KIND to give Meshery an external address</summary>
+
+<p>Install Cloud Provider KIND (requires Go). <code>go install</code> puts the binary in <code>$(go env GOBIN)</code> if that is set, and otherwise in the <code>bin</code> folder of your first <code>GOPATH</code> entry. The commands below assume that folder is on your <code>PATH</code>:</p>
+
+{{< code code="go install sigs.k8s.io/cloud-provider-kind@latest" >}}
+
+<p>In a separate terminal, run it and leave it running. It needs permission to add IP addresses and listen on privileged ports. On Linux, macOS and WSL2, run it with <code>sudo</code>:</p>
+
+{{< code code=`sudo "$(command -v cloud-provider-kind)"` >}}
+
+<p>On Windows, open PowerShell with <i>Run as administrator</i> and run:</p>
+
+{{< code code="& (Get-Command cloud-provider-kind).Source" >}}
+
+<p>Check that the <code>meshery</code> service now has an external IP:</p>
+
+{{< code code="kubectl get svc meshery --namespace meshery" >}}
+
+<p>On Linux and WSL2, open Meshery UI at <code>http://&lt;EXTERNAL-IP&gt;:9081</code>.</p>
+
+<p>On macOS and Windows, the KinD nodes run inside a VM, so the external IP is not reachable from your host. Cloud Provider KIND instead maps the service to a port on <code>localhost</code> through a container whose name starts with <code>kindccm-</code>. Find the container for the <code>meshery</code> service and its port with:</p>
+
+{{< code code="docker ps --filter label=io.x-k8s.cloud-provider-kind.loadbalancer.name=kind/meshery/meshery" >}}
+
+<p>If your KinD cluster is not named <code>kind</code>, replace the first part of the label value with your cluster name.</p>
+
+<p>The <code>PORTS</code> column shows a mapping such as <code>0.0.0.0:54321-&gt;9081/tcp</code>. Open Meshery UI at <code>http://localhost:&lt;that port&gt;</code>. See the <a href="https://github.com/kubernetes-sigs/cloud-provider-kind">Cloud Provider KIND README</a> for other install options and for rootless setups.</p>
+
+</details>
+
 {{% mesheryctl/system-dashboard %}}
 
 Optionally, verify the health of your Meshery deployment with <a href='{{< ref "reference/mesheryctl/system/check.md" >}}'>mesheryctl system check</a>.

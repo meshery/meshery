@@ -1,0 +1,20 @@
+version: 0.0.2
+name: abhiram-webapp
+displayName: Abhiram-webapp
+createdAt: "2026-12-04T17:47:18Z"
+description: Weapp
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/082aa60b-b46a-4941-80cc-eca8c9f97f6b/0.0.2/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "\nConfigure a Kubernetes storage provisioner to support PersistentVolumeClaims.\nEnsure metrics-server is installed for Horizontal Pod Autoscaler functionality.\nPull the required AI model into Ollama before using inference.\nReplace placeholder Grafana credentials with secure credentials before deployment.\nVerify Prometheus scrape targets and metrics endpoints.\nReview NetworkPolicy rules according to the cluster networking plugin and security requirements.\nVerify resource requests, limits, and storage capacity for the target environment.\nMeshery design validation confirms schema-level correctness but does not guarantee successful runtime deployment. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 247df647-9cda-4ace-b4a5-68cacc397db8
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

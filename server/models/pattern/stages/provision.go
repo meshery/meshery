@@ -1,8 +1,10 @@
 package stages
 
 import (
+	"context"
 	stderrors "errors"
 	"fmt"
+	"sync"
 
 	"github.com/meshery/meshery/server/models/pattern/patterns"
 	"github.com/meshery/meshery/server/models/pattern/planner"
@@ -17,8 +19,26 @@ import (
 )
 
 type CompConfigPair struct {
+	Context   context.Context
+	ContextID string
 	Component component.ComponentDefinition
 	Hosts     []connection.Connection
+}
+
+// ProvisionOptions configures optional behavior for the Provision stage.
+// The zero value preserves the default all-or-nothing multi-cluster behavior.
+type ProvisionOptions struct {
+	// PerContextDependencies evaluates dependency readiness independently for
+	// each ID in ContextIDs instead of collapsing all context outcomes to one
+	// boolean.
+	PerContextDependencies bool
+	// ContextIDs names the Kubernetes contexts to provision independently when
+	// PerContextDependencies is true.
+	ContextIDs []string
+	// ConcurrencyLimit bounds concurrent component dispatches across all
+	// contexts when PerContextDependencies is true. Non-positive values use
+	// planner.DefaultConcurrencyLimit.
+	ConcurrencyLimit int
 }
 
 const ProvisionSuffixKey = ".isProvisioned"
@@ -30,30 +50,19 @@ const ProvisionSuffixKey = ".isProvisioned"
 var enrichComponent = orchestration.EnrichComponentWithMesheryMetadata
 
 func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.Handler) ChainStageFunction {
+	return ProvisionWithOptions(prov, act, log, ProvisionOptions{})
+}
+
+func ProvisionWithOptions(prov ServiceInfoProvider, act ServiceActionProvider, log logger.Handler, opts ProvisionOptions) ChainStageFunction {
 	return func(data *Data, err error, next ChainStageNextFunction) {
 		if err != nil {
 			act.Terminate(err)
 			return
 		}
 
-		annotations := processAnnotations(data.Pattern)
-
-		// Create provision plan
-		plan, err := planner.CreatePlan(*data.Pattern, annotations, prov.IsDelete())
+		plan, err := executionPlan(data, prov.IsDelete())
 		if err != nil {
 			act.Terminate(err)
-			return
-		}
-
-		// Check feasibility of the generated plan
-		feasible, err := plan.IsFeasible()
-		if err != nil {
-			act.Terminate(err)
-			return
-		}
-
-		if !feasible {
-			act.Terminate(planner.ErrCyclicDependency(data.Pattern.Name, prov.IsDelete()))
 			return
 		}
 
@@ -67,7 +76,24 @@ func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.H
 		}
 
 		// Execute the plan
-		err = plan.Execute(func(name string, component component.ComponentDefinition) (ok bool) {
+		ctx := data.Ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+
+		if opts.PerContextDependencies && len(opts.ContextIDs) > 0 {
+			perCtxErrs, termErr := executePerContext(ctx, plan, data, prov, act, log, displayNames, opts)
+			if termErr != nil {
+				act.Terminate(termErr)
+				return
+			}
+			if next != nil {
+				next(data, mergeErrors(perCtxErrs))
+			}
+			return
+		}
+
+		err = plan.Execute(ctx, func(ctx context.Context, name string, component component.ComponentDefinition) (ok bool) {
 			defer func() {
 				if r := recover(); r != nil {
 					log.Errorf("panic during component provisioning for %s (%s): %v", component.DisplayName, name, r)
@@ -79,7 +105,17 @@ func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.H
 				}
 			}()
 
-			ccp := CompConfigPair{}
+			if err := ctx.Err(); err != nil {
+				data.Lock.Lock()
+				data.Other[fmt.Sprintf("%s%s", name, ProvisionSuffixKey)] = dispatchFailureMessage(component, err, data.Pattern.Name, prov.IsDelete())
+				errs = append(errs, err)
+				data.Lock.Unlock()
+				return false
+			}
+
+			ccp := CompConfigPair{
+				Context: ctx,
+			}
 
 			// meshkit's orchestration.EnrichComponentWithMesheryMetadata operates
 			// on *v1beta3/component.ComponentDefinition; bridge to that type,
@@ -99,7 +135,7 @@ func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.H
 			}
 
 			// Generate hosts list
-			ccp.Hosts = generateHosts(
+			ccp.Hosts = GenerateHosts(
 				data.DeclartionToDefinitionMapping[component.ID],
 				act.GetRegistry(),
 			)
@@ -144,6 +180,16 @@ func Provision(prov ServiceInfoProvider, act ServiceActionProvider, log logger.H
 			data.Lock.Unlock()
 		}, log)
 		if err != nil {
+			if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
+				data.Lock.Lock()
+				for _, comp := range data.Pattern.Components {
+					key := fmt.Sprintf("%s%s", comp.ID.String(), ProvisionSuffixKey)
+					if _, exists := data.Other[key]; !exists {
+						data.Other[key] = dispatchFailureMessage(*comp, err, data.Pattern.Name, prov.IsDelete())
+					}
+				}
+				data.Lock.Unlock()
+			}
 			act.Terminate(err)
 			return
 		}
@@ -192,16 +238,218 @@ func action(isDelete bool) string {
 	return "deploy"
 }
 
+// preparedComponent caches the one-time enrichment and host resolution for a
+// component when fanning execution out across multiple contexts, avoiding
+// concurrent map mutations during enrichment and redundant registry lookups.
+type preparedComponent struct {
+	once  sync.Once
+	comp  component.ComponentDefinition
+	hosts []connection.Connection
+	err   error
+}
+
+// executePerContext runs the validated dependency plan independently for each
+// target context ID while sharing a single concurrency semaphore across all
+// contexts. Each component's outcomes from every context are appended to
+// data.Other[compID+ProvisionSuffixKey].
+func executePerContext(
+	ctx context.Context,
+	plan *planner.Plan,
+	data *Data,
+	prov ServiceInfoProvider,
+	act ServiceActionProvider,
+	log logger.Handler,
+	displayNames map[string]string,
+	opts ProvisionOptions,
+) ([]error, error) {
+	limit := opts.ConcurrencyLimit
+	if limit <= 0 {
+		limit = planner.DefaultConcurrencyLimit
+	}
+	sem := make(chan struct{}, limit)
+
+	contextIDs := make([]string, 0, len(opts.ContextIDs))
+	seen := make(map[string]struct{}, len(opts.ContextIDs))
+	for _, id := range opts.ContextIDs {
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		contextIDs = append(contextIDs, id)
+	}
+
+	prepared := make(map[string]*preparedComponent, len(data.Pattern.Components))
+	for _, comp := range data.Pattern.Components {
+		prepared[comp.ID.String()] = &preparedComponent{}
+	}
+
+	recorded := make(map[string]map[string]bool, len(data.Pattern.Components))
+	recordOutcome := func(key, contextID string, msgs []patterns.DeploymentMessagePerContext) {
+		data.Lock.Lock()
+		defer data.Lock.Unlock()
+		if recorded[key] == nil {
+			recorded[key] = map[string]bool{}
+		}
+		recorded[key][contextID] = true
+
+		existing, _ := data.Other[key].([]patterns.DeploymentMessagePerContext)
+		data.Other[key] = append(existing, msgs...)
+	}
+
+	var errsMu sync.Mutex
+	var errs []error
+	addErr := func(e error) {
+		if e == nil {
+			return
+		}
+		errsMu.Lock()
+		errs = append(errs, e)
+		errsMu.Unlock()
+	}
+
+	var termErrMu sync.Mutex
+	var termErr error
+	setTermErr := func(e error) {
+		if e == nil {
+			return
+		}
+		termErrMu.Lock()
+		if termErr == nil {
+			termErr = e
+		}
+		termErrMu.Unlock()
+	}
+
+	var wg sync.WaitGroup
+	for _, contextID := range contextIDs {
+		wg.Add(1)
+		go func(contextID string) {
+			defer wg.Done()
+
+			err := plan.ExecuteWithSemaphore(ctx, sem, func(ctx context.Context, name string, comp component.ComponentDefinition) (ok bool) {
+				key := fmt.Sprintf("%s%s", name, ProvisionSuffixKey)
+				defer func() {
+					if r := recover(); r != nil {
+						log.Errorf("panic during component provisioning for %s (%s) on context %s: %v", comp.DisplayName, name, contextID, r)
+						panicErr := ErrProvisionPanic(comp.DisplayName, r)
+						recordOutcome(key, contextID, dispatchFailureMessageForContext(comp, panicErr, data.Pattern.Name, prov.IsDelete(), contextID))
+						ok = false
+					}
+				}()
+
+				if err := ctx.Err(); err != nil {
+					recordOutcome(key, contextID, dispatchFailureMessageForContext(comp, err, data.Pattern.Name, prov.IsDelete(), contextID))
+					addErr(err)
+					return false
+				}
+
+				prep := prepared[name]
+				if prep == nil {
+					prep = &preparedComponent{}
+				}
+				prep.once.Do(func() {
+					c := comp
+					v1beta3Comp := patternutils.ComponentV1beta2ToV1beta3(&c)
+					e := enrichComponent(v1beta3Comp, data.Pattern.ID.String(), string(data.Pattern.Version))
+					patternutils.ApplyV1beta3MetadataChanges(v1beta3Comp, &c)
+					if e != nil {
+						log.Error(e)
+						prep.err = e
+						return
+					}
+					prep.comp = c
+					prep.hosts = GenerateHosts(data.DeclartionToDefinitionMapping[c.ID], act.GetRegistry())
+				})
+
+				if prep.err != nil {
+					recordOutcome(key, contextID, dispatchFailureMessageForContext(comp, prep.err, data.Pattern.Name, prov.IsDelete(), contextID))
+					addErr(prep.err)
+					return false
+				}
+
+				ccp := CompConfigPair{
+					Context:   ctx,
+					ContextID: contextID,
+					Component: prep.comp,
+					Hosts:     prep.hosts,
+				}
+
+				msg, err := act.Provision(ccp)
+				if len(msg) == 0 {
+					if err != nil {
+						msg = dispatchFailureMessageForContext(comp, err, data.Pattern.Name, prov.IsDelete(), contextID)
+					} else {
+						msg = noOutcomeMessageForContext(comp, data.Pattern.Name, prov.IsDelete(), contextID)
+					}
+				} else {
+					for i := range msg {
+						if msg[i].SystemName == "" {
+							msg[i].SystemName = contextID
+						}
+					}
+				}
+
+				recordOutcome(key, contextID, msg)
+
+				if err != nil {
+					addErr(err)
+					return false
+				}
+
+				return provisionSucceeded(msg)
+			}, func(name string, comp component.ComponentDefinition, failedDependency string) {
+				key := fmt.Sprintf("%s%s", name, ProvisionSuffixKey)
+				recordOutcome(key, contextID, withheldMessageForContext(comp, displayNames[failedDependency], data.Pattern.Name, prov.IsDelete(), contextID))
+			}, log)
+			if err != nil {
+				setTermErr(err)
+			}
+		}(contextID)
+	}
+	wg.Wait()
+
+	if termErr != nil && (stderrors.Is(termErr, context.Canceled) || stderrors.Is(termErr, context.DeadlineExceeded)) {
+		data.Lock.Lock()
+		for _, comp := range data.Pattern.Components {
+			key := fmt.Sprintf("%s%s", comp.ID.String(), ProvisionSuffixKey)
+			for _, contextID := range contextIDs {
+				if recorded[key][contextID] {
+					continue
+				}
+				if recorded[key] == nil {
+					recorded[key] = map[string]bool{}
+				}
+				recorded[key][contextID] = true
+				existing, _ := data.Other[key].([]patterns.DeploymentMessagePerContext)
+				data.Other[key] = append(existing, dispatchFailureMessageForContext(*comp, termErr, data.Pattern.Name, prov.IsDelete(), contextID)...)
+			}
+		}
+		data.Lock.Unlock()
+	}
+
+	return errs, termErr
+}
+
 // withheldMessage reports a component that was never dispatched because a
 // component it declared a dependency on did not succeed.
 func withheldMessage(comp component.ComponentDefinition, failedDependency, designName string, isDelete bool) []patterns.DeploymentMessagePerContext {
+	return withheldMessageForContext(comp, failedDependency, designName, isDelete, "")
+}
+
+func withheldMessageForContext(comp component.ComponentDefinition, failedDependency, designName string, isDelete bool, contextID string) []patterns.DeploymentMessagePerContext {
 	dependency := failedDependency
 	if dependency == "" {
 		dependency = "a component it depends on"
 	}
 
+	message := fmt.Sprintf("Withheld %s: %s did not %s successfully", comp.DisplayName, dependency, action(isDelete))
+	if contextID != "" {
+		message = fmt.Sprintf("%s on context %s", message, contextID)
+	}
+
 	return []patterns.DeploymentMessagePerContext{
 		{
+			SystemName: contextID,
 			Summary: []patterns.DeploymentMessagePerComp{
 				{
 					Kind:       comp.Component.Kind,
@@ -209,7 +457,7 @@ func withheldMessage(comp component.ComponentDefinition, failedDependency, desig
 					CompName:   comp.DisplayName,
 					DesignName: designName,
 					Success:    false,
-					Message:    fmt.Sprintf("Withheld %s: %s did not %s successfully", comp.DisplayName, dependency, action(isDelete)),
+					Message:    message,
 					Error:      ErrDependencyNotSatisfied(comp.DisplayName, dependency, isDelete),
 				},
 			},
@@ -221,8 +469,13 @@ func withheldMessage(comp component.ComponentDefinition, failedDependency, desig
 // fulfillment path at all, so that it is still named in the summary rather than
 // silently missing from it.
 func dispatchFailureMessage(comp component.ComponentDefinition, err error, designName string, isDelete bool) []patterns.DeploymentMessagePerContext {
+	return dispatchFailureMessageForContext(comp, err, designName, isDelete, "")
+}
+
+func dispatchFailureMessageForContext(comp component.ComponentDefinition, err error, designName string, isDelete bool, contextID string) []patterns.DeploymentMessagePerContext {
 	return []patterns.DeploymentMessagePerContext{
 		{
+			SystemName: contextID,
 			Summary: []patterns.DeploymentMessagePerComp{
 				{
 					Kind:       comp.Component.Kind,
@@ -247,8 +500,13 @@ func dispatchFailureMessage(comp component.ComponentDefinition, err error, desig
 // reporting would deploy this component's dependents on a success no one
 // claimed.
 func noOutcomeMessage(comp component.ComponentDefinition, designName string, isDelete bool) []patterns.DeploymentMessagePerContext {
+	return noOutcomeMessageForContext(comp, designName, isDelete, "")
+}
+
+func noOutcomeMessageForContext(comp component.ComponentDefinition, designName string, isDelete bool, contextID string) []patterns.DeploymentMessagePerContext {
 	return []patterns.DeploymentMessagePerContext{
 		{
+			SystemName: contextID,
 			Summary: []patterns.DeploymentMessagePerComp{
 				{
 					Kind:       comp.Component.Kind,
@@ -271,6 +529,30 @@ func modelName(comp component.ComponentDefinition) string {
 	return comp.Model.Name
 }
 
+// Dry run and provision both check dependencies before contacting the cluster.
+func executionPlan(data *Data, isDelete bool) (*planner.Plan, error) {
+	annotations := processAnnotations(data.Pattern)
+	// An undeploy leaves ignored components in place, so a dependency on
+	// one has nothing to wait for.
+	if isDelete {
+		annotations = append(annotations, ignoredComponents(data.declared)...)
+	}
+
+	plan, err := planner.CreatePlan(*data.Pattern, annotations, isDelete)
+	if err != nil {
+		return nil, err
+	}
+
+	feasible, err := plan.IsFeasible()
+	if err != nil {
+		return nil, err
+	}
+	if !feasible {
+		return nil, planner.ErrCyclicDependency(data.Pattern.Name, isDelete, plan.FindCycleLabels())
+	}
+	return plan, nil
+}
+
 // processAnnotations sets the non-semantic components of a design aside so that
 // they are never deployed, and returns them.
 func processAnnotations(pattern *pattern.PatternFile) []*component.ComponentDefinition {
@@ -291,7 +573,23 @@ func processAnnotations(pattern *pattern.PatternFile) []*component.ComponentDefi
 	return annotations
 }
 
-func generateHosts(cd component.ComponentDefinition, reg *meshmodel.RegistryManager) []connection.Connection {
+func ignoredComponents(declared []*component.ComponentDefinition) []*component.ComponentDefinition {
+	ignored := []*component.ComponentDefinition{}
+	for _, c := range declared {
+		if c != nil && c.Status != nil && *c.Status == component.Ignored {
+			ignored = append(ignored, c)
+		}
+	}
+
+	return ignored
+}
+
+// GenerateHosts resolves the hosts a component definition would be
+// provisioned through. It is exported so a caller can tell, before
+// provisioning starts, whether a component would be dispatched locally or
+// through an adapter (a host carrying a port), using the same resolution
+// the Provision stage itself dispatches with.
+func GenerateHosts(cd component.ComponentDefinition, reg *meshmodel.RegistryManager) []connection.Connection {
 	// registry.GetRegistrant expects an entity.Entity; v1beta3/component is
 	// the canonical-casing version that implements that interface. Bridge
 	// just for the registry lookup — the enclosing pattern continues to

@@ -25,12 +25,12 @@
           "subType": "",
           "kind": "artifacthub",
           "status": "registered",
-          "user_id": "00000000-0000-0000-0000-000000000000",
-          "created_at": "2025-03-30T19:59:46.350667005Z",
-          "updated_at": "2025-03-30T19:59:46.350667005Z",
-          "deleted_at": {"Time": "0001-01-01T00:00:00Z", "Valid": false}
+          "owner": "00000000-0000-0000-0000-000000000000",
+          "createdAt": "2025-03-30T19:59:46.350667005Z",
+          "updatedAt": "2025-03-30T19:59:46.350667005Z",
+          "deletedAt": {"Time": "0001-01-01T00:00:00Z", "Valid": false}
         },
-        "connection_id": "fd01c4e7-14ae-4435-8236-adfb9cea0395",
+        "registrantId": "fd01c4e7-14ae-4435-8236-adfb9cea0395",
         "category": {
           "id": "fda1c4e7-14ae-4435-8236-adfb9cea0395",
           "name": "category"
@@ -49,8 +49,8 @@
         "model": {
           "version": "2023.11.1"
         },
-        "components_count": 0,
-        "relationships_count": 0,
+        "componentsCount": 0,
+        "relationshipsCount": 0,
         "components": null,
         "relationships": null
       },

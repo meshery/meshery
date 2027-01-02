@@ -4,11 +4,15 @@ description: Iterate on a PR until CI passes. Optionally merge or merge and publ
 argument-hint: "[--merge] [--release]"
 metadata:
   author: leecalcote
-  version: "2.4.0"
+  version: "2.4.1"
 ---
 
 # Iterate on PR Until CI Passes
 
+> **2.4.1** - step 6 publishes through no-mistakes instead of a plain `git push`, which
+> left the PR without an attestation for its new head. Merge modes merge normally and
+> wait for required approvals instead of merging with `--admin`.
+>
 > **2.4.0** - `fetch_pr_feedback.py` no longer reports an empty result as a successful
 > fetch. Every path where a feedback channel could come back empty because the request
 > did not actually deliver now fails loudly, and a server-side count probe backstops any
@@ -116,7 +120,7 @@ Do not fail because hints are missing or unrecognized; default safely.
 | Mode | Behavior |
 |---|---|
 | Default (`/iterate-pr`) | Iterates on CI + high/medium feedback, asks user about low-priority items, then exits without merging. |
-| `--merge` / `full` | Fully autonomous: handles every new feedback item and replies to each one once, re-requests review (Gemini or Copilot) after each push, iterates until no new feedback and CI is green, then administratively merges the PR without waiting for a required-approval status. |
+| `--merge` / `full` | Fully autonomous: handles every new feedback item and replies to each one once, re-requests review (Gemini or Copilot) after each push, iterates until no new feedback and CI is green, then merges the PR normally, once required approvals are in. |
 | `--release` / `full-release` | Does everything in `--merge`, then cuts/publishes a release for the repository. |
 
 ## Bundled Scripts
@@ -342,8 +346,14 @@ If local verification fails, fix before proceeding — do not push known-broken 
 git add <files>
 gh auth status -a
 git commit --signoff -m "fix: <descriptive message>"
-git push
 ```
+
+Then publish the commit. A plain `git push` moves the head past the no-mistakes attestation, so the required `PR must be raised via no-mistakes` check fails:
+
+- **The PR changes any path that is not exempt** (see "Worktrees and landing a change" in `AGENTS.md`): run `no-mistakes axi run --intent "<goal of the PR>"`. It pushes the commit and refreshes the attestation. Drive it with `.agents/skills/no-mistakes/SKILL.md`, and wherever this skill says "push", do this.
+- **Every changed path is exempt** (documentation, the docs website, or CI other than the gate's own files): `git push`.
+
+Never write or edit the attestation in the PR description yourself. If no-mistakes cannot run here, stop and report what is missing.
 
 Always add exactly one sign-off to each commit for the active authenticated GitHub user. Check `gh auth status -a` before committing to confirm the active account, use `git commit --signoff`, and do not add any other trailers, signatures, or tool attribution to commits or PR comments.
 
@@ -382,19 +392,19 @@ In merge modes, continue looping until both conditions are true:
 ### 9. Finish by Mode
 
 - Default mode: stop after success conditions are met (do not merge automatically)
-- `--merge`: once CI is green and no new feedback remains, merge administratively - do not wait for a required-approval status to clear:
+- `--merge`: once CI is green, no new feedback remains, and the required approvals are
+  in, merge normally:
 
 ```bash
-gh pr merge <PR_NUMBER> --admin --delete-branch
+gh pr merge <PR_NUMBER> --merge --delete-branch
 ```
 
-`--admin` uses the authenticated account's admin/maintainer permissions to bypass the
-required-approving-review branch-protection rule; it does not bypass or skip the CI-green
-and feedback-resolved checks this skill already enforces in steps 4-7, and it never fabricates
-or requests an approving review from another account. If the command fails (e.g. the
-authenticated account lacks admin/maintainer rights on the repo, or a check can't be
-bypassed), stop and surface the `gh` error to the user - do not retry under a different
-identity and do not fall back silently.
+Never merge with `--admin`: it bypasses branch protection, including the
+required-approving-review rule, and `AGENTS.md` prohibits it. If a required approval is
+still missing, the PR is not ready to merge - report whose approval is outstanding and
+stop, rather than bypassing the rule or fabricating or requesting an approving review
+from another account. If the merge command fails, stop and surface the `gh` error to
+the user - do not retry under a different identity and do not fall back silently.
 
 - `--release`: complete `--merge` mode merge, then cut a release.
 
@@ -429,11 +439,11 @@ identity and do not fall back silently.
 
 **Success (default):** All checks pass, post-CI feedback re-check is clean (no new unaddressed high/medium feedback including review bot findings), user has decided on low-priority items.
 
-**Success (`--merge`):** All checks pass, no new feedback remains after the latest review request (step 8's definition - not an empty fetcher result), every new feedback item has a reply (one per item per session, not one per poll), and the PR is administratively merged (no wait on a required-approval status).
+**Success (`--merge`):** All checks pass, no new feedback remains after the latest review request (step 8's definition - not an empty fetcher result), every new feedback item has a reply (one per item per session, not one per poll), the required approvals are in, and the PR is merged normally (never with `--admin`).
 
 **Success (`--release`):** `--merge` success criteria are met and the draft GitHub release has been published.
 
-**Ask for help:** Same failure after 2 attempts, feedback needs clarification, infrastructure issues, or `gh pr merge --admin` fails (insufficient permissions or an unbypassable check) - surface the error rather than retrying under a different identity or falling back silently.
+**Ask for help:** Same failure after 2 attempts, feedback needs clarification, infrastructure issues, or the normal `gh pr merge` fails, or a required approval is still outstanding - surface the error rather than retrying under a different identity or falling back silently.
 
 **Stop:** No PR exists, branch needs rebase, or either fetch script returned `status: "error"`.
 A `status: "error"` is never a success condition and never a reason to merge.

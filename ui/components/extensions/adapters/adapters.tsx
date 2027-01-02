@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { isNil, isUndefined } from 'lodash';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { isNil } from 'lodash';
 import { CardContainer, FrontSideDescription, ImageWrapper } from '../../../css/icons.styles';
 import { ADAPTER_STATUS, adaptersList, AdaptersListType } from './constants';
 import changeAdapterState from '@/graphql/mutations/AdapterStatusMutation';
@@ -22,7 +22,7 @@ interface MeshAdapter {
 }
 
 interface SyncResult {
-  meshAdapters: MeshAdapter[];
+  meshAdapters?: MeshAdapter[] | null;
 }
 
 const Adapters: React.FC = () => {
@@ -35,39 +35,59 @@ const Adapters: React.FC = () => {
   // Hooks.
   const { notify } = useNotification();
   const [fetchSystemSync] = useLazyGetSystemSyncQuery();
-
-  // useEffects.
-  useEffect(() => {
-    handleAdapterSync();
-  }, []);
+  const hasSyncedOnMountRef = useRef(false);
 
   const theme = useTheme();
 
   // Handlers.
-  const handleAdapterSync = async (showLoader = true): Promise<void> => {
-    showLoader && updateProgress({ showProgress: true });
+  const handleError = useCallback(
+    (msg: string) =>
+      (error?: unknown): void => {
+        updateProgress({ showProgress: false });
+        notify({
+          message: msg,
+          event_type: EVENT_TYPES.ERROR,
+          details: isNil(error) ? undefined : String(error),
+        });
+      },
+    [notify],
+  );
 
-    fetchSystemSync()
-      .unwrap()
-      .then((result: SyncResult) => {
-        showLoader && updateProgress({ showProgress: false });
+  const handleAdapterSync = useCallback(
+    async (showLoader = true): Promise<void> => {
+      showLoader && updateProgress({ showProgress: true });
 
-        if (!isUndefined(result)) {
-          // Deep copying to avoid mutability.
-          const currentAdaptersList = structuredClone(adaptersList);
+      fetchSystemSync()
+        .unwrap()
+        .then((result: SyncResult | null) => {
+          showLoader && updateProgress({ showProgress: false });
 
-          result.meshAdapters.forEach((element) => {
-            const adapterId = element.name;
-            if (adapterId && currentAdaptersList[adapterId]) {
-              currentAdaptersList[adapterId].enabled = true;
-              currentAdaptersList[adapterId].url = element.adapter_location;
-            }
-          });
-          setAvailableAdapters(currentAdaptersList);
-        }
-      })
-      .catch((error) => handleError('Unable to fetch list of adapters.')(error));
-  };
+          if (!isNil(result)) {
+            // Deep copying to avoid mutability.
+            const currentAdaptersList = structuredClone(adaptersList);
+            const meshAdapters = Array.isArray(result.meshAdapters) ? result.meshAdapters : [];
+
+            meshAdapters.forEach((element) => {
+              const adapterId = element?.name;
+              if (adapterId && currentAdaptersList[adapterId]) {
+                currentAdaptersList[adapterId].enabled = true;
+                currentAdaptersList[adapterId].url = element.adapter_location;
+              }
+            });
+            setAvailableAdapters(currentAdaptersList);
+          }
+        })
+        .catch((error) => handleError('Unable to fetch list of adapters.')(error));
+    },
+    [fetchSystemSync, handleError],
+  );
+
+  // useEffects.
+  useEffect(() => {
+    if (hasSyncedOnMountRef.current) return;
+    hasSyncedOnMountRef.current = true;
+    handleAdapterSync();
+  }, [handleAdapterSync]);
 
   const handleAdapterDeployment = (
     payload: AdapterPayload,
@@ -99,17 +119,6 @@ const Adapters: React.FC = () => {
       }
     }, payload);
   };
-
-  const handleError =
-    (msg: string) =>
-    (error?: unknown): void => {
-      updateProgress({ showProgress: false });
-      notify({
-        message: msg,
-        event_type: EVENT_TYPES.ERROR,
-        details: isNil(error) ? undefined : String(error),
-      });
-    };
 
   const handleToggle = (selectedAdapter: AdaptersListType[string], adapterId: string): void => {
     if (pendingAdapters[adapterId]) return;

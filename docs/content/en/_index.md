@@ -7,7 +7,7 @@ linkTitle: Documentation
 ---
 
 <div style="display:grid; justify-items:center">
-  <div class="home-hero-logo" style="align-self: center; margin: 0; padding: 0; width: clamp(170px, 50%, 800px);">
+  <div class="home-hero-logo" style="align-self: center; margin: 2rem 0 0; padding: 0; width: clamp(170px, 50%, 800px);">
     {{< svg/meshery-logo >}}
   </div>
   <h3 style="font-size:1.6rem">As a self-service engineering platform, Meshery enables collaborative design and operation of cloud and cloud native infrastructure.</h3>

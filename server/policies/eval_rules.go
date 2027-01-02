@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/gofrs/uuid"
-	"github.com/meshery/schemas/models/v1beta2/relationship"
 	"github.com/meshery/schemas/models/v1beta1/component"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
 // componentDeclarationByID finds a component in the design by its ID.
@@ -113,7 +113,9 @@ func approveIdentifiedRelationshipsAction(rels []*relationship.RelationshipDefin
 	return approveRelationshipsAction(rels, map[string]bool{StatusIdentified: true}, maxLimit)
 }
 
-// cleanupDeletedRelationshipsActions creates delete actions for relationships with status "deleted".
+// cleanupDeletedRelationshipsActions creates delete actions for relationships
+// with status "deleted". Identification already skips a deleted pair in the
+// same evaluation, so the tombstone does not need to survive into later passes.
 func cleanupDeletedRelationshipsActions(rels []*relationship.RelationshipDefinition) []PolicyAction {
 	var actions []PolicyAction
 	for _, rel := range rels {
@@ -161,6 +163,15 @@ func schemaDefaultAtPath(comp *component.ComponentDefinition, path []string) (in
 	return def, ok
 }
 
+// isComponentNamePath reports whether path targets a component's own
+// configuration.metadata.name identity field.
+func isComponentNamePath(path []string) bool {
+	return len(path) == 3 &&
+		path[0] == "configuration" &&
+		path[1] == "metadata" &&
+		path[2] == "name"
+}
+
 // cleanupActionForPath returns the reverse patch for a mutated field on delete:
 // the schema default when one is declared, otherwise a remove of the field.
 func cleanupActionForPath(mutatedID string, mutatedPath []string, mutatedComp *component.ComponentDefinition) PolicyAction {
@@ -173,13 +184,26 @@ func cleanupActionForPath(mutatedID string, mutatedPath []string, mutatedComp *c
 // patchMutatorsAction creates patch actions for relationships that have mutator/mutated refs.
 // When the relationship is in StatusDeleted, it emits reverse patches (schema default when
 // declared, otherwise remove) for fields that still hold the mutator's value, so deletion
-// restores the pre-mutation state.
+// restores the pre-mutation state. A nested reference that already points to another
+// resource is left as it is. It skips configuration.metadata.name to preserve a
+// component's own identity.
 func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) []PolicyAction {
+	actions, _ := patchMutatorsActionWithHandled(rel, design)
+	return actions
+}
+
+// patchMutatorsActionWithHandled behaves like patchMutatorsAction and also reports
+// whether reverse cleanup skipped a field that still matched a mutator value: either
+// configuration.metadata.name or part of a reference that points to another resource.
+// Callers with a fallback path (such as EdgeBindingPolicy.SideEffects) use that flag to
+// avoid running the fallback when the patch path already handled the relationship.
+func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) ([]PolicyAction, bool) {
 	if rel.Selectors == nil {
-		return nil
+		return nil, false
 	}
 	reverse := getRelStatus(rel) == StatusDeleted
 	var actions []PolicyAction
+	handledByPatch := false
 
 	for _, ss := range *rel.Selectors {
 		fromCount := len(ss.Allow.From)
@@ -234,6 +258,11 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 				count = len(mutatedRefs)
 			}
 
+			var repointed map[string]bool
+			if reverse {
+				repointed = repointedReferences(mutatorRefs[:count], mutatedRefs[:count], mutatorComp, mutatedComp, design)
+			}
+
 			for i := 0; i < count; i++ {
 				origMutatorPath := mutatorRefs[i]
 				origMutatedPath := mutatedRefs[i]
@@ -244,7 +273,28 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 				for j, mutatedPath := range resolvedMutatedPaths {
 					oldValue := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
 					if reverse {
+						// Skip cleanup for configuration.metadata.name on delete:
+						// relationships typically match because both names are already
+						// equal, so value equality cannot distinguish a relationship-written
+						// field from the component's own identity. Forward writes are
+						// intentionally left unchanged here (tracked separately in #26006 / #26007).
+						if isComponentNamePath(mutatedPath) {
+							// Mark the patch path as handled when the name matches a mutator
+							// value so EdgeBindingPolicy.SideEffects does not fall back to
+							// match-field cleanup (matching pre-change behavior where the
+							// name cleanup action prevented the fallback from running).
+							if matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, mutatorComp, design) {
+								handledByPatch = true
+							}
+							continue
+						}
 						if !matchesAnyMutatorValue(oldValue, resolvedMutatorPaths, mutatorComp, design) {
+							continue
+						}
+						// The reference now points to another resource, so this field
+						// belongs to that reference even though its value still matches.
+						if key, ok := referenceKey(mutatedPath); ok && repointed[key] {
+							handledByPatch = true
 							continue
 						}
 						actions = append(actions, cleanupActionForPath(mutatedID, mutatedPath, mutatedComp))
@@ -265,7 +315,61 @@ func patchMutatorsAction(rel *relationship.RelationshipDefinition, design *patte
 	if reverse {
 		actions = orderCleanupActions(actions)
 	}
-	return actions
+	return actions, handledByPatch
+}
+
+// referenceKey identifies the nested object that holds the field at path, such as
+// spec.issuerRef for spec.issuerRef.name. It returns false for fields that don't
+// form a reference together: fields directly under configuration, spec or metadata,
+// and entries of a list.
+func referenceKey(path []string) (string, bool) {
+	if len(path) < 3 {
+		return "", false
+	}
+	if len(path) == 3 && (path[1] == "spec" || path[1] == "metadata") {
+		return "", false
+	}
+	if _, err := strconv.Atoi(path[len(path)-1]); err == nil {
+		return "", false
+	}
+	return strings.Join(path[:len(path)-1], "\x00"), true
+}
+
+// repointedReferences returns the keys of the references in which at least one
+// mutated field holds a value the mutator didn't write. Fields that are empty, an
+// object or a list on either side don't count: editing a copied template, for
+// example, doesn't point it to another resource.
+func repointedReferences(mutatorRefs, mutatedRefs [][]string, mutatorComp, mutatedComp *component.ComponentDefinition, design *pattern.PatternFile) map[string]bool {
+	repointed := make(map[string]bool)
+	for i, mutatorRef := range mutatorRefs {
+		mutatorPaths := resolveComponentPaths(mutatorRef, mutatorComp, design)
+		hasValue := slices.ContainsFunc(mutatorPaths, func(path []string) bool {
+			return isReferenceValue(configurationForComponentAtPath(path, mutatorComp, design))
+		})
+		if !hasValue {
+			continue
+		}
+		for _, mutatedPath := range resolveComponentPaths(mutatedRefs[i], mutatedComp, design) {
+			key, ok := referenceKey(mutatedPath)
+			if !ok {
+				continue
+			}
+			value := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
+			if isReferenceValue(value) && !matchesAnyMutatorValue(value, mutatorPaths, mutatorComp, design) {
+				repointed[key] = true
+			}
+		}
+	}
+	return repointed
+}
+
+// isReferenceValue reports whether value can identify a resource, such as a name or kind.
+func isReferenceValue(value interface{}) bool {
+	switch value.(type) {
+	case nil, map[string]interface{}, []interface{}:
+		return false
+	}
+	return value != ""
 }
 
 // resolveComponentPaths resolves wildcards ("_") in a path against a component's effective data.
@@ -467,11 +571,95 @@ func sameRelationshipIdentifier(relA, relB *relationship.RelationshipDefinition)
 		strings.EqualFold(relA.SubType, relB.SubType)
 }
 
-// sameRelationshipSelectorClause checks if two selector items reference the same component.
+// sameStringMatrix checks if two *[][]string values match, treating nil and empty slices equally.
+func sameStringMatrix(a, b *[][]string) bool {
+	var matA, matB [][]string
+	if a != nil {
+		matA = *a
+	}
+	if b != nil {
+		matB = *b
+	}
+	if len(matA) != len(matB) {
+		return false
+	}
+	for i := range matA {
+		if len(matA[i]) != len(matB[i]) {
+			return false
+		}
+		for j := range matA[i] {
+			if matA[i][j] != matB[i][j] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// sameMatchSelectorItem checks if two MatchSelectorItem values match.
+func sameMatchSelectorItem(a, b relationship.MatchSelectorItem) bool {
+	if (a.ID == nil) != (b.ID == nil) {
+		return false
+	}
+	if a.ID != nil && *a.ID != *b.ID {
+		return false
+	}
+	return a.Kind == b.Kind &&
+		sameStringMatrix(a.MutatedRef, b.MutatedRef) &&
+		sameStringMatrix(a.MutatorRef, b.MutatorRef)
+}
+
+// sameMatchSelectorSlice checks if two MatchSelectorItem slices match in multiset comparison,
+// treating nil and empty slices equally.
+func sameMatchSelectorSlice(sliceA, sliceB *[]relationship.MatchSelectorItem) bool {
+	var a, b []relationship.MatchSelectorItem
+	if sliceA != nil {
+		a = *sliceA
+	}
+	if sliceB != nil {
+		b = *sliceB
+	}
+	if len(a) != len(b) {
+		return false
+	}
+	used := make([]bool, len(b))
+	for _, itemA := range a {
+		matched := false
+		for j, itemB := range b {
+			if !used[j] && sameMatchSelectorItem(itemA, itemB) {
+				used[j] = true
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+// sameMatchSelector checks if two MatchSelector values are equivalent,
+// treating nil and empty selectors equally.
+func sameMatchSelector(a, b *relationship.MatchSelector) bool {
+	if a == nil {
+		a = &relationship.MatchSelector{}
+	}
+	if b == nil {
+		b = &relationship.MatchSelector{}
+	}
+	return sameMatchSelectorSlice(a.From, b.From) &&
+		sameMatchSelectorSlice(a.To, b.To) &&
+		sameStringMatrix(a.Refs, b.Refs)
+}
+
+// sameRelationshipSelectorClause checks if two selector items match across component, patch, match, and strategy matrix clauses.
 func sameRelationshipSelectorClause(a, b relationship.SelectorItem) bool {
 	return selectorItemKind(a) == selectorItemKind(b) &&
 		selectorItemID(a) == selectorItemID(b) &&
-		deepEqual(a.RelationshipDefinitionSelectorsPatch, b.RelationshipDefinitionSelectorsPatch)
+		deepEqual(a.RelationshipDefinitionSelectorsPatch, b.RelationshipDefinitionSelectorsPatch) &&
+		sameMatchSelector(a.Match, b.Match) &&
+		sameStringMatrix(a.MatchStrategyMatrix, b.MatchStrategyMatrix)
 }
 
 // sameSelectorSlice checks if two slices of SelectorItem match in multiset comparison.
@@ -560,8 +748,139 @@ func relationshipAlreadyExists(design *pattern.PatternFile, rel *relationship.Re
 	return false
 }
 
+// deletedRelationshipCoversIdentified reports whether a relationship already
+// marked deleted connects the same endpoints as a newly identified one.
+// Identification runs before reverse cleanup, and relationshipAlreadyExists
+// ignores deleted relationships, so without this check discovery recreates the
+// edge the user just removed.
+func deletedRelationshipCoversIdentified(design *pattern.PatternFile, identified *relationship.RelationshipDefinition) bool {
+	if design == nil || identified == nil {
+		return false
+	}
+	fromIDs, toIDs := relationshipEndpointIDs(identified)
+	if len(fromIDs) == 0 || len(toIDs) == 0 {
+		return false
+	}
+	for _, existing := range design.Relationships {
+		if getRelStatus(existing) != StatusDeleted {
+			continue
+		}
+		if !sameRelationshipIdentifier(existing, identified) {
+			continue
+		}
+		existingFrom, existingTo := relationshipEndpointIDs(existing)
+		if !sameStringSet(existingFrom, fromIDs) || !sameStringSet(existingTo, toIDs) {
+			continue
+		}
+		if strings.EqualFold(string(identified.Kind), "edge") &&
+			strings.EqualFold(identified.RelationshipType, "binding") &&
+			!sameStringSet(relationshipBindingComponentIDs(existing, existingFrom, existingTo), relationshipBindingComponentIDs(identified, fromIDs, toIDs)) {
+			continue
+		}
+		existingField, _, existingIsTagSet := tagSetLabelAndMembers(existing)
+		identifiedField, _, identifiedIsTagSet := tagSetLabelAndMembers(identified)
+		if existingIsTagSet && identifiedIsTagSet {
+			if existingField != identifiedField {
+				continue
+			}
+			if existing.ID != identified.ID {
+				continue
+			}
+			existingValue, existingOK := tagSetSharedLabelValue(existing, design)
+			identifiedValue, identifiedOK := tagSetSharedLabelValue(identified, design)
+			if existingOK && identifiedOK && existingValue != identifiedValue {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func relationshipBindingComponentIDs(rel *relationship.RelationshipDefinition, fromIDs, toIDs []string) []string {
+	if rel == nil || rel.Selectors == nil {
+		return nil
+	}
+	endpointIDs := make(map[string]struct{}, len(fromIDs)+len(toIDs))
+	for _, id := range fromIDs {
+		endpointIDs[id] = struct{}{}
+	}
+	for _, id := range toIDs {
+		endpointIDs[id] = struct{}{}
+	}
+
+	var bindingIDs []string
+	for _, ss := range *rel.Selectors {
+		for _, selectors := range [][]relationship.SelectorItem{ss.Allow.From, ss.Allow.To} {
+			for _, selector := range selectors {
+				if selector.Match == nil {
+					continue
+				}
+				for _, matchItems := range []*[]relationship.MatchSelectorItem{selector.Match.From, selector.Match.To} {
+					if matchItems == nil {
+						continue
+					}
+					for _, item := range *matchItems {
+						if item.ID == nil || item.ID.String() == "" {
+							continue
+						}
+						id := item.ID.String()
+						if _, isEndpoint := endpointIDs[id]; !isEndpoint {
+							bindingIDs = append(bindingIDs, id)
+						}
+					}
+				}
+			}
+		}
+	}
+	return bindingIDs
+}
+
+func relationshipEndpointIDs(rel *relationship.RelationshipDefinition) (fromIDs, toIDs []string) {
+	if rel == nil || rel.Selectors == nil {
+		return nil, nil
+	}
+	for _, ss := range *rel.Selectors {
+		for _, item := range ss.Allow.From {
+			if id := selectorItemID(item); id != "" {
+				fromIDs = append(fromIDs, id)
+			}
+		}
+		for _, item := range ss.Allow.To {
+			if id := selectorItemID(item); id != "" {
+				toIDs = append(toIDs, id)
+			}
+		}
+	}
+	return fromIDs, toIDs
+}
+
+func sameStringSet(a, b []string) bool {
+	values := make(map[string]struct{}, len(a))
+	for _, value := range a {
+		values[value] = struct{}{}
+	}
+	otherValues := make(map[string]struct{}, len(b))
+	for _, value := range b {
+		otherValues[value] = struct{}{}
+	}
+	if len(values) != len(otherValues) {
+		return false
+	}
+	for value := range values {
+		if _, exists := otherValues[value]; !exists {
+			return false
+		}
+	}
+	return true
+}
+
 // matchValues checks if two values match according to a strategy.
+// Absent (nil) values never match, and unrecognized strategies fail closed.
 func matchValues(fromValue, toValue interface{}, strategy string) bool {
+	if fromValue == nil || toValue == nil {
+		return false
+	}
 	switch strategy {
 	case "equal":
 		return deepEqual(fromValue, toValue)
@@ -570,14 +889,17 @@ func matchValues(fromValue, toValue interface{}, strategy string) bool {
 	case "to_contains_from":
 		return objectSubset(toValue, fromValue)
 	case "not_null":
-		return fromValue != nil && toValue != nil
+		return true
 	default:
-		return deepEqual(fromValue, toValue)
+		return false
 	}
 }
 
 // matchValuesWithStrategies checks if values match all strategies.
 func matchValuesWithStrategies(fromValue, toValue interface{}, strategies []string) bool {
+	if fromValue == nil || toValue == nil || len(strategies) == 0 {
+		return false
+	}
 	for _, strategy := range strategies {
 		if !matchValues(fromValue, toValue, strategy) {
 			return false
@@ -589,10 +911,10 @@ func matchValuesWithStrategies(fromValue, toValue interface{}, strategies []stri
 // objectSubset checks if fromValue is a subset of toValue (for maps and slices).
 func objectSubset(toValue, fromValue interface{}) bool {
 	if fromValue == nil {
-		return true
+		return toValue == nil
 	}
-	fromMap, fromOk := fromValue.(map[string]interface{})
-	toMap, toOk := toValue.(map[string]interface{})
+	fromMap, fromOk := asStringInterfaceMap(fromValue)
+	toMap, toOk := asStringInterfaceMap(toValue)
 	if fromOk && toOk {
 		for k, fv := range fromMap {
 			tv, exists := toMap[k]
@@ -603,11 +925,6 @@ func objectSubset(toValue, fromValue interface{}) bool {
 		return true
 	}
 	return deepEqual(fromValue, toValue)
-}
-
-// componentMatchesKind checks if a component matches the given kind selector.
-func componentMatchesKind(comp *component.ComponentDefinition, kind string) bool {
-	return matchName(comp.Component.Kind, kind)
 }
 
 // buildIdentifiedRelationship builds an identified relationship declaration
@@ -640,35 +957,134 @@ func buildIdentifiedRelationship(
 	return decl
 }
 
-// matchComponentPairs finds all matching component pairs for a given from/to selector pair.
+// matchComponentPairs finds all matching component pairs for a given from/to selector pair,
+// leaving out the pairs that the selector set's deny selectors exclude.
 func matchComponentPairs(
 	fromSel, toSel relationship.SelectorItem,
+	deny *relationship.Selector,
 	comps []*component.ComponentDefinition,
 	relDef *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
 ) []*relationship.RelationshipDefinition {
 	var results []*relationship.RelationshipDefinition
-	fromKind := selectorItemKind(fromSel)
-	toKind := selectorItemKind(toSel)
 
 	for _, compFrom := range comps {
-		if !componentMatchesKind(compFrom, fromKind) {
+		if !isRelationshipFeasible(fromSel, compFrom) {
 			continue
 		}
 		for _, compTo := range comps {
 			if compFrom.ID == compTo.ID {
 				continue
 			}
-			if !componentMatchesKind(compTo, toKind) {
+			if !isRelationshipFeasible(toSel, compTo) {
 				continue
 			}
-			if !matchingMutators(compFrom, compTo, fromSel, toSel, design) {
+			if pairMismatch(compFrom, compTo, fromSel, toSel, deny, relDef, design) != noMismatch {
 				continue
 			}
 			results = append(results, buildIdentifiedRelationship(fromSel, toSel, compFrom.ID.String(), compTo.ID.String(), relDef))
 		}
 	}
 	return results
+}
+
+// pairMismatch returns the first check that rejects a pair whose components
+// each match their own selector.
+func pairMismatch(
+	compFrom, compTo *component.ComponentDefinition,
+	fromSel, toSel relationship.SelectorItem,
+	deny *relationship.Selector,
+	relDef *relationship.RelationshipDefinition,
+	design *pattern.PatternFile,
+) mismatch {
+	if isRelationshipDenied(compFrom, compTo, deny) {
+		return deniedMismatch
+	}
+	if namespaceScoped(relDef, fromSel, toSel) && !namespacesAllowRelationship(relDef, fromSel, compFrom, compTo, design) {
+		return namespaceMismatch
+	}
+	unmatched, ok := matchingMutators(compFrom, compTo, fromSel, toSel, design)
+	switch {
+	case ok:
+		return noMismatch
+	case unmatched < 0:
+		return noRefsMismatch
+	default:
+		return valueMismatch
+	}
+}
+
+// componentNamespace returns the configured metadata.namespace of a component.
+// An alias reports the namespace of the component it resolves to.
+func componentNamespace(comp *component.ComponentDefinition, design *pattern.PatternFile) string {
+	if parent, _ := resolveComponentAlias(comp.ID.String(), design); parent != nil {
+		comp = parent
+	}
+	namespace, _ := objectGetNested(comp.Configuration, []string{"metadata", "namespace"}, nil).(string)
+	return namespace
+}
+
+// inDifferentNamespaces reports whether both components set a namespace and
+// the namespaces differ. A component without a namespace, such as a
+// cluster-scoped resource, can still relate to any namespace.
+func inDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.PatternFile) bool {
+	nsA := componentNamespace(a, design)
+	nsB := componentNamespace(b, design)
+	return nsA != "" && nsB != "" && nsA != nsB
+}
+
+// namespacesAllowRelationship reports whether a namespace-scoped pair may be
+// identified. Kubernetes pairs keep the existing rule that only two explicit,
+// differing namespaces are rejected, and a cluster-scoped component's stray
+// metadata.namespace is ignored. A cert-manager Issuer names a resource in
+// the Ingress namespace, so both namespaces must be present and equal.
+func namespacesAllowRelationship(
+	relDef *relationship.RelationshipDefinition,
+	fromSel relationship.SelectorItem,
+	compFrom, compTo *component.ComponentDefinition,
+	design *pattern.PatternFile,
+) bool {
+	if relDef != nil &&
+		strings.EqualFold(relDef.Model.Name, "cert-manager") &&
+		fromSel.Kind != nil && strings.EqualFold(*fromSel.Kind, "Issuer") {
+		nsFrom := componentNamespace(compFrom, design)
+		nsTo := componentNamespace(compTo, design)
+		return nsFrom != "" && nsFrom == nsTo
+	}
+	return !pairInDifferentNamespaces(compFrom, compTo, design)
+}
+
+// namespaceScoped reports whether a selector pair links components only within
+// one namespace. Kubernetes resolves name and label references between
+// namespaced resources in the namespace of the referencing resource. A
+// cert-manager Issuer is namespaced, so cert-manager.io/issuer names an Issuer
+// in the Ingress namespace; a ClusterIssuer remains cluster-scoped. Other
+// models can reference a target in another namespace, and a pair that compares
+// metadata.namespace already scopes the namespace itself.
+func namespaceScoped(relDef *relationship.RelationshipDefinition, fromSel, toSel relationship.SelectorItem) bool {
+	if relDef == nil {
+		return false
+	}
+	if strings.EqualFold(relDef.Model.Name, "cert-manager") &&
+		fromSel.Kind != nil && strings.EqualFold(*fromSel.Kind, "Issuer") {
+		return true
+	}
+	if !strings.EqualFold(relDef.Model.Name, "kubernetes") {
+		return false
+	}
+	for _, sel := range []relationship.SelectorItem{fromSel, toSel} {
+		patch := sel.RelationshipDefinitionSelectorsPatch
+		if patch == nil {
+			continue
+		}
+		if patch.MutatorRef != nil && refsCompareNamespace(*patch.MutatorRef) {
+			return false
+		}
+		if patch.MutatedRef != nil && refsCompareNamespace(*patch.MutatedRef) {
+			return false
+		}
+	}
+	return true
 }
 
 // identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields identifies relationships
@@ -685,7 +1101,7 @@ func identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(
 	for _, ss := range *relDef.Selectors {
 		for _, fromSel := range ss.Allow.From {
 			for _, toSel := range ss.Allow.To {
-				matches := matchComponentPairs(fromSel, toSel, design.Components, relDef, design)
+				matches := matchComponentPairs(fromSel, toSel, ss.Deny, design.Components, relDef, design)
 				identified = append(identified, matches...)
 			}
 		}
@@ -708,19 +1124,29 @@ func resolveMutatorMutatedRefs(
 	return nil, nil, nil, nil
 }
 
+// refsCompareNamespace reports whether any of the refs is a component's own
+// metadata.namespace.
+func refsCompareNamespace(refs [][]string) bool {
+	return slices.ContainsFunc(refs, func(ref []string) bool {
+		return slices.Equal(ref, []string{"configuration", "metadata", "namespace"})
+	})
+}
+
 // matchingMutators checks if the mutator/mutated refs of two components match.
+// When they don't, unmatched is the index of the first ref pair whose values
+// differ, or -1 if the selectors declare no refs to compare.
 func matchingMutators(
 	compFrom, compTo *component.ComponentDefinition,
 	fromClause, toClause relationship.SelectorItem,
 	design *pattern.PatternFile,
-) bool {
+) (unmatched int, ok bool) {
 	if fromClause.RelationshipDefinitionSelectorsPatch == nil || toClause.RelationshipDefinitionSelectorsPatch == nil {
-		return false
+		return -1, false
 	}
 
 	mutatorRefs, mutatedRefs, mutatorComp, mutatedComp := resolveMutatorMutatedRefs(fromClause.RelationshipDefinitionSelectorsPatch, toClause.RelationshipDefinitionSelectorsPatch, compFrom, compTo)
 	if mutatorRefs == nil || mutatedRefs == nil {
-		return false
+		return -1, false
 	}
 
 	count := len(mutatorRefs)
@@ -728,7 +1154,7 @@ func matchingMutators(
 		count = len(mutatedRefs)
 	}
 	if count == 0 {
-		return false
+		return -1, false
 	}
 
 	strategies := getMatchStrategyForSelector(fromClause)
@@ -747,6 +1173,9 @@ func matchingMutators(
 			for _, mutatedPath := range resolvedMutatedPaths {
 				mutatorValue := configurationForComponentAtPath(mutatorPath, mutatorComp, design)
 				mutatedValue := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
+				if mutatorValue == nil || mutatedValue == nil {
+					continue
+				}
 				if matchValuesWithStrategies(mutatorValue, mutatedValue, strategy) {
 					matchedAny = true
 					break
@@ -757,10 +1186,10 @@ func matchingMutators(
 			}
 		}
 		if !matchedAny {
-			return false
+			return i, false
 		}
 	}
-	return true
+	return -1, true
 }
 
 // getMatchStrategyForSelector returns the match strategy matrix from a selector item.

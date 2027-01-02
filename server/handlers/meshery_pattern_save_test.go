@@ -1,17 +1,24 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gofrs/uuid"
+	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/encoding"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/catalog/v1alpha1"
 	"github.com/meshery/meshkit/models/events"
 	"gorm.io/gorm"
@@ -49,12 +56,21 @@ func newPatternPOSTFixture(t *testing.T) patternPOSTFixture {
 
 func (f patternPOSTFixture) post(t *testing.T, body string) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/pattern", strings.NewReader(body))
-	rec := httptest.NewRecorder()
-	f.h.handlePatternPOST(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, f.provider)
+	rec := f.doPost(body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
+}
+
+func (f patternPOSTFixture) doPost(body string) *httptest.ResponseRecorder {
+	return f.doPostWithProvider(body, f.provider)
+}
+
+func (f patternPOSTFixture) doPostWithProvider(body string, provider models.Provider) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	f.h.handlePatternPOST(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+	return rec
 }
 
 func (f patternPOSTFixture) load(t *testing.T, id uuid.UUID) models.MesheryPattern {
@@ -215,6 +231,685 @@ func TestHandlePatternPOST_OmittedDesignFileStillInsertsNewDesign(t *testing.T) 
 	}
 }
 
+type meshkitErrorResponse struct {
+	Error                string   `json:"error"`
+	Code                 string   `json:"code"`
+	Severity             string   `json:"severity"`
+	ProbableCause        []string `json:"probableCause"`
+	SuggestedRemediation []string `json:"suggestedRemediation"`
+	LongDescription      []string `json:"longDescription"`
+}
+
+func assertPublishedVisibilityErrorResponse(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if got := rec.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want application/json; charset=utf-8", got)
+	}
+	var resp meshkitErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrPublishedVisibilityCode {
+		t.Errorf("error code = %q, want %q", resp.Code, models.ErrPublishedVisibilityCode)
+	}
+	if resp.Error == "" || resp.Severity == "" {
+		t.Errorf("error/severity = %q/%q, want non-empty", resp.Error, resp.Severity)
+	}
+	if len(resp.LongDescription) == 0 {
+		t.Errorf("longDescription is empty in response %s", rec.Body.String())
+	}
+	if len(resp.ProbableCause) == 0 {
+		t.Errorf("probableCause is empty in response %s", rec.Body.String())
+	}
+	if len(resp.SuggestedRemediation) == 0 {
+		t.Errorf("suggestedRemediation is empty in response %s", rec.Body.String())
+	}
+}
+
+// The event names the version that was stored, not the one the request carried.
+func TestHandlePatternPOST_EventHasStoredVersion(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+	body := `{"id":"` + id.String() + `","name":"demo","designFile":{"id":"` + id.String() +
+		`","name":"demo","schemaVersion":"designs.meshery.io/v1beta1","version":"0.0.1","components":[],"relationships":[]}}`
+
+	// Both saves carry 0.0.1, as an editor that stays open does.
+	for i := 0; i < 2; i++ {
+		f.post(t, body)
+		var file struct {
+			Version string `json:"version" yaml:"version"`
+		}
+		if err := encoding.Unmarshal([]byte(f.load(t, id).PatternFile), &file); err != nil {
+			t.Fatalf("decode stored design: %v", err)
+		}
+		if file.Version == "" || file.Version == "0.0.1" {
+			t.Fatalf("stored version = %q, want a bump", file.Version)
+		}
+
+		var saved []events.Event
+		if err := f.db.Find(&saved).Error; err != nil || len(saved) != i+1 {
+			t.Fatalf("events = %d, want %d: %v", len(saved), i+1, err)
+		}
+		want := "Design demo saved at version " + file.Version
+		if !slices.ContainsFunc(saved, func(e events.Event) bool {
+			title, _ := e.Metadata[models.EventMetadataHistoryTitle].(string)
+			return e.Description == want && strings.HasPrefix(title, "Version "+file.Version+" ")
+		}) {
+			t.Errorf("no event says %q with that version in its history title: %+v", want, saved)
+		}
+	}
+}
+
+// saveDesignFrom posts a design the way an editor holding a copy from
+// expectedUpdatedAt does. An empty expectedUpdatedAt leaves the field out.
+func (f patternPOSTFixture) saveDesignFrom(id uuid.UUID, expectedUpdatedAt, name string) *httptest.ResponseRecorder {
+	precondition := ""
+	if expectedUpdatedAt != "" {
+		precondition = `"expectedUpdatedAt":"` + expectedUpdatedAt + `",`
+	}
+	return f.doPost(`{` + precondition + `"id":"` + id.String() + `","name":"` + name + `","designFile":{"id":"` + id.String() +
+		`","name":"` + name + `","schemaVersion":"designs.meshery.io/v1beta1","version":"0.0.3","components":[],"relationships":[]}}`)
+}
+
+// savedUpdatedAt reads updatedAt from a save response as the text a client gets.
+func savedUpdatedAt(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var saved []struct {
+		UpdatedAt string `json:"updatedAt"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil || len(saved) != 1 || saved[0].UpdatedAt == "" {
+		t.Fatalf("no updatedAt in the save response %s: %v", rec.Body.String(), err)
+	}
+	return saved[0].UpdatedAt
+}
+
+func assertDesignChanged(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusPreconditionFailed {
+		t.Fatalf("status = %d, want 412, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode %s: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrDesignChangedCode || resp.Error == "" {
+		t.Errorf("error/code = %q/%q, want a message with %s", resp.Error, resp.Code, models.ErrDesignChangedCode)
+	}
+}
+
+// Two tabs load the same design. After the first one saves, a save from the
+// second is refused, also when it only changes the visibility, and the first
+// tab's work stays as it was stored.
+func TestHandlePatternPOST_OlderCopyDoesNotOverwrite(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+	loaded := savedUpdatedAt(t, f.saveDesignFrom(id, "", "loaded-by-both"))
+	savedUpdatedAt(t, f.saveDesignFrom(id, loaded, "first-tab"))
+	stored := f.load(t, id)
+
+	assertDesignChanged(t, f.saveDesignFrom(id, loaded, "second-tab"))
+	assertDesignChanged(t, f.doPost(`{"id":"`+id.String()+`","name":"first-tab","visibility":"public","expectedUpdatedAt":"`+loaded+`"}`))
+
+	got := f.load(t, id)
+	if got.PatternFile != stored.PatternFile || got.Name != stored.Name || got.Visibility != stored.Visibility {
+		t.Errorf("stored design = %q/%q/%q, want it unchanged from %q/%q/%q",
+			got.Name, got.Visibility, got.PatternFile, stored.Name, stored.Visibility, stored.PatternFile)
+	}
+	if !got.UpdatedAt.Equal(*stored.UpdatedAt) {
+		t.Errorf("updated_at = %v, want %v after a refused save", got.UpdatedAt, stored.UpdatedAt)
+	}
+}
+
+// An editor that stays open takes updatedAt from each response, so its own
+// saves are never refused.
+func TestHandlePatternPOST_RepeatedSavesFromOneEditor(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+
+	at := savedUpdatedAt(t, f.saveDesignFrom(id, "", "start"))
+	for _, name := range []string{"one", "two", "three"} {
+		at = savedUpdatedAt(t, f.saveDesignFrom(id, at, name))
+		if got := f.load(t, id).Name; got != name {
+			t.Errorf("stored name = %q, want %q", got, name)
+		}
+	}
+}
+
+// mesheryctl and older clients send no expectedUpdatedAt and keep saving.
+func TestHandlePatternPOST_WithoutExpectedUpdatedAtStillSaves(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+	for _, name := range []string{"one", "two"} {
+		savedUpdatedAt(t, f.saveDesignFrom(id, "", name))
+	}
+	if got := f.load(t, id).Name; got != "two" {
+		t.Errorf("stored name = %q, want two", got)
+	}
+}
+
+// A design deleted since it was opened is not created again by a save that
+// expects it to exist.
+func TestHandlePatternPOST_ExpectedDesignWasDeleted(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+	loaded := savedUpdatedAt(t, f.saveDesignFrom(id, "", "loaded"))
+	if err := f.db.Delete(&models.MesheryPattern{}, "id = ?", id).Error; err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	assertDesignChanged(t, f.saveDesignFrom(id, loaded, "after-delete"))
+	var count int64
+	if err := f.db.Model(&models.MesheryPattern{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Errorf("rows = %d, want the deleted design to stay deleted", count)
+	}
+}
+
+func TestHandlePatternPOST_InvalidExpectedUpdatedAt(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+	if rec := f.saveDesignFrom(id, "yesterday", "renamed"); rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := f.load(t, id).Name; got != "demo" {
+		t.Errorf("stored name = %q, want demo", got)
+	}
+}
+
+func TestHandlePatternPOST_RejectsPublishedVisibility(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "canonical", body: `{"name":"catalog-spoof","visibility":"published"}`},
+		{name: "variant", body: `{"name":"catalog-spoof","visibility":" Published "}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPatternPOSTFixture(t)
+			rec := f.doPost(tc.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			assertPublishedVisibilityErrorResponse(t, rec)
+			var count int64
+			if err := f.db.Model(&models.MesheryPattern{}).Count(&count).Error; err != nil {
+				t.Fatal(err)
+			}
+			if count != 0 {
+				t.Fatalf("published create wrote %d rows, want 0", count)
+			}
+		})
+	}
+}
+
+func TestHandlePatternPOST_RejectsPublishedResave(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+
+	rec := f.doPost(`{"id":"` + id.String() + `","name":"promoted","visibility":"Published"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	assertPublishedVisibilityErrorResponse(t, rec)
+	got := f.load(t, id)
+	if got.Name != "demo" || got.Visibility != models.Private {
+		t.Errorf("stored name/visibility = %q/%q, want demo/private", got.Name, got.Visibility)
+	}
+}
+
+func TestHandlePatternUpdate_RejectsPublishedVisibility(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+
+	body := `{"name":"envelope","patternData":{"id":"` + id.String() + `","name":"promoted","visibility":"Published"}}`
+	req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+	rec := httptest.NewRecorder()
+	f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, f.provider)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	assertPublishedVisibilityErrorResponse(t, rec)
+	got := f.load(t, id)
+	if got.Name != "demo" || got.Visibility != models.Private {
+		t.Errorf("stored name/visibility = %q/%q, want demo/private", got.Name, got.Visibility)
+	}
+}
+
+func TestHandlePatternUpdate_DesignFile(t *testing.T) {
+	const suppliedFile = `name: supplied-design\nschemaVersion: designs.meshery.io/v1beta1\nversion: 0.0.3\ncomponents: []\n`
+	for _, tc := range []struct {
+		name, fileField string
+		keepsStored     bool
+	}{
+		{"left out", ``, true},
+		{"empty", `,"patternFile":""`, true},
+		{"supplied", `,"patternFile":"` + suppliedFile + `"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPatternPOSTFixture(t)
+			id := uuid.Must(uuid.NewV4())
+			f.seed(t, id)
+
+			body := `{"patternData":{"id":"` + id.String() + `","name":"renamed"` + tc.fileField + `}}`
+			req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+			req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+			rec := httptest.NewRecorder()
+			f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, f.provider)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			got := f.load(t, id)
+			if got.Name != "renamed" {
+				t.Errorf("name = %q, want renamed", got.Name)
+			}
+			if tc.keepsStored {
+				if got.PatternFile != storedDesignFile {
+					t.Errorf("pattern_file = %q, want the stored design %q", got.PatternFile, storedDesignFile)
+				}
+				return
+			}
+			if !strings.Contains(got.PatternFile, "supplied-design") || !strings.Contains(got.PatternFile, "0.0.4") {
+				t.Errorf("pattern_file = %q, want the supplied design at 0.0.4", got.PatternFile)
+			}
+		})
+	}
+}
+
+type failingPatternSaveProvider struct {
+	*models.DefaultLocalProvider
+	resp []byte
+	err  error
+}
+
+func (p *failingPatternSaveProvider) SaveMesheryPattern(_ string, _ *models.MesheryPattern) ([]byte, error) {
+	return p.resp, p.err
+}
+
+func TestHandlePatternUpdate_PreservesUpstreamProviderStatus(t *testing.T) {
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f := newPatternPOSTFixture(t)
+			id := uuid.Must(uuid.NewV4())
+			f.seed(t, id)
+
+			upstreamErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("upstream rejected design"))
+			upstreamBody, err := json.Marshal(upstreamErr)
+			if err != nil {
+				t.Fatalf("marshal upstream error: %v", err)
+			}
+			provider := &failingPatternSaveProvider{
+				DefaultLocalProvider: f.provider,
+				resp:                 upstreamBody,
+				err:                  httputil.WithProviderStatus(upstreamErr, status),
+			}
+
+			body := `{"name":"envelope","patternData":{"id":"` + id.String() + `","name":"demo"}}`
+			req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+			req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+			rec := httptest.NewRecorder()
+			f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+			if rec.Code != status {
+				t.Fatalf("status = %d, want %d; body = %s", rec.Code, status, rec.Body.String())
+			}
+			var resp meshkitErrorResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+			}
+			if resp.Code != models.ErrInvalidDesignVersionCode {
+				t.Fatalf("error code = %q, want %q", resp.Code, models.ErrInvalidDesignVersionCode)
+			}
+		})
+	}
+}
+
+func TestHandlePatternUpdate_UntaggedInternalSaveErrorReturnsInternalServerError(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	f.seed(t, id)
+
+	internalErr := models.ErrDBPut(fmt.Errorf("database unavailable"))
+	internalBody, err := json.Marshal(internalErr)
+	if err != nil {
+		t.Fatalf("marshal internal error: %v", err)
+	}
+	provider := &failingPatternSaveProvider{
+		DefaultLocalProvider: f.provider,
+		resp:                 internalBody,
+		err:                  internalErr,
+	}
+
+	body := `{"name":"envelope","patternData":{"id":"` + id.String() + `","name":"demo"}}`
+	req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+	rec := httptest.NewRecorder()
+	f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	var resp meshkitErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrDBPutCode {
+		t.Fatalf("error code = %q, want %q", resp.Code, models.ErrDBPutCode)
+	}
+}
+
+func TestHandlePatternPOST_PreservesUpstreamProviderStatus(t *testing.T) {
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f := newPatternPOSTFixture(t)
+
+			upstreamErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("upstream rejected design"))
+			upstreamBody, err := json.Marshal(upstreamErr)
+			if err != nil {
+				t.Fatalf("marshal upstream error: %v", err)
+			}
+			provider := &failingPatternSaveProvider{
+				DefaultLocalProvider: f.provider,
+				resp:                 upstreamBody,
+				err:                  httputil.WithProviderStatus(upstreamErr, status),
+			}
+
+			rec := f.doPostWithProvider(`{"name":"demo"}`, provider)
+
+			if rec.Code != status {
+				t.Fatalf("status = %d, want %d; body = %s", rec.Code, status, rec.Body.String())
+			}
+			var resp meshkitErrorResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+			}
+			if resp.Code != models.ErrInvalidDesignVersionCode {
+				t.Fatalf("error code = %q, want %q", resp.Code, models.ErrInvalidDesignVersionCode)
+			}
+		})
+	}
+}
+
+func TestHandlePatternPOST_UntaggedInternalSaveErrorReturnsInternalServerError(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+
+	internalErr := models.ErrDBPut(fmt.Errorf("database unavailable"))
+	internalBody, err := json.Marshal(internalErr)
+	if err != nil {
+		t.Fatalf("marshal internal error: %v", err)
+	}
+	provider := &failingPatternSaveProvider{
+		DefaultLocalProvider: f.provider,
+		resp:                 internalBody,
+		err:                  internalErr,
+	}
+
+	rec := f.doPostWithProvider(`{"name":"demo"}`, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	var resp meshkitErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrDBPutCode {
+		t.Fatalf("error code = %q, want %q", resp.Code, models.ErrDBPutCode)
+	}
+}
+
+func TestCloneMesheryPatternHandler_ConvertsPublishedLegacyDesign(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	legacy := "name: legacy\nversion: 0.0.1\nservices: {}\n"
+	if err := f.db.Create(&models.MesheryPattern{
+		ID:          &id,
+		Name:        "legacy",
+		PatternFile: legacy,
+		Visibility:  models.Published,
+	}).Error; err != nil {
+		t.Fatalf("seed legacy design: %v", err)
+	}
+
+	provider := &mockCloneProvider{DefaultLocalProvider: f.provider, token: "test-token"}
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/clone/"+id.String(), strings.NewReader(`{"name":"legacy-copy"}`))
+	req = mux.SetURLVars(req, map[string]string{"id": id.String()})
+	rec := httptest.NewRecorder()
+	f.h.CloneMesheryPatternHandler(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	source := f.load(t, id)
+	if source.Visibility != models.Published {
+		t.Errorf("source visibility = %q, want %q", source.Visibility, models.Published)
+	}
+	if source.PatternFile == legacy {
+		t.Errorf("legacy source design was not converted and persisted")
+	}
+
+	var clone models.MesheryPattern
+	if err := f.db.First(&clone, "name = ?", "legacy-copy").Error; err != nil {
+		t.Fatalf("load clone: %v", err)
+	}
+	if clone.Visibility != models.Private {
+		t.Errorf("clone visibility = %q, want %q", clone.Visibility, models.Private)
+	}
+	if clone.ID == nil || *clone.ID == id {
+		t.Errorf("clone ID = %v, want a new ID", clone.ID)
+	}
+}
+
+type failingConvertedSaveProvider struct {
+	*models.DefaultLocalProvider
+	resp []byte
+	err  error
+}
+
+func (p *failingConvertedSaveProvider) SaveConvertedMesheryPattern(_ *models.MesheryPattern) ([]byte, error) {
+	return p.resp, p.err
+}
+
+func seedLegacyDesign(t *testing.T, f patternPOSTFixture) uuid.UUID {
+	t.Helper()
+	id := uuid.Must(uuid.NewV4())
+	if err := f.db.Create(&models.MesheryPattern{
+		ID:          &id,
+		Name:        "legacy",
+		PatternFile: "name: legacy\nversion: 0.0.1\nservices: {}\n",
+		Visibility:  models.Published,
+	}).Error; err != nil {
+		t.Fatalf("seed legacy design: %v", err)
+	}
+	return id
+}
+
+func cloneLegacyDesign(t *testing.T, f patternPOSTFixture, id uuid.UUID, provider models.Provider) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/clone/"+id.String(), strings.NewReader(`{"name":"legacy-copy"}`))
+	req = mux.SetURLVars(req, map[string]string{"id": id.String()})
+	rec := httptest.NewRecorder()
+	f.h.CloneMesheryPatternHandler(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+	return rec
+}
+
+func TestCloneMesheryPatternHandler_PreservesConvertedSaveProviderStatus(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f := newPatternPOSTFixture(t)
+			id := seedLegacyDesign(t, f)
+
+			upstreamErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("upstream rejected design"))
+			upstreamBody, err := json.Marshal(upstreamErr)
+			if err != nil {
+				t.Fatalf("marshal upstream error: %v", err)
+			}
+			provider := &failingConvertedSaveProvider{
+				DefaultLocalProvider: f.provider,
+				resp:                 upstreamBody,
+				err:                  httputil.WithProviderStatus(upstreamErr, status),
+			}
+
+			rec := cloneLegacyDesign(t, f, id, provider)
+
+			if rec.Code != status {
+				t.Fatalf("status = %d, want %d; body = %s", rec.Code, status, rec.Body.String())
+			}
+			var resp meshkitErrorResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+			}
+			if resp.Code != models.ErrInvalidDesignVersionCode {
+				t.Fatalf("error code = %q, want %q", resp.Code, models.ErrInvalidDesignVersionCode)
+			}
+		})
+	}
+}
+
+func TestCloneMesheryPatternHandler_UntaggedConvertedSaveErrorReturnsInternalServerError(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := seedLegacyDesign(t, f)
+
+	internalErr := models.ErrDBPut(fmt.Errorf("database unavailable"))
+	internalBody, err := json.Marshal(internalErr)
+	if err != nil {
+		t.Fatalf("marshal internal error: %v", err)
+	}
+	provider := &failingConvertedSaveProvider{DefaultLocalProvider: f.provider, resp: internalBody, err: internalErr}
+
+	rec := cloneLegacyDesign(t, f, id, provider)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	var resp meshkitErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrDBPutCode {
+		t.Fatalf("error code = %q, want %q", resp.Code, models.ErrDBPutCode)
+	}
+}
+
+func TestCloneMesheryPatternHandler_ConvertedSaveValidationErrorReturnsBadRequest(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	id := seedLegacyDesign(t, f)
+
+	validationErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("invalid design version"))
+	validationBody, err := json.Marshal(validationErr)
+	if err != nil {
+		t.Fatalf("marshal validation error: %v", err)
+	}
+	provider := &failingConvertedSaveProvider{DefaultLocalProvider: f.provider, resp: validationBody, err: validationErr}
+
+	rec := cloneLegacyDesign(t, f, id, provider)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+	}
+	var resp meshkitErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode MeshKit error body %q: %v", rec.Body.String(), err)
+	}
+	if resp.Code != models.ErrInvalidDesignVersionCode {
+		t.Fatalf("error code = %q, want %q", resp.Code, models.ErrInvalidDesignVersionCode)
+	}
+}
+
+// A conversion save failure must surface the same status a user save would:
+// the provider's tagged status verbatim, 500 for an untagged internal failure,
+// and 400 only for a known client-validation code.
+func TestVerifyAndConvertToDesignRendersConvertedSaveStatus(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+	h := &Handler{registryManager: rm, log: newTestLogger(t)}
+	ctx := context.WithValue(t.Context(), models.TokenCtxKey, "test-token")
+
+	upstreamErr := models.ErrInvalidDesignVersion("not-semver", fmt.Errorf("upstream rejected design"))
+	upstreamBody, err := json.Marshal(upstreamErr)
+	if err != nil {
+		t.Fatalf("marshal upstream error: %v", err)
+	}
+	internalErr := models.ErrDBPut(fmt.Errorf("database unavailable"))
+	internalBody, err := json.Marshal(internalErr)
+	if err != nil {
+		t.Fatalf("marshal internal error: %v", err)
+	}
+
+	cases := []struct {
+		name       string
+		resp       []byte
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{
+			name:       "tagged provider status",
+			resp:       upstreamBody,
+			err:        httputil.WithProviderStatus(upstreamErr, http.StatusUnauthorized),
+			wantStatus: http.StatusUnauthorized,
+			wantCode:   models.ErrInvalidDesignVersionCode,
+		},
+		{
+			name:       "untagged internal failure",
+			resp:       internalBody,
+			err:        internalErr,
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   models.ErrDBPutCode,
+		},
+		{
+			name:       "untagged validation failure",
+			resp:       upstreamBody,
+			err:        upstreamErr,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   models.ErrInvalidDesignVersionCode,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uuid.Must(uuid.NewV4())
+			snapshot := &models.MesheryPattern{
+				ID:            &id,
+				Name:          "demo.yaml",
+				Type:          sql.NullString{String: string(models.K8sManifest), Valid: true},
+				SourceContent: []byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\n"),
+			}
+			provider := &failingConvertedSaveProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}, resp: tc.resp, err: tc.err}
+
+			err := h.VerifyAndConvertToDesign(ctx, snapshot, provider)
+			if err == nil {
+				t.Fatal("expected conversion save failure to be returned")
+			}
+			if got := providerStatusOrInternal(err); got != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", got, tc.wantStatus)
+			}
+			if got := meshkiterrors.GetCode(err); got != tc.wantCode {
+				t.Fatalf("code = %q, want %q", got, tc.wantCode)
+			}
+		})
+	}
+}
+
 func TestDesignPostPayload_TracksDesignFilePresence(t *testing.T) {
 	cases := map[string]struct {
 		body string
@@ -247,5 +942,28 @@ func TestDesignPostPayload_TracksDesignFilePresence(t *testing.T) {
 	}
 	if reused.designFilePresent {
 		t.Errorf("designFilePresent stayed true on a reused payload without a design file")
+	}
+}
+
+func TestHandlePatternUpdate_WithoutIDDoesNotPanicWhenProviderLeavesIDUnset(t *testing.T) {
+	f := newPatternPOSTFixture(t)
+	savedID := uuid.Must(uuid.NewV4())
+	// Like the remote provider, return the saved design without setting the ID of the request's pattern.
+	provider := &failingPatternSaveProvider{
+		DefaultLocalProvider: f.provider,
+		resp:                 []byte(`[{"id":"` + savedID.String() + `","name":"demo"}]`),
+	}
+
+	body := `{"name":"envelope","patternData":{"name":"demo"}}`
+	req := httptest.NewRequest(http.MethodPut, "/api/pattern/manifest", strings.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"sourcetype": "manifest"})
+	rec := httptest.NewRecorder()
+	f.h.handlePatternUpdate(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), savedID.String()) {
+		t.Fatalf("body = %s, want the saved design %s", rec.Body.String(), savedID)
 	}
 }

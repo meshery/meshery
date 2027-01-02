@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/database"
@@ -22,7 +24,8 @@ import (
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
-	"gopkg.in/yaml.v2"
+	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 )
 
 type roundtripProvider struct {
@@ -154,14 +157,91 @@ services: {broken:
 			expectError: true,
 		},
 		{
-			name:        "5. Exception override case with pkg export",
+			name:        "5. Packaged design with metadata after components",
 			exportQuery: "?pkg=true",
 			patternName: "pkg-design",
 			sourceType:  "design",
-			patternFile: `name: pkg-design
-schemaVersion: designs.meshery.io/v1beta1
+			patternFile: `components:
+  - name: frontend
+    component:
+      kind: Service
+      version: v1
+    configuration:
+      port: "8080"
+relationships: []
+metadata:
+  displayName: &title pkg-design
 version: 0.0.1
+schemaVersion: designs.meshery.io/v1beta3
+name: *title
+`,
+		},
+		{
+			name:        "6. Packaged design stored as JSON",
+			exportQuery: "?pkg=true",
+			patternName: "json-design",
+			sourceType:  "design",
+			patternFile: `{"components":[],"version":"1.0.0","name":"json-design","schemaVersion":"designs.meshery.io/v1beta3","metadata":{"revision":"001"}}`,
+		},
+		{
+			name:        "7. Packaged design with inherited name and version",
+			exportQuery: "?pkg=true",
+			patternName: "merged-design",
+			sourceType:  "design",
+			patternFile: `components: []
+relationships: []
+<<: {name: merged-design, version: 1.0.0, metadata: {revision: "001"}}
+schemaVersion: designs.meshery.io/v1beta3
+`,
+		},
+		{
+			name:        "8. Packaged design with explicit overrides and merged schema",
+			exportQuery: "?pkg=true",
+			patternName: "override-design",
+			sourceType:  "design",
+			patternFile: `components: []
+metadata:
+  defaults: &defaults
+    schemaVersion: designs.meshery.io/v1beta3
+    name: default-design
+    version: "001"
+<<: [*defaults, {version: 2.0.0}]
+name: override-design
+relationships: []
+`,
+		},
+		{
+			name:        "9. Packaged design with aliased keys overriding a merge",
+			exportQuery: "?pkg=true",
+			patternName: "alias-design",
+			sourceType:  "design",
+			patternFile: `metadata:
+  fields: [&identity name, &schema schemaVersion, &release version]
 components: []
+relationships: []
+<<: {name: default-design, version: 0.0.1}
+*identity: alias-design
+*schema: designs.meshery.io/v1beta3
+*release: 1.0.0
+`,
+		},
+		{
+			name:        "10. Packaged design with reused scalar anchors",
+			exportQuery: "?pkg=true",
+			patternName: "anchor-design",
+			sourceType:  "design",
+			patternFile: `metadata:
+  displayName: &label other
+  previous: *label
+  revision: &revision 1
+name: &label anchor-design
+version: &revision "001"
+schemaVersion: designs.meshery.io/v1beta3
+components:
+  - name: *label
+    configuration:
+      revision: *revision
+relationships: []
 `,
 		},
 	}
@@ -247,11 +327,18 @@ components: []
 					t.Fatalf("Tar archive missing metadata file artifacthub-pkg.yml")
 				}
 
-				// Inspect whether extracted design is double-marshalled YAML string
-				var unquoted string
-				if err := yaml.Unmarshal(extractedDesign, &unquoted); err == nil && strings.TrimSpace(unquoted) == strings.TrimSpace(tc.patternFile) {
-					t.Errorf("Design inside archive was double-serialized as a quoted YAML scalar string instead of valid YAML object. Extracted:\n%s", string(extractedDesign))
-				}
+				// Check the packaged YAML itself before the import path normalizes it.
+				require.YAMLEq(t, tc.patternFile, string(extractedDesign))
+				var doc yaml.Node
+				require.NoError(t, yaml.Unmarshal(extractedDesign, &doc))
+				require.Len(t, doc.Content, 1)
+				require.Equal(t, yaml.MappingNode, doc.Content[0].Kind)
+				require.Zero(t, doc.Content[0].Style&yaml.FlowStyle)
+				fields := doc.Content[0].Content
+				require.GreaterOrEqual(t, len(fields), 6)
+				require.Equal(t, "name", fields[0].Value)
+				require.Equal(t, "schemaVersion", fields[2].Value)
+				require.Equal(t, "version", fields[4].Value)
 
 				// Check for trailing content after archive EOF, ensuring that any
 				// remaining bytes beyond the tar end-of-archive marker consist strictly of zero padding
@@ -305,4 +392,185 @@ components: []
 			}
 		})
 	}
+}
+
+func TestPackagedDesignYAMLCollectionAliases(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{"simple collection alias", "metadata: {defaults: &m [one, two]}\nname: *m"},
+		{"nested alias", "metadata: {label: &l example, defaults: &m {label: *l}}\nname: *m"},
+		{"inherited nested alias", "metadata: {label: &l example, defaults: &m {label: *l}}\n<<: {name: *m}"},
+		{"inline collection with nested alias", "metadata: {label: &l example}\nname: [*l]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := tc.input + "\nversion: 1.0.0\n"
+			out, err := packagedDesignYAML([]byte(input))
+			require.NoError(t, err)
+
+			var want, got map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(input), &want))
+			require.NoError(t, yaml.Unmarshal(out, &got))
+			require.Equal(t, want, got)
+			require.True(t, bytes.HasPrefix(out, []byte("version: ")), "scalar identity fields should still move first")
+		})
+	}
+}
+
+// TestOriginalOCIExportImportRoundtrip covers importing an OCI image tarball,
+// downloading its original source, and reimporting the unchanged archive.
+// The CLI's file extension and byte preservation are tested separately in
+// TestExportDesignFileExtension.
+func TestOriginalOCIExportImportRoundtrip(t *testing.T) {
+	archive := legacyOCIExport(t)
+	t.Run("regular archive members", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, archive)
+	})
+	t.Run("linked archive members", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, linkedOCIArchive(t, archive))
+	})
+	sparse := sparseOCIArchive(t, archive)
+	t.Run("GNU sparse archive members", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, sparse)
+	})
+	data, ok := fileInTar(archive, "manifest.json")
+	require.True(t, ok)
+	var manifest tarball.Manifest
+	require.NoError(t, json.Unmarshal([]byte(data), &manifest))
+	require.Len(t, manifest, 1)
+	t.Run("unreferenced hard link to config", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, appendOCIHardLink(t, archive, "config-alias", manifest[0].Config))
+	})
+	t.Run("hard link to GNU sparse config", func(t *testing.T) {
+		checkOriginalOCIExportImportRoundtrip(t, appendOCIHardLink(t, sparse, "config-alias", manifest[0].Config))
+	})
+}
+
+func checkOriginalOCIExportImportRoundtrip(t *testing.T, archive []byte) {
+	t.Helper()
+	fixture := newPatternPOSTFixture(t)
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	provider := &identityImportProvider{fixture.provider}
+
+	importArchive := func(name, filename string, content []byte) uuid.UUID {
+		t.Helper()
+		var body pattern.MesheryPatternImportRequestBody
+		require.NoError(t, body.FromMesheryPatternImportFilePayload(pattern.MesheryPatternImportFilePayload{
+			Name: &name, FileName: filename, File: content,
+		}))
+		data, err := json.Marshal(body)
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(data))
+		rec := httptest.NewRecorder()
+		fixture.h.DesignFileImportHandler(rec, req, nil, user, provider)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var imported []models.MesheryPattern
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &imported))
+		require.Len(t, imported, 1)
+		require.NotNil(t, imported[0].ID)
+		return *imported[0].ID
+	}
+
+	originalID := importArchive("original-oci", "source.tar", archive)
+	saved := fixture.load(t, originalID)
+	require.Equal(t, archive, saved.SourceContent)
+	require.True(t, saved.Type.Valid)
+	id := originalID.String()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/pattern/download/"+id+"/"+saved.Type.String, nil)
+	req = mux.SetURLVars(req, map[string]string{"id": id, "sourcetype": saved.Type.String})
+	rec := httptest.NewRecorder()
+	fixture.h.GetMesheryPatternSourceHandler(rec, req, nil, user, provider)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "application/tar", rec.Header().Get("Content-Type"))
+	require.Equal(t, archive, rec.Body.Bytes())
+
+	kind, params, err := mime.ParseMediaType(rec.Header().Get("Content-Disposition"))
+	require.NoError(t, err)
+	require.Equal(t, "attachment", kind)
+	require.Equal(t, id+".tar", params["filename"])
+
+	reimportedID := importArchive("reimported-oci", params["filename"], rec.Body.Bytes())
+	require.NotEqual(t, originalID, reimportedID)
+	original := fixture.load(t, originalID)
+	reimported := fixture.load(t, reimportedID)
+	require.Equal(t, "original-oci", original.Name)
+	require.Equal(t, "reimported-oci", reimported.Name)
+	require.Equal(t, archive, original.SourceContent)
+	require.Equal(t, archive, reimported.SourceContent)
+}
+
+func linkedOCIArchive(t *testing.T, archive []byte) []byte {
+	t.Helper()
+	reader := tar.NewReader(bytes.NewReader(archive))
+	var linked bytes.Buffer
+	writer := tar.NewWriter(&linked)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		require.Equal(t, byte(tar.TypeReg), header.Typeflag)
+		require.Equal(t, filepath.Base(header.Name), header.Name)
+		name := header.Name
+		require.NoError(t, writer.WriteHeader(&tar.Header{
+			Name: name, Typeflag: tar.TypeLink, Linkname: "links/" + name, Mode: 0o644,
+		}))
+		require.NoError(t, writer.WriteHeader(&tar.Header{
+			Name: "links/" + name, Typeflag: tar.TypeSymlink, Linkname: "../members/" + name, Mode: 0o644,
+		}))
+		header.Name = "members/" + name
+		require.NoError(t, writer.WriteHeader(header))
+		_, err = io.Copy(writer, reader)
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	return linked.Bytes()
+}
+
+func sparseOCIArchive(t *testing.T, archive []byte) []byte {
+	t.Helper()
+	reader := tar.NewReader(bytes.NewReader(archive))
+	var sparse bytes.Buffer
+	writer := tar.NewWriter(&sparse)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		payload, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		require.NotEmpty(t, payload)
+		logicalSize := len(payload)
+		if strings.HasSuffix(header.Name, ".tar.gz") {
+			require.Zero(t, payload[logicalSize-1])
+			payload = payload[:logicalSize-1]
+		}
+		header.Format = tar.FormatGNU
+		header.Size = int64(len(payload))
+		require.NoError(t, writer.WriteHeader(header))
+
+		const tarBlockSize = 512
+		block := sparse.Bytes()[sparse.Len()-tarBlockSize:]
+		checksumField := block[148:156]
+		sparseOffset, sparseLength, realSize := block[386:398], block[398:410], block[483:495]
+		block[156] = tar.TypeGNUSparse
+		copy(sparseOffset, "00000000000\x00")
+		copy(sparseLength, fmt.Sprintf("%011o\x00", len(payload)))
+		copy(realSize, fmt.Sprintf("%011o\x00", logicalSize))
+		copy(checksumField, "        ")
+		var checksum int
+		for _, b := range block {
+			checksum += int(b)
+		}
+		copy(checksumField, fmt.Sprintf("%06o\x00 ", checksum))
+
+		_, err = writer.Write(payload)
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	return sparse.Bytes()
 }

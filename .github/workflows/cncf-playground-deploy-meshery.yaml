@@ -4,17 +4,22 @@ on:
     inputs:
       image:
         type: string
-        default: playground-latest
+        default: meshery/meshery:playground-latest
   workflow_dispatch:
     inputs:
       image:
         type: string
-        default: playground-latest
+        default: meshery/meshery:playground-latest
+
+# Deploys over SSH; GITHUB_TOKEN is not used.
+permissions: {}
+
 jobs:
     cncf-playground-rollout:
         name: Update Meshery on CNCF playground
         if: github.repository == 'meshery/meshery'
         runs-on: ubuntu-24.04
+        timeout-minutes: 15
         steps:
         - name: Reconcile env from manifest, then roll image forward
           uses: appleboy/ssh-action@master

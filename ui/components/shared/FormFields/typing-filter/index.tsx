@@ -161,13 +161,19 @@ const TypingFilter = ({ filterSchema, placeholder, handleFilter, defaultFilters 
         return;
       }
 
-      if (filterSchema[option.type].multiple === false) {
-        setSelectedFilters((prev) => [...prev.filter((f) => f.type !== option.type), newFilter]);
-      } else {
-        setSelectedFilters((prev) => [...prev, newFilter]);
-      }
+      // A single-value filter (multiple: false) replaces its previous value. Build
+      // the next list once so the chips and the emitted query always agree.
+      // Reading selectedFilters from this render is safe: each selection comes from
+      // its own click or keypress, and React re-renders between separate user events,
+      // so the next selection starts from this list. A repeated call for the same
+      // option within one render builds the same list, so nothing is dropped.
+      const nextFilters =
+        filterSchema[option.type].multiple === false
+          ? [...selectedFilters.filter((f) => f.type !== option.type), newFilter]
+          : [...selectedFilters, newFilter];
 
-      handleFilter(transformData([...selectedFilters, newFilter]));
+      setSelectedFilters(nextFilters);
+      handleFilter(transformData(nextFilters));
       setInputValue('');
     }
   };

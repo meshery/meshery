@@ -14,14 +14,43 @@ var (
 	ErrOutputFileNotSpecifiedCode = "mesheryctl-1194"
 	ErrInvalidOutputFormatCode    = "mesheryctl-1198"
 	ErrAmbiguousSelectionCode     = "mesheryctl-1253"
+	ErrNoMoreItemsCode            = "mesheryctl-1296"
 )
 
+// ErrNoMoreItems reports that an interactive selection prompt reached the end
+// of the available pages without a selection being made.
+var ErrNoMoreItems = errors.New(
+	ErrNoMoreItemsCode,
+	errors.Alert,
+	[]string{"No more items available"},
+	[]string{"No more items are available to display for interactive selection."},
+	[]string{"The final page has been reached, or the server returned an empty page after the first page because the result set changed during pagination."},
+	[]string{"Re-run the command to refresh the list, or narrow your search criteria."},
+)
+
+// PaginationError is the MeshKit error of a page that could not be fetched,
+// with the error that made the fetch fail as Cause.
+//
+// Cause is deliberately not in the Unwrap chain. MeshKit's GetCode (and the
+// description getters) look for an *ErrorV2 anywhere in the chain before an
+// *Error, so a V2 cause would replace this error's mesheryctl pagination code.
+// A caller that needs the cause reads Cause after errors.As finds this type.
+type PaginationError struct {
+	pageErr *errors.Error
+	Cause   error
+}
+
+func (e *PaginationError) Error() string { return e.pageErr.Error() }
+
+func (e *PaginationError) Unwrap() error { return e.pageErr }
+
 func ErrPagination(err error, currentPage int) error {
-	return errors.New(ErrPaginationCode, errors.Alert,
+	pageErr := errors.New(ErrPaginationCode, errors.Alert,
 		[]string{"Failed to fetch paginated data from Meshery server."},
 		[]string{fmt.Errorf("failed to fetch data for page %d: %w", currentPage, err).Error()},
 		[]string{"An error occurred while fetching paginated data from Meshery server."},
 		[]string{"Please check if the server is running and the returned data is valid."})
+	return &PaginationError{pageErr: pageErr, Cause: err}
 }
 
 func ErrEncodingData(err error, encoder string) error {

@@ -5,7 +5,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"net/http"
-	"path"
+	"path/filepath"
 	"plugin"
 	"sync"
 
@@ -49,11 +49,12 @@ func (h *Handler) ExtensionsEndpointHandler(w http.ResponseWriter, req *http.Req
 func (h *Handler) LoadExtensionFromPackage(_ http.ResponseWriter, _ *http.Request, provider models.Provider) error {
 	mx.Lock()
 	defer mx.Unlock()
+	props := provider.GetProviderProperties()
 	packagePath := ""
-	if len(provider.GetProviderProperties().Extensions.GraphQL) > 0 {
-		packagePath = provider.GetProviderProperties().Extensions.GraphQL[0].Path
+	if len(props.Extensions.GraphQL) > 0 {
+		packagePath = props.Extensions.GraphQL[0].Path
 	}
-	pluginPath := path.Join(provider.PackageLocation(), packagePath)
+	pluginPath := filepath.Join(props.PackageLocation(), packagePath)
 
 	if err, loaded := loadedExtensionPackages[pluginPath]; loaded {
 		return err
@@ -66,6 +67,14 @@ func (h *Handler) LoadExtensionFromPackage(_ http.ResponseWriter, _ *http.Reques
 // loadExtensionPlugin opens the plugin at pluginPath, runs it and registers
 // its HTTP endpoint. Callers must hold mx.
 func (h *Handler) loadExtensionPlugin(pluginPath string, provider models.Provider) error {
+	// Fail fast before loading the plugin binary: the plugin's Run function
+	// expects a usable DB handler, so a nil persister would panic inside the
+	// plugin on its first DB call.
+	dbHandler := provider.GetGenericPersister()
+	if dbHandler == nil {
+		return ErrObtainDatabaseHandler()
+	}
+
 	plug, err := plugin.Open(pluginPath)
 	if err != nil {
 		return ErrPluginOpen(err)
@@ -79,7 +88,7 @@ func (h *Handler) loadExtensionPlugin(pluginPath string, provider models.Provide
 	runFunction := symRun.(func(*extensions.ExtensionInput) (*extensions.ExtensionOutput, error))
 
 	output, err := runFunction(&extensions.ExtensionInput{
-		DBHandler:            provider.GetGenericPersister(),
+		DBHandler:            dbHandler,
 		MeshSyncChannel:      h.MeshsyncChannel,
 		BrokerConn:           h.brokerConn,
 		Logger:               h.log,

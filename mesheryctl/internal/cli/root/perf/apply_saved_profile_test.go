@@ -59,7 +59,7 @@ func TestApplySendsSavedRequestSettings(t *testing.T) {
 	httpmock.RegisterResponder(http.MethodGet, testContext.BaseURL+"/api/user/performance/profiles/"+profileID+"/run",
 		func(req *http.Request) (*http.Response, error) {
 			query = req.URL.Query()
-			return httpmock.NewStringResponse(http.StatusOK, `{}`), nil
+			return httpmock.NewStringResponse(http.StatusOK, "data: {\"status\":\"success\"}\n\n"), nil
 		})
 
 	resetVariables()

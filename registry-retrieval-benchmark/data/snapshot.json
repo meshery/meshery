@@ -1,0 +1,69 @@
+{
+  "commit_date": "2026-12-12T23:15:06+00:00",
+  "counts": {
+    "components": 222,
+    "models": 6,
+    "relationships": 178,
+    "relationships_eligible": 145,
+    "relationships_excluded_by_manifest": 2,
+    "relationships_ineligible_by_reason": {
+      "endpoint_kind_not_in_model": 6,
+      "endpoint_model_dir_missing_in_snapshot": 9,
+      "endpoint_model_not_extracted": 5,
+      "endpoint_wildcard": 2,
+      "excluded_known_broken": 2,
+      "no_mutator_mutated_pair": 7,
+      "nonstandard_file_name": 1,
+      "ref_count_mismatch_not_in_manifest": 1
+    }
+  },
+  "exclusion_entries_matched": [
+    "excl-001",
+    "excl-002"
+  ],
+  "exclusion_manifest_sha256": "4a9dd5452ddb47962cacb4393a221ad53d0a5eb148a47a3108cd2dbc05a3f4c1",
+  "exclusion_recheck_at": "2026-12-28T17:04:27Z",
+  "extracted_at": "2026-12-13T13:10:04Z",
+  "git_commit": "7034966103560a3ef00ae0b2ff5787c59c5ee5b3",
+  "model_directories_in_source_snapshot": 479,
+  "nonstandard_file_names": [
+    "models/kubernetes/v1.37.1/v1.0.0/relationships/edge-non-binding-reference-deployment.json‎"
+  ],
+  "registry_ids": "Definition files carry the placeholder UUID 00000000-0000-0000-0000-000000000000; real IDs exist only in a running Meshery server and are recorded separately by the later live cross-check.",
+  "repo": "https://github.com/meshery/meshery",
+  "selected_models": {
+    "aws-ec2-controller": {
+      "source_dir": "models/aws-ec2-controller/v1.27.2/v1.0.0",
+      "version": "v1.27.2"
+    },
+    "aws-iam-controller": {
+      "source_dir": "models/aws-iam-controller/v1.14.0/v1.0.0",
+      "version": "v1.14.0"
+    },
+    "aws-lambda-controller": {
+      "source_dir": "models/aws-lambda-controller/v1.21.0/v1.0.0",
+      "version": "v1.21.0"
+    },
+    "aws-rds-controller": {
+      "source_dir": "models/aws-rds-controller/v1.16.0/v1.0.0",
+      "version": "v1.16.0"
+    },
+    "kube-prometheus-stack": {
+      "source_dir": "models/kube-prometheus-stack/94.5.0/v1.0.0",
+      "version": "94.5.0"
+    },
+    "kubernetes": {
+      "source_dir": "models/kubernetes/v1.37.1/v1.0.0",
+      "version": "v1.37.1"
+    }
+  },
+  "selection_config_sha256": "63a52aedfeb685525347c075e2b038b22c901708759abc6402a39af3ce9dde32",
+  "skipped_files": [],
+  "snapshot_id": "meshery-7034966-20261213T131004Z",
+  "source": "meshery/meshery working tree, models/ directory",
+  "tool_version": "0.2.0",
+  "version_policy": {
+    "include_prerelease": false,
+    "rule": "highest-semver"
+  }
+}

@@ -24,7 +24,7 @@ A connection definition is a first-class [Registry]({{< ref "concepts/logical/re
 - its **visual identity** (`styles`).
 
 {{% alert color="warning" title="Prerequisite reading" %}}
-Connection definitions are packaged in the context of a Model. Be sure you understand <a href='{{< ref "project/contributing/models/models" >}}'>how Models are created and packaged</a> first - without a Model to belong to, your connection definition is homeless.
+Connection definitions are packaged in the context of a Model. Be sure you understand <a href='{{< ref "project/contributing/models/models/index.md" >}}'>how Models are created and packaged</a> first - without a Model to belong to, your connection definition is homeless.
 {{% /alert %}}
 
 ## Anatomy of a connection definition
@@ -130,7 +130,7 @@ Four shapes exist in stored data in total - the canonical one plus three others 
 | Legacy double-nested | `{"credentialName": "x", "secret": {...}}` | one level down |
 | Legacy string | `{"secret": "<token>"}` | a bare string |
 
-Legacy rows are never rewritten - tolerance is what keeps them working. Two mirrored helpers own the whole decision, and every read site goes through them rather than reaching into the map:
+There is no bulk backfill for legacy rows - tolerance is what keeps untouched rows working. When an existing Grafana credential is updated through the local provider (`DefaultLocalProvider.UpdateUserCredential`) without changing its type, `mergeCredentialSecretsForType` canonicalizes legacy auth fields to `grafanaAPIKey`: a stored legacy string wrapper is migrated to `grafanaAPIKey` (or drops `secret` without writing a blank `grafanaAPIKey` when empty, clearing to `{}` when no replacement or other fields remain). Any explicit `grafanaAPIKey` update (non-empty, `""`, or `null`) takes precedence and drops any stored or incoming `secret` field and incoming wrapper keys (`credentialName`, `name`). When `grafanaAPIKey` is omitted, an incoming string `secret` or `secret: null` is canonicalized even if the stored Grafana credential has no existing `grafanaAPIKey` and is not a legacy string wrapper (such as a URL-only or mixed payload): any stored `secret` and incoming legacy wrapper keys (`credentialName`, `name`, `secret`) are dropped, a non-empty string sets `grafanaAPIKey`, and `""` or `null` clears an existing or migrated `grafanaAPIKey` to `""` without writing a blank key when none existed. Non-Grafana legacy string wrappers are left intact, and any update whose resulting secret is `{}` explicitly clears a non-empty stored `secret` in the database. Two mirrored helpers own the read decision, and every read site goes through them rather than reaching into the map:
 
 - **Go** - `models.CredentialPayload` (the object carrying the credential's fields) and `models.CredentialAuthSecret` (the string auth material) in `server/models/credential_secret.go`.
 - **TypeScript** - `resolveCredentialPayload` and `resolveCredentialAuthSecret` in `ui/utils/credentialSecret.ts`.
@@ -141,8 +141,8 @@ What must stay in step between the two files is the **resolution rules**, not th
 
 The helpers resolve the wrapper, not the field names inside it. A Kubernetes credential created through the credential form describes its cluster with `clusterName`/`clusterServerURL` rather than the kubeconfig-style `cluster` block `K8sContextFromConnection` reads, so it yields an auth block but no cluster; which side moves is tracked in [meshery/meshery#21336](https://github.com/meshery/meshery/issues/21336).
 
-{{% alert color="warning" title="The registration payload's `secret` is a string" %}}
-The server rehydrates `credentialSecret.secret` into `PromCred`/`GrafanaCred`, whose `secret` field is a plain string. Handing it an object fails the `register` (verify) step outright, which is why the wizard sends `resolveCredentialAuthSecret(...)` rather than the payload object.
+{{% alert color="info" title="What registration does with `credentialSecret`" %}}
+When `credentialSecret` carries an `id`, `register` links that existing credential and ignores the other fields; otherwise it stores a non-empty `credentialSecret` as a new credential. With neither, a connection registered again keeps the credential already linked. `connect` checks the stored credential, read through `models.CredentialAuthSecret`, not the one in the request. If a linked credential cannot be read, for example because it was deleted, the check fails and the connection stays **Registered**; Meshery does not check without it.
 {{% /alert %}}
 
 ### Visual identity: `styles`
@@ -178,11 +178,17 @@ For example, the shipped definitions live under [`models/meshery-core/.../connec
    | `PUT`    | `/api/registry/connections/{id}`                | Update a definition                    |
    | `DELETE` | `/api/registry/connections/{id}`                | Remove a definition                    |
 
+   Deleting a Model also deletes its connection definitions, matched by Model name, Model version, and registrant kind. If another registrant of the same kind still has a copy of that Model, the definitions stay until the last copy is deleted.
+
 2. **Consumption.** The [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}) lists every registered definition as a creatable kind and renders its `connectionSchema` and `credentialSchema` as wizard steps. **Register your definition and it appears in the wizard automatically** - no UI changes required.
 
-3. **Lifecycle.** Registration drives the default connection state machine, which implements these transitions: `discovered → registered | ignored`, `registered → connected | ignored`, `connected → disconnected | deleted`, and `disconnected → connected | deleted`. Connecting persists the Connection and its credential. **No server code is required** - add a kind-specific action only when the kind needs a reachability probe before it may advance to `connected` (Grafana and Prometheus verify their endpoint; Kubernetes has a bespoke machine altogether). Keep the [`transitionMap`](#lifecycle-status-and-transitionmap) you author in step with this machine: it is the copy the UI shows for each transition.
+3. **Lifecycle.** Registration drives the default connection state machine, which implements these transitions: `discovered → registered | ignored`, `registered → connected | ignored`, `connected → disconnected | deleted`, and `disconnected → connected | deleted`. Registering stores the Connection and its credential, and registering a **Registered** Connection again saves new details over it. Connecting checks the stored Connection where its kind has a check, and a failed check leaves it **Registered**. **No server code is required** - add a health check for the kind to `healthCheckForKind` in `server/machines/helpers/helpers.go` only when it needs a reachability probe before it may advance to `connected`; connecting and auto-registration both run it (Grafana and Prometheus verify their stored endpoint with the stored credential; Kubernetes has a bespoke machine altogether). Keep the [`transitionMap`](#lifecycle-status-and-transitionmap) you author in step with this machine: it is the copy the UI shows for each transition.
 
 4. **Seeding.** Most Connections are created by a user through the wizard. A few, though, describe something Meshery itself uses, and Meshery seeds those for itself at boot so they are present out of the box - see [System-owned Connections](#system-owned-connections) below.
+
+{{% alert color="warning" title="Updating a stored Connection replaces all of it" %}}
+A Remote Provider stores the body of `PUT /api/integrations/connections/{connectionId}` as the Connection, so a field missing from the body is stored empty. Server code must not send that request itself. Pass only what changes to `UpdateConnectionById`, `UpdateConnectionStatusByID` or `UpdateConnectionStatusIf`, and the provider carries the rest over from the stored Connection. A field added to `ConnectionPayload` in `meshery/schemas` must also be added to `ConnectionPayload` and `MergePayloadOntoExisting` in `server/models/connections/connections.go`; a test in `server/models` fails until it is.
+{{% /alert %}}
 
 {{% alert color="info" title="Verify it appears" %}}
 After registering, open the Connection Wizard (**Connections → Create Connection**) and confirm your kind is listed with its icon, that the Configure and Associate Credential steps render your schemas, and that creating a Connection drives the states you declared in the `transitionMap`.
@@ -223,6 +229,10 @@ An extension matches a Connection by `kind` (optionally narrowed by `type`/`subT
 - `postConfigSteps` - extra steps appended after registration; these also drive the wizard's **configure** mode for an already-registered Connection.
 
 Each step implements a small contract - an `id` and `label`, a `Component` to render, and optional `canProceed`, `onNext`, `nextLabel`, and `hidden` hooks. Use the existing `kubernetesExtension` as a worked example, and see [Contributing to the Meshery UI]({{< ref "project/contributing/ui" >}}) for building and testing UI changes.
+
+{{% alert color="warning" title="Kubeconfig discovery and who may run exec plugins" %}}
+Kubeconfig upload, discovery, and registration go through `models.DiscoverKubeconfigContexts` in `server/models/k8s_context.go`. Its `KubeconfigDiscoveryOptions.Source` says who supplied the file. `KubeconfigFromUpload`, the zero value, is any kubeconfig that arrived over the API: its exec-plugin and auth-provider contexts are skipped before a client is built, because client-go would otherwise run the named command on the Meshery Server host during the reachability probe. `KubeconfigFromServer` is reserved for the server operator's own kubeconfig (`KUBECONFIG_FOLDER`) and the contexts discovered from it; their authentication runs as configured. A new caller that handles a user-supplied kubeconfig must not pass `KubeconfigFromServer`. The same safety rule is enforced when a connection is created or updated through the direct connection write endpoints. Code that builds a client from stored credentials must still treat them as untrusted, because older records and other persistence paths may predate or bypass these checks.
+{{% /alert %}}
 
 {{% alert color="warning" title="Prefer schemas over code" %}}
 Reach for a custom extension only when the generic, schema-driven flow genuinely cannot express what your Connection needs. A definition-only contribution is easier to review, ships without a UI release, and stays consistent with every other Connection in the wizard.
@@ -274,7 +284,7 @@ Raw keys and tokens are write-only inputs. After save, credential responses must
 
 **Current behavior:** write-only credential responses are not implemented yet. The Local provider's credential detail and list APIs currently serialize stored credentials with their `secret` field. This PR defines the requirement; it does not change the existing API behavior. Track and complete the required API and response-redaction work in [#23096](https://github.com/meshery/meshery/issues/23096) before shipping AI provider clients. Remote provider response behavior must also be covered by that work.
 
-Before redacting existing credential responses, migrate current consumers that read returned secrets. In particular, connection verification must pass the selected `credentialId` to the server and let the server resolve the secret for the verification operation; it must not send the secret back to the UI. Complete this consumer migration before enforcing write-only responses, so existing credential reuse continues to work.
+Before redacting existing credential responses, migrate current consumers that read returned secrets. Connection verification no longer needs them: the server [links the credential by `credentialSecret.id` and reads the stored secret itself](#how-a-credentials-secret-is-persisted---and-read). The wizard still sends the selected credential's secret alongside its `id`; `register` ignores it, so remove it from the request. Complete this consumer migration before enforcing write-only responses, so existing credential reuse continues to work.
 
 ### Health and lifecycle
 

@@ -13,7 +13,7 @@ weight: 5
 
 Meshery uses a logical object model to describe the infrastructure and capabilities it manages in a consistent and extensible way.
 
-#### What Are Meshery Models?
+### What Are Meshery Models?
 
 At the core of this system are **Meshery Models** - packages that define a specific type of infrastructure, application, or capability. These models include:
 
@@ -26,7 +26,7 @@ Models can describe traditional technologies (like Kubernetes workloads), or mor
 
 > Learn more: [What are Meshery Models?]({{< ref "concepts/logical/models/index.md" >}})
 
-#### What Is the Model Schema?
+### What Is the Model Schema?
 
 Each model includes a set of entities (in the form of definitions) that Meshery can manage. Models are defined and versioned using the [Model Schema](https://github.com/meshery/schemas/blob/master/schemas/constructs/v1beta1/model/model.yaml).
 
@@ -39,7 +39,7 @@ _Figure: Model Entity Classification_
 
 ## Meshery Entities and their Lifecycle
 
-This section aids in your understanding of the vernacular of Meshery's internal object model and discusses the difference beteween schemas, definitions, declarations, and instances. The lifecycle of Meshery entities (components, relationships, policies) is represented by the following terms, which are used to describe the various stages of their lifecycle.
+This section aids in your understanding of the vernacular of Meshery's internal object model and discusses the difference between schemas, definitions, declarations, and instances. The lifecycle of Meshery entities (components, relationships, policies) is represented by the following terms, which are used to describe the various stages of their lifecycle.
 
 ### Schema
 
@@ -50,8 +50,8 @@ The schema represents the skeletal structure of an entity and provides a logical
 {{% alert color="info" title="Schema example" %}}
 <details><summary>Component schema excerpt</summary><pre> {
 "$id": "https://schemas.meshery.io/component.json",
-  "$schema": "<http://json-schema.org/draft-07/schema#>",
-"description": "Components are the atomic units for designing infrastructure. Learn more at <https://docs.meshery.io/concepts/components>",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+"description": "Components are the atomic units for designing infrastructure. Learn more at https://docs.meshery.io/concepts/components",
 "required": [
 "apiVersion",
 "kind",
@@ -87,7 +87,7 @@ a generic, unconfigured Kubernetes Pod.
 
 ### Declaration
 
-**Declaration** _(static)_ **: - A configured entity with detailed intentions of a given Definition.**
+**Declaration** _(static)_ **: A configured entity with detailed intentions of a given Definition.**
 
 {{% alert color="info" title="Declaration example" %}}
 NGINX container as a Kubernetes Pod with port 443 and SSL termination.
@@ -272,7 +272,7 @@ For most use cases, the automatic source-based grouping is sufficient and requir
 
 ### Post Model Generation
 
-During model generation, corresponding components are created. Next step is to enrich these component details and define their capabilities and relationships.
+During model generation, corresponding components are created. The next step is to enrich these component details and define their capabilities and relationships.
 
 1. **Enrich Component Details**
    When a Component is initially generated, a new Component definition is created with default properties (e.g. colors, icons, capabilities, etc.), some of which are inherited from their respective Model.
@@ -295,7 +295,7 @@ During model generation, corresponding components are created. Next step is to e
      - Review and confirm assigned capabilities
      - Modify capabilities as needed
 
-   See the [Contributing to Components]({{< ref "project/contributing/models/components" >}}) for detailed instructions.
+   See [Contributing to Components]({{< ref "project/contributing/models/components" >}}) for detailed instructions.
 
 2. **Identify Relationships**
 
@@ -311,7 +311,7 @@ During model generation, corresponding components are created. Next step is to e
    - **2.3. Create Definitions**
      Codify the relationships you have identified into a Relationship Definition
 
-   See the [Contributing to Relationships]({{< ref "project/contributing/models/relationships" >}}) for detailed instructions.
+   See [Contributing to Relationships]({{< ref "project/contributing/models/relationships" >}}) for detailed instructions.
 
 ## Next Steps
 

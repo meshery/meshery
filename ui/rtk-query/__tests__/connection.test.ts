@@ -1,5 +1,20 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach, afterAll } from 'vitest';
+import { configureStore } from '@reduxjs/toolkit';
 import { mesheryApiPath } from '../index';
+
+const { previousEndpointPrefix } = vi.hoisted(() => {
+  const previous = process.env.RTK_MESHERY_ENDPOINT_PREFIX;
+  process.env.RTK_MESHERY_ENDPOINT_PREFIX = 'http://localhost';
+  return { previousEndpointPrefix: previous };
+});
+
+afterAll(() => {
+  if (previousEndpointPrefix === undefined) {
+    delete process.env.RTK_MESHERY_ENDPOINT_PREFIX;
+  } else {
+    process.env.RTK_MESHERY_ENDPOINT_PREFIX = previousEndpointPrefix;
+  }
+});
 
 // ---------------------------------------------------------------------------
 // rtk-query/connection.ts exposes a large set of integration endpoints plus
@@ -327,6 +342,8 @@ describe('useUpdateConnectionByIdMutation wrapper', () => {
       connectionId: 'conn-1',
       body: { status: 'CONNECTED', metadata: undefined },
     });
+    // A status change must not send a `name` key, not even an undefined one.
+    expect(Object.keys(schemasUpdateConnectionTrigger.mock.calls[0][0].body)).not.toContain('name');
   });
 
   it('returns the trigger result untouched so callers keep .unwrap()', () => {
@@ -342,19 +359,19 @@ describe('useUpdateConnectionByIdMutation wrapper', () => {
     expect(typeof (returned as typeof promise).unwrap).toBe('function');
   });
 
-  it('narrows the body to status + metadata', () => {
+  it('narrows the body to status, metadata and name', () => {
     const [trigger] = useUpdateConnectionByIdMutation();
     // @ts-expect-error extra fields are passed on purpose, to prove they are stripped
     trigger({
       connectionId: 'conn-1',
-      body: { status: 'CONNECTED', metadata: { a: 1 }, name: 'nope', kind: 'nope' },
+      body: { status: 'CONNECTED', metadata: { a: 1 }, name: 'renamed', kind: 'nope' },
     });
 
-    // `name`/`kind` must not reach the server: the endpoint only honours status
-    // and metadata, and the local declaration used to strip everything else.
+    // `kind` must not reach the server: the wrapper only forwards the fields
+    // the UI changes, and the local declaration used to strip everything else.
     expect(schemasUpdateConnectionTrigger).toHaveBeenCalledWith({
       connectionId: 'conn-1',
-      body: { status: 'CONNECTED', metadata: { a: 1 } },
+      body: { status: 'CONNECTED', metadata: { a: 1 }, name: 'renamed' },
     });
   });
 });
@@ -378,5 +395,78 @@ describe('connection module surface', () => {
     expect(typeof mod.useConfigureConnectionMutation).toBe('function');
     expect(typeof mod.useUpdateConnectionByIdMutation).toBe('function');
     expect(typeof mod.useUpdateConnectionStatusMutation).toBe('function');
+    expect(typeof mod.usePerformConnectionActionMutation).toBe('function');
+  });
+});
+
+describe('performConnectionAction cache tag invalidation', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('preserves existing generated tags and invalidates Connection_API_Connections via appendInvalidatesTags', async () => {
+    const { api } = await import('../index');
+    await import('../connection');
+
+    const connectionsConsumerApi = api.injectEndpoints({
+      endpoints: (builder) => ({
+        testConnectionsConsumer: builder.query({
+          query: () => '/api/test/connections-consumer',
+          providesTags: ['Connection_API_Connections'],
+        }),
+      }),
+    });
+
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : (input as Request).url;
+      if (url.includes('/actions')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ id: 'conn-1' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ connections: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const store = configureStore({
+      reducer: { [api.reducerPath]: api.reducer },
+      middleware: (getDefault) => getDefault().concat(api.middleware),
+    });
+
+    const sub = store.dispatch(
+      connectionsConsumerApi.endpoints.testConnectionsConsumer.initiate(undefined),
+    );
+    await sub;
+    const callsBeforeAction = fetchMock.mock.calls.length;
+
+    await store
+      .dispatch(
+        api.endpoints.performConnectionAction.initiate({
+          connectionId: 'conn-1',
+          body: { action: 'restart' },
+        }),
+      )
+      .unwrap();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const refetches = fetchMock.mock.calls
+      .slice(callsBeforeAction)
+      .filter(([req]) =>
+        (typeof req === 'string' ? req : (req as Request).url).includes(
+          '/api/test/connections-consumer',
+        ),
+      );
+    expect(refetches.length).toBeGreaterThan(0);
+
+    sub.unsubscribe();
   });
 });

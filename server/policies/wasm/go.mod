@@ -1,19 +1,19 @@
 module github.com/meshery/meshery/server/policies/wasm
 
-go 1.26.4
+go 1.27.1
 
 // The wasm engine is built as its own module.
 //
 // Note: avoid replacing meshkit with a local checkout here. The local checkout
 // may be out of sync with Meshery's pinned dependencies and can pull in schema
-// packages that no longer exist, breaking `make wasm-engine`.
+// packages that no longer exist, breaking `make policy-engine`.
 replace github.com/meshery/meshery => ../../../
 
 //replace github.com/service-mesh-performance/service-mesh-performance => ../../../../service-mesh-performance/
 
 require (
 	github.com/meshery/meshery v0.0.0-00010101000000-000000000000
-	github.com/meshery/schemas v1.3.120
+	github.com/meshery/schemas v1.3.184
 )
 
 require (
@@ -182,7 +182,7 @@ require (
 	github.com/mattn/go-shellwords v1.0.12 // indirect
 	github.com/mattn/go-sqlite3 v1.14.32 // indirect
 	github.com/meshery/meshery-operator v1.0.3 // indirect
-	github.com/meshery/meshkit v1.0.29 // indirect
+	github.com/meshery/meshkit v1.0.35-0.20261231025055-9cba46c61729 // indirect
 	github.com/meshery/meshsync v1.0.3 // indirect
 	github.com/mitchellh/copystructure v1.2.0 // indirect
 	github.com/mitchellh/go-homedir v1.1.0 // indirect
@@ -286,21 +286,21 @@ require (
 	gorm.io/driver/sqlite v1.6.0 // indirect
 	gorm.io/gorm v1.31.2 // indirect
 	helm.sh/helm/v3 v3.20.2 // indirect
-	k8s.io/api v0.35.3 // indirect
-	k8s.io/apiextensions-apiserver v0.35.2 // indirect
+	k8s.io/api v0.35.12 // indirect
+	k8s.io/apiextensions-apiserver v0.35.12 // indirect
 	k8s.io/apimachinery v0.36.2 // indirect
-	k8s.io/apiserver v0.35.2 // indirect
-	k8s.io/cli-runtime v0.35.3 // indirect
-	k8s.io/client-go v0.35.3 // indirect
-	k8s.io/component-base v0.35.3 // indirect
-	k8s.io/component-helpers v0.35.3 // indirect
+	k8s.io/apiserver v0.35.12 // indirect
+	k8s.io/cli-runtime v0.35.12 // indirect
+	k8s.io/client-go v0.35.12 // indirect
+	k8s.io/component-base v0.35.12 // indirect
+	k8s.io/component-helpers v0.35.12 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 	k8s.io/kube-openapi v0.0.0-20260317180543-43fb72c5454a // indirect
-	k8s.io/kubectl v0.35.3 // indirect
+	k8s.io/kubectl v0.35.12 // indirect
 	k8s.io/streaming v0.36.2 // indirect
 	k8s.io/utils v0.0.0-20260210185600-b8788abfbbc2 // indirect
 	oras.land/oras-go/v2 v2.6.0 // indirect
-	sigs.k8s.io/controller-runtime v0.22.4 // indirect
+	sigs.k8s.io/controller-runtime v0.23.3 // indirect
 	sigs.k8s.io/json v0.0.0-20250730193827-2d320260d730 // indirect
 	sigs.k8s.io/kustomize/api v0.20.1 // indirect
 	sigs.k8s.io/kustomize/kyaml v0.20.1 // indirect

@@ -15,12 +15,19 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/constants"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/engine"
+	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/client-go/tools/clientcmd/api"
+	"sigs.k8s.io/yaml"
 )
 
 type mockCloser struct {
@@ -208,6 +215,57 @@ func TestBackupConfigFile(t *testing.T) {
 		defer func() { _ = os.Remove(backupFilePath) }()
 	}
 }
+
+func TestBackupConfigFileKeepsExistingBackups(t *testing.T) {
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "config.yaml")
+	writeFile := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readFile := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	writeFile("config.bak.yaml", "first backup\n")
+	writeFile("config.yaml", "second config\n")
+	BackupConfigFile(cfgFile)
+
+	writeFile("config.yaml", "third config\n")
+	BackupConfigFile(cfgFile)
+
+	assert.Equal(t, "first backup\n", readFile("config.bak.yaml"), "an existing backup must not be replaced")
+	assert.Equal(t, "second config\n", readFile("config.bak.1.yaml"))
+	assert.Equal(t, "third config\n", readFile("config.bak.2.yaml"))
+	assert.Empty(t, readFile("config.yaml"), "the config file is left empty to fill in")
+}
+
+func TestBackupConfigFileLeavesReadableJSON(t *testing.T) {
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(cfgFile, []byte(`{"contexts":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	BackupConfigFile(cfgFile)
+
+	backup, err := os.ReadFile(filepath.Join(dir, "config.bak.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, `{"contexts":[]}`, string(backup))
+
+	v := viper.New()
+	v.SetConfigFile(cfgFile)
+	assert.NoError(t, v.ReadInConfig(), "the emptied JSON config must still be readable")
+}
 func TestStringWithCharset(t *testing.T) {
 	// checking the length, since this function returns random strings everytime
 	strLength := 10
@@ -381,6 +439,24 @@ func TestAskForConfirmation(t *testing.T) {
 			input:    "maybe\n",
 			wantErr:  true,
 		},
+		{
+			name:     "an answer without a newline before stdin closes is used",
+			question: "question?",
+			input:    "y",
+			want:     true,
+		},
+		{
+			name:     "a no without a newline before stdin closes is used",
+			question: "question?",
+			input:    "n",
+			want:     false,
+		},
+		{
+			name:     "an unrecognized answer without a newline returns an error",
+			question: "question?",
+			input:    "maybe",
+			wantErr:  true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -403,6 +479,9 @@ func TestAskForConfirmation(t *testing.T) {
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("AskForConfirmation error = nil, want an error")
+				}
+				if code := meshkiterrors.GetCode(err); code != ErrReadInputCode {
+					t.Errorf("AskForConfirmation error code = %q, want %q", code, ErrReadInputCode)
 				}
 				if got {
 					t.Errorf("AskForConfirmation got = true on error, want false")
@@ -449,6 +528,45 @@ func TestValidateURL(t *testing.T) {
 			wantErr: ErrParsingUrl(fmt.Errorf("mqtt is not a supported protocol")),
 		},
 		{
+			name:    "host and port without a scheme",
+			url:     "localhost:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("localhost:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "scheme without a host",
+			url:     "http:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("http:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "port without a host",
+			url:     "http://:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("http://:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "scheme-relative URL",
+			url:     "//localhost:9081",
+			wantErr: ErrParsingUrl(fmt.Errorf("//localhost:9081 has no host; start the URL with http:// or https://")),
+		},
+		{
+			name:    "port 0",
+			url:     "http://localhost:0",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 0 is not between 1 and 65535")),
+		},
+		{
+			name:    "port above 65535",
+			url:     "http://localhost:99999",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 99999 is not between 1 and 65535")),
+		},
+		{
+			name:    "credentials stay out of the port error",
+			url:     "http://user:secret@localhost:0",
+			wantErr: ErrParsingUrl(fmt.Errorf("port 0 is not between 1 and 65535")),
+		},
+		{
+			name: "highest port",
+			url:  "https://[::1]:65535",
+		},
+		{
 			name:    "invalid URL",
 			url:     "meshery.io",
 			wantErr: ErrParsingUrl(fmt.Errorf("parse \"meshery.io\": invalid URI for request")),
@@ -457,7 +575,11 @@ func TestValidateURL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := ValidateURL(tt.url)
-			if err != nil {
+			if tt.wantErr == nil {
+				assert.NoError(t, err)
+				return
+			}
+			if assert.Error(t, err) {
 				AssertMeshkitErrorsEqual(t, err, tt.wantErr)
 			}
 		})
@@ -497,6 +619,7 @@ func TestFormatTime(t *testing.T) {
 		want     string
 	}{
 		{name: "nil timestamp returns fallback", ts: nil, layout: "01-02-2006", fallback: "N/A", want: "N/A"},
+		{name: "zero timestamp returns fallback", ts: &time.Time{}, layout: "2006-01-02 15:04:05", fallback: "N/A", want: "N/A"},
 		{name: "non-nil date formatted", ts: &ts, layout: "01-02-2006", fallback: "N/A", want: "01-02-2025"},
 		{name: "non-nil datetime formatted", ts: &ts, layout: "01-02-2006 15:04:05", fallback: "N/A", want: "01-02-2025 03:04:05"},
 	}
@@ -585,6 +708,36 @@ func TestAskForInput(t *testing.T) {
 	}
 	if got != input {
 		t.Errorf("AskForInput got = %v want = %v", got, input)
+	}
+}
+
+func TestAskForInputAnswerWithoutNewline(t *testing.T) {
+	stdin := os.Stdin
+	t.Cleanup(func() { os.Stdin = stdin })
+	for input, wantErr := range map[string]bool{"data2": false, "nope": true} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.WriteString(input); err != nil {
+			_ = w.Close()
+			_ = r.Close()
+			t.Fatal(err)
+		}
+		_ = w.Close()
+		os.Stdin = r
+
+		got, err := AskForInput("Prompt", []string{"data1", "data2"})
+		_ = r.Close()
+		if wantErr {
+			if err == nil || meshkiterrors.GetCode(err) != ErrReadInputCode {
+				t.Errorf("AskForInput(%q) = %q, %v; want an error with code %q", input, got, err, ErrReadInputCode)
+			}
+			continue
+		}
+		if err != nil || got != input {
+			t.Errorf("AskForInput(%q) = %q, %v; want %q", input, got, err, input)
+		}
 	}
 }
 
@@ -1308,7 +1461,7 @@ func TestSetOverrideValues(t *testing.T) {
 			},
 		},
 		{
-			name: "Context contains custom env variables and disabled operator and provider, custom callback url and provider url is specified",
+			name: "Context contains custom env variables and disabled operator and provider, custom callback url and provider url is specified, for a chart that does not quote env values",
 			ctx: &config.Context{
 				Components: nil,
 				Channel:    testChannel,
@@ -1326,7 +1479,7 @@ func TestSetOverrideValues(t *testing.T) {
 			},
 			customCallbackURL:   "http://localhost:9081/api/system/oauth/callback",
 			customProviderURL:   "http://localhost:9876",
-			mesheryImageVersion: "",
+			mesheryImageVersion: "v1.0.87",
 			want: map[string]interface{}{
 				"meshery-istio": map[string]interface{}{
 					"enabled": false,
@@ -1350,10 +1503,10 @@ func TestSetOverrideValues(t *testing.T) {
 					"enabled": false,
 				},
 				"image": map[string]interface{}{
-					"tag": testChannel + "-",
+					"tag": testChannel + "-v1.0.87",
 				},
-				// non string values (numeric and bool) must go as string in quotes
-				// otherwise helm will return unmarshaling error
+				// charts before v1.0.88 write env values unquoted, so numeric and
+				// bool values must go as strings in quotes or helm fails to unmarshal them
 				"env": map[string]any{
 					"DISABLE_OPERATOR":                 "\"true\"",
 					constants.ProviderENV:              "Custom",
@@ -1461,6 +1614,77 @@ func TestGetCurrentK8sContext(t *testing.T) {
 				} else if !strings.Contains(err.Error(), tt.wantErrString) {
 					t.Errorf("getCurrentK8sContextForTest() error = %v, want error containing %v", err.Error(), tt.wantErrString)
 				}
+			}
+		})
+	}
+}
+
+func TestIsValidSubcommand(t *testing.T) {
+	available := []*cobra.Command{
+		{Use: "apply"},
+		{Use: "profile [profile-name]", Aliases: []string{"prof"}},
+	}
+
+	tests := []struct {
+		name      string
+		available []*cobra.Command
+		sub       string
+		want      bool
+	}{
+		{
+			name:      "empty string is rejected with uninvoked subcommands",
+			available: available,
+			sub:       "",
+			want:      false,
+		},
+		{
+			name:      "empty string is rejected with empty Use command",
+			available: []*cobra.Command{{}},
+			sub:       "",
+			want:      false,
+		},
+		{
+			name:      "valid command name matches",
+			available: available,
+			sub:       "apply",
+			want:      true,
+		},
+		{
+			name:      "command name extracted from usage string matches",
+			available: available,
+			sub:       "profile",
+			want:      true,
+		},
+		{
+			name:      "command alias matches",
+			available: available,
+			sub:       "prof",
+			want:      true,
+		},
+		{
+			name:      "unknown command is rejected",
+			available: available,
+			sub:       "invalid",
+			want:      false,
+		},
+		{
+			name:      "whitespace command is rejected",
+			available: available,
+			sub:       "   ",
+			want:      false,
+		},
+		{
+			name:      "nil command entry is ignored",
+			available: []*cobra.Command{nil, {Use: "apply"}},
+			sub:       "apply",
+			want:      true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsValidSubcommand(tt.available, tt.sub); got != tt.want {
+				t.Errorf("IsValidSubcommand(%q) = %v, want %v", tt.sub, got, tt.want)
 			}
 		})
 	}
@@ -1617,4 +1841,213 @@ func TestDeleteConfiguration_BodyClosed(t *testing.T) {
 		}
 		assertBodyClosed(t, transport, "expected response body to be closed on delete configuration")
 	})
+
+	t.Run("non-200 status returns error and closes body", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"not found"}`)
+		}))
+		defer server.Close()
+		setupAuthenticatedContext(t, server.URL)
+		transport := installTrackingTransport(t)
+		err := DeleteConfiguration(server.URL, "test-id", "pattern")
+		if err == nil {
+			t.Fatal("expected error on non-200 response, got nil")
+		}
+		assertBodyClosed(t, transport, "expected response body to be closed on non-200 response")
+	})
+
+	// MakeRequest already turns 4xx/5xx responses into errors, so only the
+	// statuses it treats as success (201/204) reach DeleteConfiguration's own
+	// status check. 204 No Content is the canonical success answer for DELETE,
+	// so it must succeed and still close the body.
+	t.Run("204 status succeeds and closes body", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer server.Close()
+		setupAuthenticatedContext(t, server.URL)
+		transport := installTrackingTransport(t)
+		err := DeleteConfiguration(server.URL, "test-id", "pattern")
+		if err != nil {
+			t.Fatalf("expected no error on 204 response, got: %v", err)
+		}
+		assertBodyClosed(t, transport, "expected response body to be closed on 204 response")
+	})
+}
+
+func TestParseURLGithub(t *testing.T) {
+	tests := []struct {
+		name         string
+		url          string
+		wantRepoURL  string
+		wantFilePath string
+		wantErr      bool
+		wantErrMsg   string // defaults to "only github urls are supported"
+	}{
+		{
+			name:         "standard github blob URL",
+			url:          "https://github.com/meshery/meshery/blob/master/design.yaml",
+			wantRepoURL:  "https://github.com/meshery/meshery/master",
+			wantFilePath: "design.yaml",
+		},
+		{
+			name:         "github blob URL with explicit default HTTPS port 443",
+			url:          "https://github.com:443/meshery/meshery/blob/master/design.yaml",
+			wantRepoURL:  "https://github.com/meshery/meshery/master",
+			wantFilePath: "design.yaml",
+		},
+		{
+			name:         "raw github URL",
+			url:          "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
+			wantFilePath: "",
+		},
+		{
+			name:         "raw github URL with explicit default HTTPS port 443",
+			url:          "https://raw.githubusercontent.com:443/meshery/meshery/master/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/meshery/meshery/master/design.yaml",
+			wantFilePath: "",
+		},
+		{
+			name:         "github blob URL keeps a directory named blob in the file path",
+			url:          "https://github.com/org/repo/blob/main/blob/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "blob/design.yaml",
+		},
+		{
+			name:         "github raw link form drops only the raw marker",
+			url:          "https://github.com/org/repo/raw/main/designs/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "designs/design.yaml",
+		},
+		{
+			name:         "github raw link form keeps a deeper directory named blob",
+			url:          "https://github.com/org/repo/raw/main/blob/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/main",
+			wantFilePath: "blob/design.yaml",
+		},
+		{
+			name:         "github URL with a raw ref and a root file keeps raw as the ref",
+			url:          "https://github.com/org/repo/raw/design.yaml",
+			wantRepoURL:  "https://github.com/org/repo/raw",
+			wantFilePath: "design.yaml",
+		},
+		{
+			name:       "github blob URL with no file after the ref is rejected",
+			url:        "https://github.com/org/repo/blob/main",
+			wantErr:    true,
+			wantErrMsg: "failed to retrieve file from URL",
+		},
+		{
+			name:         "raw github URL keeps a directory named blob",
+			url:          "https://raw.githubusercontent.com/org/repo/main/blob/design.yaml",
+			wantRepoURL:  "https://raw.githubusercontent.com/org/repo/main/blob/design.yaml",
+			wantFilePath: "",
+		},
+		{
+			name:    "github URL with non-default port is rejected",
+			url:     "https://github.com:8443/meshery/meshery/blob/master/design.yaml",
+			wantErr: true,
+		},
+		{
+			name:    "http github URL with port 443 is rejected",
+			url:     "http://github.com:443/meshery/meshery/blob/master/design.yaml",
+			wantErr: true,
+		},
+		{
+			name:    "non-github URL is rejected",
+			url:     "https://example.com/meshery/meshery/blob/master/design.yaml",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repoURL, filePath, err := ParseURLGithub(tt.url)
+			if tt.wantErr {
+				assert.Error(t, err)
+				wantErrMsg := tt.wantErrMsg
+				if wantErrMsg == "" {
+					wantErrMsg = "only github urls are supported"
+				}
+				assert.Contains(t, err.Error(), wantErrMsg)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.wantRepoURL, repoURL)
+			assert.Equal(t, tt.wantFilePath, filePath)
+		})
+	}
+}
+
+// TestTrimKnownExtension checks that only a listed file suffix is removed, so a
+// display name that merely contains a dot is not cut.
+func TestTrimKnownExtension(t *testing.T) {
+	exts := []string{".yaml", ".yml", ".json"}
+	tests := []struct{ in, want string }{
+		{"nginx.yaml", "nginx"},
+		{"nginx.yml", "nginx"},
+		{"design.json", "design"},
+		{"Design.YAML", "Design"},
+		{"istio-1.20", "istio-1.20"},
+		{"app.v2", "app.v2"},
+		{"my.design", "my.design"},
+		{"archive.tar.yaml", "archive.tar"},
+		{"no-extension", "no-extension"},
+		{".yaml", ""},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := TrimKnownExtension(tt.in, exts...); got != tt.want {
+			t.Errorf("TrimKnownExtension(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestChartQuotesEnvValues(t *testing.T) {
+	for version, want := range map[string]bool{
+		"":             true,
+		"latest":       true,
+		"v1.0.88":      true,
+		"v1.1.0":       true,
+		"1.0.88":       true,
+		"v1.0.87":      false,
+		"v0.8.10":      false,
+		"edge":         true,
+		"v1.0.88-rc.1": true,
+		"v1.0.87-rc.1": false,
+	} {
+		if got := chartQuotesEnvValues(version); got != want {
+			t.Errorf("chartQuotesEnvValues(%q) = %v, want %v", version, got, want)
+		}
+	}
+}
+
+// The chart in this repository quotes env values, as published charts do from
+// v1.0.88. Rendering it with the values system start sends must give the pod
+// the values as written, not wrapped in a second pair of quotes.
+func TestSetOverrideValuesRenderWithQuotingChart(t *testing.T) {
+	ch, err := loader.Load(filepath.Join("..", "..", "..", "install", "kubernetes", "helm", "meshery"))
+	require.NoError(t, err)
+	ctx := &config.Context{
+		Channel:  "stable",
+		Operator: "disabled",
+		EnvVars:  map[string]any{"playground": true, "port": 8080},
+	}
+
+	values, err := chartutil.ToRenderValues(ch, SetOverrideValues(ctx, "latest", "", ""), chartutil.ReleaseOptions{Name: "meshery", Namespace: "meshery"}, chartutil.DefaultCapabilities)
+	require.NoError(t, err)
+	rendered, err := engine.Render(ch, values)
+	require.NoError(t, err, "the chart refused the values, e.g. a quoted PORT that int turns into 0")
+
+	var deployment appsv1.Deployment
+	require.NoError(t, yaml.Unmarshal([]byte(rendered["meshery/templates/deployment.yaml"]), &deployment))
+	env := map[string]string{}
+	for _, e := range deployment.Spec.Template.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	assert.Equal(t, "true", env["DISABLE_OPERATOR"])
+	assert.Equal(t, "true", env["PLAYGROUND"])
+	assert.Equal(t, "8080", env["PORT"])
 }

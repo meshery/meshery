@@ -54,6 +54,10 @@ interface PerformanceFormProps {
   handleCertificateUpload: (event: any) => void;
 }
 
+const resetFileSelection = (event: React.MouseEvent<HTMLInputElement>) => {
+  event.currentTarget.value = '';
+};
+
 /**
  * PerformanceForm renders the full performance-test configuration form: the
  * basic fields (name/mesh/url/concurrency/qps/duration), the Advanced Options
@@ -328,7 +332,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                     <Button
                       variant="outlined"
                       onChange={handleChange('additional_options')}
-                      aria-label="Upload Button"
+                      aria-label="Browse to upload additional options JSON file"
                       component="span"
                       style={{ margin: '0.5rem', marginTop: '1.15rem' }}
                     >
@@ -357,7 +361,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                     fullWidth
                     label={caCertificate?.name || 'Upload SSL Certificate e.g. .crt file'}
                     style={{ width: '100%', margin: '0.5rem 0' }}
-                    value={metadata?.ca_certificate.name}
+                    value={metadata?.ca_certificate?.name || ''}
                   />
                 </Grid2>
                 <Grid2 size={{ xs: 6 }}>
@@ -367,7 +371,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                   >
                     <Button
                       variant="outlined"
-                      aria-label="Upload Button"
+                      aria-label="Browse to upload SSL CA certificate file"
                       onChange={handleChange('caCertificate')}
                       component="span"
                       style={{ margin: '0.5rem' }}
@@ -379,6 +383,7 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
                         name="upload-button"
                         hidden
                         data-cy="cacertificate-upload-button"
+                        onClick={resetFileSelection}
                         onChange={handleCertificateUpload}
                       />
                       Browse
@@ -394,9 +399,9 @@ const PerformanceForm: React.FC<PerformanceFormProps> = ({
         </ExpansionPanelComponent>
       </Grid2>
       <Grid2 size={{ xs: 12, md: 4 }}>
-        <FormContainer component="loadGenerator">
+        <FormContainer>
           <FormLabel
-            component="loadGenerator"
+            component="label"
             style={{
               display: 'flex',
               alignItems: 'center',

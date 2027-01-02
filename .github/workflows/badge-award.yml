@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       badge_name:
-        description: 'Badge name (e.g., hacktoberfest25, Meshmate etc etc)'
+        description: 'Badge name (e.g., hacktoberfest25, Meshmate). Must be non-empty and cannot contain quotes, backslashes, or control characters.'
         required: true
         type: string
       issue_numbers:
@@ -30,6 +30,10 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           echo "=== Badge Award Automation ==="
+          if [ -z "$BADGE_NAME" ] || [[ "$BADGE_NAME" =~ [\"\\[:cntrl:]] ]]; then
+            echo "::error::Invalid badge_name: must be non-empty and cannot contain quotes, backslashes, or control characters."
+            exit 1
+          fi
           echo "Badge: $BADGE_NAME"
           echo "Issues: $ISSUE_NUMBERS"
           echo ""
@@ -44,10 +48,10 @@ jobs:
             issue=$(echo "$issue" | xargs)
             echo "Processing issue #$issue"
             
-            # Get timeline and extract cross-referenced PRs
+            # Get timeline and extract cross-referenced PRs from this repository only
             prs=$(gh api "/repos/$REPO/issues/$issue/timeline" \
               --paginate \
-              --jq '.[] | select(.event=="cross-referenced") | select(.source.issue.pull_request != null) | .source.issue.number' \
+              --jq '.[] | select(.event=="cross-referenced") | select(.source.issue.pull_request != null) | select(.source.issue.repository_url | endswith("/repos/'"$REPO"'")) | .source.issue.number' \
               2>/dev/null | sort -u || echo "")
             
             if [ -z "$prs" ]; then
@@ -67,8 +71,8 @@ jobs:
                 
                 # Extract emails from commit messages
                 gh pr view "$pr" --json commits \
-                  --jq '.commits[].commit.message' | \
-                  grep -i "Signed-off-by:" | \
+                  --jq '.commits[].messageBody' | \
+                  grep -i "^Signed-off-by:" | \
                   sed -n 's/.*<\([^>]*\)>.*/\1/p' | \
                   tr '[:upper:]' '[:lower:]' >> "$emails_file"
               else
@@ -77,6 +81,20 @@ jobs:
             done
           done
           
+          # Drop malformed emails before they reach the YAML double-quoted
+          # Slack payload below. Allow YAML-safe RFC atext characters in the
+          # local part; quotes, backslashes, and control characters stay out.
+          email_pattern='^[A-Za-z0-9.!#$%&'\''*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+          valid_emails_file="$(mktemp)"
+          while IFS= read -r email; do
+            if [[ "$email" =~ $email_pattern ]]; then
+              printf '%s\n' "$email" >> "$valid_emails_file"
+            else
+              echo "::warning::Ignoring malformed Signed-off-by email: $(printf '%q' "$email")"
+            fi
+          done < "$emails_file"
+          mv "$valid_emails_file" "$emails_file"
+
           # Process results
           if [ -s "$emails_file" ]; then
             # Remove duplicates
@@ -87,10 +105,12 @@ jobs:
             echo "=== Found $count email(s) ==="
             cat "$emails_file"
             
-            # Build award commands
+            # Build award commands. Keep newlines as \n escapes: the Slack
+            # payload below is a YAML double-quoted scalar, where literal
+            # newlines would be folded into spaces.
             commands=""
             while IFS= read -r email; do
-              [ -n "$email" ] && commands="${commands}/award-badge ${email} ${BADGE_NAME}"$'\n'
+              [ -n "$email" ] && commands="${commands}/award-badge ${email} ${BADGE_NAME}\n"
             done < "$emails_file"
             
             # Set outputs

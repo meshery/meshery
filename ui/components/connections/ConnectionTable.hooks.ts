@@ -8,6 +8,7 @@ import { useUpdateConnectionByIdMutation } from '@/rtk-query/connection';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
 import { ACTION_TYPES, getErrorMessage } from './ConnectionTable.constants';
+import type { ConnectionRow } from './ConnectionTable.types';
 
 type UseConnectionActionsArgs = {
   organizationId?: string;
@@ -74,7 +75,7 @@ export const useConnectionActions = ({ organizationId }: UseConnectionActionsArg
         const response = await saveEnvironmentMutator({
           body: {
             name: environmentName,
-            organization_id: organizationId,
+            organizationId,
           },
         }).unwrap();
 
@@ -118,6 +119,35 @@ export const useConnectionActions = ({ organizationId }: UseConnectionActionsArg
     [notify, updateConnectionByIdMutator],
   );
 
+  // Resolves to whether the rename saved. Only the name is sent, for every kind: for a Kubernetes
+  // connection the server also sets metadata.name (what the chip and its Configure dialog show) on
+  // the stored metadata, so no cached copy of it goes back. No status is sent either, so the server
+  // keeps the stored one without running the state machine.
+  const renameConnection = useCallback(
+    async (connection: ConnectionRow, newName: string): Promise<boolean> => {
+      const name = newName.trim();
+      try {
+        await updateConnectionByIdMutator({
+          connectionId: connection.id,
+          body: { name },
+        }).unwrap();
+        notify({
+          message: `Connection renamed to "${name}"`,
+          event_type: EVENT_TYPES.SUCCESS,
+        });
+        return true;
+      } catch (error) {
+        notify({
+          message: `${ACTION_TYPES.UPDATE_CONNECTION.error_msg}: ${getErrorMessage(error)}`,
+          event_type: EVENT_TYPES.ERROR,
+          details: String(error),
+        });
+        return false;
+      }
+    },
+    [notify, updateConnectionByIdMutator],
+  );
+
   return {
     notify,
     updateConnectionByIdMutator,
@@ -125,5 +155,6 @@ export const useConnectionActions = ({ organizationId }: UseConnectionActionsArg
     removeConnectionFromEnvironment,
     saveEnvironment,
     updateConnectionStatus,
+    renameConnection,
   };
 };

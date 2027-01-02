@@ -60,12 +60,15 @@ function MeshModelContructs() {
   const theme = useTheme();
 
   // Data Cleanup
-  const data = [
-    ['Models', modelCount],
-    ['Components', componentCount],
-    ['Relationships', relationshipCount],
-    ['Registrants', registrantsConut],
-  ];
+  const data = useMemo(
+    () => [
+      ['Models', modelCount],
+      ['Components', componentCount],
+      ['Relationships', relationshipCount],
+      ['Registrants', registrantsConut],
+    ],
+    [modelCount, componentCount, relationshipCount, registrantsConut],
+  );
   const router = useRouter();
   const chartOptions = useMemo(
     () => ({

@@ -31,7 +31,7 @@ vi.mock('@sistent/sistent', () => {
     ),
     ModalBody: ({ children }: any) => <div data-testid="modal-body">{children}</div>,
     Box: ({ children }: any) => <div>{children}</div>,
-    TextField: ({ label, value, onChange, id }: any) => (
+    TextField: ({ label, value, onChange, id, helperText }: any) => (
       <label>
         {label}
         <input
@@ -39,6 +39,7 @@ vi.mock('@sistent/sistent', () => {
           value={value || ''}
           onChange={(e) => onChange?.(e)}
         />
+        {helperText && <span data-testid={`helper-${id || label}`}>{helperText}</span>}
       </label>
     ),
     ModalButtonSecondary: ({ children, onClick, disabled }: any) => (
@@ -57,9 +58,11 @@ vi.mock('@sistent/sistent', () => {
       </select>
     ),
     InputLabel: ({ children }: any) => <label>{children}</label>,
-    FormControlLabel: ({ label, control }: any) => (
+    FormControlLabel: ({ label, control, value, 'data-testid': testId }: any) => (
       <label>
-        {control}
+        {value === undefined
+          ? control
+          : React.cloneElement(control, { value, 'data-testid': testId })}
         {label}
       </label>
     ),
@@ -68,9 +71,9 @@ vi.mock('@sistent/sistent', () => {
     ),
     Typography: ({ children }: any) => <span>{children}</span>,
     FormControl: ({ children }: any) => <div>{children}</div>,
-    RadioGroup: ({ children }: any) => <div>{children}</div>,
+    RadioGroup: ({ children, onChange }: any) => <div onChange={onChange}>{children}</div>,
     MenuItem: ({ children, value }: any) => <option value={value}>{children}</option>,
-    Radio: () => <input type="radio" />,
+    Radio: (props: any) => <input type="radio" name="source" {...props} />,
     Grid2: ({ children }: any) => <div>{children}</div>,
     AppRegistrationIcon: () => <svg />,
     BrushIcon: () => <svg />,
@@ -206,6 +209,96 @@ describe('UrlStepper', () => {
     expect(btn).toBeInTheDocument();
     fireEvent.click(btn);
     expect(stepperState.handleNext).toHaveBeenCalled();
+  });
+
+  describe('source URL validation', () => {
+    const enterUrl = (source: string, url: string) => {
+      stepperState.activeStep = 3;
+      render(<UrlStepper handleClose={vi.fn()} />);
+      fireEvent.click(screen.getByTestId(`UrlStepper-Select-Source-${source}`));
+      fireEvent.change(screen.getByTestId('textfield-model-url'), { target: { value: url } });
+    };
+
+    it('rejects a URL that is not an Artifact Hub package', () => {
+      enterUrl('Artifact Hub', 'git://github.com/cert-manager/cert-manager/master/deploy/crds');
+
+      expect(screen.getByTestId('helper-model-url')).toHaveTextContent('Invalid ArtifactHub URL');
+      expect(screen.getByTestId('UrlStepper-Button-Next')).toBeDisabled();
+    });
+
+    it.each([
+      'https://artifacthub.io/packages/helm/cert-manager/cert-manager',
+      'https://artifacthub.io/packages/helm/jetstack/cert-manager/1.14.0',
+      'https://artifacthub.io/packages/helm/cert-manager/cert-manager?modal=install',
+      'https://artifacthub.io/packages/search?ts_query_web=meshery-operator',
+      'https://artifacthub.io/packages/search?ts_query_web=cert%20manager&sort=relevance&page=1',
+      'https://artifacthub.io/packages/search?ts_query_web=cert+manager',
+      'https://artifacthub.io/packages/search?kind=0&ts_query_web=cert-manager',
+      'https://artifacthub.io/packages/helm/bitnami/redis#parameters',
+      'https://artifacthub.io/packages/helm/bitnami/redis/19.0.0#parameters',
+      'https://artifacthub.io/packages/helm/bitnami/redis?modal=install#parameters',
+      'https://artifacthub.io/packages/search?ts_query_web=redis#results',
+    ])('accepts the Artifact Hub URL %s', (url) => {
+      enterUrl('Artifact Hub', url);
+
+      expect(screen.queryByTestId('helper-model-url')).not.toBeInTheDocument();
+      expect(screen.getByTestId('UrlStepper-Button-Next')).toBeEnabled();
+    });
+
+    it.each([
+      'https://example.com/packages/helm/cert-manager/cert-manager',
+      'https://artifacthub.io.example.com/packages/helm/cert-manager/cert-manager',
+      'https://example.com/packages/helm/bitnami/redis#parameters',
+      'https://artifacthub.io/packages/search?sort=relevance',
+      'https://artifacthub.io/packages/search#ts_query_web=redis',
+      'https://artifacthub.io/packages/search?ts_query_web=',
+    ])('rejects %s for Artifact Hub', (url) => {
+      enterUrl('Artifact Hub', url);
+
+      expect(screen.getByTestId('helper-model-url')).toHaveTextContent('Invalid ArtifactHub URL');
+      expect(screen.getByTestId('UrlStepper-Button-Next')).toBeDisabled();
+    });
+
+    it.each([
+      {
+        from: 'GitHub',
+        to: 'Artifact Hub',
+        url: 'git://github.com/cert-manager/cert-manager/master/deploy/crds',
+        error: 'Invalid ArtifactHub URL',
+      },
+      {
+        from: 'Artifact Hub',
+        to: 'GitHub',
+        url: 'https://artifacthub.io/packages/helm/cert-manager/cert-manager',
+        error: 'Invalid GitHub URL',
+      },
+    ])('revalidates the URL when switching between $from and $to', ({ from, to, url, error }) => {
+      enterUrl(from, url);
+      expect(screen.getByTestId('UrlStepper-Button-Next')).toBeEnabled();
+
+      fireEvent.click(screen.getByTestId(`UrlStepper-Select-Source-${to}`));
+      expect(screen.getByTestId('helper-model-url')).toHaveTextContent(error);
+      expect(screen.getByTestId('UrlStepper-Button-Next')).toBeDisabled();
+
+      fireEvent.click(screen.getByTestId(`UrlStepper-Select-Source-${from}`));
+      expect(screen.queryByTestId('helper-model-url')).not.toBeInTheDocument();
+      expect(screen.getByTestId('UrlStepper-Button-Next')).toBeEnabled();
+    });
+
+    it('shows no error but keeps Next disabled once the URL is cleared', () => {
+      enterUrl('Artifact Hub', 'not-a-url');
+      fireEvent.change(screen.getByTestId('textfield-model-url'), { target: { value: '' } });
+
+      expect(screen.queryByTestId('helper-model-url')).not.toBeInTheDocument();
+      expect(screen.getByTestId('UrlStepper-Button-Next')).toBeDisabled();
+    });
+
+    it('rejects a GitHub URL without the git:// scheme', () => {
+      enterUrl('GitHub', 'https://github.com/cert-manager/cert-manager');
+
+      expect(screen.getByTestId('helper-model-url')).toHaveTextContent('Invalid GitHub URL');
+      expect(screen.getByTestId('UrlStepper-Button-Next')).toBeDisabled();
+    });
   });
 
   it('Finish button on step 6 calls handleClose', () => {

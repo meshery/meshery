@@ -15,6 +15,7 @@ Pre-deployment and post-deployment healthchecks for Meshery
 ## Synopsis
 
 Verify environment pre/post-deployment of Meshery.
+Run --preflight (or --pre) separately from --components, --operator, --adapters, and --adapter.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>

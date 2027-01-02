@@ -15,13 +15,13 @@ aliases:
 - /extensibility/adapters/linkerd
 ---
 
-### Features
+## Features
 
 1. Lifecycle management of Linkerd
 1. Lifecycle management of sample applications
 1. Performance testing
 
-### Sample Applications
+## Sample Applications
 
 The Meshery Adapter for Linkerd includes the ability to deploy a variety of sample applications. Use Meshery to deploy any of these sample applications:
 

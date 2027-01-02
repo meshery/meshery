@@ -63,7 +63,7 @@ mesheryctl model search [query-text] --pagesize [pagesize-number]
 <div class='codeblock'>
   -h, --help           help for search
   -p, --page int       (optional) List next set of models with --page (default = 1) (default 1)
-  -s, --pagesize int   (optional) List next set of models with --pagesize (default = 10) (default 10)
+  -s, --pagesize int   (optional) Number of models per page (default = 10) (default 10)
 
 </div>
 </pre>

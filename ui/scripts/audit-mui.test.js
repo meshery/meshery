@@ -37,7 +37,10 @@ function writeFile(root, relativePath, contents = '') {
 }
 
 function createFixture(t) {
-  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-mui-'));
+  // Resolve the real path: on macOS os.tmpdir() is under /var, which symlinks
+  // to /private/var, and the spawned audit process reports the resolved path.
+  // Without this the injected-failure preload scripts never match their target.
+  const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'audit-mui-')));
   t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
 
   fs.mkdirSync(path.join(fixture, 'ui', 'scripts'), { recursive: true });
@@ -54,10 +57,14 @@ function createFixture(t) {
 
 function runAudit(fixture, args = [], options = {}) {
   const script = path.join(fixture, 'ui', 'scripts', 'audit-mui.js');
-  const result = spawnSync(process.execPath, [script, '--json', ...args], {
-    encoding: 'utf8',
-    env: { ...childEnv, ...(options.env ?? {}) },
-  });
+  const result = spawnSync(
+    process.execPath,
+    [...(options.nodeArgs || []), script, '--json', ...args],
+    {
+      encoding: 'utf8',
+      env: { ...childEnv, ...(options.env ?? {}) },
+    },
+  );
 
   let json;
   try {
@@ -124,6 +131,7 @@ test('a recursive directory read failure is recorded while sibling directories a
   writeFile(fixture, 'ui/components/accessible.js', "require('@mui/material');\n");
 
   const preload = path.join(fixture, 'readdir-failure.cjs');
+  const windowsError = 'injected recursive read failure at C:\\work\\ui\\components\\broken';
   writeFile(
     fixture,
     'readdir-failure.cjs',
@@ -132,18 +140,23 @@ test('a recursive directory read failure is recorded while sibling directories a
       const original = fs.readdirSync;
       const blocked = ${JSON.stringify(inaccessible)};
       fs.readdirSync = (directory, options) => {
-        if (directory === blocked) throw new Error('injected recursive read failure');
+        if (directory === blocked) throw new Error(${JSON.stringify(windowsError)});
         return original(directory, options);
       };
     `,
   );
 
   const result = runAudit(fixture, [], {
-    env: { NODE_OPTIONS: `--require=${preload}` },
+    nodeArgs: ['--require', preload],
   });
 
   assert.equal(result.json.scanComplete, false);
-  assert.match(scanErrorText(result), /injected recursive read failure/);
+  assert.match(
+    scanErrorText(result),
+    /injected recursive read failure at C:\/work\/ui\/components\/broken/,
+  );
+  assert.doesNotMatch(scanErrorText(result), /\\/);
+  assert.doesNotMatch(result.stderr, /\\/);
   const offenders = result.json.scans.flatMap((scan) => scan.offenders);
   assert.ok(offenders.some((offender) => offender.file === 'components/accessible.js'));
   assert.ok(!offenders.some((offender) => offender.file === 'components/broken/hidden.js'));
@@ -176,7 +189,7 @@ test('a file read failure is recorded while remaining files are scanned', (t) =>
   );
 
   const result = runAudit(fixture, ['--fail-on-new'], {
-    env: { NODE_OPTIONS: '--require=' + preload },
+    nodeArgs: ['--require', preload],
   });
 
   assert.equal(result.status, 1);
@@ -294,6 +307,60 @@ test('MUI require calls are reported', (t) => {
   assert.equal(result.json.matches, 1);
 });
 
+test('dynamic imports report only direct literal MUI specifiers', (t) => {
+  const fixture = createFixture(t);
+  writeFile(
+    fixture,
+    'ui/components/lazy.tsx',
+    [
+      "await import('@mui/material');",
+      "const Button = lazy(() => import(/* chunk */ '@mui/material/Button'));",
+      "import('@material-ui/core', { with: {} });",
+      'import(`@rjsf/mui`);',
+      'import(packageName);',
+      "import('@mui/' + component);",
+      'import(`@mui/${component}`);',
+      "import(('@mui/material'));",
+      "import('@mui/material' as string);",
+      "import('react');",
+      "import('@sistent/sistent');",
+      "import('@rjsf/mui-extra');",
+      "loader.import('@mui/material');",
+      "obj.require('@mui/material');",
+      'const example = "import(\'@mui/material\')";',
+      "// import('@mui/material');",
+    ].join('\n'),
+  );
+
+  const result = runAudit(fixture, ['--fail-on-new']);
+
+  assert.equal(result.status, 1);
+  assert.equal(result.json.scanComplete, true);
+  assert.equal(result.json.files, 1);
+  assert.equal(result.json.matches, 4);
+  assert.deepEqual(result.json.scans[0].offenders[0].imports, [
+    '@mui/material',
+    '@mui/material/Button',
+    '@material-ui/core',
+    '@rjsf/mui',
+  ]);
+
+  const human = runAuditHuman(fixture);
+  assert.equal(human.status, 0);
+  assert.match(human.stdout, /AUDIT mui files=1 matches=4\n$/);
+});
+
+test('dynamic imports in approved wrappers keep the allowlist entry active', (t) => {
+  const fixture = createFixture(t);
+  writeFile(fixture, 'ui/theme/index.ts', "const styles = import('@mui/material/styles');\n");
+
+  const result = runAudit(fixture, ['--fail-on-new']);
+
+  assert.equal(result.status, 0);
+  assert.equal(result.json.matches, 0);
+  assert.deepEqual(result.json.scans[0].allowlistStatus.active, ['theme/index.ts']);
+});
+
 test('TypeScript import-equals MUI imports are reported', (t) => {
   const fixture = createFixture(t);
 
@@ -324,6 +391,34 @@ test('allowlisted imports are excluded from offender counts', (t) => {
   assert.equal(result.status, 0);
   assert.equal(result.json.scanComplete, true);
   assert.equal(result.json.files, 0);
+  assert.equal(result.json.scans[0].allowlistedFilesWithMuiImports, 1);
+});
+
+test('allowlist matching uses forward slashes when the platform uses backslashes', (t) => {
+  const fixture = createFixture(t);
+  writeFile(fixture, 'ui/theme/index.ts', "import { darken } from '@mui/material/styles';\n");
+
+  const preload = path.join(fixture, 'windows-paths.cjs');
+  writeFile(
+    fixture,
+    'windows-paths.cjs',
+    `
+      // Make path.relative() and path.sep behave as they do on Windows.
+      const path = require('node:path');
+      const originalRelative = path.relative;
+      path.sep = '\\\\';
+      path.relative = (...args) => originalRelative(...args).split('/').join('\\\\');
+    `,
+  );
+
+  const result = runAudit(fixture, ['--fail-on-new'], {
+    nodeArgs: ['--require', preload],
+  });
+
+  assert.equal(result.status, 0);
+  assert.equal(result.json.scanComplete, true);
+  assert.equal(result.json.files, 0);
+  assert.equal(result.json.matches, 0);
   assert.equal(result.json.scans[0].allowlistedFilesWithMuiImports, 1);
 });
 
@@ -416,7 +511,7 @@ test('a failed read does not classify an allowlisted file as unused or missing',
   );
 
   const result = runAudit(fixture, [], {
-    env: { NODE_OPTIONS: '--require=' + preload },
+    nodeArgs: ['--require', preload],
   });
 
   const uiScan = result.json.scans.find((scan) => scan.name === 'ui');
@@ -484,7 +579,7 @@ test('scannedFiles counts only files that were successfully read', (t) => {
   );
 
   const result = runAudit(fixture, [], {
-    env: { NODE_OPTIONS: '--require=' + preload },
+    nodeArgs: ['--require', preload],
   });
 
   const uiScan = result.json.scans.find((scan) => scan.name === 'ui');

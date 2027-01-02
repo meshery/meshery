@@ -1,14 +1,17 @@
 package models
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/meshery/schemas/models/core"
@@ -54,24 +57,70 @@ type K8sContext struct {
 	// transition to the connected state. An unreachable context can still be
 	// registered as a (discovered) connection.
 	Reachable bool `json:"reachable" yaml:"-" gorm:"-"`
+
+	// ImportError is a human-readable reason set when this context was not
+	// imported (the save failed, or the connection is ignored). It is not persisted.
+	ImportError string `json:"error,omitempty" yaml:"-" gorm:"-"`
+}
+
+// KubeconfigSource says who supplied a kubeconfig, which decides whether
+// discovery may let client-go run the authentication it names.
+type KubeconfigSource int
+
+const (
+	// KubeconfigFromUpload is a kubeconfig a user sent to the API (the
+	// connection wizard, the kubeconfig upload and registration endpoints).
+	// Discovery skips its exec-plugin and auth-provider contexts before any
+	// client is built, so an uploaded file cannot make Meshery Server run a
+	// command named in it. It is the zero value, so a caller that does not
+	// say where a kubeconfig came from fails closed.
+	KubeconfigFromUpload KubeconfigSource = iota
+	// KubeconfigFromServer is the Meshery Server operator's own kubeconfig
+	// (KUBECONFIG_FOLDER), or a context Meshery already registered from one.
+	// The operator controls that file and the host it runs on, so its exec
+	// plugins and auth-provider blocks run as configured (for example
+	// `aws eks get-token` on a natively run server).
+	KubeconfigFromServer
+)
+
+// KubeconfigDiscoveryOptions controls DiscoverKubeconfigContexts.
+type KubeconfigDiscoveryOptions struct {
+	// IncludeUnreachable returns contexts whose API server did not answer,
+	// flagged Reachable=false, instead of dropping them.
+	IncludeUnreachable bool
+	// Source says who supplied the kubeconfig; see KubeconfigSource.
+	Source KubeconfigSource
+}
+
+// SkippedKubeContext is a kubeconfig context discovery could not turn into a
+// connection candidate, with the reason a caller can show.
+type SkippedKubeContext struct {
+	Name   string `json:"name"`
+	Server string `json:"server,omitempty"`
+	Reason string `json:"reason"`
+}
+
+// KubeconfigDiscovery is the parsed kubeconfig: contexts Meshery can register,
+// and contexts it skipped (unsupported auth, unreadable credentials) with reasons.
+type KubeconfigDiscovery struct {
+	Contexts        []*K8sContext        `json:"contexts"`
+	SkippedContexts []SkippedKubeContext `json:"skippedContexts"`
 }
 
 // K8sContextFromConnection converts a kubernetes connection into a K8sContext.
 // Remote providers now return connections directly, but Meshery still expects K8sContext shapes in a few APIs.
 // token is the user auth token
 func K8sContextFromConnection(provider Provider, token string, connection *connections.Connection) (K8sContext, error) {
+	return K8sContextFromConnectionWithCredentials(provider, token, connection, true)
+}
+
+// K8sContextFromConnectionWithCredentials converts a kubernetes connection into a K8sContext.
+// When withCredentials is false, only connection metadata is converted and credentials
+// are neither fetched nor validated.
+func K8sContextFromConnectionWithCredentials(provider Provider, token string, connection *connections.Connection, withCredentials bool) (K8sContext, error) {
 	ctx := K8sContext{}
 	if connection == nil {
 		return ctx, fmt.Errorf("failed to convert connection to k8s context: connection is nil")
-	}
-
-	if connection.CredentialID == nil {
-		return ctx, fmt.Errorf("failed to convert connection to k8s context: missing credential_id")
-	}
-
-	credential, _, err := provider.GetCredentialByID(token, *connection.CredentialID)
-	if err != nil {
-		return ctx, fmt.Errorf("failed to convert connection to k8s context: failed to fetch credential: %w", err)
 	}
 
 	data, err := json.Marshal(connection.Metadata)
@@ -83,6 +132,24 @@ func K8sContextFromConnection(provider Provider, token string, connection *conne
 	}
 
 	ctx.ConnectionID = connection.ID.String()
+	ctx.CreatedAt = &connection.CreatedAt
+	ctx.UpdatedAt = &connection.UpdatedAt
+
+	// Metadata-only callers (context deletion snapshot) must not depend on the
+	// credential: a missing or unsafe one cannot block unrelated work.
+	if !withCredentials {
+		return ctx, nil
+	}
+
+	if connection.CredentialID == nil {
+		return ctx, fmt.Errorf("failed to convert connection to k8s context: missing credential_id")
+	}
+
+	credential, _, err := provider.GetCredentialByID(token, *connection.CredentialID)
+	if err != nil {
+		return ctx, fmt.Errorf("failed to convert connection to k8s context: failed to fetch credential: %w", err)
+	}
+
 	// Kubernetes credentials are persisted with the secret map as the payload
 	// ({auth, cluster}), while the credential form writes a double-nested wrapper
 	// one level up. CredentialPayload unwraps both to the payload. The form's
@@ -92,14 +159,18 @@ func K8sContextFromConnection(provider Provider, token string, connection *conne
 	credentialPayload := CredentialPayload(credential.Secret)
 	ctx.Auth, _ = credentialPayload["auth"].(map[string]interface{})
 	ctx.Cluster, _ = credentialPayload["cluster"].(map[string]interface{})
-	ctx.CreatedAt = &connection.CreatedAt
-	ctx.UpdatedAt = &connection.UpdatedAt
+	// The credential is user-editable, and building a client runs an exec
+	// plugin or reads files on this host. Refuse one that carries either unless
+	// it is the server's own (issue #24218). Callers that build a client from the
+	// returned context (ping, the state machine, graphql) get this error instead.
+	if fields := UntrustedKubeCredentialFields(ctx.Auth, ctx.Cluster); len(fields) > 0 {
+		return K8sContext{}, ErrUnsafeKubeCredential(fields)
+	}
 
 	return ctx, nil
 }
 
 type InternalKubeConfig struct {
-	APIVersion     string                   `json:"apiVersion,omitempty" yaml:"apiVersion,omitempty"`
 	Kind           string                   `json:"kind,omitempty" yaml:"kind,omitempty"`
 	Clusters       []map[string]interface{} `json:"clusters,omitempty" yaml:"clusters,omitempty"`
 	Contexts       []map[string]interface{} `json:"contexts,omitempty" yaml:"contexts,omitempty"`
@@ -200,27 +271,59 @@ func NewK8sContextWithServerID(
 }
 
 // K8sContextsFromKubeconfig takes in a kubeconfig and meshery instance ID and generates
-// kubernetes contexts from it
+// kubernetes contexts from it. It treats the kubeconfig as uploaded
+// (KubeconfigFromUpload) and drops unreachable contexts; callers holding the
+// server's own kubeconfig use K8sContextsFromKubeconfigWithOptions.
 func K8sContextsFromKubeconfig(provider Provider, userID string, broadcast *Broadcast, kubeconfig []byte, instanceID *core.Uuid, eventMetadata map[string]interface{}, log logger.Handler) []*K8sContext {
-	return K8sContextsFromKubeconfigWithOptions(provider, userID, broadcast, kubeconfig, instanceID, eventMetadata, log, false)
+	return K8sContextsFromKubeconfigWithOptions(provider, userID, broadcast, kubeconfig, instanceID, eventMetadata, log, KubeconfigDiscoveryOptions{})
 }
 
 // K8sContextsFromKubeconfigWithOptions parses the kubeconfig into per-context
-// K8sContexts. When includeUnreachable is false (the default behaviour used by
+// K8sContexts. When opts.IncludeUnreachable is false (the default behaviour used by
 // component registration and startup discovery) contexts whose API server is
 // unreachable are skipped. When it is true, unreachable contexts are still
 // returned with Reachable=false so callers (the connection wizard's discover &
 // import flow) can register them as discovered connections and let the user
 // decide; reachability only gates the transition to the connected state.
-func K8sContextsFromKubeconfigWithOptions(provider Provider, userID string, broadcast *Broadcast, kubeconfig []byte, instanceID *core.Uuid, eventMetadata map[string]interface{}, log logger.Handler, includeUnreachable bool) []*K8sContext {
-	return K8sContextsFromKubeconfigWithContext(context.Background(), provider, userID, broadcast, kubeconfig, instanceID, eventMetadata, log, includeUnreachable)
+func K8sContextsFromKubeconfigWithOptions(provider Provider, userID string, broadcast *Broadcast, kubeconfig []byte, instanceID *core.Uuid, eventMetadata map[string]interface{}, log logger.Handler, opts KubeconfigDiscoveryOptions) []*K8sContext {
+	return K8sContextsFromKubeconfigWithContext(context.Background(), provider, userID, broadcast, kubeconfig, instanceID, eventMetadata, log, opts)
 }
 
 // K8sContextsFromKubeconfigWithContext parses the kubeconfig into per-context
 // K8sContexts using the caller's context to support request cancellation and
 // deadline propagation across multi-cluster discovery loops.
-func K8sContextsFromKubeconfigWithContext(ctx context.Context, provider Provider, userID string, _ *Broadcast, kubeconfig []byte, instanceID *core.Uuid, eventMetadata map[string]interface{}, log logger.Handler, includeUnreachable bool) []*K8sContext {
-	kcs := []*K8sContext{}
+// Callers that only want the context slice (import, component registration)
+// keep today's behavior: an unreadable file yields no contexts, and skipped
+// contexts stay omitted. The discovery endpoint uses DiscoverKubeconfigContexts
+// so it can tell those cases apart.
+func K8sContextsFromKubeconfigWithContext(ctx context.Context, provider Provider, userID string, broadcast *Broadcast, kubeconfig []byte, instanceID *core.Uuid, eventMetadata map[string]interface{}, log logger.Handler, opts KubeconfigDiscoveryOptions) []*K8sContext {
+	discovery, err := DiscoverKubeconfigContexts(ctx, provider, userID, broadcast, kubeconfig, instanceID, eventMetadata, log, opts)
+	if err != nil {
+		return []*K8sContext{}
+	}
+	return discovery.Contexts
+}
+
+// DiscoverKubeconfigContexts parses kubeconfig into contexts the caller can
+// register and contexts that were skipped, with a reason. It returns
+// ErrKubeconfigUnreadable when the bytes are not a kubeconfig. A kubeconfig
+// that parses and lists no contexts returns an empty result and a nil error.
+// An uploaded kubeconfig (opts.Source == KubeconfigFromUpload) has its
+// exec-plugin and auth-provider contexts skipped before any client is built.
+func DiscoverKubeconfigContexts(ctx context.Context, _ Provider, _ string, _ *Broadcast, kubeconfig []byte, instanceID *core.Uuid, eventMetadata map[string]interface{}, log logger.Handler, opts KubeconfigDiscoveryOptions) (KubeconfigDiscovery, error) {
+	result := KubeconfigDiscovery{
+		Contexts:        []*K8sContext{},
+		SkippedContexts: []SkippedKubeContext{},
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if eventMetadata == nil {
+		eventMetadata = map[string]interface{}{}
+	}
+	if len(bytes.TrimSpace(kubeconfig)) == 0 {
+		return result, ErrKubeconfigUnreadable
+	}
 
 	// Enumerate contexts from the raw kubeconfig rather than via
 	// kubernetes.ProcessConfig: ProcessConfig runs clientcmd MinifyConfig, which
@@ -229,10 +332,13 @@ func K8sContextsFromKubeconfigWithContext(ctx context.Context, provider Provider
 	// The import wizard needs *every* context in the file, so enumerate them from
 	// the un-minified config here; each context is still validated individually
 	// below when its kube handler is built (unreachable ones are surfaced or
-	// skipped per includeUnreachable).
+	// skipped per opts.IncludeUnreachable).
 	kcfg := InternalKubeConfig{}
 	if err := yaml.Unmarshal(kubeconfig, &kcfg); err != nil {
-		return kcs
+		return result, ErrKubeconfigUnreadable
+	}
+	if !looksLikeKubeconfig(kcfg) {
+		return result, ErrKubeconfigUnreadable
 	}
 
 	for _, ctxEntry := range kcfg.Contexts {
@@ -253,11 +359,39 @@ func K8sContextsFromKubeconfigWithContext(ctx context.Context, provider Provider
 
 		metadata["context"] = RedactCredentialsForContext(&kc)
 
+		// Skip exec and auth-provider contexts of an uploaded kubeconfig before
+		// building a client. client-go stores an exec plugin without running
+		// it until the API probe, so a well-formed exec kubeconfig would
+		// otherwise be offered as importable (Reachable or Unreachable).
+		// Uploaded kubeconfigs must not cause Meshery Server to execute a
+		// command named in the file. The server's own kubeconfig keeps its
+		// authentication.
+		if kind := unsupportedKubeconfigAuth(kc); kind != "" && opts.Source == KubeconfigFromUpload {
+			reason := kubeconfigUnsupportedAuthReason(kind)
+			if log != nil {
+				log.Warn(ErrGenerateK8sHandler(stderrors.New(reason), kc.Name))
+			}
+			// Record the skip in the receipt event without an "error" key:
+			// k8sEventMetadataHasError scans every eventMetadata entry, so an
+			// error key would raise the whole import receipt to Error
+			// severity even when every selected context succeeded.
+			metadata["description"] = fmt.Sprintf("Skipped context \"%s\" at %s: %s", kc.Name, kc.Server, reason)
+			eventMetadata[name] = metadata
+			result.SkippedContexts = append(result.SkippedContexts, SkippedKubeContext{
+				Name:   kc.Name,
+				Server: kc.Server,
+				Reason: reason,
+			})
+			continue
+		}
+
 		handler, err := kc.GenerateKubeHandler()
 		if err != nil {
-			err = ErrUnreachableKubeAPI(err, kc.Server)
-
-			metadata["error"] = err
+			reason := kubeconfigUnreadableReason
+			if log != nil {
+				log.Warn(ErrGenerateK8sHandler(err, kc.Name))
+			}
+			metadata["error"] = ErrUnreachableKubeAPI(stderrors.New(strings.TrimRight(reason, ".")), kc.Server)
 			metadata["description"] = fmt.Sprintf("Unable to establish connection with context \"%s\" at %s", kc.Name, kc.Server)
 			eventMetadata[name] = metadata
 
@@ -265,12 +399,14 @@ func K8sContextsFromKubeconfigWithContext(ctx context.Context, provider Provider
 			// 	// Publishing again would lead to duplicate events and confusion to the user.
 			// 	// _ = provider.PersistEvent(token,*event)
 			// 	// eventChan.Publish(userUUID, event)
-			if log != nil {
-				log.Warn(ErrGenerateK8sHandler(err, kc.Name))
-			}
 			// The kube handler could not even be constructed from the context's
 			// credentials, so there is nothing reachable to register; skip it
-			// regardless of includeUnreachable.
+			// regardless of opts.IncludeUnreachable and record why.
+			result.SkippedContexts = append(result.SkippedContexts, SkippedKubeContext{
+				Name:   kc.Name,
+				Server: kc.Server,
+				Reason: reason,
+			})
 			continue
 		}
 
@@ -291,9 +427,9 @@ func K8sContextsFromKubeconfigWithContext(ctx context.Context, provider Provider
 			// is unreachable. Historically the context was dropped; when the
 			// caller opts in we instead return it flagged unreachable so it can be
 			// registered as a discovered connection (without a server ID/version).
-			if includeUnreachable {
+			if opts.IncludeUnreachable {
 				kc.Reachable = false
-				kcs = append(kcs, &kc)
+				result.Contexts = append(result.Contexts, &kc)
 			}
 			continue
 		}
@@ -315,15 +451,65 @@ func K8sContextsFromKubeconfigWithContext(ctx context.Context, provider Provider
 			if log != nil {
 				log.Warn(ErrRetrieveK8sClusterID(err, kc.Name))
 			}
-			kcs = append(kcs, &kc)
+			result.Contexts = append(result.Contexts, &kc)
 			continue
 		}
 
-		kcs = append(kcs, &kc)
+		result.Contexts = append(result.Contexts, &kc)
 	}
 
-	return kcs
+	return result, nil
 }
+
+// looksLikeKubeconfig reports whether the unmarshaled document is a kubeconfig
+// rather than arbitrary YAML. An empty Config document counts: it is a
+// kubeconfig that happens to list no contexts.
+func looksLikeKubeconfig(kcfg InternalKubeConfig) bool {
+	if strings.EqualFold(strings.TrimSpace(kcfg.Kind), "Config") {
+		return true
+	}
+	if len(kcfg.Contexts) > 0 || len(kcfg.Clusters) > 0 || len(kcfg.Users) > 0 {
+		return true
+	}
+	return strings.TrimSpace(kcfg.CurrentContext) != ""
+}
+
+func asStringKeyMap(value interface{}) map[string]interface{} {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		return typed
+	case sql.Map:
+		return map[string]interface{}(typed)
+	default:
+		return nil
+	}
+}
+
+// unsupportedKubeconfigAuth names the authentication a context's user would
+// make client-go run on the Meshery Server host ("exec plugin" or
+// "auth-provider"), or returns "" when it has neither.
+func unsupportedKubeconfigAuth(kc K8sContext) string {
+	var user map[string]interface{}
+	if auth := asStringKeyMap(kc.Auth); auth != nil {
+		user = asStringKeyMap(auth["user"])
+	}
+	if user == nil {
+		return ""
+	}
+	if _, ok := user["exec"]; ok {
+		return "exec plugin"
+	}
+	if _, ok := user["auth-provider"]; ok {
+		return "auth-provider"
+	}
+	return ""
+}
+
+func kubeconfigUnsupportedAuthReason(kind string) string {
+	return fmt.Sprintf("Authentication method is not supported (%s). Meshery does not run this method from an imported kubeconfig, because it would execute on the Meshery Server host.", kind)
+}
+
+const kubeconfigUnreadableReason = "The context's credentials could not be read from the kubeconfig. Check that its certificate, key and token entries are embedded and valid."
 
 func NewK8sContextFromInClusterConfig(contextName string, instanceID *core.Uuid, log logger.Handler) (*K8sContext, error) {
 	const (
@@ -594,6 +780,96 @@ func ReconcileK8sContextServerID(provider Provider, token string, k8sContext K8s
 	return nil
 }
 
+// UpdateK8sContextMetadataIfManaged persists observed kubernetesServerId and
+// version onto an existing CONNECTED kubernetes connection (and local
+// k8s_contexts row when backed by a local DB) without creating a new
+// connection or overwriting status.
+func UpdateK8sContextMetadataIfManaged(provider Provider, token string, k8sContext K8sContext) error {
+	if provider == nil {
+		return nil
+	}
+	connectionID := uuid.FromStringOrNil(k8sContext.ConnectionID)
+	if connectionID == uuid.Nil {
+		return nil
+	}
+	var serverID string
+	if k8sContext.KubernetesServerID != nil && *k8sContext.KubernetesServerID != uuid.Nil {
+		serverID = k8sContext.KubernetesServerID.String()
+	}
+	version := k8sContext.Version
+	if serverID == "" && version == "" {
+		return nil
+	}
+
+	if provider.GetProviderType() == LocalProviderType {
+		db := provider.GetGenericPersister()
+		if db == nil || db.DB == nil {
+			return ErrReconcileServerID(ErrDBConnection)
+		}
+
+		var exprParts []string
+		var exprArgs []interface{}
+		k8sUpdates := map[string]interface{}{}
+		if serverID != "" {
+			exprParts = append(exprParts, "'$.kubernetesServerId', ?")
+			exprArgs = append(exprArgs, serverID)
+			k8sUpdates["kubernetes_server_id"] = k8sContext.KubernetesServerID
+		}
+		if version != "" {
+			exprParts = append(exprParts, "'$.version', ?")
+			exprArgs = append(exprArgs, version)
+			k8sUpdates["version"] = version
+		}
+		jsonSetSQL := fmt.Sprintf(
+			"json_set(CASE WHEN metadata IS NULL OR metadata = '' OR metadata = 'null' THEN '{}' ELSE metadata END, %s)",
+			strings.Join(exprParts, ", "),
+		)
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			patch := tx.Model(&connections.Connection{}).
+				Where("id = ? AND kind = ? AND deleted_at IS NULL AND status = ?", connectionID, "kubernetes", connections.CONNECTED).
+				UpdateColumn("metadata", gorm.Expr(jsonSetSQL, exprArgs...))
+			if patch.Error != nil || patch.RowsAffected == 0 {
+				return patch.Error
+			}
+			return tx.Model(&K8sContext{}).
+				Where("connection_id = ?", connectionID.String()).
+				UpdateColumns(k8sUpdates).Error
+		}); err != nil {
+			return ErrReconcileServerID(err)
+		}
+		return nil
+	}
+
+	if serverID == "" {
+		return nil
+	}
+	connection, _, err := provider.GetConnectionByID(token, connectionID)
+	if err != nil {
+		return ErrReconcileServerID(err)
+	}
+	if connection == nil || connection.Kind != "kubernetes" || connection.Status != connections.CONNECTED {
+		return nil
+	}
+	metadata := connection.Metadata
+	if metadata == nil {
+		metadata = map[string]interface{}{}
+	}
+	if persisted, _ := metadata["kubernetesServerId"].(string); persisted == serverID {
+		return nil
+	}
+	metadata["kubernetesServerId"] = serverID
+	payload := &connections.ConnectionPayload{
+		ID:       connectionID,
+		Kind:     connection.Kind,
+		MetaData: metadata,
+		Status:   connection.Status,
+	}
+	if _, err := provider.UpdateConnectionById(token, payload, connectionID.String()); err != nil {
+		return ErrReconcileServerID(err)
+	}
+	return nil
+}
+
 // FlushMeshSyncData will flush the meshsync data for the passed kubernetes contextID.
 // Resource deletion proceeds even when no active user ID is present in context,
 // preventing stale cluster resources from leaking on background or unauthenticated deletions.
@@ -705,7 +981,11 @@ func FlushMeshSyncData(ctx context.Context, k8sContext K8sContext, provider Prov
 			return
 		}
 
-		if err := FlushMeshSyncResourcesForCluster(provider.GetGenericPersister(), sid); err != nil {
+		dbHandler := provider.GetGenericPersister()
+		unlock := lockDatabaseHandler(dbHandler)
+		err := FlushMeshSyncResourcesForCluster(dbHandler, sid)
+		unlock()
+		if err != nil {
 			event := events.NewEvent().ActedUpon(ctxUUID).FromSystem(mesheryInstanceUUID).WithSeverity(events.Error).WithCategory("meshsync").WithAction("flush").WithDescription(fmt.Sprintf("Error flushing MeshSync data for %s", ctxName)).WithMetadata(map[string]interface{}{
 				"error": ErrFlushMeshSyncData(err, ctxName, serverURL),
 			})
@@ -725,6 +1005,14 @@ func FlushMeshSyncData(ctx context.Context, k8sContext K8sContext, provider Prov
 		// Also add context name, as id is not helpful
 		persistAndPublish(builtEvent)
 	}
+}
+
+func lockDatabaseHandler(db *database.Handler) func() {
+	if db != nil && db.Mutex != nil {
+		db.Lock()
+		return db.Unlock
+	}
+	return func() {}
 }
 
 // FlushMeshSyncResourcesForCluster removes every MeshSync-discovered Kubernetes
@@ -788,9 +1076,7 @@ func meshSyncResourceChildModels() []any {
 
 // DeleteMeshSyncResourceByID removes one MeshSync resource and every child row
 // that shares its id, in a single transaction. It reports whether the resource
-// existed; when it did not, nothing is deleted. Leaving the children behind would
-// orphan them, and because MeshSync ids are deterministic they would reattach to
-// the resource the next time it is discovered.
+// was deleted. If the resource row is absent, child rows are left intact.
 //
 // The children are deleted before the parent, as in
 // FlushMeshSyncResourcesForCluster: their foreign keys are ON DELETE SET NULL on
@@ -798,18 +1084,38 @@ func meshSyncResourceChildModels() []any {
 // always enforces foreign keys, and nulls the child ids on SQLite when foreign
 // keys are enabled.
 func DeleteMeshSyncResourceByID(db *database.Handler, id string) (bool, error) {
+	return deleteMeshSyncResourceByID(db, id, false)
+}
+
+func deleteMeshSyncResourceByID(db *database.Handler, id string, deleteOrphans bool) (bool, error) {
+	return deleteMeshSyncResourceWithGuard(db, id, deleteOrphans, nil)
+}
+
+func deleteMeshSyncResourceWithGuard(db *database.Handler, id string, deleteOrphans bool, shouldDelete func(tx *gorm.DB) (bool, error)) (bool, error) {
 	if db == nil || db.DB == nil {
 		return false, ErrEmptyMeshSyncHandler()
 	}
 
+	parentDisappeared := stderrors.New("MeshSync resource disappeared during deletion")
 	deleted := false
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var exists int64
-		if err := tx.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", id).Count(&exists).Error; err != nil {
-			return err
+		if shouldDelete != nil {
+			ok, err := shouldDelete(tx)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return nil
+			}
 		}
-		if exists == 0 {
-			return nil
+		if !deleteOrphans {
+			var exists int64
+			if err := tx.Model(&meshsyncmodel.KubernetesResource{}).Where("id = ?", id).Count(&exists).Error; err != nil {
+				return err
+			}
+			if exists == 0 {
+				return nil
+			}
 		}
 		for _, child := range meshSyncResourceChildModels() {
 			if err := tx.Where("id = ?", id).Delete(child).Error; err != nil {
@@ -821,8 +1127,14 @@ func DeleteMeshSyncResourceByID(db *database.Handler, id string) (bool, error) {
 			return res.Error
 		}
 		deleted = res.RowsAffected > 0
+		if !deleted && !deleteOrphans {
+			return parentDisappeared
+		}
 		return nil
 	})
+	if err == parentDisappeared {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -831,24 +1143,24 @@ func DeleteMeshSyncResourceByID(db *database.Handler, id string) (bool, error) {
 
 // RedactCredentials removes sensitive client authentication data and cluster
 // secrets in-place, while preserving context identifiers and public endpoint metadata.
-func (c *K8sContext) RedactCredentials() {
-	if c == nil {
+func (kc *K8sContext) RedactCredentials() {
+	if kc == nil {
 		return
 	}
-	c.Auth = sql.Map{}
-	c.Cluster = sql.Map{}
+	kc.Auth = sql.Map{}
+	kc.Cluster = sql.Map{}
 }
 
 // Redacted returns a shallow copy of the context with sensitive credentials
 // redacted, preserving context identifiers and public endpoint metadata.
-func (c *K8sContext) Redacted() K8sContext {
-	if c == nil {
+func (kc *K8sContext) Redacted() K8sContext {
+	if kc == nil {
 		return K8sContext{
 			Auth:    sql.Map{},
 			Cluster: sql.Map{},
 		}
 	}
-	cp := *c
+	cp := *kc
 	cp.RedactCredentials()
 	return cp
 }

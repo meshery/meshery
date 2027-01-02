@@ -14,7 +14,7 @@ setup() {
 @test "[cut=Model][tg=Model Delete] given no model-id provided as an argument when running mesheryctl model delete then an error message is displayed" {
     run $MESHERYCTL_BIN model delete
     assert_failure
-    assert_output --partial "[ model-id ] is required"
+    assert_output --partial "[ model-id | model-name ] is required"
     assert_output --partial "Error"
 }
 
@@ -48,4 +48,17 @@ setup() {
     run $MESHERYCTL_BIN model delete "$MODEL_ID"
     assert_success
     assert_output --partial "has been deleted"
+}
+
+@test "[cut=Model][tg=Model Delete] given a valid model name when running mesheryctl model delete then the model is deleted successfully" {
+    run $MESHERYCTL_BIN model import -f "$BATS_TEST_DIRNAME/fixtures/model-delete-by-name"
+    assert_success
+
+    run $MESHERYCTL_BIN model delete "model-delete-by-name-e2e-test"
+    assert_success
+    assert_output --partial "has been deleted"
+
+    run $MESHERYCTL_BIN model view "model-delete-by-name-e2e-test"
+    assert_success
+    assert_output --partial "No model found with name or ID"
 }

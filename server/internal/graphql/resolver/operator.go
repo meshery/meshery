@@ -6,6 +6,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/handlers"
+	serverutils "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/machines/kubernetes"
@@ -29,6 +30,20 @@ import (
 type operatorStatusK8sContext struct {
 	ctxID      string
 	processing interface{}
+}
+
+func (r *Resolver) broadcastOperatorStatus(ctxID string, processing interface{}, msgType string) {
+	if r.Broadcast == nil {
+		return
+	}
+	r.Broadcast.Submit(broadcast.BroadcastMessage{
+		Source: broadcast.OperatorSyncChannel,
+		Data: operatorStatusK8sContext{
+			processing: processing,
+			ctxID:      ctxID,
+		},
+		Type: msgType,
+	})
 }
 
 // operatorMachineCtx resolves the connection state machine context that owns
@@ -74,19 +89,16 @@ func operatorMachineCtx(ctx context.Context, k8scontext models.K8sContext) (*kub
 // in the specified Kubernetes context. It validates input pointers, client readiness, and background
 // configuration to guard against runtime panics in detached execution routines.
 func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Provider, status model.Status, ctxID string) (model.Status, error) {
-	deleteOperator := true
-
-	// Tell operator status subscription that operation is starting
-	if r.Broadcast != nil {
-		r.Broadcast.Submit(broadcast.BroadcastMessage{
-			Source: broadcast.OperatorSyncChannel,
-			Data: operatorStatusK8sContext{
-				processing: true,
-				ctxID:      ctxID,
-			},
-			Type: "health",
-		})
+	// Only ENABLED and DISABLED are requests to change the operator. Any other
+	// Status, such as CONNECTED or UNKNOWN, used to fall through to uninstall.
+	if err := validateTargetStatus(status); err != nil {
+		if r.Log != nil {
+			r.Log.Error(err)
+		}
+		return model.StatusUnknown, err
 	}
+
+	deleteOperator := true
 
 	if status == model.StatusEnabled {
 		if r.Log != nil {
@@ -108,46 +120,58 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 			if r.Log != nil {
 				r.Log.Error(ErrNilClient)
 			}
+			r.broadcastOperatorStatus(ctxID, ErrNilClient, "error")
 			return model.StatusUnknown, ErrNilClient
 		}
-		for _, ctx := range allContexts {
-			if ctx == nil {
+		found := false
+		for _, c := range allContexts {
+			if c == nil {
 				continue
 			}
-			if ctx.ID == ctxID {
-				k8scontext = *ctx
+			if c.ID == ctxID {
+				k8scontext = *c
+				found = true
 				break
 			}
 		}
-		kubeclient, err = k8scontext.GenerateKubeHandler()
-		if err != nil {
-			return model.StatusUnknown, model.ErrMesheryClient(err)
+		if !found {
+			if r.Log != nil {
+				r.Log.Error(ErrNilClient)
+			}
+			r.broadcastOperatorStatus(ctxID, ErrNilClient, "error")
+			return model.StatusUnknown, ErrNilClient
 		}
 	} else {
 		k8scontexts, ok := ctx.Value(models.KubeClustersKey).([]models.K8sContext)
 		if !ok || len(k8scontexts) == 0 {
+			if r.Log != nil {
+				r.Log.Error(model.ErrMesheryClientNil)
+			}
+			r.broadcastOperatorStatus(ctxID, model.ErrMesheryClientNil, "error")
 			return model.StatusUnknown, model.ErrMesheryClientNil
 		}
 		k8scontext = k8scontexts[0]
-		kubeclient, err = k8scontext.GenerateKubeHandler()
-		if err != nil {
-			return model.StatusUnknown, model.ErrMesheryClient(err)
+	}
+
+	effectiveCtxID := ctxID
+	if effectiveCtxID == "" {
+		effectiveCtxID = k8scontext.ID
+	}
+
+	kubeclient, err = k8scontext.GenerateKubeHandler()
+	if err != nil {
+		clientErr := model.ErrMesheryClient(err)
+		if r.Log != nil {
+			r.Log.Error(clientErr)
 		}
+		r.broadcastOperatorStatus(effectiveCtxID, clientErr, "error")
+		return model.StatusUnknown, clientErr
 	}
 	if kubeclient == nil || kubeclient.KubeClient == nil {
 		if r.Log != nil {
 			r.Log.Error(ErrNilClient)
 		}
-		if r.Broadcast != nil {
-			r.Broadcast.Submit(broadcast.BroadcastMessage{
-				Source: broadcast.OperatorSyncChannel,
-				Data: operatorStatusK8sContext{
-					processing: ErrNilClient,
-					ctxID:      ctxID,
-				},
-				Type: "error",
-			})
-		}
+		r.broadcastOperatorStatus(effectiveCtxID, ErrNilClient, "error")
 		return model.StatusUnknown, ErrNilClient
 	}
 
@@ -159,16 +183,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 		if r.Log != nil {
 			r.Log.Error(err)
 		}
-		if r.Broadcast != nil {
-			r.Broadcast.Submit(broadcast.BroadcastMessage{
-				Source: broadcast.OperatorSyncChannel,
-				Data: operatorStatusK8sContext{
-					processing: err,
-					ctxID:      ctxID,
-				},
-				Type: "error",
-			})
-		}
+		r.broadcastOperatorStatus(effectiveCtxID, err, "error")
 		return model.StatusUnknown, err
 	}
 
@@ -177,16 +192,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 		if r.Log != nil {
 			r.Log.Error(err)
 		}
-		if r.Broadcast != nil {
-			r.Broadcast.Submit(broadcast.BroadcastMessage{
-				Source: broadcast.OperatorSyncChannel,
-				Data: operatorStatusK8sContext{
-					processing: err,
-					ctxID:      ctxID,
-				},
-				Type: "error",
-			})
-		}
+		r.broadcastOperatorStatus(effectiveCtxID, err, "error")
 		return model.StatusUnknown, err
 	}
 
@@ -195,16 +201,7 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 		if r.Log != nil {
 			r.Log.Info("skipping operator deployment (in disabled mode)")
 		}
-		if r.Broadcast != nil {
-			r.Broadcast.Submit(broadcast.BroadcastMessage{
-				Source: broadcast.OperatorSyncChannel,
-				Data: operatorStatusK8sContext{
-					processing: err,
-					ctxID:      ctxID,
-				},
-				Type: "error",
-			})
-		}
+		r.broadcastOperatorStatus(effectiveCtxID, err, "error")
 		return model.StatusDisabled, err
 	}
 
@@ -213,87 +210,84 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 	// directly inside the goroutine could hand SetOperatorDeployment a
 	// half-replaced context and the wrong cluster identity.
 	k8sCtx := machinectx.K8sContextSnapshot()
+	if effectiveCtxID == "" && k8sCtx.ID != "" {
+		effectiveCtxID = k8sCtx.ID
+	}
 
-	go func(del bool, kubeclient *mesherykube.Client) {
-		// SetOperatorDeployment carries the same guard the connect-time path
-		// uses, so an unresolvable chart version is refused identically here
-		// rather than being handed to Helm as an opaque chart-not-found. It also
-		// re-resolves that version first, so clicking deploy again after the
-		// chart repository recovers is a retry that can actually succeed.
-		err := machinectx.MesheryCtrlsHelper.SetOperatorDeployment(r.Config.OperatorTracker, k8sCtx, !del)
-		if err != nil {
-			if r.Log != nil {
-				r.Log.Error(err)
-			}
-			if r.Broadcast != nil {
-				r.Broadcast.Submit(broadcast.BroadcastMessage{
-					Source: broadcast.OperatorSyncChannel,
-					Data: operatorStatusK8sContext{
-						processing: err,
-						ctxID:      ctxID,
-					},
-					Type: "error",
-				})
-			}
-			return
-		}
+	// Tell operator status subscription that operation is starting.
+	r.broadcastOperatorStatus(effectiveCtxID, true, "health")
 
-		if del {
-			r.Config.OperatorTracker.Undeployed(ctxID, true)
-		} else {
-			r.Config.OperatorTracker.Undeployed(ctxID, false)
-		}
+	deployOperator := r.setOperatorDeploymentFn
+	if deployOperator == nil {
+		deployOperator = (*models.MesheryControllersHelper).SetOperatorDeployment
+	}
+	subscribeBroker := r.subscribeToBrokerFn
+	if subscribeBroker == nil {
+		subscribeBroker = model.SubscribeToBrokerForContext
+	}
 
-		if r.Log != nil {
-			r.Log.Info("Operator operation executed")
-		}
-
-		if r.Broadcast != nil {
-			r.Broadcast.Submit(broadcast.BroadcastMessage{
-				Source: broadcast.OperatorSyncChannel,
-				Data: operatorStatusK8sContext{
-					processing: false,
-					ctxID:      ctxID,
-				},
-				Type: "health",
-			})
-		}
-		if !del {
-			endpoint, err := model.SubscribeToBroker(provider, kubeclient, r.BrokerConn, connectionTrackerSingleton)
-			if r.Log != nil {
-				r.Log.Debug("Endpoint: ", endpoint)
-			}
+	go func(del bool, kubeclient *mesherykube.Client, targetCtxID string) {
+		panicked := serverutils.Guard("graphql-operator-deploy", r.Log, func() {
+			// SetOperatorDeployment carries the same guard the connect-time path
+			// uses, so an unresolvable chart version is refused identically here
+			// rather than being handed to Helm as an opaque chart-not-found. It also
+			// re-resolves that version first, so clicking deploy again after the
+			// chart repository recovers is a retry that can actually succeed.
+			err := deployOperator(machinectx.MesheryCtrlsHelper, r.Config.OperatorTracker, k8sCtx, !del)
 			if err != nil {
 				if r.Log != nil {
 					r.Log.Error(err)
 				}
-				if r.Broadcast != nil {
-					r.Broadcast.Submit(broadcast.BroadcastMessage{
-						Source: broadcast.OperatorSyncChannel,
-						Data: operatorStatusK8sContext{
-							processing: err,
-							ctxID:      ctxID,
-						},
-						Type: "health",
-					})
-				}
+				r.broadcastOperatorStatus(targetCtxID, err, "error")
 				return
 			}
-			connectionTrackerSingleton.Set(k8scontext.ID, endpoint)
+
+			// Keyed by the connection ID the next attach reads back, not ctxID: ctxID
+			// may be empty (the first context is then used) and a context ID is a
+			// credentials hash. operatorMachineCtx guarantees it is non-empty.
+			r.Config.OperatorTracker.Undeployed(k8sCtx.ConnectionID, del)
+
 			if r.Log != nil {
-				r.Log.Info("Connected to broker at:", endpoint)
-				connectionTrackerSingleton.Log(r.Log)
+				r.Log.Info("Operator operation executed")
 			}
-		}
 
-		if r.Log != nil {
-			r.Log.Info("Meshsync operation executed")
-		}
+			r.broadcastOperatorStatus(targetCtxID, false, "health")
+			if !del {
+				endpoint, err := subscribeBroker(provider, kubeclient, r.BrokerConn, connectionTrackerSingleton, targetCtxID)
+				if r.Log != nil {
+					r.Log.Debug("Endpoint: ", endpoint)
+				}
+				if err != nil {
+					if r.Log != nil {
+						r.Log.Error(err)
+					}
+					r.broadcastOperatorStatus(targetCtxID, err, "health")
+					return
+				}
+				if r.Log != nil {
+					r.Log.Info("Connected to broker at:", endpoint)
+					connectionTrackerSingleton.Log(r.Log)
+				}
+			}
 
-		// r.operatorChannel <- &model.OperatorStatus{
-		// 	Status: status,
-		// }
-	}(deleteOperator, kubeclient)
+			if r.Log != nil {
+				r.Log.Info("Meshsync operation executed")
+			}
+
+			// r.operatorChannel <- &model.OperatorStatus{
+			// 	Status: status,
+			// }
+		})
+		if panicked {
+			// The 202 already went out, so the client is polling. Surface the
+			// failure through the same channel every other error on this path
+			// uses, so the UI does not hang on StatusProcessing forever. Guard
+			// has logged the panic and stack through utils.ReportRecoveredPanic;
+			// the broadcast carries a short user-facing message rather than the
+			// raw panic value.
+			r.broadcastOperatorStatus(targetCtxID, ErrOperatorDeployPanic(targetCtxID), "error")
+		}
+	}(deleteOperator, kubeclient, effectiveCtxID)
 
 	return model.StatusProcessing, nil
 }

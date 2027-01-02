@@ -23,6 +23,15 @@ func getAdapterInformationByName(adapterName string) *models.Adapter {
 // changeAdapterStatus deploys or undeploys an adapter given its name and port.
 // It verifies adapter parameters, tracker availability, and guards logger invocations.
 func (r *Resolver) changeAdapterStatus(ctx context.Context, _ models.Provider, targetStatus model.Status, adapterName, targetPort string) (model.Status, error) {
+	// Only ENABLED and DISABLED are requests to change the adapter. Any other
+	// Status used to fall through to undeploy.
+	if err := validateTargetStatus(targetStatus); err != nil {
+		if r.Log != nil {
+			r.Log.Error(err)
+		}
+		return model.StatusUnknown, err
+	}
+
 	// not able to perform any operation when the name is not there
 	if adapterName == "" && targetPort == "" {
 		return model.StatusUnknown, ErrAdapterInsufficientInformation(fmt.Errorf("adapter name or targetport or both are missing"))
@@ -85,4 +94,13 @@ func (r *Resolver) changeAdapterStatus(ctx context.Context, _ models.Provider, t
 	}
 
 	return model.StatusProcessing, nil
+}
+
+// validateTargetStatus accepts the two statuses a status mutation can ask for:
+// ENABLED (install or deploy) and DISABLED (uninstall or undeploy).
+func validateTargetStatus(status model.Status) error {
+	if status == model.StatusEnabled || status == model.StatusDisabled {
+		return nil
+	}
+	return ErrUnsupportedTargetStatus(status)
 }

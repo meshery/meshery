@@ -57,14 +57,25 @@ mesheryctl organization list --count
 </div>
 </pre> 
 
+List only the organizations whose name contains a text
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl organization list --search [text]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --count          total number of registered orgs
-  -h, --help           help for list
-  -p, --page int       (optional) Page number of paginated results (default 1)
-  -s, --pagesize int   (optional) Number of organizations per page (default 10)
+      --count           total number of registered orgs
+  -h, --help            help for list
+  -p, --page int        (optional) Page number of paginated results (default 1)
+  -s, --pagesize int    (optional) Number of organizations per page (default 10)
+      --search string   (optional) list only the organizations whose name contains this text
 
 </div>
 </pre>

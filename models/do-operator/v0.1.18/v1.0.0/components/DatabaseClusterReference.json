@@ -1,0 +1,101 @@
+{
+  "id": "00000000-0000-0000-0000-000000000000",
+  "schemaVersion": "components.meshery.io/v1beta2",
+  "version": "v1.0.0",
+  "displayName": "Database Cluster Reference",
+  "description": "",
+  "format": "JSON",
+  "model": {
+    "id": "00000000-0000-0000-0000-000000000000",
+    "schemaVersion": "models.meshery.io/v1beta2",
+    "version": "v1.0.0",
+    "name": "do-operator",
+    "displayName": "Digital Ocean Operator",
+    "description": "DigitalOcean Kubernetes Operator model for managing DigitalOcean resources from a Kubernetes cluster.",
+    "status": "enabled",
+    "registrant": {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "name": "Github",
+      "credentialId": null,
+      "type": "registry",
+      "subType": "",
+      "kind": "github",
+      "modelReference": null,
+      "status": "discovered",
+      "owner": null,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "deletedAt": null,
+      "schemaVersion": "",
+      "styles": null,
+      "organizationId": "00000000-0000-0000-0000-000000000000"
+    },
+    "registrantId": "00000000-0000-0000-0000-000000000000",
+    "category": {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "name": "Orchestration & Management"
+    },
+    "subCategory": "Cloud Provider",
+    "metadata": {
+      "capabilities": null,
+      "isAnnotation": false,
+      "primaryColor": "#0069ff",
+      "secondaryColor": "#0069ff",
+      "shape": "circle",
+      "source_uri": "https://raw.githubusercontent.com/digitalocean/do-operator/v0.1.18/releases/do-operator-v0.1.18.yaml",
+      "styleOverrides": "",
+      "svgColor": "<svg version=\"1.1\" id=\"Layer_1\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" x=\"0px\" y=\"0px\"\n         viewBox=\"65.2 173.5 180 180\" style=\"enable-background:new 65.2 173.5 180 180;\" xml:space=\"preserve\">\n<style type=\"text/css\">\n        .st0{fill:#0080FF;}\n</style>\n<g id=\"XMLID_229_\">\n        <g id=\"XMLID_690_\">\n                <g id=\"XMLID_691_\">\n                        <g>\n                                <g id=\"XMLID_44_\">\n                                        <g id=\"XMLID_48_\">\n                                                <path id=\"XMLID_49_\" class=\"st0\" d=\"M155.2,351.7v-34.2c36.2,0,64.3-35.9,50.4-74c-5.1-14.1-16.4-25.4-30.5-30.5\n                                                        c-38.1-13.8-74,14.2-74,50.4l0,0H67c0-57.7,55.8-102.7,116.3-83.8c26.4,8.3,47.5,29.3,55.7,55.7\n                                                        C257.9,295.9,213,351.7,155.2,351.7z\"/>\n                                        </g>\n                                        <polygon id=\"XMLID_47_\" class=\"st0\" points=\"155.3,317.6 121.3,317.6 121.3,283.6 121.3,283.6 155.3,283.6 155.3,283.6                                         \n                                                \"/>\n                                        <polygon id=\"XMLID_46_\" class=\"st0\" points=\"121.3,343.8 95.1,343.8 95.1,343.8 95.1,317.6 121.3,317.6                                         \"/>\n                                        <path id=\"XMLID_45_\" class=\"st0\" d=\"M95.1,317.6H73.2l0,0v-21.9l0,0h21.9l0,0V317.6z\"/>\n                                </g>\n                        </g>\n                </g>\n        </g>\n</g>\n</svg>\n",
+      "svgComplete": "",
+      "svgWhite": "<svg version=\"1.1\" id=\"Layer_1\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" x=\"0px\" y=\"0px\"\n         viewBox=\"67 175.2 176.4 176.5\" style=\"enable-background:new 67 175.2 176.4 176.5;\" xml:space=\"preserve\">\n<style type=\"text/css\">\n        .st0{fill:#FFFFFF;}\n</style>\n<g id=\"XMLID_229_\">\n        <g id=\"XMLID_690_\">\n                <g id=\"XMLID_691_\">\n                        <g>\n                                <g id=\"XMLID_44_\">\n                                        <g id=\"XMLID_48_\">\n                                                <path id=\"XMLID_49_\" class=\"st0\" d=\"M155.2,351.7v-34.2c36.2,0,64.3-35.9,50.4-74c-5.1-14.1-16.4-25.4-30.5-30.5\n                                                        c-38.1-13.8-74,14.2-74,50.4l0,0H67c0-57.7,55.8-102.7,116.3-83.8c26.4,8.3,47.5,29.3,55.7,55.7\n                                                        C257.9,295.9,213,351.7,155.2,351.7z\"/>\n                                        </g>\n                                        <polygon id=\"XMLID_47_\" class=\"st0\" points=\"155.3,317.6 121.3,317.6 121.3,283.6 121.3,283.6 155.3,283.6 155.3,283.6                                         \n                                                \"/>\n                                        <polygon id=\"XMLID_46_\" class=\"st0\" points=\"121.3,343.8 95.1,343.8 95.1,343.8 95.1,317.6 121.3,317.6                                         \"/>\n                                        <path id=\"XMLID_45_\" class=\"st0\" d=\"M95.1,317.6H73.2l0,0v-21.9l0,0h21.9l0,0V317.6z\"/>\n                                </g>\n                        </g>\n                </g>\n        </g>\n</g>\n</svg>\n"
+    },
+    "model": {
+      "version": "v0.1.18"
+    },
+    "componentsCount": 0,
+    "relationshipsCount": 0,
+    "createdAt": "0001-01-01T00:00:00Z",
+    "updatedAt": "0001-01-01T00:00:00Z",
+    "components": null,
+    "relationships": null
+  },
+  "modelReference": {
+    "displayName": "",
+    "id": "00000000-0000-0000-0000-000000000000",
+    "model": {
+      "version": ""
+    },
+    "name": "",
+    "registrant": {
+      "kind": ""
+    },
+    "version": ""
+  },
+  "styles": {
+    "primaryColor": "#0069ff",
+    "secondaryColor": "#0069ff",
+    "shape": "circle",
+    "svgColor": "<svg version=\"1.1\" id=\"Layer_1\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" x=\"0px\" y=\"0px\"\n         viewBox=\"65.2 173.5 180 180\" style=\"enable-background:new 65.2 173.5 180 180;\" xml:space=\"preserve\">\n<style type=\"text/css\">\n        .st0{fill:#0080FF;}\n</style>\n<g id=\"XMLID_229_\">\n        <g id=\"XMLID_690_\">\n                <g id=\"XMLID_691_\">\n                        <g>\n                                <g id=\"XMLID_44_\">\n                                        <g id=\"XMLID_48_\">\n                                                <path id=\"XMLID_49_\" class=\"st0\" d=\"M155.2,351.7v-34.2c36.2,0,64.3-35.9,50.4-74c-5.1-14.1-16.4-25.4-30.5-30.5\n                                                        c-38.1-13.8-74,14.2-74,50.4l0,0H67c0-57.7,55.8-102.7,116.3-83.8c26.4,8.3,47.5,29.3,55.7,55.7\n                                                        C257.9,295.9,213,351.7,155.2,351.7z\"/>\n                                        </g>\n                                        <polygon id=\"XMLID_47_\" class=\"st0\" points=\"155.3,317.6 121.3,317.6 121.3,283.6 121.3,283.6 155.3,283.6 155.3,283.6                                         \n                                                \"/>\n                                        <polygon id=\"XMLID_46_\" class=\"st0\" points=\"121.3,343.8 95.1,343.8 95.1,343.8 95.1,317.6 121.3,317.6                                         \"/>\n                                        <path id=\"XMLID_45_\" class=\"st0\" d=\"M95.1,317.6H73.2l0,0v-21.9l0,0h21.9l0,0V317.6z\"/>\n                                </g>\n                        </g>\n                </g>\n        </g>\n</g>\n</svg>\n",
+    "svgComplete": "",
+    "svgWhite": "<svg version=\"1.1\" id=\"Layer_1\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" x=\"0px\" y=\"0px\"\n         viewBox=\"67 175.2 176.4 176.5\" style=\"enable-background:new 67 175.2 176.4 176.5;\" xml:space=\"preserve\">\n<style type=\"text/css\">\n        .st0{fill:#FFFFFF;}\n</style>\n<g id=\"XMLID_229_\">\n        <g id=\"XMLID_690_\">\n                <g id=\"XMLID_691_\">\n                        <g>\n                                <g id=\"XMLID_44_\">\n                                        <g id=\"XMLID_48_\">\n                                                <path id=\"XMLID_49_\" class=\"st0\" d=\"M155.2,351.7v-34.2c36.2,0,64.3-35.9,50.4-74c-5.1-14.1-16.4-25.4-30.5-30.5\n                                                        c-38.1-13.8-74,14.2-74,50.4l0,0H67c0-57.7,55.8-102.7,116.3-83.8c26.4,8.3,47.5,29.3,55.7,55.7\n                                                        C257.9,295.9,213,351.7,155.2,351.7z\"/>\n                                        </g>\n                                        <polygon id=\"XMLID_47_\" class=\"st0\" points=\"155.3,317.6 121.3,317.6 121.3,283.6 121.3,283.6 155.3,283.6 155.3,283.6                                         \n                                                \"/>\n                                        <polygon id=\"XMLID_46_\" class=\"st0\" points=\"121.3,343.8 95.1,343.8 95.1,343.8 95.1,317.6 121.3,317.6                                         \"/>\n                                        <path id=\"XMLID_45_\" class=\"st0\" d=\"M95.1,317.6H73.2l0,0v-21.9l0,0h21.9l0,0V317.6z\"/>\n                                </g>\n                        </g>\n                </g>\n        </g>\n</g>\n</svg>\n"
+  },
+  "capabilities": null,
+  "status": "enabled",
+  "metadata": {
+    "configurationUISchema": "",
+    "genealogy": "",
+    "instanceDetails": null,
+    "isAnnotation": false,
+    "isNamespaced": true,
+    "published": false,
+    "source_uri": "https://raw.githubusercontent.com/digitalocean/do-operator/v0.1.18/releases/do-operator-v0.1.18.yaml"
+  },
+  "configuration": null,
+  "component": {
+    "version": "databases.digitalocean.com/v1alpha1",
+    "kind": "DatabaseClusterReference",
+    "schema": "{\n \"description\": \"DatabaseClusterReference is the Schema for the databaseclusterreferences API\",\n \"properties\": {\n  \"spec\": {\n   \"description\": \"DatabaseClusterReferenceSpec defines the desired state of DatabaseClusterReference\",\n   \"properties\": {\n    \"uuid\": {\n     \"description\": \"UUID is the UUID of an existing database.\",\n     \"type\": \"string\"\n    }\n   },\n   \"required\": [\n    \"uuid\"\n   ],\n   \"type\": \"object\"\n  }\n },\n \"title\": \"Database Cluster Reference\",\n \"type\": \"object\"\n}"
+  },
+  "createdAt": "0001-01-01T00:00:00Z",
+  "updatedAt": "0001-01-01T00:00:00Z",
+  "deletedAt": null
+}

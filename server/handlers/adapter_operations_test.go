@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meshery/meshery/server/meshes"
@@ -14,7 +15,7 @@ func TestAdapterOperationOwners(t *testing.T) {
 	now := time.Now()
 	owners.now = func() time.Time { return now }
 
-	owners.record("op-1", "alice")
+	owners.record("op-1", adapterOperationOwner{userID: "alice"})
 
 	if !owners.ownedBy("op-1", "alice") {
 		t.Error("expected op-1 to belong to alice")
@@ -31,23 +32,46 @@ func TestAdapterOperationOwners(t *testing.T) {
 		t.Error("expected a forgotten operation to belong to nobody")
 	}
 
-	owners.record("op-2", "alice")
+	owners.record("op-2", adapterOperationOwner{userID: "alice"})
 	now = now.Add(adapterOperationOwnerTTL + time.Minute)
 	if owners.ownedBy("op-2", "alice") {
 		t.Error("expected an expired operation to belong to nobody")
 	}
 
-	owners.record("op-3", "bob")
+	owners.record("op-3", adapterOperationOwner{userID: "bob"})
 	if _, ok := owners.owners["op-2"]; ok {
 		t.Error("expected recording an operation to drop expired ones")
 	}
+}
+
+// TestAdapterOperationOwnersExpire verifies that an operation's owner, and so
+// the user's token, doesn't stay in memory when no other operation follows.
+func TestAdapterOperationOwnersExpire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		owners := newAdapterOperationOwners()
+		stored := func() int {
+			owners.mu.Lock()
+			defer owners.mu.Unlock()
+			return len(owners.owners)
+		}
+
+		owners.record("op", adapterOperationOwner{userID: "alice", token: "token"})
+		time.Sleep(adapterOperationOwnerTTL - time.Minute)
+		if stored() != 1 {
+			t.Fatal("the owner was dropped too early")
+		}
+		time.Sleep(2 * time.Minute)
+		if stored() != 0 {
+			t.Fatal("the owner is still in memory after it expired")
+		}
+	})
 }
 
 // TestAdapterOperationOwnersNil verifies that a handler built without the
 // tracker drops operation events instead of panicking.
 func TestAdapterOperationOwnersNil(t *testing.T) {
 	var owners *adapterOperationOwners
-	owners.record("op-1", "alice")
+	owners.record("op-1", adapterOperationOwner{userID: "alice"})
 	owners.forget("op-1")
 	if owners.ownedBy("op-1", "alice") {
 		t.Error("expected no operation to belong to anyone without a tracker")
@@ -58,7 +82,7 @@ func TestAdapterOperationOwnersNil(t *testing.T) {
 // their own operations, plus events that aren't tied to an operation.
 func TestForwardAdapterEvent(t *testing.T) {
 	owners := newAdapterOperationOwners()
-	owners.record("alice-op", "alice")
+	owners.record("alice-op", adapterOperationOwner{userID: "alice"})
 
 	tests := []struct {
 		name        string

@@ -36,7 +36,7 @@ See [Cloud Native Performance](https://smp-spec.io) for the full description of 
 
 ## Comparing results
 
-Meshery runs statistical analysis when each test finishes and presents latency as a histogram with percentile buckets, alongside throughput. Select two or more results of a profile and choose **Compare selected** to compare their latency and throughput. See [Interpreting Performance Test Results]({{< ref "guides/performance-management/interpreting-performance-test-results/index.md" >}}).
+See how to [compare results across runs]({{< ref "guides/performance-management/interpreting-performance-test-results/index.md#compare-results" >}}).
 
 ## Infrastructure metrics alongside results
 

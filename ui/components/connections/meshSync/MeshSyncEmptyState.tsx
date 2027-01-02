@@ -122,7 +122,11 @@ const MeshSyncEmptyState = () => {
               clusters. You can also upload your kubeconfig in Connections.
             </li>
             <Box>
-              <img src={AddKubeconfig?.src} style={{ maxWidth: '100%' }} />
+              <img
+                src={AddKubeconfig?.src}
+                style={{ maxWidth: '100%' }}
+                alt="Add Kubernetes connections by importing your kubeconfig"
+              />
             </Box>
             <li>
               <strong>Deploy Meshery Operator</strong> - Ensure your deployment mode is Operator and
@@ -136,7 +140,7 @@ const MeshSyncEmptyState = () => {
               <img
                 src={SwitchClusters?.src}
                 style={{ maxWidth: '100%' }}
-                alt="Add Kubernetes connections by importing your kubeconfig"
+                alt="Select a cluster with the Cluster Switcher in the navigation bar"
               />
             </Box>
           </StepList>

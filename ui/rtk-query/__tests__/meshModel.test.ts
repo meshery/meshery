@@ -1,5 +1,20 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach, afterAll } from 'vitest';
+import { configureStore } from '@reduxjs/toolkit';
 import { mesheryApiPath } from '../index';
+
+const { previousEndpointPrefix } = vi.hoisted(() => {
+  const previous = process.env.RTK_MESHERY_ENDPOINT_PREFIX;
+  process.env.RTK_MESHERY_ENDPOINT_PREFIX = 'http://localhost';
+  return { previousEndpointPrefix: previous };
+});
+
+afterAll(() => {
+  if (previousEndpointPrefix === undefined) {
+    delete process.env.RTK_MESHERY_ENDPOINT_PREFIX;
+  } else {
+    process.env.RTK_MESHERY_ENDPOINT_PREFIX = previousEndpointPrefix;
+  }
+});
 
 // meshModel.ts imports from ../utils which depends on ../../store. Mock the
 // store before the module graph is touched so we can import the helpers.
@@ -214,5 +229,82 @@ describe('meshModel – HTTP contracts', () => {
 
     const resp = await fetch(mesheryApiPath('registry/models'));
     expect(resp.ok).toBe(false);
+  });
+});
+
+describe('meshModel appendInvalidatesTags', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('invalidates both Registry_Registry and Connection_API_ConnectionDefinitions for registerRegistryEntities and updateRegistryEntityStatus', async () => {
+    const { api } = await import('../index');
+    await import('../meshModel');
+
+    const consumerApi = api.injectEndpoints({
+      endpoints: (builder) => ({
+        testRegistryConsumer: builder.query({
+          query: () => '/api/test/registry-consumer',
+          providesTags: ['Registry_Registry'],
+        }),
+        testConnectionDefsConsumer: builder.query({
+          query: () => '/api/test/conn-defs-consumer',
+          providesTags: ['Connection_API_ConnectionDefinitions'],
+        }),
+      }),
+    });
+
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const store = configureStore({
+      reducer: { [api.reducerPath]: api.reducer },
+      middleware: (getDefault) => getDefault().concat(api.middleware),
+    });
+
+    const regSub = store.dispatch(consumerApi.endpoints.testRegistryConsumer.initiate(undefined));
+    const connSub = store.dispatch(
+      consumerApi.endpoints.testConnectionDefsConsumer.initiate(undefined),
+    );
+    await Promise.all([regSub, connSub]);
+    const callsBeforeRegister = fetchMock.mock.calls.length;
+
+    await store.dispatch(api.endpoints.registerRegistryEntities.initiate({ body: {} })).unwrap();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const callsAfterRegister = fetchMock.mock.calls.slice(callsBeforeRegister);
+    const urlsAfterRegister = callsAfterRegister.map(([req]) =>
+      typeof req === 'string' ? req : (req as Request).url,
+    );
+    expect(urlsAfterRegister.some((u) => u.includes('/api/test/registry-consumer'))).toBe(true);
+    expect(urlsAfterRegister.some((u) => u.includes('/api/test/conn-defs-consumer'))).toBe(true);
+
+    const callsBeforeStatus = fetchMock.mock.calls.length;
+    await store
+      .dispatch(
+        api.endpoints.updateRegistryEntityStatus.initiate({
+          entityType: 'components',
+          updateEntityStatusRequestBody: {},
+        }),
+      )
+      .unwrap();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const urlsAfterStatus = fetchMock.mock.calls
+      .slice(callsBeforeStatus)
+      .map(([req]) => (typeof req === 'string' ? req : (req as Request).url));
+    expect(urlsAfterStatus.some((u) => u.includes('/api/test/registry-consumer'))).toBe(true);
+    expect(urlsAfterStatus.some((u) => u.includes('/api/test/conn-defs-consumer'))).toBe(true);
+
+    regSub.unsubscribe();
+    connSub.unsubscribe();
   });
 });

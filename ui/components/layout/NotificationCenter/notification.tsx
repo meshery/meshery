@@ -58,6 +58,7 @@ import { getDesignEventErrorSummary, isMeshkitErrorCode } from './formatters/des
 import { eventErrorCode, eventErrorReferenceUrl } from './formatters/event_error';
 import { ConditionBadges, ConditionSummary, getEventCondition } from './formatters/condition';
 import { useDispatch } from 'react-redux';
+import { useIsDeletingAllNotifications } from './deleteAllNotifications';
 
 export const eventPreventDefault = (e) => {
   e.preventDefault();
@@ -81,7 +82,7 @@ const AvatarStack = ({ avatars, direction }) => {
       }}
     >
       {avatars.map((avatar, index) => (
-        <CustomTooltip title={avatar.name} placement="top" key={index}>
+        <CustomTooltip title={avatar.tooltip || avatar.name} placement="top" key={index}>
           <Box
             sx={{
               zIndex: avatars.length - index,
@@ -99,6 +100,9 @@ const AvatarStack = ({ avatars, direction }) => {
 const BasicMenu = ({ event }) => {
   const [anchorEl, setAnchorEl] = React.useState(null);
   const open = Boolean(anchorEl);
+  // Every notification renders its own menu, so the ids must be unique per instance.
+  const menuId = React.useId();
+  const buttonId = `${menuId}-button`;
 
   const handleClick = (event) => {
     event.stopPropagation();
@@ -122,8 +126,9 @@ const BasicMenu = ({ event }) => {
   return (
     <div className="mui-fixed" onClick={(e) => e.stopPropagation()}>
       <IconButton
-        id="basic-button"
-        aria-controls={open ? 'basic-menu' : undefined}
+        id={buttonId}
+        aria-label="Notification actions"
+        aria-controls={open ? menuId : undefined}
         aria-haspopup="true"
         aria-expanded={open ? 'true' : undefined}
         onClick={handleClick}
@@ -131,6 +136,7 @@ const BasicMenu = ({ event }) => {
         <MoreVertIcon />
       </IconButton>
       <Popover
+        id={menuId}
         open={open}
         anchorEl={anchorEl}
         onClose={handleClose}
@@ -216,14 +222,16 @@ const BasicMenu = ({ event }) => {
 export const DeleteEvent = ({ event }) => {
   const theme = useTheme();
   const [deleteEventMutation] = useDeleteEventMutation();
+  const isDeletingAll = useIsDeletingAllNotifications();
 
   const handleDelete = (e) => {
     e.stopPropagation();
+    if (isDeletingAll) return;
     deleteEventMutation({ id: event.id });
   };
   return (
     <OptionList>
-      <ListButton onClick={handleDelete}>
+      <ListButton onClick={handleDelete} disabled={isDeletingAll}>
         <DeleteIcon {...iconMedium} fill={theme.palette.icon.secondary} />
         <Typography variant="body1" sx={{ marginLeft: '0.5rem' }}>
           {' '}
@@ -296,8 +304,8 @@ export const getErrorCodesFromEvent = (event) => {
 };
 export const Notification = ({ event_id }) => {
   const event = useSelector((state) => selectEventById(state, event_id));
-  const isVisible = useSelector((state) => selectIsEventVisible(state, event.id));
-  const severityStyles = SEVERITY_STYLE[event.severity] || SEVERITY_STYLE[SEVERITY.INFO];
+  const isVisible = useSelector((state) => selectIsEventVisible(state, event?.id));
+  const severityStyles = SEVERITY_STYLE[event?.severity] || SEVERITY_STYLE[SEVERITY.INFO];
   const eventStyle = SEVERITY_STYLE[event?.severity] || {};
   const notificationColor = severityStyles?.color;
   const theme = useTheme();
@@ -310,7 +318,14 @@ export const Notification = ({ event_id }) => {
 
   const uiConfig = useSelector((state) => state.events.ui);
 
-  const { data: user } = useGetUserByIdQuery(event.userID);
+  // MeshKit's events.Event names the acting user `owner` and the Meshery
+  // instance `systemId` (schemas v1beta3 Event); `userID` / `systemID` were
+  // the spellings of an older MeshKit and are never sent.
+  const { data: user } = useGetUserByIdQuery(event?.owner);
+
+  if (!event) {
+    return null;
+  }
 
   const userName = `${user?.firstName || ''} ${user?.lastName || ''}`;
   const userAvatarUrl = user?.avatarUrl || '';
@@ -326,15 +341,15 @@ export const Notification = ({ event_id }) => {
   };
 
   const eventActors = [
-    ...(event.userID && user
+    ...(event.owner && user
       ? [{ name: userName, avatarUrl: userAvatarUrl, tooltip: userName }]
       : []),
-    ...(event.systemID
+    ...(event.systemId
       ? [
           {
             name: 'Meshery',
             avatarUrl: '/static/img/meshery-logo/meshery-logo.png',
-            tooltip: `System ID: ${event.systemID}`,
+            tooltip: `System ID: ${event.systemId}`,
           },
         ]
       : []),

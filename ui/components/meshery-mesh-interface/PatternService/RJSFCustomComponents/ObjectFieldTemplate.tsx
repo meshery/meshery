@@ -67,10 +67,10 @@ const ObjectFieldTemplate = ({
   // If the parent type is an `array`, then expand the current object.
   const [show, setShow] = React.useState(uiSchema['ui:options']?.expand || false);
   properties.forEach((property, index) => {
-    if (schema.properties[property.name].type) {
-      properties[index].type = schema.properties[property.name].type;
-      properties[index].__additional_property =
-        schema.properties[property.name]?.__additional_property || false;
+    const propertySchema = schema?.properties?.[property.name];
+    if (propertySchema?.type) {
+      properties[index].type = propertySchema.type;
+      properties[index].__additional_property = propertySchema?.__additional_property || false;
     }
   });
   const safeTitleStr = safeStringTitle(additional ? 'Value' : (uiSchema['ui:title'] ?? title));
@@ -79,10 +79,21 @@ const ObjectFieldTemplate = ({
 
   const CustomTitleField = ({ title: titleProp, id, description: descProp, properties }) => {
     const titleStr = safeStringTitle(titleProp ?? safeTitleStr);
+    const fieldName = titleStr || 'field';
+    const descriptionText = safeStringTitle(descProp ?? safeDescriptionStr);
+    const errorText = safeStringTitle(Array.isArray(rawErrors) ? rawErrors.join('; ') : rawErrors);
     return (
       <Box sx={{ mb: 1, mt: 1 }} id={id}>
         <CssBaseline />
-        <Grid2 container size="grow" sx={{ justifyContent: 'flex-start', alignItems: 'center' }}>
+        <Grid2
+          container
+          sx={{
+            width: '100%',
+            minWidth: 0,
+            justifyContent: 'flex-start',
+            alignItems: 'center',
+          }}
+        >
           {canExpand(schema, uiSchema, formData) ? (
             <Grid2
               onClick={() => {
@@ -91,6 +102,7 @@ const ObjectFieldTemplate = ({
             >
               <IconButton
                 className="object-property-expand"
+                aria-label="Add property"
                 onClick={typeof onAddProperty === 'function' ? onAddProperty : undefined}
                 disabled={disabled || readonly}
               >
@@ -108,7 +120,12 @@ const ObjectFieldTemplate = ({
           ) : (
             Object.keys(properties).length > 0 && (
               <Grid2>
-                <IconButton className="object-property-expand" onClick={() => setShow(!show)}>
+                <IconButton
+                  className="object-property-expand"
+                  aria-label={show ? 'Collapse section' : 'Expand section'}
+                  aria-expanded={show}
+                  onClick={() => setShow(!show)}
+                >
                   {show ? (
                     <ExpandLessIcon style={iconMedium} fill="gray" />
                   ) : (
@@ -120,9 +137,10 @@ const ObjectFieldTemplate = ({
           )}
 
           <Grid2
-            style={{
+            sx={{
               marginBottom: '0.5rem',
               marginTop: '0.5rem',
+              minWidth: 0,
             }}
           >
             <Typography
@@ -131,13 +149,13 @@ const ObjectFieldTemplate = ({
             >
               {titleStr ? titleStr.charAt(0).toUpperCase() + titleStr.slice(1) : ''}{' '}
             </Typography>
-            {safeStringTitle(descProp ?? safeDescriptionStr) && (
-              <CustomTextTooltip title={safeStringTitle(descProp ?? safeDescriptionStr)}>
+            {descriptionText && (
+              <CustomTextTooltip title={descriptionText} describeChild>
                 <IconButton
                   disableTouchRipple="true"
                   disableRipple="true"
-                  component="span"
                   size="small"
+                  aria-label={`Help for ${fieldName}: ${descriptionText}`}
                 >
                   <HelpOutlineIcon
                     width="16px"
@@ -149,15 +167,12 @@ const ObjectFieldTemplate = ({
               </CustomTextTooltip>
             )}
             {!hideError && rawErrors.length !== 0 && (
-              <CustomTextTooltip
-                bgColor={theme.palette.error.main}
-                title={safeStringTitle(Array.isArray(rawErrors) ? rawErrors.join('  ') : rawErrors)}
-              >
+              <CustomTextTooltip bgColor={theme.palette.error.main} title={errorText} describeChild>
                 <IconButton
                   disableTouchRipple="true"
                   disableRipple="true"
-                  component="span"
                   size="small"
+                  aria-label={`Validation errors for ${fieldName}: ${errorText}`}
                 >
                   <ErrorOutlineIcon
                     width="16px"
@@ -178,12 +193,12 @@ const ObjectFieldTemplate = ({
     <Grid2
       container={true}
       spacing={2}
-      size="grow"
       sx={{
-        padding: '0.5rem',
-        minWidth: 0,
+        padding: { xs: '0.5rem 0.25rem', sm: '0.5rem' },
         width: '100%',
+        minWidth: 0,
         margin: '0px',
+        boxSizing: 'border-box',
         ...(Object.keys(properties).length === 0 || schema['$schema']
           ? { border: 'none', ...(uiSchema['styles'] || {}) }
           : uiSchema['styles']),
@@ -193,6 +208,8 @@ const ObjectFieldTemplate = ({
         return element.hidden ? (
           element.content
         ) : (
+          // Use index so renaming an additional property (which mutates element.name)
+          // does not remount the row and drop input focus or local state.
           <Grid2 size={calculateGrid(element)} key={index} sx={{ minWidth: 0 }}>
             {element.content}
           </Grid2>

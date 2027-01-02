@@ -1,0 +1,45 @@
+name: API Contract Tests
+
+# Checks the server's real responses against docs/data/openapi.yml. The Go unit
+# test job does not run on changes to the spec, so this workflow also covers
+# pull requests that only update that document.
+on:
+  push:
+    branches:
+      - "master"
+    paths:
+      - "server/**.go"
+      - "server/internal/apicontract/**"
+      - "docs/data/openapi.yml"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/api-contract-tests.yml"
+  pull_request:
+    branches:
+      - "master"
+    paths:
+      - "server/**.go"
+      - "server/internal/apicontract/**"
+      - "docs/data/openapi.yml"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/api-contract-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  api-contract-tests:
+    name: API contract tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v6
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Run API contract tests
+        run: go test -count=1 ./server/internal/apicontract

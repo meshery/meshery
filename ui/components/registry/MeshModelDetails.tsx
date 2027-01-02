@@ -22,6 +22,7 @@ import {
 import _ from 'lodash';
 import { JustifyAndAlignCenter } from './MeshModel.style';
 import { reactJsonTheme } from './helper';
+import { useNotificationHandlers } from '@/utils/hooks/useNotification';
 import { Accordion, AccordionDetails, AccordionSummary, styled } from '@sistent/sistent';
 import dynamic from 'next/dynamic';
 
@@ -34,6 +35,33 @@ import { iconSmall } from 'css/icons.styles';
 const ReactJson = dynamic(() => import('@microlink/react-json-view'), { ssr: false });
 
 const ExportAvailable = true;
+
+/**
+ * Safely extracts `description` from a component's serialized JSON schema
+ * (or pre-parsed schema object), returning `undefined` for empty,
+ * whitespace-only, missing, null, non-object, or malformed values.
+ */
+export const extractSchemaDescription = (rawSchema: unknown): string | undefined => {
+  let parsed: unknown = rawSchema;
+  if (typeof rawSchema === 'string') {
+    const trimmed = rawSchema.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return undefined;
+    }
+  }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const { description } = parsed as { description?: unknown };
+    if (typeof description === 'string' && description.trim() !== '') {
+      return description;
+    }
+  }
+  return undefined;
+};
 
 type KeyValueProps = { property: string; value: string | number | string[] | null | undefined };
 const KeyValue = ({ property, value }: KeyValueProps) => {
@@ -289,6 +317,11 @@ const ComponentContents = ({ componentDef }: { componentDef: any }) => {
   const orderRight = ['registrant', 'duplicates'];
   const orderdMetadataRight = reorderObjectProperties(metaDataRight, orderRight);
 
+  const description =
+    extractSchemaDescription(componentData?.component?.schema) ||
+    componentData?.description ||
+    undefined;
+
   return (
     <>
       {isSuccess && componentData ? (
@@ -299,7 +332,7 @@ const ComponentContents = ({ componentDef }: { componentDef: any }) => {
               iconSrc={componentData?.styles?.svgColor}
             />
           </div>
-          <Description description={JSON.parse(componentData?.component?.schema)?.description} />
+          <Description description={description} />
           <RenderContents
             metaDataLeft={metaDataLeft}
             metaDataRight={metaDataRight}
@@ -430,13 +463,21 @@ const Description = ({ description }: { description?: string }) => {
   );
 };
 
-const TitleWithImg = ({ displayName, iconSrc }: { displayName?: string; iconSrc?: string }) => {
+export const TitleWithImg = ({
+  displayName,
+  iconSrc,
+}: {
+  displayName?: string;
+  iconSrc?: string;
+}) => {
   const normalizedIconSrc = normalizeStaticImagePath(iconSrc);
   return (
     <div style={{ display: 'flex', alignItems: 'center' }}>
       {normalizedIconSrc && (
+        // Decorative: the display name is right beside it.
         <img
           src={normalizedIconSrc}
+          alt=""
           height="32px"
           width="32px"
           style={{ objectFit: 'contain', marginRight: '0.6rem' }}
@@ -450,6 +491,7 @@ const TitleWithImg = ({ displayName, iconSrc }: { displayName?: string; iconSrc?
 const StatusChip = ({ entityData, entityType }: { entityData: any; entityType: string }) => {
   const nextStatus = Object.values(REGISTRY_ITEM_STATES);
   const [updateEntityStatus] = useUpdateEntityStatusMutation();
+  const { notifyApiError } = useNotificationHandlers();
   const { data: modelData, isSuccess } = useGetMeshModelsQuery({
     params: {
       id: entityData.model.id,
@@ -458,8 +500,8 @@ const StatusChip = ({ entityData, entityType }: { entityData: any; entityType: s
   });
 
   const data = modelData?.models?.find((model) => model.id === entityData.id);
-  const handleStatusChange = (e) => {
-    updateEntityStatus({
+  const handleStatusChange = async (e) => {
+    const { error } = await updateEntityStatus({
       entityType: _.toLower(entityType),
       body: {
         id: data?.id || entityData.id,
@@ -467,6 +509,9 @@ const StatusChip = ({ entityData, entityType }: { entityData: any; entityType: s
         displayname: entityData.displayName,
       },
     });
+    if (error) {
+      notifyApiError(error, 'Failed to update the status');
+    }
   };
 
   // const icons = {

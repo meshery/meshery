@@ -2,6 +2,8 @@ package registry
 
 import (
 	"fmt"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/meshery/meshkit/errors"
@@ -22,30 +24,60 @@ var (
 	ErrPurgeReadModelsDirCode    = "mesheryctl-1250"
 	ErrPurgeRemoveCode           = "mesheryctl-1251"
 	ErrPurgeUnsafePathCode       = "mesheryctl-1252"
+	ErrRegistryInitCode          = "mesheryctl-1277"
+	ErrGeneratePrerequisitesCode = "mesheryctl-1278"
+	ErrSheetCredentialCode       = "mesheryctl-1290"
+	ErrReadModelVersionsCode     = "mesheryctl-1313"
+	ErrReadModelFilesCode        = "mesheryctl-1314"
+	ErrWriteRelationshipsCode    = "mesheryctl-1315"
+	ErrIncompleteVersionCode     = "mesheryctl-1316"
 )
 
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func ErrGeneratePrerequisites(err error, cause string) error {
+	meshErr := errors.New(ErrGeneratePrerequisitesCode, errors.Alert,
+		[]string{"Prerequisite check failed for registry generate"},
+		[]string{errString(err)},
+		[]string{"Prerequisites to run registry generate were not met"},
+		[]string{
+			"Ensure the command is executed from the root of a cloned fork of https://github.com/meshery/meshery",
+			"Check your git remote configuration with 'git remote -v'",
+			"Navigate to the root directory of your Meshery fork before running this command",
+		})
+	if cause != "" {
+		meshErr.ProbableCause = []string{cause}
+	}
+	return meshErr
+}
+
 func ErrUpdateRegistry(err error, path string) error {
-	return errors.New(ErrUpdateRegistryCode, errors.Alert, []string{"error updating registry at ", path}, []string{err.Error()}, []string{"Provided spreadsheet ID is incorrect", "Provided credential is incorrect"}, []string{"Ensure correct spreadsheet ID is provided", "Ensure correct credential is used"})
+	return errors.New(ErrUpdateRegistryCode, errors.Alert, []string{"error updating registry at ", path}, []string{errString(err)}, []string{"Provided spreadsheet ID is incorrect", "Provided credential is incorrect"}, []string{"Ensure correct spreadsheet ID is provided", "Ensure correct credential is used"})
 }
 
 func ErrGenerateModel(err error, modelName string) error {
-	return errors.New(ErrGenerateModelCode, errors.Alert, []string{fmt.Sprintf("error generating model: %s", modelName)}, []string{fmt.Sprintf("Error generating model: %s\n %s", modelName, err.Error())}, []string{"Registrant used for the model is not supported", "Verify the model's source URL.", "Failed to create a local directory in the filesystem for this model."}, []string{"Ensure that each kind of registrant used is a supported kind.", "Ensure correct model source URL is provided and properly formatted.", "Ensure sufficient permissions to allow creation of model directory."})
+	return errors.New(ErrGenerateModelCode, errors.Alert, []string{fmt.Sprintf("error generating model: %s", modelName)}, []string{fmt.Sprintf("Error generating model: %s\n %s", modelName, errString(err))}, []string{"Registrant used for the model is not supported", "Verify the model's source URL.", "Failed to create a local directory in the filesystem for this model."}, []string{"Ensure that each kind of registrant used is a supported kind.", "Ensure correct model source URL is provided and properly formatted.", "Ensure sufficient permissions to allow creation of model directory."})
 }
 
 func ErrGenerateComponent(err error, modelName, compName string) error {
-	return errors.New(ErrGenerateComponentCode, errors.Alert, []string{"Error generating component", fmt.Sprintf("component %s of model %s", compName, modelName)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrGenerateComponentCode, errors.Alert, []string{"Error generating component", fmt.Sprintf("component %s of model %s", compName, modelName)}, []string{errString(err)}, []string{}, []string{})
 }
 
 func ErrUpdateModel(err error, modelName string) error {
-	return errors.New(ErrUpdateModelCode, errors.Alert, []string{"error updating model ", modelName}, []string{err.Error()}, []string{"Model does not exist"}, []string{"Ensure existence of model, check for typo in model name"})
+	return errors.New(ErrUpdateModelCode, errors.Alert, []string{"error updating model ", modelName}, []string{errString(err)}, []string{"Model does not exist"}, []string{"Ensure existence of model, check for typo in model name"})
 }
 
 func ErrUpdateComponent(err error, modelName, compName string) error {
-	return errors.New(ErrUpdateComponentCode, errors.Alert, []string{fmt.Sprintf("error updating component %s of model %s ", compName, modelName)}, []string{err.Error()}, []string{"Component does not exist", "Component definition is corrupted"}, []string{"Ensure existence of component, check for typo in component name", "Regenerate corrupted component"})
+	return errors.New(ErrUpdateComponentCode, errors.Alert, []string{fmt.Sprintf("error updating component %s of model %s ", compName, modelName)}, []string{errString(err)}, []string{"Component does not exist", "Component definition is corrupted"}, []string{"Ensure existence of component, check for typo in component name", "Regenerate corrupted component"})
 }
 
 func ErrParsingSheet(err error, obj string) error {
-	return errors.New(ErrParsingSheetCode, errors.Alert, []string{fmt.Sprintf("error parsing %s sheet", obj)}, []string{fmt.Sprintf("while parsing the %s sheet encountered an error: %s", obj, err)}, []string{"provided sheet id for %s might be incorrect"}, []string{"ensure the sheet id is correct"})
+	return errors.New(ErrParsingSheetCode, errors.Alert, []string{fmt.Sprintf("error parsing %s sheet", obj)}, []string{fmt.Sprintf("while parsing the %s sheet encountered an error: %s", obj, errString(err))}, []string{"The provided sheet id might be incorrect", fmt.Sprintf("Sheet: %s", obj)}, []string{"ensure the sheet id is correct"})
 }
 
 func ErrGenerationTimeout(duration time.Duration) error {
@@ -53,15 +85,15 @@ func ErrGenerationTimeout(duration time.Duration) error {
 }
 
 func ErrParsingRelationship(err error, modelName string) error {
-	return errors.New(ErrParsingRelationshipCode, errors.Alert, []string{fmt.Sprintf("error parsing relationships for model: %s", modelName)}, []string{err.Error()}, []string{"Invalid relationship definition format", "Missing required relationship fields", "Malformed selector in relationship"}, []string{"Verify the relationship CSV format", "Check that all required fields are present", "Validate the selector JSON syntax"})
+	return errors.New(ErrParsingRelationshipCode, errors.Alert, []string{fmt.Sprintf("error parsing relationships for model: %s", modelName)}, []string{errString(err)}, []string{"Invalid relationship definition format", "Missing required relationship fields", "Malformed selector in relationship"}, []string{"Verify the relationship CSV format", "Check that all required fields are present", "Validate the selector JSON syntax"})
 }
 
 func ErrPublish(err error, system string) error {
-	return errors.New(ErrPublishCode, errors.Alert, []string{fmt.Sprintf("error publishing to %s", system)}, []string{err.Error()}, []string{"Invalid system specified", "Publishing process encountered an error"}, []string{"Ensure a valid system is provided (remote-provider, website)", "Check the publishing configuration and try again"})
+	return errors.New(ErrPublishCode, errors.Alert, []string{fmt.Sprintf("error publishing to %s", system)}, []string{errString(err)}, []string{"Invalid system specified", "Publishing process encountered an error"}, []string{"Ensure a valid system is provided (remote-provider, website)", "Check the publishing configuration and try again"})
 }
 
 func ErrModelGenerationFailed(modelName string, err error) error {
-	return errors.New(ErrModelGenerationFailedCode, errors.Alert, []string{fmt.Sprintf("failed to generate model: %s", modelName)}, []string{err.Error()}, []string{"Invalid model source URL", "Unsupported registrant type", "Network issues fetching model data"}, []string{"Verify the model's source URL is accessible", "Check the registrant type is supported", "Review network connectivity"})
+	return errors.New(ErrModelGenerationFailedCode, errors.Alert, []string{fmt.Sprintf("failed to generate model: %s", modelName)}, []string{errString(err)}, []string{"Invalid model source URL", "Unsupported registrant type", "Network issues fetching model data"}, []string{"Verify the model's source URL is accessible", "Check the registrant type is supported", "Review network connectivity"})
 }
 
 func ErrPurgeInvalidRetain(retain int) error {
@@ -69,7 +101,7 @@ func ErrPurgeInvalidRetain(retain int) error {
 }
 
 func ErrPurgeReadModelsDir(err error, path string) error {
-	return errors.New(ErrPurgeReadModelsDirCode, errors.Alert, []string{fmt.Sprintf("error reading models directory: %s", path)}, []string{err.Error()}, []string{"The ./models directory is not readable", "Insufficient filesystem permissions"}, []string{"Ensure ./models exists and is readable", "Run mesheryctl registry purge from the root of a meshery/meshery fork"})
+	return errors.New(ErrPurgeReadModelsDirCode, errors.Alert, []string{fmt.Sprintf("error reading models directory: %s", path)}, []string{errString(err)}, []string{"The ./models directory is not readable", "Insufficient filesystem permissions"}, []string{"Ensure ./models exists and is readable", "Run mesheryctl registry purge from the root of a meshery/meshery fork"})
 }
 
 func ErrPurgeUnsafePath(path, modelsDir string) error {
@@ -77,5 +109,76 @@ func ErrPurgeUnsafePath(path, modelsDir string) error {
 }
 
 func ErrPurgeRemove(err error, path string) error {
-	return errors.New(ErrPurgeRemoveCode, errors.Alert, []string{fmt.Sprintf("error removing model version directory: %s", path)}, []string{err.Error()}, []string{"Insufficient filesystem permissions", "The directory is in use by another process"}, []string{"Ensure sufficient permissions to delete the directory", "Retry the purge after closing any process using the directory"})
+	return errors.New(ErrPurgeRemoveCode, errors.Alert, []string{fmt.Sprintf("error removing model version directory: %s", path)}, []string{errString(err)}, []string{"Insufficient filesystem permissions", "The directory is in use by another process"}, []string{"Ensure sufficient permissions to delete the directory", "Retry the purge after closing any process using the directory"})
+}
+
+// ErrRegistryInit is returned when `mesheryctl registry init` cannot scaffold a model source.
+func ErrRegistryInit(err error) error {
+	return errors.New(ErrRegistryInitCode, errors.Alert,
+		[]string{"Unable to scaffold the model source"},
+		[]string{err.Error()},
+		[]string{"An invalid model name, flag value or source URL was provided", "A model-source.yaml already exists for this model", "The target directory cannot be written"},
+		[]string{"Check the model name and flag values against `mesheryctl registry init --help`", "Pass --force to overwrite an existing model-source.yaml", "Ensure the target directory is writable"})
+}
+
+// ErrSheetCredential is returned when the Google Sheets credential given to
+// `registry generate` or `registry publish` cannot be used. It keeps the reason
+// the credential was rejected, which MeshKit's NewSheetSRV reports.
+func ErrSheetCredential(err error) error {
+	cause := errString(err)
+	if _, ok := errors.Is(err); ok {
+		cause = errors.GetLDescription(err)
+	}
+	return errors.New(ErrSheetCredentialCode, errors.Alert,
+		[]string{"Invalid Google Sheets credential"},
+		[]string{cause},
+		[]string{"The credential is not a base64-encoded Google service account key", "The decoded service account key is not valid JSON or is missing fields"},
+		[]string{"Pass the service account key JSON base64-encoded, for example \"$(base64 < service-account.json)\"", "Download a fresh key for the service account from the Google Cloud console"})
+}
+
+// ErrReadModelVersions is returned when the model or version directories under
+// path cannot be listed, so new model versions cannot be found.
+func ErrReadModelVersions(err error, path string) error {
+	return errors.New(ErrReadModelVersionsCode, errors.Alert,
+		[]string{"Unable to list model versions"},
+		[]string{fmt.Sprintf("Unable to list the model versions in %q: %s", path, errString(err))},
+		[]string{"The directory is not readable", "The models directory was modified while the command was running"},
+		[]string{"Ensure the directory and everything in it is readable", "Remove the version directories created by the failed run, if any, then rerun the command"}).WithCause(err)
+}
+
+// ErrReadModelFiles is returned when a component or relationship definition, or
+// the directory holding it, cannot be read or decoded.
+func ErrReadModelFiles(err error, path string) error {
+	return errors.New(ErrReadModelFilesCode, errors.Alert,
+		[]string{"Unable to read a model definition"},
+		[]string{fmt.Sprintf("Unable to read %q: %s", path, errString(err))},
+		[]string{"The file or directory is not readable", "The file is not a valid component or relationship definition"},
+		[]string{"Ensure the file or directory is readable", "Correct the definition, or remove it if it is not needed"}).WithCause(err)
+}
+
+// ErrWriteRelationships is returned when inherited relationships cannot be
+// written to path.
+func ErrWriteRelationships(err error, path string) error {
+	return errors.New(ErrWriteRelationshipsCode, errors.Alert,
+		[]string{"Unable to write inherited relationships"},
+		[]string{fmt.Sprintf("Unable to write %q: %s", path, errString(err))},
+		[]string{"Insufficient filesystem permissions", "There is not enough free disk space", "A file or directory with the same name already exists"},
+		[]string{"Ensure the models directory is writable and has free disk space", "Remove any file or directory that is in the way"}).WithCause(err)
+}
+
+// ErrIncompleteVersion is reported once for each model version that is missing
+// relationships, after the errors that caused it. Only versions created by a run
+// inherit relationships, so the one in versionPath has to be removed before a
+// rerun can complete it. failedVersions are the older versions it could not
+// inherit from because they are incomplete too.
+func ErrIncompleteVersion(modelName, versionPath string, failedVersions []string) error {
+	skipped := ""
+	if len(failedVersions) > 0 {
+		skipped = fmt.Sprintf(" and did not inherit from %s, which failed", strings.Join(failedVersions, ", "))
+	}
+	return errors.New(ErrIncompleteVersionCode, errors.Alert,
+		[]string{"Model version is missing relationships"},
+		[]string{fmt.Sprintf("%s %s is incomplete (%q)%s", modelName, filepath.Base(versionPath), versionPath, skipped)},
+		[]string{"Relationships could not be carried forward to this version, or to an older one generated in the same run"},
+		[]string{"Resolve the errors reported before this one, starting with the oldest version, then remove the incomplete version directory and rerun the command"})
 }

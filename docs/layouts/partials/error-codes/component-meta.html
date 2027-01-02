@@ -1,0 +1,20 @@
+{{- $type := .component_type | default "" -}}
+{{- $name := .component_name | default "" -}}
+{{- $heading := "" -}}
+{{- if eq $type "adapter" -}}
+  {{- $heading = printf "Meshery Adapter for %s" $name -}}
+{{- else if eq $type "client" -}}
+  {{- $heading = printf "Meshery Client for %s" $name -}}
+{{- else if eq $type "library" -}}
+  {{- $heading = printf "Meshery Library for %s" $name -}}
+{{- else if eq $type "controller" -}}
+  {{- $heading = printf "Meshery Controller for %s" $name -}}
+{{- else if eq $type "component" -}}
+  {{- $heading = replace $name "-" " " | title -}}
+{{- else if and $type $name -}}
+  {{- $heading = printf "%s (%s)" (replace $name "-" " " | title) $type -}}
+{{- else -}}
+  {{- $heading = replace ($name | default $type) "-" " " | title -}}
+{{- end -}}
+{{- $anchor := $heading | urlize -}}
+{{- return (dict "heading" $heading "anchor" $anchor) -}}

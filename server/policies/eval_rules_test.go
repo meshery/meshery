@@ -1,10 +1,18 @@
 package policies
 
 import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
 	"testing"
 
 	"github.com/gofrs/uuid"
+	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/v1beta1/component"
+	connectionv1beta1 "github.com/meshery/schemas/models/v1beta1/connection"
 	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
@@ -26,6 +34,204 @@ func newTestComponent(name, kind string) *component.ComponentDefinition {
 				"name": name,
 			},
 		},
+	}
+}
+
+func TestMatchComponentPairsDoesNotFillAbsentNonAnnotationTarget(t *testing.T) {
+	from := newTestComponent("parent", "Deployment")
+	from.Configuration["metadata"].(map[string]interface{})["namespace"] = "parent-namespace"
+	to := newTestComponent("child", "Service")
+
+	mutatorRef := relationship.MutatorRef{{"configuration", "metadata", "namespace"}}
+	mutatedRef := relationship.MutatedRef{{"configuration", "metadata", "namespace"}}
+	fromKind, toKind := "Deployment", "Service"
+	fromSelector := relationship.SelectorItem{
+		Kind: &fromKind,
+		RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+			MutatorRef: &mutatorRef,
+		},
+	}
+	toSelector := relationship.SelectorItem{
+		Kind: &toKind,
+		RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+			MutatedRef: &mutatedRef,
+		},
+	}
+	relDef := &relationship.RelationshipDefinition{
+		Kind:             relationship.RelationshipDefinitionKind("edge"),
+		RelationshipType: "non-binding",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{fromSelector},
+					To:   []relationship.SelectorItem{toSelector},
+				},
+			},
+		},
+	}
+	design := &pattern.PatternFile{Components: []*component.ComponentDefinition{from, to}}
+
+	if matches := matchComponentPairs(fromSelector, toSelector, nil, design.Components, relDef, design); len(matches) != 0 {
+		t.Fatalf("an absent non-annotation target must not create a relationship, got %d", len(matches))
+	}
+}
+
+func TestDeletedRelationshipCoversIdentifiedBindingComponent(t *testing.T) {
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	bindingID := uuid.Must(uuid.NewV4())
+	otherBindingID := uuid.Must(uuid.NewV4())
+	makeBindingRelationship := func(bindingID uuid.UUID) *relationship.RelationshipDefinition {
+		bindingKind := "RoleBinding"
+		return &relationship.RelationshipDefinition{
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "binding",
+			SubType:          "permission",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{
+							{
+								ID: &fromID,
+								Match: &relationship.MatchSelector{
+									To: &[]relationship.MatchSelectorItem{{ID: &bindingID, Kind: bindingKind}},
+								},
+							},
+						},
+						To: []relationship.SelectorItem{
+							{
+								ID: &toID,
+								Match: &relationship.MatchSelector{
+									From: &[]relationship.MatchSelectorItem{{ID: &bindingID, Kind: bindingKind}},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+	deleted := makeBindingRelationship(bindingID)
+	setRelStatus(deleted, StatusDeleted)
+	design := &pattern.PatternFile{Relationships: []*relationship.RelationshipDefinition{deleted}}
+
+	if !deletedRelationshipCoversIdentified(design, makeBindingRelationship(bindingID)) {
+		t.Fatal("expected a deleted binding edge with the same participants to cover identification")
+	}
+	*deleted.Selectors = append(*deleted.Selectors, (*deleted.Selectors)[0])
+	if !deletedRelationshipCoversIdentified(design, makeBindingRelationship(bindingID)) {
+		t.Fatal("duplicate selector membership must not change the participant ID sets")
+	}
+	if deletedRelationshipCoversIdentified(design, makeBindingRelationship(otherBindingID)) {
+		t.Fatal("a deleted binding edge must not cover an edge with a different binding component")
+	}
+}
+
+func TestDeletedRelationshipCoversIdentifiedTagSetLabel(t *testing.T) {
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	makeTagSet := func(field, value string) *relationship.RelationshipDefinition {
+		mutatorRef := relationship.MutatorRef{[]string{field}}
+		selector := relationship.SelectorItem{
+			RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+				MutatorRef: &mutatorRef,
+			},
+		}
+		fromSel := selector
+		fromSel.ID = &fromID
+		toSel := selector
+		toSel.ID = &toID
+		return &relationship.RelationshipDefinition{
+			ID:               staticUUID(map[string]any{"field": field, "value": value, "from": fromID.String(), "to": toID.String()}),
+			Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+			RelationshipType: "sibling",
+			SubType:          "matchlabels",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{fromSel, toSel},
+						To:   []relationship.SelectorItem{fromSel, toSel},
+					},
+				},
+			},
+		}
+	}
+	labeled := func(id uuid.UUID, field, value string) *component.ComponentDefinition {
+		comp := newTestComponent("member", "Deployment")
+		comp.ID = id
+		comp.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"labels": map[string]interface{}{field: value},
+			},
+		}
+		return comp
+	}
+
+	deleted := makeTagSet("app", "web")
+	setRelStatus(deleted, StatusDeleted)
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{
+			labeled(fromID, "app", "web"),
+			labeled(toID, "app", "web"),
+		},
+		Relationships: []*relationship.RelationshipDefinition{deleted},
+	}
+
+	if !deletedRelationshipCoversIdentified(design, makeTagSet("app", "web")) {
+		t.Fatal("expected a deleted TagSet with the same label and members to cover identification")
+	}
+	if deletedRelationshipCoversIdentified(design, makeTagSet("tier", "web")) {
+		t.Fatal("a deleted TagSet must not cover a TagSet with a different label")
+	}
+
+	design.Components = []*component.ComponentDefinition{
+		labeled(fromID, "app", "api"),
+		labeled(toID, "app", "api"),
+	}
+	if deletedRelationshipCoversIdentified(design, makeTagSet("app", "api")) {
+		t.Fatal("a deleted TagSet must not cover a TagSet with the same key and a different value")
+	}
+}
+
+func TestMatchComponentPairsRequiresSelectorModels(t *testing.T) {
+	fromComp := newTestComponent("pod-a", "Pod")
+	fromComp.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-a"},
+	}
+	toComp := newTestComponent("pod-b", "Pod")
+	toComp.ModelReference.Name = "istio"
+	toComp.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-a"},
+	}
+
+	kind := "Pod"
+	mutatorRef := [][]string{{"configuration", "metadata", "namespace"}}
+	mutatedRef := [][]string{{"configuration", "metadata", "namespace"}}
+	fromSel := relationship.SelectorItem{
+		Kind:  &kind,
+		Model: &modelv1beta1.ModelReference{Name: "kubernetes"},
+		RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+			MutatorRef: &mutatorRef,
+		},
+	}
+	toSel := relationship.SelectorItem{
+		Kind:  &kind,
+		Model: &modelv1beta1.ModelReference{Name: "kubernetes"},
+		RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+			MutatedRef: &mutatedRef,
+		},
+	}
+	relDef := &relationship.RelationshipDefinition{}
+	design := &pattern.PatternFile{Components: []*component.ComponentDefinition{fromComp, toComp}}
+
+	if got := matchComponentPairs(fromSel, toSel, nil, design.Components, relDef, design); len(got) != 0 {
+		t.Fatalf("cross-model Pod pair matched selector models: got %d relationships", len(got))
+	}
+
+	toComp.ModelReference.Name = "kubernetes"
+	if got := matchComponentPairs(fromSel, toSel, nil, design.Components, relDef, design); len(got) != 2 {
+		t.Fatalf("same-model Pod pairs should match in both directions: got %d relationships", len(got))
 	}
 }
 
@@ -314,6 +520,38 @@ func TestValidateRelationshipsInDesign_PendingAliasPreservedWhenComponentMissing
 	actions := validateRelationshipsInDesign(design, policy)
 	if len(actions) != 0 {
 		t.Fatalf("expected 0 actions for pending alias with missing component, got %d", len(actions))
+	}
+}
+
+func TestValidateRelationshipsInDesign_PendingMatchLabelsPreservedWhenComponentMissing(t *testing.T) {
+	compA := newTestComponent("pod-a", "Pod")
+	compBID := uuid.Must(uuid.NewV4())
+	kind := "Pod"
+
+	rel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "sibling",
+		SubType:          "matchlabels",
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{ID: &compA.ID, Kind: &kind}},
+					To:   []relationship.SelectorItem{{ID: &compBID, Kind: &kind}},
+				},
+			},
+		},
+	}
+	setRelStatus(rel, StatusPending)
+
+	design := &pattern.PatternFile{
+		Components:    []*component.ComponentDefinition{compA},
+		Relationships: []*relationship.RelationshipDefinition{rel},
+	}
+
+	actions := validateRelationshipsInDesign(design, &MatchLabelsPolicy{})
+	if len(actions) != 0 {
+		t.Fatalf("expected 0 actions for pending matchLabels with missing component, got %d", len(actions))
 	}
 }
 
@@ -1010,5 +1248,1651 @@ func TestCopyMatchSelector_PreservesRefs(t *testing.T) {
 	(*copied.Refs)[0][0] = "mutated"
 	if refs[0][0] == "mutated" {
 		t.Error("modifying copied Refs affected original refs slice")
+	}
+}
+
+func TestRelationshipsAreSame_BindingMatchDistinction(t *testing.T) {
+	roleID := uuid.Must(uuid.NewV4())
+	saID := uuid.Must(uuid.NewV4())
+	rb1ID := uuid.Must(uuid.NewV4())
+	rb2ID := uuid.Must(uuid.NewV4())
+	roleKind := "Role"
+	saKind := "ServiceAccount"
+
+	makeBindingRel := func(matchFrom []relationship.MatchSelectorItem, matchTo []relationship.MatchSelectorItem) *relationship.RelationshipDefinition {
+		return &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "binding",
+			SubType:          "permission",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{
+							{
+								ID:   &roleID,
+								Kind: &roleKind,
+								Match: &relationship.MatchSelector{
+									From: &matchFrom,
+									To:   &matchTo,
+								},
+							},
+						},
+						To: []relationship.SelectorItem{
+							{
+								ID:   &saID,
+								Kind: &saKind,
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	rel1 := makeBindingRel(
+		[]relationship.MatchSelectorItem{{ID: &roleID, Kind: "self"}},
+		[]relationship.MatchSelectorItem{{ID: &rb1ID, Kind: "RoleBinding"}},
+	)
+	rel2 := makeBindingRel(
+		[]relationship.MatchSelectorItem{{ID: &roleID, Kind: "self"}},
+		[]relationship.MatchSelectorItem{{ID: &rb2ID, Kind: "RoleBinding"}},
+	)
+	if RelationshipsAreSame(rel1, rel2) {
+		t.Fatal("RelationshipsAreSame treated distinct binding Match selectors as identical")
+	}
+
+	rel3 := makeBindingRel(
+		[]relationship.MatchSelectorItem{{ID: &roleID, Kind: "self"}},
+		[]relationship.MatchSelectorItem{{ID: &rb1ID, Kind: "RoleBinding"}},
+	)
+	if !RelationshipsAreSame(rel1, rel3) {
+		t.Fatal("RelationshipsAreSame failed to match identical binding Match selectors")
+	}
+}
+
+func TestEdgeBindingPolicy_MultipleBindingsSharingFromAndTo(t *testing.T) {
+	raw, err := os.ReadFile("../../models/kubernetes/v1.38.0-rc.1/v1.0.0/relationships/edge-binding-permission-homji.json")
+	if err != nil {
+		t.Fatalf("read binding relationship fixture: %v", err)
+	}
+	var relDef relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &relDef); err != nil {
+		t.Fatalf("unmarshal binding relationship fixture: %v", err)
+	}
+
+	makeComp := func(kind, name string, cfg map[string]any) *component.ComponentDefinition {
+		return &component.ComponentDefinition{
+			ID:          uuid.Must(uuid.NewV4()),
+			DisplayName: name,
+			Component:   component.Component{Kind: kind, Version: "v1"},
+			ModelReference: modelv1beta1.ModelReference{
+				Name:  "kubernetes",
+				Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"},
+			},
+			Configuration: cfg,
+		}
+	}
+	makeBinding := func(name, roleName, saName string) *component.ComponentDefinition {
+		return makeComp("RoleBinding", name, map[string]any{
+			"metadata": map[string]any{"namespace": "default"},
+			"roleRef":  map[string]any{"kind": "Role", "name": roleName},
+			"subjects": []any{
+				map[string]any{"kind": "ServiceAccount", "name": saName, "namespace": "default"},
+			},
+		})
+	}
+
+	role := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "default"}})
+	sa := makeComp("ServiceAccount", "sa-1", map[string]any{"metadata": map[string]any{"namespace": "default"}})
+	rb1 := makeBinding("rb-1", "role-a", "sa-1")
+	rb2 := makeBinding("rb-2", "role-a", "sa-1")
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+	engine := NewGoEngine(log)
+
+	design := pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "multi-binding-test",
+		Components:    []*component.ComponentDefinition{role, sa, rb1},
+	}
+	resp1, err := engine.EvaluateDesign(context.Background(), design, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("first EvaluateDesign failed: %v", err)
+	}
+	if len(resp1.Design.Relationships) != 1 {
+		t.Fatalf("expected 1 relationship after first binding, got %d", len(resp1.Design.Relationships))
+	}
+
+	resp1.Design.Components = append(resp1.Design.Components, rb2)
+	resp2, err := engine.EvaluateDesign(context.Background(), resp1.Design, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("second EvaluateDesign failed: %v", err)
+	}
+	if len(resp2.Design.Relationships) != 2 {
+		t.Fatalf("expected 2 relationships after adding second binding sharing (from, to), got %d", len(resp2.Design.Relationships))
+	}
+	if resp2.Design.Relationships[0].ID == resp2.Design.Relationships[1].ID {
+		t.Fatalf("expected distinct relationship IDs for rb-1 and rb-2, got duplicate %s", resp2.Design.Relationships[0].ID)
+	}
+
+	// Re-evaluating the same 2-binding design must remain idempotent.
+	resp3, err := engine.EvaluateDesign(context.Background(), resp2.Design, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("third EvaluateDesign failed: %v", err)
+	}
+	if len(resp3.Design.Relationships) != 2 {
+		t.Fatalf("expected idempotent 2 relationships on re-evaluation, got %d", len(resp3.Design.Relationships))
+	}
+}
+
+func TestEdgeBindingHomji_PatchesTopLevelFieldsAndSubjectKind(t *testing.T) {
+	matches, err := filepath.Glob("../../models/kubernetes/*/v1.0.0/relationships/edge-binding-permission-homji.json")
+	if err != nil || len(matches) == 0 {
+		t.Fatalf("glob edge-binding-permission-homji.json: %v (matches=%d)", err, len(matches))
+	}
+	sort.Strings(matches)
+	wantRoleMutated := [][]string{
+		{"configuration", "roleRef", "kind"},
+		{"configuration", "roleRef", "name"},
+	}
+	wantSubMutated := [][]string{
+		{"configuration", "subjects", "_", "kind"},
+		{"configuration", "subjects", "_", "name"},
+		{"configuration", "subjects", "_", "namespace"},
+	}
+	wantSubMutator := [][]string{
+		{"component", "kind"},
+		{"displayName"},
+		{"configuration", "metadata", "namespace"},
+	}
+	for _, path := range matches {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		var rel relationship.RelationshipDefinition
+		if err := json.Unmarshal(raw, &rel); err != nil {
+			t.Fatalf("unmarshal %s: %v", path, err)
+		}
+		sel := (*rel.Selectors)[0].Allow
+		gotRoleMutated := *(*sel.From[0].Match.To)[0].MutatedRef
+		gotSubMutated := *(*sel.To[0].Match.From)[0].MutatedRef
+		gotSubMutator := *(*sel.To[0].Match.To)[0].MutatorRef
+		if !reflect.DeepEqual(gotRoleMutated, wantRoleMutated) ||
+			!reflect.DeepEqual(gotSubMutated, wantSubMutated) ||
+			!reflect.DeepEqual(gotSubMutator, wantSubMutator) {
+			t.Fatalf("%s: unexpected refs roleMutated=%v subMutated=%v subMutator=%v", path, gotRoleMutated, gotSubMutated, gotSubMutator)
+		}
+	}
+
+	latestPath := matches[len(matches)-1]
+	raw, err := os.ReadFile(latestPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", latestPath, err)
+	}
+	var relDef relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &relDef); err != nil {
+		t.Fatalf("unmarshal %s: %v", latestPath, err)
+	}
+	modelVer := relDef.Model.Model.Version
+	makeComp := func(kind, name string, cfg map[string]any) *component.ComponentDefinition {
+		return &component.ComponentDefinition{
+			ID:             uuid.Must(uuid.NewV4()),
+			DisplayName:    name,
+			Component:      component.Component{Kind: kind, Version: "v1"},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes", Model: modelv1beta1.Model{Version: modelVer}},
+			Configuration:  cfg,
+		}
+	}
+	role := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	sa := makeComp("ServiceAccount", "sa-1", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	rb := makeComp("RoleBinding", "rb-1", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-toplevel-test",
+		Components:    []*component.ComponentDefinition{role, sa, rb},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+
+	var got map[string]any
+	for _, c := range resp.Design.Components {
+		if c.ID == rb.ID {
+			got = c.Configuration
+		}
+	}
+	if _, hasSpec := got["spec"]; hasSpec {
+		t.Fatalf("expected no spec key on RoleBinding, got %+v", got)
+	}
+	roleRef, _ := got["roleRef"].(map[string]any)
+	if roleRef["kind"] != "Role" || roleRef["name"] != "role-a" {
+		t.Fatalf("roleRef = %+v, want kind=Role name=role-a", roleRef)
+	}
+	subjects, _ := got["subjects"].([]any)
+	if len(subjects) != 1 {
+		t.Fatalf("subjects = %+v, want 1 entry", subjects)
+	}
+	sub, _ := subjects[0].(map[string]any)
+	if sub["kind"] != "ServiceAccount" || sub["name"] != "sa-1" || sub["namespace"] != "prod" {
+		t.Fatalf("subjects[0] = %+v, want kind=ServiceAccount name=sa-1 namespace=prod", sub)
+	}
+}
+
+func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
+	matches, err := filepath.Glob("../../models/kubernetes/*/v1.0.0/relationships/edge-binding-permission-homji.json")
+	if err != nil || len(matches) == 0 {
+		t.Fatalf("glob edge-binding-permission-homji.json: %v (matches=%d)", err, len(matches))
+	}
+	sort.Strings(matches)
+	raw, err := os.ReadFile(matches[len(matches)-1])
+	if err != nil {
+		t.Fatalf("read binding relationship fixture: %v", err)
+	}
+	var relDef relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &relDef); err != nil {
+		t.Fatalf("unmarshal binding relationship fixture: %v", err)
+	}
+	modelVer := relDef.Model.Model.Version
+	makeComp := func(kind, name string, cfg map[string]any) *component.ComponentDefinition {
+		return &component.ComponentDefinition{
+			ID:             uuid.Must(uuid.NewV4()),
+			DisplayName:    name,
+			Component:      component.Component{Kind: kind, Version: "v1"},
+			ModelReference: modelv1beta1.ModelReference{Name: "kubernetes", Model: modelv1beta1.Model{Version: modelVer}},
+			Configuration:  cfg,
+		}
+	}
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+
+	// Forward mutation: User/alice must stay untouched when ServiceAccount/sa-1 matches index 1.
+	role := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	sa1 := makeComp("ServiceAccount", "sa-1", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	rbMixed := makeComp("RoleBinding", "rb-mixed", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "User", "name": "alice"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "prod"},
+		},
+	})
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-mixed-subjects",
+		Components:    []*component.ComponentDefinition{role, sa1, rbMixed},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+	var gotSubjects []any
+	for _, c := range resp.Design.Components {
+		if c.ID == rbMixed.ID {
+			gotSubjects, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	if len(gotSubjects) != 2 {
+		t.Fatalf("subjects len = %d, want 2: %+v", len(gotSubjects), gotSubjects)
+	}
+	first, _ := gotSubjects[0].(map[string]any)
+	second, _ := gotSubjects[1].(map[string]any)
+	if first["kind"] != "User" || first["name"] != "alice" || second["kind"] != "ServiceAccount" || second["name"] != "sa-1" || second["namespace"] != "prod" {
+		t.Fatalf("mixed subjects corrupted: %+v", gotSubjects)
+	}
+
+	// Cleanup: deleting the sa-1 relationship must leave ServiceAccount/sa-2 completely intact.
+	rbTwo := makeComp("RoleBinding", "rb-two", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "prod"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-2", "namespace": "prod"},
+		},
+	})
+	delRel := deepCopyRelDef(&relDef)
+	setRelStatus(delRel, StatusDeleted)
+	roleKind, saKind := "Role", "ServiceAccount"
+	f0 := &(*delRel.Selectors)[0].Allow.From[0]
+	t0 := &(*delRel.Selectors)[0].Allow.To[0]
+	f0.ID, f0.Kind, (*f0.Match.From)[0].ID, (*f0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbTwo.ID
+	t0.ID, t0.Kind, (*t0.Match.From)[0].ID, (*t0.Match.To)[0].ID = &sa1.ID, &saKind, &rbTwo.ID, &sa1.ID
+
+	design := &pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-cleanup",
+		Components:    []*component.ComponentDefinition{role, sa1, rbTwo},
+		Relationships: []*relationship.RelationshipDefinition{delRel},
+	}
+	actions := patchBindingMatchFields(delRel, design)
+	updated, errs := applyActionsToDesign(design, actions)
+	if len(errs) > 0 {
+		t.Fatalf("applyActionsToDesign errors: %v", errs)
+	}
+	var after []any
+	for _, c := range updated.Components {
+		if c.ID == rbTwo.ID {
+			after, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	if len(after) != 2 {
+		t.Fatalf("subjects len after cleanup = %d, want 2: %+v", len(after), after)
+	}
+	sa1After, _ := after[0].(map[string]any)
+	sa2After, _ := after[1].(map[string]any)
+	if sa2After["kind"] != "ServiceAccount" || sa2After["name"] != "sa-2" || sa2After["namespace"] != "prod" {
+		t.Fatalf("unrelated sa-2 corrupted during cleanup: %+v", after)
+	}
+	if sa1After["name"] == "sa-1" {
+		t.Fatalf("deleted sa-1 name was not cleaned up: %+v", after)
+	}
+
+	// Same-name ServiceAccounts across namespaces: identification must match kind/name/namespace on the same element.
+	roleA := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "a"}})
+	saSameA := makeComp("ServiceAccount", "same", map[string]any{"metadata": map[string]any{"namespace": "a"}})
+	rbTwoNS := makeComp("RoleBinding", "rb-two-ns", map[string]any{
+		"metadata": map[string]any{"namespace": "a"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "same", "namespace": "a"},
+			map[string]any{"kind": "ServiceAccount", "name": "same", "namespace": "b"},
+		},
+	})
+	nsResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-same-name-multi-ns",
+		Components:    []*component.ComponentDefinition{roleA, saSameA, rbTwoNS},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign same-name multi-ns failed: %v", err)
+	}
+	if len(nsResp.Design.Relationships) != 1 {
+		t.Fatalf("expected 1 relationship for same/a, got %d", len(nsResp.Design.Relationships))
+	}
+
+	// Legacy RoleBinding subject omitting namespace must be completed in place (not duplicated) and cleaned up on delete.
+	rbLegacy := makeComp("RoleBinding", "rb-legacy", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "dev"},
+		},
+	})
+	legResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-legacy-subject",
+		Components:    []*component.ComponentDefinition{role, sa1, rbLegacy},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign legacy failed: %v", err)
+	}
+	var legSubjects []any
+	for _, c := range legResp.Design.Components {
+		if c.ID == rbLegacy.ID {
+			legSubjects, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	if len(legSubjects) != 2 {
+		t.Fatalf("legacy subjects len = %d, want 2 (in-place completion): %+v", len(legSubjects), legSubjects)
+	}
+	legFirst, _ := legSubjects[0].(map[string]any)
+	legSecond, _ := legSubjects[1].(map[string]any)
+	if legFirst["namespace"] != "prod" || legSecond["namespace"] != "dev" {
+		t.Fatalf("legacy subjects mismatch: %+v", legSubjects)
+	}
+
+	// Reverse cleanup on legacy omitted-namespace subject must clean index 0 and leave dev index 1 intact.
+	rbLegacyDel := makeComp("RoleBinding", "rb-legacy-del", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "dev"},
+		},
+	})
+	delLeg := deepCopyRelDef(&relDef)
+	setRelStatus(delLeg, StatusDeleted)
+	df0, dt0 := &(*delLeg.Selectors)[0].Allow.From[0], &(*delLeg.Selectors)[0].Allow.To[0]
+	df0.ID, df0.Kind, (*df0.Match.From)[0].ID, (*df0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbLegacyDel.ID
+	dt0.ID, dt0.Kind, (*dt0.Match.From)[0].ID, (*dt0.Match.To)[0].ID = &sa1.ID, &saKind, &rbLegacyDel.ID, &sa1.ID
+	legDesign := &pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-legacy-del",
+		Components:    []*component.ComponentDefinition{role, sa1, rbLegacyDel},
+		Relationships: []*relationship.RelationshipDefinition{delLeg},
+	}
+	legUpd, legErrs := applyActionsToDesign(legDesign, patchBindingMatchFields(delLeg, legDesign))
+	if len(legErrs) > 0 {
+		t.Fatalf("legacy cleanup errors: %v", legErrs)
+	}
+	var legAfter []any
+	for _, c := range legUpd.Components {
+		if c.ID == rbLegacyDel.ID {
+			legAfter, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	l0, _ := legAfter[0].(map[string]any)
+	l1, _ := legAfter[1].(map[string]any)
+	if l0["name"] == "sa-1" || l1["kind"] != "ServiceAccount" || l1["name"] != "sa-1" || l1["namespace"] != "dev" {
+		t.Fatalf("legacy cleanup corrupted subjects: %+v", legAfter)
+	}
+
+	// Legacy prod RoleBinding omitting subject namespace must NOT identify sa-1 in dev or append a dev subject.
+	sa1Dev := makeComp("ServiceAccount", "sa-1", map[string]any{"metadata": map[string]any{"namespace": "dev"}})
+	rbLegacyForeign := makeComp("RoleBinding", "rb-legacy-foreign", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1"},
+		},
+	})
+	forResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-legacy-foreign-ns",
+		Components:    []*component.ComponentDefinition{role, sa1Dev, rbLegacyForeign},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign legacy foreign ns failed: %v", err)
+	}
+	if len(forResp.Design.Relationships) != 0 {
+		t.Fatalf("legacy prod binding matched dev SA: got %d relationships", len(forResp.Design.Relationships))
+	}
+	for _, c := range forResp.Design.Components {
+		if c.ID == rbLegacyForeign.ID {
+			if subs, _ := c.Configuration["subjects"].([]any); len(subs) != 1 {
+				t.Fatalf("legacy prod binding grew subjects for dev SA: %+v", subs)
+			}
+		}
+	}
+
+	// Empty-string subject namespace behaves like omission on delete cleanup.
+	rbEmptyNSDel := makeComp("RoleBinding", "rb-empty-ns-del", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": ""},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-1", "namespace": "dev"},
+		},
+	})
+	delEmpty := deepCopyRelDef(&relDef)
+	setRelStatus(delEmpty, StatusDeleted)
+	df0, dt0 = &(*delEmpty.Selectors)[0].Allow.From[0], &(*delEmpty.Selectors)[0].Allow.To[0]
+	df0.ID, df0.Kind, (*df0.Match.From)[0].ID, (*df0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbEmptyNSDel.ID
+	dt0.ID, dt0.Kind, (*dt0.Match.From)[0].ID, (*dt0.Match.To)[0].ID = &sa1.ID, &saKind, &rbEmptyNSDel.ID, &sa1.ID
+	emptyDesign := &pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-empty-ns-del",
+		Components:    []*component.ComponentDefinition{role, sa1, rbEmptyNSDel},
+		Relationships: []*relationship.RelationshipDefinition{delEmpty},
+	}
+	emptyUpd, emptyErrs := applyActionsToDesign(emptyDesign, patchBindingMatchFields(delEmpty, emptyDesign))
+	if len(emptyErrs) > 0 {
+		t.Fatalf("empty-ns cleanup errors: %v", emptyErrs)
+	}
+	var emptyAfter []any
+	for _, c := range emptyUpd.Components {
+		if c.ID == rbEmptyNSDel.ID {
+			emptyAfter, _ = c.Configuration["subjects"].([]any)
+		}
+	}
+	e0, _ := emptyAfter[0].(map[string]any)
+	e1, _ := emptyAfter[1].(map[string]any)
+	if e0["name"] == "sa-1" || e1["kind"] != "ServiceAccount" || e1["name"] != "sa-1" || e1["namespace"] != "dev" {
+		t.Fatalf("empty-ns cleanup corrupted subjects: %+v", emptyAfter)
+	}
+
+	// Empty slot before a non-matching subject must not be treated as a matching binding during discovery.
+	rbEmptySlot := makeComp("RoleBinding", "rb-empty-slot", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{},
+			map[string]any{"kind": "User", "name": "alice"},
+		},
+	})
+	slotResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-empty-slot",
+		Components:    []*component.ComponentDefinition{role, sa1, rbEmptySlot},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign empty slot failed: %v", err)
+	}
+	if len(slotResp.Design.Relationships) != 0 {
+		t.Fatalf("empty slot falsely matched sa-1: got %d relationships", len(slotResp.Design.Relationships))
+	}
+
+	// #27325 (1): ServiceAccount omitting metadata.namespace defaults to "default" in discovery, forward match, and reverse cleanup.
+	roleDef := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "default"}})
+	saNoNS := makeComp("ServiceAccount", "sa-def", map[string]any{"metadata": map[string]any{}})
+	rbDef := makeComp("RoleBinding", "rb-def", map[string]any{
+		"metadata": map[string]any{"namespace": "default"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "sa-def", "namespace": "default"},
+			map[string]any{"kind": "ServiceAccount", "name": "sa-def", "namespace": "dev"},
+		},
+	})
+	defResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-sa-no-ns",
+		Components:    []*component.ComponentDefinition{roleDef, saNoNS, rbDef},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign sa without namespace failed: %v", err)
+	}
+	if len(defResp.Design.Relationships) != 1 {
+		t.Fatalf("sa without namespace relationships = %d, want 1", len(defResp.Design.Relationships))
+	}
+	for _, c := range defResp.Design.Components {
+		if c.ID == rbDef.ID {
+			if subs, _ := c.Configuration["subjects"].([]any); len(subs) != 2 {
+				t.Fatalf("sa without namespace appended duplicate subject: %+v", subs)
+			}
+		}
+	}
+	delDef := deepCopyRelDef(&relDef)
+	setRelStatus(delDef, StatusDeleted)
+	df0, dt0 = &(*delDef.Selectors)[0].Allow.From[0], &(*delDef.Selectors)[0].Allow.To[0]
+	df0.ID, df0.Kind, (*df0.Match.From)[0].ID, (*df0.Match.To)[0].ID = &roleDef.ID, &roleKind, &roleDef.ID, &rbDef.ID
+	dt0.ID, dt0.Kind, (*dt0.Match.From)[0].ID, (*dt0.Match.To)[0].ID = &saNoNS.ID, &saKind, &rbDef.ID, &saNoNS.ID
+	defDesign := &pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-sa-no-ns-del",
+		Components:    []*component.ComponentDefinition{roleDef, saNoNS, rbDef},
+		Relationships: []*relationship.RelationshipDefinition{delDef},
+	}
+	defUpd, defErrs := applyActionsToDesign(defDesign, patchBindingMatchFields(delDef, defDesign))
+	if len(defErrs) > 0 {
+		t.Fatalf("sa without namespace cleanup errors: %v", defErrs)
+	}
+	for _, c := range defUpd.Components {
+		if c.ID == rbDef.ID {
+			subs, _ := c.Configuration["subjects"].([]any)
+			s0, _ := subs[0].(map[string]any)
+			s1, _ := subs[1].(map[string]any)
+			if s0["name"] == "sa-def" || s0["namespace"] == "default" || s1["name"] != "sa-def" || s1["namespace"] != "dev" {
+				t.Fatalf("sa without namespace cleanup wrong: %+v", subs)
+			}
+		}
+	}
+
+	// #27325 (2): Forward mutation completes compatible partial subjects in place; reverse cleanup stays strict.
+	for _, tc := range []struct {
+		name    string
+		subject map[string]any
+	}{
+		{"missing kind", map[string]any{"name": "sa-1", "namespace": "prod"}},
+		{"missing name", map[string]any{"kind": "ServiceAccount", "namespace": "prod"}},
+	} {
+		t.Run("partial/"+tc.name, func(t *testing.T) {
+			rbPartial := makeComp("RoleBinding", "rb-partial", map[string]any{
+				"metadata": map[string]any{"namespace": "prod"},
+				"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+				"subjects": []any{tc.subject},
+			})
+			pResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+				SchemaVersion: "designs.meshery.io/v1beta1",
+				Name:          "homji-partial",
+				Components:    []*component.ComponentDefinition{role, sa1, rbPartial},
+			}, []*relationship.RelationshipDefinition{&relDef})
+			if err != nil {
+				t.Fatalf("EvaluateDesign partial failed: %v", err)
+			}
+			found := false
+			for _, c := range pResp.Design.Components {
+				if c.ID == rbPartial.ID {
+					found = true
+					subs, _ := c.Configuration["subjects"].([]any)
+					if len(subs) != 1 {
+						t.Fatalf("partial subject len = %d, want 1: %+v", len(subs), subs)
+					}
+					s0, _ := subs[0].(map[string]any)
+					if s0["kind"] != "ServiceAccount" || s0["name"] != "sa-1" || s0["namespace"] != "prod" {
+						t.Fatalf("partial subject not completed: %+v", s0)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("RoleBinding %s missing from EvaluateDesign response", rbPartial.ID)
+			}
+			rbPartialDel := makeComp("RoleBinding", "rb-partial-del", map[string]any{
+				"metadata": map[string]any{"namespace": "prod"},
+				"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+				"subjects": []any{tc.subject},
+			})
+			delP := deepCopyRelDef(&relDef)
+			setRelStatus(delP, StatusDeleted)
+			pdf0, pdt0 := &(*delP.Selectors)[0].Allow.From[0], &(*delP.Selectors)[0].Allow.To[0]
+			pdf0.ID, pdf0.Kind, (*pdf0.Match.From)[0].ID, (*pdf0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbPartialDel.ID
+			pdt0.ID, pdt0.Kind, (*pdt0.Match.From)[0].ID, (*pdt0.Match.To)[0].ID = &sa1.ID, &saKind, &rbPartialDel.ID, &sa1.ID
+			pDelDesign := &pattern.PatternFile{
+				SchemaVersion: "designs.meshery.io/v1beta1",
+				Name:          "homji-partial-del",
+				Components:    []*component.ComponentDefinition{role, sa1, rbPartialDel},
+				Relationships: []*relationship.RelationshipDefinition{delP},
+			}
+			for _, act := range patchBindingMatchFields(delP, pDelDesign) {
+				if len(act.UpdatePath) > 1 && act.UpdatePath[1] == "subjects" {
+					t.Fatalf("reverse cleanup should stay strict on partial subject, got %+v", act)
+				}
+			}
+		})
+	}
+
+	// #27325 (3): Multi-valued wildcard mutators preserve every tuple during reverse cleanup.
+	src := makeComp("Source", "src", map[string]any{
+		"entries": []any{
+			map[string]any{"kind": "A", "name": "a"},
+			map[string]any{"kind": "B", "name": "b"},
+		},
+	})
+	dst := makeComp("Dest", "dst", map[string]any{
+		"entries": []any{
+			map[string]any{"kind": "A", "name": "a"},
+			map[string]any{"kind": "B", "name": "b"},
+			map[string]any{"kind": "C", "name": "c"},
+			map[string]any{"kind": "A", "name": "b"},
+		},
+	})
+	targets := pairedWildcardTargets(
+		[][]string{
+			{"configuration", "entries", "_", "kind"},
+			{"configuration", "entries", "_", "name"},
+		},
+		[][]string{
+			{"configuration", "entries", "_", "kind"},
+			{"configuration", "entries", "_", "name"},
+		},
+		2, src, dst, &pattern.PatternFile{Components: []*component.ComponentDefinition{src, dst}}, true,
+	)
+	if !reflect.DeepEqual(targets[0], []int{0, 1}) || !reflect.DeepEqual(targets[1], []int{0, 1}) {
+		t.Fatalf("multi-valued wildcard reverse targets = %+v, want [0 1] for both fields", targets)
+	}
+
+	// #27330 review: defaulted ServiceAccount namespace also cleans up on non-subject destinations (e.g. configuration.metadata.namespace).
+	saEmptyNS := makeComp("ServiceAccount", "sa-empty", map[string]any{"metadata": map[string]any{"namespace": ""}})
+	dstDefault := makeComp("ConfigMap", "cm-default", map[string]any{"metadata": map[string]any{"namespace": "default"}})
+	dstProd := makeComp("ConfigMap", "cm-prod", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	nsPath := []string{"configuration", "metadata", "namespace"}
+	nonSubjDel := func(dstComp *component.ComponentDefinition) []PolicyAction {
+		rel := &relationship.RelationshipDefinition{
+			Selectors: &relationship.SelectorSet{{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{
+						ID:   &saEmptyNS.ID,
+						Kind: &saKind,
+						Match: &relationship.MatchSelector{
+							From: &[]relationship.MatchSelectorItem{{ID: &saEmptyNS.ID, MutatorRef: &[][]string{nsPath}}},
+							To:   &[]relationship.MatchSelectorItem{{ID: &dstComp.ID, MutatedRef: &[][]string{nsPath}}},
+						},
+					}},
+					To: []relationship.SelectorItem{{ID: &dstComp.ID}},
+				},
+			}},
+		}
+		setRelStatus(rel, StatusDeleted)
+		design := &pattern.PatternFile{
+			Components:    []*component.ComponentDefinition{saEmptyNS, dstComp},
+			Relationships: []*relationship.RelationshipDefinition{rel},
+		}
+		return patchBindingMatchFields(rel, design)
+	}
+	if acts := nonSubjDel(dstDefault); len(acts) != 1 || !reflect.DeepEqual(acts[0].UpdatePath, nsPath) {
+		t.Fatalf("non-subject defaulted namespace cleanup = %+v, want 1 action on %v", acts, nsPath)
+	}
+	if acts := nonSubjDel(dstProd); len(acts) != 0 {
+		t.Fatalf("non-subject mismatched namespace should not clean up, got %+v", acts)
+	}
+
+	// #27330 review (1): Unequal-length mutator paths (blank metadata.namespace len 1 vs tags._.tag len 2)
+	// must not reuse vals[0] ("default") to match the second wildcard value ("zzz").
+	saUnequal := makeComp("ServiceAccount", "sa-unequal", map[string]any{
+		"metadata": map[string]any{"namespace": ""},
+		"tags": []any{
+			map[string]any{"tag": "aaa"},
+			map[string]any{"tag": "zzz"},
+		},
+	})
+	dstUnequal := makeComp("Dest", "dst-unequal", map[string]any{
+		"entries": []any{
+			map[string]any{"ns": "default", "tag": "zzz"},
+		},
+	})
+	uneqTargets := pairedWildcardTargets(
+		[][]string{
+			{"configuration", "metadata", "namespace"},
+			{"configuration", "tags", "_", "tag"},
+		},
+		[][]string{
+			{"configuration", "entries", "_", "ns"},
+			{"configuration", "entries", "_", "tag"},
+		},
+		2, saUnequal, dstUnequal, &pattern.PatternFile{Components: []*component.ComponentDefinition{saUnequal, dstUnequal}}, true,
+	)
+	if len(uneqTargets[0]) != 0 || len(uneqTargets[1]) != 0 {
+		t.Fatalf("unequal-length mutators synthesized phantom reverse tuple: %+v", uneqTargets)
+	}
+
+	// #27330 review (fixed-index): namespace-less ServiceAccount must not match a prod RoleBinding subject with omitted/blank namespace.
+	rbFixedIdx := makeComp("RoleBinding", "rb-fixed-idx", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "sa-nil-ns"}},
+	})
+	saNilNSFixed := makeComp("ServiceAccount", "sa-nil-ns", map[string]any{"metadata": map[string]any{}})
+	fixedSel := relationship.SelectorItem{
+		ID:   &saNilNSFixed.ID,
+		Kind: &saKind,
+		Match: &relationship.MatchSelector{
+			From: &[]relationship.MatchSelectorItem{{ID: &saNilNSFixed.ID, MutatorRef: &[][]string{nsPath}}},
+			To:   &[]relationship.MatchSelectorItem{{ID: &rbFixedIdx.ID, MutatedRef: &[][]string{{"configuration", "subjects", "0", "namespace"}}}},
+		},
+	}
+	if isValidBindingTyped(saNilNSFixed, rbFixedIdx, fixedSel, &pattern.PatternFile{Components: []*component.ComponentDefinition{saNilNSFixed, rbFixedIdx}}) {
+		t.Fatal("fixed-index subject comparison should inherit RoleBinding prod namespace and reject namespace-less ServiceAccount")
+	}
+
+	// #27330 review (2): Namespace-less ServiceAccount still matches a blank non-subject destination in isValidBinding.
+	saNilNS := makeComp("ServiceAccount", "sa-nil-ns", map[string]any{"metadata": map[string]any{}})
+	dstBlankNS := makeComp("ConfigMap", "cm-blank", map[string]any{"metadata": map[string]any{"namespace": ""}})
+	blankSel := relationship.SelectorItem{
+		ID:   &saNilNS.ID,
+		Kind: &saKind,
+		Match: &relationship.MatchSelector{
+			From: &[]relationship.MatchSelectorItem{{ID: &saNilNS.ID, MutatorRef: &[][]string{nsPath}}},
+			To:   &[]relationship.MatchSelectorItem{{ID: &dstBlankNS.ID, MutatedRef: &[][]string{nsPath}}},
+		},
+	}
+	if !isValidBindingTyped(saNilNS, dstBlankNS, blankSel, &pattern.PatternFile{Components: []*component.ComponentDefinition{saNilNS, dstBlankNS}}) {
+		t.Fatal("namespace-less ServiceAccount should accept blank non-subject destination namespace")
+	}
+
+	// #27330 catalog feedback: cleanup leaving subjects[].name == "" must refill index 0 instead of appending.
+	rbClearedName := makeComp("RoleBinding", "rb-cleared-name", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "", "namespace": "prod"},
+		},
+	})
+	clearedTargets := pairedWildcardTargets(
+		[][]string{
+			{"component", "kind"},
+			{"displayName"},
+			{"configuration", "metadata", "namespace"},
+		},
+		[][]string{
+			{"configuration", "subjects", "_", "kind"},
+			{"configuration", "subjects", "_", "name"},
+			{"configuration", "subjects", "_", "namespace"},
+		},
+		3, sa1, rbClearedName, &pattern.PatternFile{Components: []*component.ComponentDefinition{sa1, rbClearedName}}, false,
+	)
+	if !reflect.DeepEqual(clearedTargets[0], []int{0}) || !reflect.DeepEqual(clearedTargets[1], []int{0}) || !reflect.DeepEqual(clearedTargets[2], []int{0}) {
+		t.Fatalf("cleared subject name should refill index 0, got %+v", clearedTargets)
+	}
+	clearedResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-cleared-name-eval",
+		Components:    []*component.ComponentDefinition{role, sa1, rbClearedName},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign cleared subject name failed: %v", err)
+	}
+	if len(clearedResp.Design.Relationships) != 1 {
+		t.Fatalf("cleared subject name relationships = %d, want 1", len(clearedResp.Design.Relationships))
+	}
+	foundCleared := false
+	for _, c := range clearedResp.Design.Components {
+		if c.ID == rbClearedName.ID {
+			foundCleared = true
+			subs, _ := c.Configuration["subjects"].([]any)
+			if len(subs) != 1 {
+				t.Fatalf("cleared subject name len = %d, want 1: %+v", len(subs), subs)
+			}
+			s0, _ := subs[0].(map[string]any)
+			if s0["kind"] != "ServiceAccount" || s0["name"] != "sa-1" || s0["namespace"] != "prod" {
+				t.Fatalf("cleared subject name not refilled: %+v", s0)
+			}
+		}
+	}
+	if !foundCleared {
+		t.Fatalf("RoleBinding %s missing from cleared-name EvaluateDesign response", rbClearedName.ID)
+	}
+	rbClearedWrongNS := makeComp("RoleBinding", "rb-cleared-wrong-ns", map[string]any{
+		"metadata": map[string]any{"namespace": "prod"},
+		"roleRef":  map[string]any{"kind": "Role", "name": "role-a"},
+		"subjects": []any{
+			map[string]any{"kind": "ServiceAccount", "name": "", "namespace": "dev"},
+		},
+	})
+	wrongNSResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "homji-cleared-wrong-ns",
+		Components:    []*component.ComponentDefinition{role, sa1, rbClearedWrongNS},
+	}, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign cleared wrong ns failed: %v", err)
+	}
+	if len(wrongNSResp.Design.Relationships) != 0 {
+		t.Fatalf("cleared subject name in wrong namespace matched: got %d relationships", len(wrongNSResp.Design.Relationships))
+	}
+	saExplicitNS := makeComp("ServiceAccount", "sa-exp-ns", map[string]any{"metadata": map[string]any{"namespace": "prod"}})
+	expSel := relationship.SelectorItem{
+		ID:   &saExplicitNS.ID,
+		Kind: &saKind,
+		Match: &relationship.MatchSelector{
+			From: &[]relationship.MatchSelectorItem{{ID: &saExplicitNS.ID, MutatorRef: &[][]string{nsPath}}},
+			To:   &[]relationship.MatchSelectorItem{{ID: &dstBlankNS.ID, MutatedRef: &[][]string{nsPath}}},
+		},
+	}
+	if isValidBindingTyped(saExplicitNS, dstBlankNS, expSel, &pattern.PatternFile{Components: []*component.ComponentDefinition{saExplicitNS, dstBlankNS}}) {
+		t.Fatal("explicit ServiceAccount namespace must still reject blank non-subject destination namespace")
+	}
+}
+
+func TestRelationshipsAreSame_NilVsEmptyMatchSelector(t *testing.T) {
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	fromKind := "PersistentVolumeClaim"
+	toKind := "Deployment"
+
+	makeRel := func(match *relationship.MatchSelector) *relationship.RelationshipDefinition {
+		return &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "non-binding",
+			SubType:          "reference",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{{ID: &fromID, Kind: &fromKind, Match: match}},
+						To:   []relationship.SelectorItem{{ID: &toID, Kind: &toKind, Match: match}},
+					},
+				},
+			},
+		}
+	}
+
+	emptyMatch := &relationship.MatchSelector{}
+	emptySlicesMatch := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{},
+		To:   &[]relationship.MatchSelectorItem{},
+		Refs: &[][]string{},
+	}
+	nonEmptyFromMatch := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{{ID: &fromID, Kind: "self"}},
+	}
+	nonEmptyRefsMatch := &relationship.MatchSelector{
+		Refs: &[][]string{{"configuration", "metadata", "labels"}},
+	}
+
+	relNil := makeRel(nil)
+	relEmpty := makeRel(emptyMatch)
+	relEmptySlices := makeRel(emptySlicesMatch)
+
+	if !RelationshipsAreSame(relNil, relEmpty) || !RelationshipsAreSame(relEmpty, relNil) {
+		t.Fatal("RelationshipsAreSame treated nil MatchSelector and empty MatchSelector{} as unequal")
+	}
+	if !RelationshipsAreSame(relNil, relEmptySlices) || !RelationshipsAreSame(relEmptySlices, relNil) {
+		t.Fatal("RelationshipsAreSame treated nil MatchSelector and empty MatchSelector slices as unequal")
+	}
+	if RelationshipsAreSame(relNil, makeRel(nonEmptyFromMatch)) {
+		t.Fatal("RelationshipsAreSame treated nil MatchSelector and non-empty From MatchSelector as equal")
+	}
+	if RelationshipsAreSame(relNil, makeRel(nonEmptyRefsMatch)) {
+		t.Fatal("RelationshipsAreSame treated nil MatchSelector and non-empty Refs MatchSelector as equal")
+	}
+
+	itemNilRef := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{{ID: &fromID, Kind: "self", MutatedRef: nil}},
+	}
+	itemEmptyRef := &relationship.MatchSelector{
+		From: &[]relationship.MatchSelectorItem{{ID: &fromID, Kind: "self", MutatedRef: &relationship.MutatedRef{}}},
+	}
+	if !RelationshipsAreSame(makeRel(itemNilRef), makeRel(itemEmptyRef)) {
+		t.Fatal("RelationshipsAreSame treated nil and empty MatchSelectorItem.MutatedRef as unequal")
+	}
+}
+
+func TestEdgeNonBindingPolicy_NilMatchAgainstEmptyMatchDefinition(t *testing.T) {
+	raw, err := os.ReadFile("../../models/kubernetes/v1.38.0-rc.1/v1.0.0/relationships/deployment-to-pvc-reference.json")
+	if err != nil {
+		t.Fatalf("read reference relationship fixture: %v", err)
+	}
+	var relDef relationship.RelationshipDefinition
+	if err := json.Unmarshal(raw, &relDef); err != nil {
+		t.Fatalf("unmarshal reference relationship fixture: %v", err)
+	}
+
+	pvc := &component.ComponentDefinition{
+		ID:          uuid.Must(uuid.NewV4()),
+		DisplayName: "data-pvc",
+		Component:   component.Component{Kind: "PersistentVolumeClaim", Version: "v1"},
+		ModelReference: modelv1beta1.ModelReference{
+			Name:  "kubernetes",
+			Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"},
+		},
+	}
+	deploy := &component.ComponentDefinition{
+		ID:          uuid.Must(uuid.NewV4()),
+		DisplayName: "web-deploy",
+		Component:   component.Component{Kind: "Deployment", Version: "apps/v1"},
+		ModelReference: modelv1beta1.ModelReference{
+			Name:  "kubernetes",
+			Model: modelv1beta1.Model{Version: "v1.38.0-rc.1"},
+		},
+		Configuration: map[string]any{
+			"spec": map[string]any{
+				"template": map[string]any{
+					"spec": map[string]any{
+						"volumes": []any{
+							map[string]any{
+								"name":                  "vol",
+								"persistentVolumeClaim": map[string]any{"claimName": "data-pvc"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	defSelectors := (*relDef.Selectors)[0]
+	existingFrom := defSelectors.Allow.From[0]
+	existingFrom.ID = &pvc.ID
+	existingFrom.Match = nil
+	existingTo := defSelectors.Allow.To[0]
+	existingTo.ID = &deploy.ID
+	existingTo.Match = nil
+
+	approved := relationship.Approved
+	existingRel := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relDef.Kind,
+		RelationshipType: relDef.RelationshipType,
+		SubType:          relDef.SubType,
+		Status:           &approved,
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{existingFrom},
+					To:   []relationship.SelectorItem{existingTo},
+				},
+			},
+		},
+	}
+
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("create logger: %v", err)
+	}
+	engine := NewGoEngine(log)
+
+	design := pattern.PatternFile{
+		SchemaVersion: "designs.meshery.io/v1beta1",
+		Name:          "nil-match-dedup-test",
+		Components:    []*component.ComponentDefinition{pvc, deploy},
+		Relationships: []*relationship.RelationshipDefinition{existingRel},
+	}
+	resp, err := engine.EvaluateDesign(context.Background(), design, []*relationship.RelationshipDefinition{&relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+	if len(resp.Design.Relationships) != 1 {
+		t.Fatalf("expected existing Match==nil relationship to match definition with match:{}, got %d relationships", len(resp.Design.Relationships))
+	}
+}
+
+func TestRelationshipsAreSame_MatchStrategyMatrixDistinction(t *testing.T) {
+	fromID := uuid.Must(uuid.NewV4())
+	toID := uuid.Must(uuid.NewV4())
+	fromKind := "ConfigMap"
+	toKind := "Deployment"
+
+	makeRel := func(matrix *[][]string) *relationship.RelationshipDefinition {
+		return &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("edge"),
+			RelationshipType: "non-binding",
+			SubType:          "mount",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{
+							{
+								ID:                  &fromID,
+								Kind:                &fromKind,
+								MatchStrategyMatrix: matrix,
+							},
+						},
+						To: []relationship.SelectorItem{
+							{
+								ID:   &toID,
+								Kind: &toKind,
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	matrixA := [][]string{{"equals"}}
+	matrixB := [][]string{{"not_in"}}
+	matrixEmpty := [][]string{}
+
+	relA := makeRel(&matrixA)
+	relB := makeRel(&matrixB)
+	if RelationshipsAreSame(relA, relB) {
+		t.Fatal("RelationshipsAreSame treated distinct MatchStrategyMatrix values as identical")
+	}
+
+	relACopy := makeRel(&[][]string{{"equals"}})
+	if !RelationshipsAreSame(relA, relACopy) {
+		t.Fatal("RelationshipsAreSame failed to match identical MatchStrategyMatrix values")
+	}
+
+	relNil := makeRel(nil)
+	relEmpty := makeRel(&matrixEmpty)
+	if !RelationshipsAreSame(relNil, relEmpty) {
+		t.Fatal("RelationshipsAreSame should treat nil and empty MatchStrategyMatrix equally")
+	}
+}
+
+func makeMatchComp(name, kind, ns, regKind string) *component.ComponentDefinition {
+	comp := newTestComponent(name, kind)
+	comp.ModelReference.Registrant.Kind = regKind
+	comp.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"name":      name,
+			"namespace": ns,
+		},
+	}
+	return comp
+}
+
+func TestEdgeNonBindingAndWalletPoliciesEnforceSelectorSetDeny(t *testing.T) {
+	mutatorRef := [][]string{{"configuration", "metadata", "namespace"}}
+	mutatedRef := [][]string{{"configuration", "metadata", "namespace"}}
+
+	svc := makeMatchComp("svc-1", "Service", "default", "github")
+	pod := makeMatchComp("pod-1", "Pod", "default", "github")
+	cm := makeMatchComp("cm-1", "ConfigMap", "default", "github")
+	deploy := makeMatchComp("deploy-1", "Deployment", "default", "github")
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{svc, pod, cm, deploy},
+	}
+
+	makeSel := func(kind string, patch *relationship.RelationshipDefinitionSelectorsPatch) relationship.SelectorItem {
+		k := kind
+		return relationship.SelectorItem{
+			Kind: &k,
+			Model: &modelv1beta1.ModelReference{
+				Name:       "kubernetes",
+				Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+			},
+			RelationshipDefinitionSelectorsPatch: patch,
+		}
+	}
+
+	fromPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatorRef: &mutatorRef}
+	toPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatedRef: &mutatedRef}
+
+	policies := []struct {
+		name    string
+		policy  RelationshipPolicy
+		kind    relationship.RelationshipDefinitionKind
+		relType string
+		subType string
+	}{
+		{
+			name:    "EdgeNonBindingPolicy",
+			policy:  &EdgeNonBindingPolicy{},
+			kind:    relationship.RelationshipDefinitionKind("edge"),
+			relType: "non-binding",
+		},
+		{
+			name:    "HierarchicalWalletPolicy",
+			policy:  &HierarchicalWalletPolicy{},
+			kind:    relationship.RelationshipDefinitionKind("hierarchical"),
+			relType: "parent",
+			subType: "wallet",
+		},
+	}
+
+	for _, tc := range policies {
+		t.Run(tc.name+"/deny_blocks_pod_allows_configmap_and_deployment", func(t *testing.T) {
+			relDef := &relationship.RelationshipDefinition{
+				ID:               uuid.Must(uuid.NewV4()),
+				Kind:             tc.kind,
+				RelationshipType: tc.relType,
+				SubType:          tc.subType,
+				Selectors: &relationship.SelectorSet{
+					{
+						Allow: relationship.Selector{
+							From: []relationship.SelectorItem{makeSel("Service", fromPatch)},
+							To:   []relationship.SelectorItem{makeSel("*", toPatch)},
+						},
+						Deny: &relationship.Selector{
+							From: []relationship.SelectorItem{makeSel("Service", nil)},
+							To:   []relationship.SelectorItem{makeSel("Pod", nil)},
+						},
+					},
+				},
+			}
+
+			got := tc.policy.IdentifyRelationship(relDef, design)
+			if len(got) != 2 {
+				t.Fatalf("expected 2 relationships (Service->ConfigMap, Service->Deployment), got %d", len(got))
+			}
+			for _, rel := range got {
+				if toComponentID(rel) == pod.ID.String() {
+					t.Fatalf("denied Pod target should not be identified")
+				}
+			}
+		})
+
+		t.Run(tc.name+"/deny_scoped_to_owning_selector_set", func(t *testing.T) {
+			relDef := &relationship.RelationshipDefinition{
+				ID:               uuid.Must(uuid.NewV4()),
+				Kind:             tc.kind,
+				RelationshipType: tc.relType,
+				SubType:          tc.subType,
+				Selectors: &relationship.SelectorSet{
+					{
+						Allow: relationship.Selector{
+							From: []relationship.SelectorItem{makeSel("Service", fromPatch)},
+							To:   []relationship.SelectorItem{makeSel("*", toPatch)},
+						},
+						Deny: &relationship.Selector{
+							From: []relationship.SelectorItem{makeSel("Service", nil)},
+							To:   []relationship.SelectorItem{makeSel("Pod", nil)},
+						},
+					},
+					{
+						Allow: relationship.Selector{
+							From: []relationship.SelectorItem{makeSel("Service", fromPatch)},
+							To:   []relationship.SelectorItem{makeSel("Pod", toPatch)},
+						},
+					},
+				},
+			}
+
+			got := tc.policy.IdentifyRelationship(relDef, design)
+			hasPod := false
+			for _, rel := range got {
+				if fromComponentID(rel) == svc.ID.String() && toComponentID(rel) == pod.ID.String() {
+					hasPod = true
+				}
+			}
+			if !hasPod {
+				t.Fatalf("expected Service->Pod to be identified via selectors[1] despite selectors[0].deny")
+			}
+		})
+	}
+}
+
+func TestHierarchicalParentChildPolicy_DenyScopedPerSelectorSet(t *testing.T) {
+	mutatorRef := [][]string{{"configuration", "metadata", "namespace"}}
+	mutatedRef := [][]string{{"configuration", "metadata", "namespace"}}
+
+	svc := makeMatchComp("svc-1", "Service", "default", "github")
+	pod := makeMatchComp("pod-1", "Pod", "default", "github")
+	deploy := makeMatchComp("deploy-1", "Deployment", "default", "github")
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{svc, pod, deploy},
+	}
+
+	makeSel := func(kind string, patch *relationship.RelationshipDefinitionSelectorsPatch) relationship.SelectorItem {
+		k := kind
+		return relationship.SelectorItem{
+			Kind: &k,
+			Model: &modelv1beta1.ModelReference{
+				Name:       "kubernetes",
+				Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+			},
+			RelationshipDefinitionSelectorsPatch: patch,
+		}
+	}
+
+	fromPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatorRef: &mutatorRef}
+	toPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatedRef: &mutatedRef}
+	policy := &HierarchicalParentChildPolicy{}
+
+	t.Run("later selector set allow is not blocked by earlier selector set deny", func(t *testing.T) {
+		relDef := &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+			RelationshipType: "parent",
+			SubType:          "inventory",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{makeSel("Service", fromPatch)},
+						To:   []relationship.SelectorItem{makeSel("*", toPatch)},
+					},
+					Deny: &relationship.Selector{
+						From: []relationship.SelectorItem{makeSel("Service", nil)},
+						To:   []relationship.SelectorItem{makeSel("Pod", nil)},
+					},
+				},
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{makeSel("Service", fromPatch)},
+						To:   []relationship.SelectorItem{makeSel("Pod", toPatch)},
+					},
+				},
+			},
+		}
+
+		got := policy.IdentifyRelationship(relDef, design)
+		hasPod := false
+		hasDeploy := false
+		for _, rel := range got {
+			if fromComponentID(rel) == svc.ID.String() && toComponentID(rel) == pod.ID.String() {
+				hasPod = true
+			}
+			if fromComponentID(rel) == svc.ID.String() && toComponentID(rel) == deploy.ID.String() {
+				hasDeploy = true
+			}
+		}
+		if !hasPod || !hasDeploy {
+			t.Fatalf("expected both Service->Pod and Service->Deployment to be approved, got hasPod=%v hasDeploy=%v (len=%d)", hasPod, hasDeploy, len(got))
+		}
+	})
+
+	t.Run("single selector set deny still blocks matching pair", func(t *testing.T) {
+		relDef := &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+			RelationshipType: "parent",
+			SubType:          "inventory",
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{makeSel("Service", fromPatch)},
+						To:   []relationship.SelectorItem{makeSel("*", toPatch)},
+					},
+					Deny: &relationship.Selector{
+						From: []relationship.SelectorItem{makeSel("Service", nil)},
+						To:   []relationship.SelectorItem{makeSel("Pod", nil)},
+					},
+				},
+			},
+		}
+
+		got := policy.IdentifyRelationship(relDef, design)
+		if len(got) != 1 || toComponentID(got[0]) != deploy.ID.String() {
+			t.Fatalf("expected only Service->Deployment, got %d relationships", len(got))
+		}
+	})
+}
+
+func TestIsRelationshipDenied_KindAndRegistrant(t *testing.T) {
+	svcGithub := makeMatchComp("svc", "Service", "default", "github")
+	podGithub := makeMatchComp("pod", "Pod", "default", "github")
+	deployGithub := makeMatchComp("deploy", "Deployment", "default", "github")
+	podArtifacthub := makeMatchComp("pod-ah", "Pod", "default", "artifacthub")
+	podNoReg := makeMatchComp("pod-noreg", "Pod", "default", "")
+	podModelFallback := newTestComponent("pod-model", "Pod")
+	podModelFallback.ModelReference = modelv1beta1.ModelReference{}
+	podModelFallback.Model = &modelv1beta1.ModelDefinition{
+		Name:       "kubernetes",
+		Registrant: connectionv1beta1.Connection{Kind: "github"},
+	}
+
+	makeDeny := func(fromKind, toKind, toRegKind string) *relationship.Selector {
+		return &relationship.Selector{
+			From: []relationship.SelectorItem{
+				{Kind: strPtr(fromKind), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}},
+			},
+			To: []relationship.SelectorItem{
+				{
+					Kind: strPtr(toKind),
+					Model: &modelv1beta1.ModelReference{
+						Name:       "kubernetes",
+						Registrant: modelv1beta1.RegistrantReference{Kind: toRegKind},
+					},
+				},
+			},
+		}
+	}
+
+	omittedKindDeny := &relationship.Selector{
+		From: []relationship.SelectorItem{
+			{
+				Model: &modelv1beta1.ModelReference{
+					Name:       "kubernetes",
+					Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+				},
+			},
+		},
+		To: []relationship.SelectorItem{
+			{
+				Model: &modelv1beta1.ModelReference{
+					Name:       "kubernetes",
+					Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+				},
+			},
+		},
+	}
+
+	tests := []struct {
+		name     string
+		from     *component.ComponentDefinition
+		to       *component.ComponentDefinition
+		deny     *relationship.Selector
+		expected bool
+	}{
+		{
+			name:     "exact kind and matching registrant denied",
+			from:     svcGithub,
+			to:       podGithub,
+			deny:     makeDeny("Service", "Pod", "github"),
+			expected: true,
+		},
+		{
+			name:     "non-matching kind not denied",
+			from:     svcGithub,
+			to:       deployGithub,
+			deny:     makeDeny("Service", "Pod", "github"),
+			expected: false,
+		},
+		{
+			name:     "wildcard kind matches Deployment",
+			from:     svcGithub,
+			to:       deployGithub,
+			deny:     makeDeny("Service", "*", "github"),
+			expected: true,
+		},
+		{
+			name:     "omitted kind matches on model and registrant",
+			from:     svcGithub,
+			to:       podGithub,
+			deny:     omittedKindDeny,
+			expected: true,
+		},
+		{
+			name:     "omitted kind does not deny when registrant differs",
+			from:     svcGithub,
+			to:       podArtifacthub,
+			deny:     omittedKindDeny,
+			expected: false,
+		},
+		{
+			name:     "different registrant kind not denied",
+			from:     svcGithub,
+			to:       podArtifacthub,
+			deny:     makeDeny("Service", "Pod", "github"),
+			expected: false,
+		},
+		{
+			name:     "missing component registrant not denied when deny specifies registrant",
+			from:     svcGithub,
+			to:       podNoReg,
+			deny:     makeDeny("Service", "Pod", "github"),
+			expected: false,
+		},
+		{
+			name:     "model fallback registrant matches",
+			from:     svcGithub,
+			to:       podModelFallback,
+			deny:     makeDeny("Service", "Pod", "github"),
+			expected: true,
+		},
+		{
+			name:     "wildcard registrant matches any registrant",
+			from:     svcGithub,
+			to:       podArtifacthub,
+			deny:     makeDeny("Service", "Pod", "*"),
+			expected: true,
+		},
+		{
+			name:     "unspecified deny registrant ignores component registrant",
+			from:     svcGithub,
+			to:       podArtifacthub,
+			deny:     makeDeny("Service", "Pod", ""),
+			expected: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isRelationshipDenied(tt.from, tt.to, tt.deny); got != tt.expected {
+				t.Errorf("isRelationshipDenied() = %v, want %v", got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestFeasibleRelationshipSelectorBetween_UsesIsRelationshipDenied(t *testing.T) {
+	svcGithub := makeMatchComp("svc", "Service", "default", "github")
+	podGithub := makeMatchComp("pod", "Pod", "default", "github")
+	deployGithub := makeMatchComp("deploy", "Deployment", "default", "github")
+	podArtifacthub := makeMatchComp("pod-ah", "Pod", "default", "artifacthub")
+
+	rel := &relationship.RelationshipDefinition{
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{Kind: strPtr("Service"), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}},
+					},
+					To: []relationship.SelectorItem{
+						{Kind: strPtr("*"), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}},
+					},
+				},
+				Deny: &relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Kind: strPtr("Service"),
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Kind: strPtr("Pod"),
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, podGithub, rel); ss != nil {
+		t.Errorf("expected Service(github)->Pod(github) to be denied, got %+v", ss)
+	}
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, deployGithub, rel); ss == nil {
+		t.Errorf("expected Service(github)->Deployment(github) to be feasible (not blocked by deny.to.kind=Pod)")
+	}
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, podArtifacthub, rel); ss == nil {
+		t.Errorf("expected Service(github)->Pod(artifacthub) to be feasible (not blocked by deny registrant=github)")
+	}
+
+	omittedKindRel := &relationship.RelationshipDefinition{
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{Kind: strPtr("Service"), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}},
+					},
+					To: []relationship.SelectorItem{
+						{Kind: strPtr("*"), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}},
+					},
+				},
+				Deny: &relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, podGithub, omittedKindRel); ss != nil {
+		t.Errorf("expected Service(github)->Pod(github) to be denied when deny omits kind, got %+v", ss)
+	}
+	if ss := feasibleRelationshipSelectorBetween(svcGithub, podArtifacthub, omittedKindRel); ss == nil {
+		t.Errorf("expected Service(github)->Pod(artifacthub) to be feasible when deny omits kind for registrant=github")
+	}
+}
+
+func TestGoEngineEvaluateDesign_PopulatesModelReferenceRegistrantAndAppliesDeny(t *testing.T) {
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatalf("logger.New() failed: %v", err)
+	}
+
+	makeModelOnlyComp := func(name, kind, regKind string) *component.ComponentDefinition {
+		comp := newTestComponent(name, kind)
+		comp.ModelReference = modelv1beta1.ModelReference{}
+		comp.Model = &modelv1beta1.ModelDefinition{
+			Name:       "kubernetes",
+			Registrant: connectionv1beta1.Connection{Kind: regKind},
+		}
+		comp.Configuration = map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"name":      name,
+				"namespace": "default",
+			},
+		}
+		return comp
+	}
+
+	svcGithub := makeModelOnlyComp("svc-gh", "Service", "github")
+	podGithub := makeModelOnlyComp("pod-gh", "Pod", "github")
+	podArtifacthub := makeModelOnlyComp("pod-ah", "Pod", "artifacthub")
+	podExistingRef := makeModelOnlyComp("pod-existing", "Pod", "github")
+	podExistingRef.ModelReference = modelv1beta1.ModelReference{
+		Name:       "kubernetes",
+		Registrant: modelv1beta1.RegistrantReference{Kind: "artifacthub"},
+	}
+
+	mutatorRef := [][]string{{"configuration", "metadata", "namespace"}}
+	mutatedRef := [][]string{{"configuration", "metadata", "namespace"}}
+	fromPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatorRef: &mutatorRef}
+	toPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatedRef: &mutatedRef}
+
+	relDef := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("edge"),
+		RelationshipType: "non-binding",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Kind:                                 strPtr("Service"),
+							Model:                                &modelv1beta1.ModelReference{Name: "kubernetes"},
+							RelationshipDefinitionSelectorsPatch: fromPatch,
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Kind:                                 strPtr("Pod"),
+							Model:                                &modelv1beta1.ModelReference{Name: "kubernetes"},
+							RelationshipDefinitionSelectorsPatch: toPatch,
+						},
+					},
+				},
+				Deny: &relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Kind: strPtr("Service"),
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Kind: strPtr("Pod"),
+							Model: &modelv1beta1.ModelReference{
+								Name:       "kubernetes",
+								Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	design := pattern.PatternFile{
+		Components: []*component.ComponentDefinition{svcGithub, podGithub, podArtifacthub, podExistingRef},
+	}
+
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), design, []*relationship.RelationshipDefinition{relDef})
+	if err != nil {
+		t.Fatalf("EvaluateDesign() failed: %v", err)
+	}
+
+	wantRegByID := map[uuid.UUID]string{
+		svcGithub.ID:      "github",
+		podGithub.ID:      "github",
+		podArtifacthub.ID: "artifacthub",
+		podExistingRef.ID: "artifacthub",
+	}
+	if len(resp.Design.Components) != len(wantRegByID) {
+		t.Fatalf("expected %d components in response design, got %d", len(wantRegByID), len(resp.Design.Components))
+	}
+	for _, comp := range resp.Design.Components {
+		wantReg, ok := wantRegByID[comp.ID]
+		if !ok {
+			continue
+		}
+		if comp.ModelReference.Registrant.Kind != wantReg {
+			t.Errorf("component %s ModelReference.Registrant.Kind = %q, want %q", comp.DisplayName, comp.ModelReference.Registrant.Kind, wantReg)
+		}
+	}
+
+	identifiedTo := make(map[string]bool)
+	for _, rel := range resp.Design.Relationships {
+		if fromComponentID(rel) == svcGithub.ID.String() {
+			identifiedTo[toComponentID(rel)] = true
+		}
+	}
+	if identifiedTo[podGithub.ID.String()] {
+		t.Errorf("expected Service(github)->Pod(github) to be denied during EvaluateDesign")
+	}
+	if !identifiedTo[podArtifacthub.ID.String()] {
+		t.Errorf("expected Service(github)->Pod(artifacthub) to be identified during EvaluateDesign")
+	}
+	if !identifiedTo[podExistingRef.ID.String()] {
+		t.Errorf("expected Service(github)->Pod(existing ModelReference=artifacthub) to be identified during EvaluateDesign")
 	}
 }

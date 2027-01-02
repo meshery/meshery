@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/meshery/meshkit/encoding"
 	"github.com/meshery/meshkit/utils"
@@ -149,15 +150,42 @@ func ToMapStringInterface(mp interface{}) map[string]interface{} {
 }
 
 const UI = "../../ui/public/static/img/meshmodels" //Relative to cmd/main.go
-var UISVGPaths = make([]string, 1)
+
+var (
+	uiSVGPathsMu sync.Mutex
+	UISVGPaths   []string
+)
+
+func IsSafePathSegment(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, "/\\") && filepath.Base(s) == s
+}
+
+func isPathWithinBase(base, target string) bool {
+	cleanBase := filepath.Clean(base)
+	cleanTarget := filepath.Clean(target)
+	rel, err := filepath.Rel(cleanBase, cleanTarget)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
 
 func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename string) (svgColorPath, svgWhitePath, svgCompletePath string) {
+	if !IsSafePathSegment(dirname) || !IsSafePathSegment(filename) {
+		return "", "", ""
+	}
+	targetDir := filepath.Join(UI, dirname)
+	if !isPathWithinBase(UI, targetDir) {
+		return "", "", ""
+	}
 
 	filename = strings.ToLower(filename)
 	successCreatingDirectory := false
 	defer func() {
 		if successCreatingDirectory {
-			UISVGPaths = append(UISVGPaths, filepath.Join(UI, dirname))
+			uiSVGPathsMu.Lock()
+			UISVGPaths = append(UISVGPaths, targetDir)
+			uiSVGPathsMu.Unlock()
 		}
 	}()
 	if svgColor != "" {
@@ -215,6 +243,9 @@ func writeSVGHelper(svgColor, svgWhite, svgComplete string, dirname, filename st
 	return
 }
 func WriteSVGsOnFileSystem(comp *component.ComponentDefinition) {
+	if comp == nil || comp.Model == nil {
+		return
+	}
 
 	if comp.Styles != nil {
 		writeSVGHelper(
@@ -240,7 +271,15 @@ func WriteSVGsOnFileSystem(comp *component.ComponentDefinition) {
 }
 
 func DeleteSVGsFromFileSystem() {
-	for _, path := range UISVGPaths {
+	uiSVGPathsMu.Lock()
+	paths := make([]string, len(UISVGPaths))
+	copy(paths, UISVGPaths)
+	uiSVGPathsMu.Unlock()
+
+	for _, path := range paths {
+		if path == "" || !isPathWithinBase(UI, path) {
+			continue
+		}
 		if err := os.RemoveAll(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			fmt.Println(err)
 		}
@@ -260,41 +299,57 @@ func SliceContains(elements []string, name string) bool {
 	return false
 }
 
-func GetPlatform() string {
-	// local means running Meshery Server locally
-	platform := "local"
+// Filesystem markers used by GetPlatform. They are variables so tests can
+// point them at fixtures instead of depending on the host.
+var (
+	kubernetesServiceAccountPath = "/var/run/secrets/kubernetes.io/serviceaccount"
+	dockerMarkerPath             = "/.dockerenv"
+)
 
-	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount"); err == nil &&
+func GetPlatform() string {
+	// A Pod satisfies the container check as well: it may carry /.dockerenv
+	// when the node runs a Docker runtime or the Pod mounts a Docker socket.
+	// The Kubernetes markers therefore win, so adapter deploy and undeploy
+	// keep using the Kubernetes lifecycle.
+	if _, err := os.Stat(kubernetesServiceAccountPath); err == nil &&
 		os.Getenv("KUBERNETES_SERVICE_HOST") != "" &&
 		os.Getenv("KUBERNETES_SERVICE_PORT") != "" {
 
 		// kubernetes means running Meshery Server inside a Kubernetes cluster
-		platform = "kubernetes"
+		return "kubernetes"
 	}
 
 	if isRunningInContainer() {
 		// docker means running Meshery Server inside a Docker container
-		platform = "docker"
+		return "docker"
 	}
 
-	return platform
+	// local means running Meshery Server locally
+	return "local"
 }
 
 // isRunningInContainer returns true if the process is running inside a container
 // this code is taken from https://github.com/moby/libnetwork/blob/master/drivers/bridge/setup_bridgenetfiltering.go
 func isRunningInContainer() bool {
-	_, err := os.Stat("/.dockerenv")
+	_, err := os.Stat(dockerMarkerPath)
 	return !os.IsNotExist(err)
 }
 
+// SanitizeFileName strips any directory components and inserts a "-*"
+// temp-file wildcard before the final file extension (or appends "-*" when no
+// extension is present) for use as an os.CreateTemp pattern.
 func SanitizeFileName(fileName string) string {
-	extensionIndex := strings.LastIndex(fileName, ".")
-	tempPath := strings.Split(fileName, "")
+	fileName = filepath.Base(fileName)
+	if fileName == "." || fileName == ".." || fileName == string(filepath.Separator) {
+		fileName = ""
+	}
 
-	finalPath := tempPath[:extensionIndex]
-	suffixPath := strings.Join(tempPath[(extensionIndex+1):len(fileName)], "")
-	finalPath = append(finalPath, "-*.", suffixPath)
-	return strings.Join(finalPath, "")
+	extensionIndex := strings.LastIndex(fileName, ".")
+	if extensionIndex < 0 {
+		return fileName + "-*"
+	}
+
+	return fileName[:extensionIndex] + "-*." + fileName[extensionIndex+1:]
 }
 
 func GetComponentFieldPathFromK8sFieldPath(path string) (newpath string) {
@@ -470,8 +525,17 @@ func ReplaceSVGData(model *model.ModelDefinition) error {
 	return nil
 }
 func CreateVersionedDirectoryForModelAndComp(version, modelName string) (string, string, error) {
+	if !IsSafePathSegment(modelName) {
+		return "", "", ErrInvalidModelPath(fmt.Sprintf("invalid model name %q: must be a single path component", modelName))
+	}
+	if !IsSafePathSegment(version) {
+		return "", "", ErrInvalidModelPath(fmt.Sprintf("invalid model version %q: must be a single path component", version))
+	}
 	modelLocation := filepath.Join(os.Getenv("HOME"), RegistryLocation)
 	modelDirPath := filepath.Join(modelLocation, modelName, version, DefVersion)
+	if !isPathWithinBase(modelLocation, modelDirPath) {
+		return "", "", ErrInvalidModelPath("invalid model path: escapes registry directory")
+	}
 	err := utils.CreateDirectory(modelDirPath)
 	if err != nil {
 		return "", "", err

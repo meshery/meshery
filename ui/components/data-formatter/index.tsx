@@ -10,6 +10,7 @@ import {
 } from '@sistent/sistent';
 import _ from 'lodash';
 import { useContext } from 'react';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import { isEmptyAtAllDepths } from '../../utils/objects';
 import CopyIcon from '../../assets/icons/CopyIcon';
 const FormatterContext = React.createContext({
@@ -99,22 +100,62 @@ export const FormattedDate = ({ date }) => {
 
 export const FormatId = ({ id }) => {
   const [copied, setCopied] = React.useState(false);
+  const [isTooltipOpen, setIsTooltipOpen] = React.useState(false);
   const theme = useTheme();
   // truncates the id to 15 characters and adds an ellipsis and adds a clipboard copy button
+  const timerRef = React.useRef(null);
+  const unmountedRef = React.useRef(false);
+  const operationRef = React.useRef(0);
+  React.useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+  React.useLayoutEffect(() => {
+    operationRef.current += 1;
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setCopied(false);
+  }, [id]);
   const copyToClipboard = (e) => {
     e.stopPropagation();
-    navigator.clipboard.writeText(id);
-    setCopied(true);
-
-    setTimeout(() => {
-      setCopied(false);
-    }, 2000);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setCopied(false);
+    const operation = ++operationRef.current;
+    const displayId = id == null ? '' : String(id);
+    if (!displayId) return;
+    copyTextToClipboard(displayId, e.currentTarget.parentElement)
+      .then(() => {
+        if (unmountedRef.current || operationRef.current !== operation) return;
+        if (timerRef.current) clearTimeout(timerRef.current);
+        setCopied(true);
+        timerRef.current = setTimeout(() => {
+          setCopied(false);
+          timerRef.current = null;
+        }, 2000);
+      })
+      .catch(() => {
+        if (unmountedRef.current || operationRef.current !== operation) return;
+        if (timerRef.current) {
+          clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+        setCopied(false);
+      });
   };
 
-  const truncatedId = _.truncate(id, { length: 15 });
+  const displayId = id == null ? '' : String(id);
+  const truncatedId = _.truncate(displayId, { length: 15 });
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-      <CustomTooltip title={id} placement="top">
+      <CustomTooltip title={displayId} placement="top">
         <Typography
           variant="body2"
           style={{
@@ -125,7 +166,14 @@ export const FormatId = ({ id }) => {
           {truncatedId}
         </Typography>
       </CustomTooltip>
-      <CustomTooltip title={copied ? 'Copied!' : 'Copy'} placement="top">
+      <CustomTooltip
+        title={copied ? 'Copied!' : 'Copy'}
+        placement="top"
+        // The HTTP copy fallback blurs the button, which would close the tooltip.
+        open={copied || isTooltipOpen}
+        onOpen={() => setIsTooltipOpen(true)}
+        onClose={() => setIsTooltipOpen(false)}
+      >
         <IconButton onClick={copyToClipboard} style={{ padding: '0.25rem' }}>
           <CopyIcon width="16px" height="16px" />
         </IconButton>
@@ -134,15 +182,22 @@ export const FormatId = ({ id }) => {
   );
 };
 
-export const createColumnUiSchema = ({ metadata, numCols }) => {
+export const createColumnUiSchema = (input: any = {}) => {
+  const { metadata, numCols } = input ?? {};
+  if (!metadata || typeof metadata !== 'object' || !numCols || typeof numCols !== 'object') {
+    return {};
+  }
   return Object.keys(metadata).reduce((schema, key) => {
-    schema[key] = Object.keys(numCols).reduce(
-      (colSpan, key) => ({
+    schema[key] = Object.keys(numCols).reduce((colSpan, colKey) => {
+      const cols = numCols[colKey];
+      return {
         ...colSpan,
-        [key]: Math.floor(12 / numCols[key]),
-      }),
-      {},
-    );
+        [colKey]:
+          typeof cols === 'number' && Number.isFinite(cols) && cols > 0
+            ? Math.floor(12 / cols)
+            : 12,
+      };
+    }, {});
     return schema;
   }, {});
 };
@@ -184,25 +239,57 @@ export const LinkFormatters = {
   },
   DEFAULT: {
     base_url: '',
-    formatter: (link) => <Link title={_.truncate(link, 30)} href={link} />,
+    formatter: (link) => {
+      const safeLink = typeof link === 'string' ? link : '';
+      return <Link title={_.truncate(safeLink, { length: 30 })} href={safeLink} />;
+    },
   },
 };
 
+// Splits sentence punctuation off the end of a matched URL, e.g. `https://host:6443,`.
+// A closing parenthesis stays in the URL when it closes one opened inside the URL.
+const splitTrailingPunctuation = (match: string): [string, string] => {
+  let url = match;
+
+  while (url) {
+    if (/[.,;:!?"']$/.test(url)) {
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (!url.endsWith(')')) break;
+    let depth = 0;
+    for (let i = 0; i < url.length - 1; i += 1) {
+      if (url[i] === '(') depth += 1;
+      else if (url[i] === ')' && depth > 0) depth -= 1;
+    }
+    if (depth > 0) break;
+    url = url.slice(0, -1);
+  }
+
+  return [url, match.slice(url.length)];
+};
+
 export const TextWithLinks = ({ text, ...typographyProps }) => {
+  if (text == null) return null;
   // Regular expression to find HTTP links in the text
   const linkRegex = /(https?:\/\/[^\s]+)/g;
 
   // Split the text into parts, alternating between text and link components
-  const parts = text?.split?.(linkRegex) || [];
+  const parts = typeof text === 'string' ? text.split(linkRegex) : [String(text)];
 
   // Map the parts to React elements
   const elements = parts.map((part, idx) => {
     if (part.match(linkRegex)) {
       // If the part is a link, wrap it in a Link component
-      return getFormattedLink(part);
-    } else {
-      return <span key={idx}>{part}</span>;
+      const [url, trailingText] = splitTrailingPunctuation(part);
+      return (
+        <React.Fragment key={idx}>
+          {getFormattedLink(url)}
+          {trailingText}
+        </React.Fragment>
+      );
     }
+    return <span key={idx}>{part}</span>;
   });
 
   return <Typography {...typographyProps}> {elements}</Typography>;
@@ -210,6 +297,7 @@ export const TextWithLinks = ({ text, ...typographyProps }) => {
 
 export const KeyValue = ({ Key, Value, style }) => {
   const theme = useTheme();
+  const formattedKey = String(Key ?? '').replaceAll('_', ' ');
   return (
     <div
       style={{
@@ -221,7 +309,7 @@ export const KeyValue = ({ Key, Value, style }) => {
       }}
     >
       <SectionBody
-        body={Key.replaceAll('_', ' ')}
+        body={formattedKey}
         style={{
           textTransform: 'capitalize',
           overflow: 'hidden',
@@ -229,7 +317,7 @@ export const KeyValue = ({ Key, Value, style }) => {
         }}
       />
 
-      {React.isValidElement(Value) ? (
+      {Value == null ? null : React.isValidElement(Value) ? (
         Value
       ) : (
         <SectionBody
@@ -286,6 +374,8 @@ export const SectionBody = ({ body, style = {} }) => {
 };
 export const ArrayFormatter = ({ items, style }) => {
   const theme = useTheme();
+  if (items == null) return null;
+  const safeItems = Array.isArray(items) ? items : [items];
   return (
     <ol
       style={{
@@ -294,8 +384,11 @@ export const ArrayFormatter = ({ items, style }) => {
         margin: '0rem',
       }}
     >
-      {items.map((item) => (
-        <li key={item} style={{ color: theme.palette.text.tertiary, ...style }}>
+      {safeItems.map((item, idx) => (
+        <li
+          key={`${typeof item === 'object' && item !== null ? 'obj' : String(item)}-${idx}`}
+          style={{ color: theme.palette.text.tertiary, ...style }}
+        >
           <Level>
             <DynamicFormatter data={item} />
           </Level>

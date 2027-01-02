@@ -674,3 +674,198 @@ func TestWorkspaceHandlers_MissingWorkspace_ReturnsNotFound(t *testing.T) {
 		assertNotFound(t, rec)
 	})
 }
+
+// workspaceHandlerCall drives one workspace handler with the given provider.
+type workspaceHandlerCall struct {
+	name   string
+	method string
+	body   string
+	call   func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider)
+}
+
+// workspaceHandlerCalls lists every handler in workspace_handlers.go so a new
+// handler that skips requireProvider is caught by the nil-provider tests.
+var workspaceHandlerCalls = []workspaceHandlerCall{
+	{"GetWorkspaces", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.GetWorkspacesHandler(w, r, nil, nil, p)
+	}},
+	{"GetWorkspaceById", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.GetWorkspaceByIdHandler(w, r, nil, nil, p)
+	}},
+	{"SaveWorkspace", http.MethodPost, `{"name":"ws"}`, func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.SaveWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"DeleteWorkspace", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.DeleteWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"UpdateWorkspace", http.MethodPut, `{"name":"ws"}`, func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.UpdateWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"GetEnvironmentsOfWorkspace", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.GetEnvironmentsOfWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"GetDesignsOfWorkspace", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.GetDesignsOfWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"AddEnvironmentToWorkspace", http.MethodPost, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.AddEnvironmentToWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"RemoveEnvironmentFromWorkspace", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.RemoveEnvironmentFromWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"AddDesignToWorkspace", http.MethodPost, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.AddDesignToWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"RemoveDesignFromWorkspace", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.RemoveDesignFromWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"GetViewsOfWorkspace", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.GetViewsOfWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"AddViewToWorkspace", http.MethodPost, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.AddViewToWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"RemoveViewFromWorkspace", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.RemoveViewFromWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"GetTeamsOfWorkspace", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.GetTeamsOfWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"AddTeamToWorkspace", http.MethodPost, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.AddTeamToWorkspaceHandler(w, r, nil, nil, p)
+	}},
+	{"RemoveTeamFromWorkspace", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+		h.RemoveTeamFromWorkspaceHandler(w, r, nil, nil, p)
+	}},
+}
+
+// newWorkspaceGuardRequest builds a request that passes every non-provider
+// precondition (token, orgId, path UUIDs) so the provider path is reached.
+func newWorkspaceGuardRequest(method, body string) *http.Request {
+	req := httptest.NewRequest(method, "/api/workspaces/"+testWorkspaceID+"?orgId="+testWorkspaceID, strings.NewReader(body))
+	req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+	return mux.SetURLVars(req, map[string]string{
+		"id":            testWorkspaceID,
+		"environmentID": testWorkspaceID,
+		"designID":      testWorkspaceID,
+		"viewID":        testWorkspaceID,
+		"teamID":        testWorkspaceID,
+	})
+}
+
+func assertNilProviderResponse(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), ErrNilProviderCode) {
+		t.Fatalf("body %q does not carry %s", rec.Body.String(), ErrNilProviderCode)
+	}
+}
+
+// callWithoutPanic runs fn and fails the test, instead of crashing the
+// package, when the handler panics.
+func callWithoutPanic(t *testing.T, fn func()) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("handler panicked: %v", r)
+		}
+	}()
+	fn()
+}
+
+func TestWorkspaceHandlers_NilProvider(t *testing.T) {
+	var typedNil *models.DefaultLocalProvider
+	providers := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{"untyped nil provider", nil},
+		{"typed nil provider", typedNil},
+	}
+	handlers := []struct {
+		name string
+		h    func(t *testing.T) *Handler
+	}{
+		{"initialised handler", func(t *testing.T) *Handler { return newTestHandler(t, map[string]models.Provider{}, "") }},
+		{"nil logger", func(*testing.T) *Handler { return &Handler{config: &models.HandlerConfig{}} }},
+		{"nil handler", func(*testing.T) *Handler { return nil }},
+	}
+
+	for _, tc := range workspaceHandlerCalls {
+		for _, p := range providers {
+			for _, hc := range handlers {
+				t.Run(tc.name+"/"+p.name+"/"+hc.name, func(t *testing.T) {
+					h := hc.h(t)
+					rec := httptest.NewRecorder()
+					callWithoutPanic(t, func() {
+						tc.call(h, rec, newWorkspaceGuardRequest(tc.method, tc.body), p.provider)
+					})
+					assertNilProviderResponse(t, rec)
+				})
+			}
+		}
+	}
+}
+
+// TestWorkspaceHandlers_NilLogger_ProviderError exercises the error-logging
+// branches with no logger configured; they used to dereference h.log.
+func TestWorkspaceHandlers_NilLogger_ProviderError(t *testing.T) {
+	stubbed := map[string]bool{
+		"GetWorkspaces": true, "GetWorkspaceById": true, "SaveWorkspace": true,
+		"DeleteWorkspace": true, "UpdateWorkspace": true, "GetEnvironmentsOfWorkspace": true,
+		"GetDesignsOfWorkspace": true, "GetViewsOfWorkspace": true, "GetTeamsOfWorkspace": true,
+	}
+	h := &Handler{config: &models.HandlerConfig{}}
+	provider := newWorkspaceFailingProvider(errors.New("provider failure"))
+
+	for _, tc := range workspaceHandlerCalls {
+		if !stubbed[tc.name] {
+			continue
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			callWithoutPanic(t, func() {
+				tc.call(h, rec, newWorkspaceGuardRequest(tc.method, tc.body), provider)
+			})
+			if rec.Code < http.StatusBadRequest {
+				t.Fatalf("status = %d, want an error status (body=%q)", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+// workspaceNilUpdateProvider returns (nil, nil) from UpdateWorkspace, which
+// used to panic on resp.Name.
+type workspaceNilUpdateProvider struct {
+	*models.DefaultLocalProvider
+}
+
+func (m *workspaceNilUpdateProvider) UpdateWorkspace(_ *http.Request, _ *workspace.WorkspaceUpdatePayload, _ string) (*workspace.Workspace, error) {
+	return nil, nil
+}
+
+func TestUpdateWorkspaceHandler_NilResponse_DoesNotPanic(t *testing.T) {
+	base := &models.DefaultLocalProvider{}
+	base.Initialize()
+	provider := &workspaceNilUpdateProvider{DefaultLocalProvider: base}
+
+	for _, hc := range []struct {
+		name string
+		h    *Handler
+	}{
+		{"initialised handler", newTestHandler(t, map[string]models.Provider{}, "")},
+		{"nil logger", &Handler{config: &models.HandlerConfig{}}},
+	} {
+		t.Run(hc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			callWithoutPanic(t, func() {
+				hc.h.UpdateWorkspaceHandler(rec, newWorkspaceGuardRequest(http.MethodPut, `{"name":"ws"}`), nil, nil, provider)
+			})
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
+			}
+		})
+	}
+}

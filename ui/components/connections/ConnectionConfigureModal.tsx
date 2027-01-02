@@ -86,11 +86,13 @@ const ConnectionConfigureModal = ({
     onComplete: onClose,
   });
 
+  const { reset: resetWizard } = wizard;
+
   useEffect(() => {
     if (!isOpen) {
-      wizard.reset();
+      resetWizard();
     }
-  }, [isOpen]);
+  }, [isOpen, resetWizard]);
 
   const steps = wizard.steps.map((step, index) => ({
     label: step.label,

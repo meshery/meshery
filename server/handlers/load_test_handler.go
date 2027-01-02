@@ -4,12 +4,15 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 
 	"strconv"
 	"strings"
@@ -23,7 +26,9 @@ import (
 	"github.com/meshery/meshery/server/helpers"
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models"
-	"github.com/pkg/errors"
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	pkgerrors "github.com/pkg/errors"
+	"gorm.io/gorm"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -31,6 +36,8 @@ import (
 // stream. The server sets no WriteTimeout, so without it a client that stops
 // reading could block a write indefinitely.
 const loadTestStreamWriteTimeout = 30 * time.Second
+
+const maxLoadTestPayloadSize = 4 << 20 // 4 MiB
 
 type loadTestTarget struct {
 	clientIndex int
@@ -44,28 +51,46 @@ func (h *Handler) LoadTestUsingSMPHandler(w http.ResponseWriter, req *http.Reque
 	// 	return
 	// }
 
+	if !h.requireProvider(w, provider) {
+		return
+	}
+
 	// Read the SMP File
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxLoadTestPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		requestBodyErr := ErrRequestBody(err)
+		if h != nil && h.log != nil {
+			h.log.Error(requestBodyErr)
+		}
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
 	if req.Header.Get("Content-Type") == "application/json" {
 		body, err = yaml.JSONToYAML(body)
 		if err != nil {
-			h.log.Error(ErrPatternFile(err))
-			writeMeshkitError(w, ErrPatternFile(err), http.StatusInternalServerError)
+			if h != nil && h.log != nil {
+				h.log.Error(models.ErrUnmarshal(err, "performance test config"))
+			}
+			writeMeshkitError(w, models.ErrUnmarshal(err, "performance test config"), http.StatusBadRequest)
 			return
 		}
 	}
 
-	jsonBytes, _ := yaml.YAMLToJSON(body)
+	jsonBytes, err := yaml.YAMLToJSON(body)
+	if err != nil {
+		if h != nil && h.log != nil {
+			h.log.Error(models.ErrUnmarshal(err, "performance test config"))
+		}
+		writeMeshkitError(w, models.ErrUnmarshal(err, "performance test config"), http.StatusBadRequest)
+		return
+	}
 
 	perfTest := &models.PerformanceTestConfigFile{}
 	if err := json.Unmarshal(jsonBytes, perfTest); err != nil {
-		h.log.Error(ErrParseBool(err, "provided input"))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrParseBool(err, "provided input"))
+		}
 		writeMeshkitError(w, ErrParseBool(err, "provided input"), http.StatusBadRequest)
 		return
 	}
@@ -74,7 +99,9 @@ func (h *Handler) LoadTestUsingSMPHandler(w http.ResponseWriter, req *http.Reque
 	// below (name, id, duration, clients[0]); a malformed body must not panic.
 	if perfTest == nil || perfTest.Config == nil || len(perfTest.Config.Clients) == 0 {
 		err := fmt.Errorf("request body is missing the required \"test\" performance configuration or load-test clients")
-		h.log.Error(models.ErrUnmarshal(err, "performance test config"))
+		if h != nil && h.log != nil {
+			h.log.Error(models.ErrUnmarshal(err, "performance test config"))
+		}
 		writeMeshkitError(w, models.ErrUnmarshal(err, "performance test config"), http.StatusBadRequest)
 		return
 	}
@@ -83,7 +110,9 @@ func (h *Handler) LoadTestUsingSMPHandler(w http.ResponseWriter, req *http.Reque
 	testName := perfTest.Config.Name
 	if testName == "" {
 		blankNameErr := ErrBlankName(nil)
-		h.log.Error(blankNameErr)
+		if h != nil && h.log != nil {
+			h.log.Error(blankNameErr)
+		}
 		writeMeshkitError(w, blankNameErr, http.StatusBadRequest)
 		return
 	}
@@ -98,7 +127,9 @@ func (h *Handler) LoadTestUsingSMPHandler(w http.ResponseWriter, req *http.Reque
 
 	testDuration, err := time.ParseDuration(perfTest.Config.Duration)
 	if err != nil {
-		h.log.Error(ErrParseDuration)
+		if h != nil && h.log != nil {
+			h.log.Error(ErrParseDuration)
+		}
 		writeMeshkitError(w, ErrParseDuration, http.StatusBadRequest)
 		return
 	}
@@ -115,7 +146,9 @@ func (h *Handler) LoadTestUsingSMPHandler(w http.ResponseWriter, req *http.Reque
 
 	targets, err := buildLoadTestTargets(perfTest, loadTestOptions)
 	if err != nil {
-		h.log.Error(err)
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
 		if invalidURL, ok := err.(invalidLoadTestEndpointError); ok {
 			writeMeshkitError(w, ErrInvalidLTURL(invalidURL.endpoint), http.StatusBadRequest)
 			return
@@ -123,7 +156,7 @@ func (h *Handler) LoadTestUsingSMPHandler(w http.ResponseWriter, req *http.Reque
 		writeMeshkitError(w, models.ErrUnmarshal(err, "performance test config"), http.StatusBadRequest)
 		return
 	}
-	h.loadTestHelperHandler(w, req, profileID, testName, meshName, "", prefObj, targets, provider)
+	h.loadTestHelperHandler(w, req, profileID, testName, meshName, "", prefObj, targets, provider, nil)
 }
 
 type invalidLoadTestEndpointError struct {
@@ -168,59 +201,138 @@ func buildLoadTestTargets(perfTest *models.PerformanceTestConfigFile, base *mode
 	return targets, nil
 }
 
-func (h *Handler) jsonToMap(headersString string) *map[string]string {
-	headers := make(map[string]string)
-	err := json.Unmarshal([]byte(headersString), &headers)
-	if err != nil {
-		return nil
+// jsonToMap decodes a JSON object of string values. An empty or whitespace-only
+// value is not an error and yields a nil map.
+func (h *Handler) jsonToMap(raw string) (*map[string]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
 	}
-	return &headers
+	var rawValues map[string]*string
+	if err := json.Unmarshal([]byte(raw), &rawValues); err != nil {
+		return nil, err
+	}
+	if rawValues == nil {
+		return nil, fmt.Errorf("expected JSON object of strings")
+	}
+	values := make(map[string]string, len(rawValues))
+	for k, v := range rawValues {
+		if v == nil {
+			return nil, fmt.Errorf("value for key %q must be a string", k)
+		}
+		values[k] = *v
+	}
+	return &values, nil
+}
+
+// parseLoadTestIntParam parses an optional integer query parameter, returning
+// 0, true when absent or empty, and writing HTTP 400 if invalid.
+func (h *Handler) parseLoadTestIntParam(w http.ResponseWriter, q url.Values, name string) (int, bool) {
+	raw := q.Get(name)
+	if raw == "" {
+		return 0, true
+	}
+	val, err := strconv.Atoi(raw)
+	if err != nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrParseBool(err, name))
+		}
+		writeMeshkitError(w, ErrParseBool(err, name), http.StatusBadRequest)
+		return 0, false
+	}
+	return val, true
+}
+
+// parseLoadTestMapParam parses an optional query parameter holding a JSON object
+// of strings, writing HTTP 400 if invalid.
+func (h *Handler) parseLoadTestMapParam(w http.ResponseWriter, q url.Values, name string) (*map[string]string, bool) {
+	values, err := h.jsonToMap(q.Get(name))
+	if err != nil {
+		if h != nil && h.log != nil {
+			h.log.Error(ErrParseBool(err, name))
+		}
+		writeMeshkitError(w, ErrParseBool(err, name), http.StatusBadRequest)
+		return nil, false
+	}
+	return values, true
 }
 
 // LoadTestHandler executes a performance load test with the provided parameters.
-// It parses query parameters and performance profile metadata, safely writes temporary
-// CA certificate files when cert=true, ensures their file descriptors are closed and
-// unlinked upon exit, and invokes the underlying load generator.
+// It parses and validates query parameters and performance profile metadata, safely writes
+// temporary CA certificate files when cert=true, closes their file descriptors before
+// dispatch (keeping a guarded deferred close for earlier returns), unlinks them on early
+// exit, and transfers unlink ownership to the background worker once loadTestHelperHandler
+// hands off execution of the underlying load generator.
 func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
 	cleanUpFiles := make([]string, 0)
 
 	defer func() {
-		for _, file := range cleanUpFiles {
-			err := os.Remove(file)
-			if err != nil {
-				h.log.Error(ErrCleanupCertificate(err, file))
-			}
-		}
+		h.cleanupCertificateFiles(cleanUpFiles)
 	}()
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readBoundedBody(w, req, maxLoadTestPayloadSize)
 	if err != nil {
-		h.log.Error(ErrRequestBody(err))
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		requestBodyErr := ErrRequestBody(err)
+		if h != nil && h.log != nil {
+			h.log.Error(requestBodyErr)
+		}
+		writeMeshkitError(w, requestBodyErr, statusCode)
 		return
 	}
 
 	isSSLCertificateProvided := req.URL.Query().Get("cert") == queryParamTrue
 
+	// Validate profileID early so that a malformed or zero UUID is rejected
+	// with HTTP 400 before SMP dispatch or provider checks.
+	profileID := mux.Vars(req)["id"]
+	if profileID != "" {
+		key, err := uuid.FromString(profileID)
+		if err != nil || key == uuid.Nil {
+			invalidUUIDErr := models.ErrInvalidUUID(fmt.Errorf("invalid performance profile id: %q", profileID))
+			if h != nil && h.log != nil {
+				h.log.Error(invalidUUIDErr)
+			}
+			writeMeshkitError(w, invalidUUIDErr, http.StatusBadRequest)
+			return
+		}
+	}
+
 	/*
-	 When "cert" query param is set the body contains self-signed certs
+	 When "cert" query param is set the cert comes from the profile metadata; the request body is read and discarded
 	 and not the SMP config, hence we shouldn't use SMP Handler,
 	 if query param is unset/not present presence of body
 	 if values have been passed as body we run test using SMP Handler
 	*/
 	if !isSSLCertificateProvided && string(body) != "" {
-		h.log.Info("Running test with SMP config")
+		if h != nil && h.log != nil {
+			h.log.Info("Running test with SMP config")
+		}
 		req.Body = io.NopCloser(strings.NewReader(string(body)))
 		h.LoadTestUsingSMPHandler(w, req, prefObj, user, provider)
 		return
 	}
 
-	loadTestOptions := &models.LoadTestOptions{}
+	if !h.requireProvider(w, provider) {
+		return
+	}
 
-	profileID := mux.Vars(req)["id"]
+	loadTestOptions := &models.LoadTestOptions{}
 
 	performanceProfileData, err := provider.GetPerformanceProfile(req, profileID)
 	if err != nil {
-		h.log.Error(err)
+		obj := "performance profile"
+		if errors.Is(err, gorm.ErrRecordNotFound) || meshkiterrors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+			if h != nil && h.log != nil {
+				h.log.Warnf("No %s with ID %q found", obj, profileID)
+			}
+			notFoundErr := err
+			if meshkiterrors.GetCode(err) != models.ErrResultNotFoundCode {
+				notFoundErr = models.ErrResultNotFound(err)
+			}
+			writeMeshkitError(w, notFoundErr, http.StatusNotFound)
+			return
+		}
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
 		writeMeshkitError(w, ErrFetchProfile(err), http.StatusInternalServerError)
 		return
 	}
@@ -228,7 +340,9 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	performanceProfile := models.PerformanceProfile{}
 	err = json.Unmarshal(performanceProfileData, &performanceProfile)
 	if err != nil {
-		h.log.Error(models.ErrUnmarshal(err, "performance profile"))
+		if h != nil && h.log != nil {
+			h.log.Error(models.ErrUnmarshal(err, "performance profile"))
+		}
 		writeMeshkitError(w, models.ErrUnmarshal(err, "performance profile"), http.StatusBadRequest)
 		return
 	}
@@ -246,32 +360,61 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 
 				file, err := os.CreateTemp(os.TempDir(), filePath)
 				if err != nil {
-					h.log.Error(ErrCreateFile(err, certificateName))
+					if h != nil && h.log != nil {
+						h.log.Error(ErrCreateFile(err, certificateName))
+					}
 					writeMeshkitError(w, ErrCreateFile(err, certificateName), http.StatusInternalServerError)
 					return
 				}
+				certPath := file.Name()
+				closeCertFile := func() error {
+					if file == nil {
+						return nil
+					}
+					closeErr := file.Close()
+					file = nil
+					if closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
+						return closeErr
+					}
+					return nil
+				}
 				defer func() {
-					if err := file.Close(); err != nil && err != os.ErrClosed {
-						h.log.Error(fmt.Errorf("failed to close temp certificate file %s: %w", file.Name(), err))
+					if closeErr := closeCertFile(); closeErr != nil {
+						if h != nil && h.log != nil {
+							h.log.Error(fmt.Errorf("failed to close temp certificate file %s: %w", certPath, closeErr))
+						}
 					}
 				}()
-				cleanUpFiles = append(cleanUpFiles, file.Name())
+				cleanUpFiles = append(cleanUpFiles, certPath)
 
 				certificateData, ok := caCertificate["file"].(string)
 				if !ok {
 					createErr := ErrCreateFile(fmt.Errorf("certificate file data is invalid or missing"), certificateName)
-					h.log.Error(createErr)
+					if h != nil && h.log != nil {
+						h.log.Error(createErr)
+					}
 					writeMeshkitError(w, createErr, http.StatusBadRequest)
 					return
 				}
 
 				_, err = file.Write([]byte(certificateData))
 				if err != nil {
-					h.log.Error(ErrCreateFile(err, certificateName))
+					if h != nil && h.log != nil {
+						h.log.Error(ErrCreateFile(err, certificateName))
+					}
 					writeMeshkitError(w, ErrCreateFile(err, certificateName), http.StatusInternalServerError)
 					return
 				}
-				assignCertificatePath("ca_certificate", file.Name(), loadTestOptions)
+				// Close the temp certificate before launching Fortio so readers see flushed content.
+				if err := closeCertFile(); err != nil {
+					createErr := ErrCreateFile(err, certificateName)
+					if h != nil && h.log != nil {
+						h.log.Error(fmt.Errorf("failed to close temp certificate file %s: %w", certPath, err))
+					}
+					writeMeshkitError(w, createErr, http.StatusInternalServerError)
+					return
+				}
+				assignCertificatePath("ca_certificate", certPath, loadTestOptions)
 			} else {
 				isErrLoadingCertificate = true
 			}
@@ -281,15 +424,19 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 		}
 
 		if isErrLoadingCertificate {
-			h.log.Info("unable to load SSL certificate, skipping")
+			if h != nil && h.log != nil {
+				h.log.Info("unable to load SSL certificate, skipping")
+			}
 		}
 	}
 
 	err = req.ParseForm()
 	if err != nil {
 		obj := "form"
-		h.log.Error(ErrParseBool(err, obj))
-		writeMeshkitError(w, ErrParseBool(err, obj), http.StatusForbidden)
+		if h != nil && h.log != nil {
+			h.log.Error(ErrParseBool(err, obj))
+		}
+		writeMeshkitError(w, ErrParseBool(err, obj), http.StatusBadRequest)
 		return
 	}
 	q := req.URL.Query()
@@ -297,7 +444,9 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	testName := q.Get("name")
 	if testName == "" {
 		blankNameErr := ErrBlankName(nil)
-		h.log.Error(blankNameErr)
+		if h != nil && h.log != nil {
+			h.log.Error(blankNameErr)
+		}
 		writeMeshkitError(w, blankNameErr, http.StatusBadRequest)
 		return
 	}
@@ -305,22 +454,31 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	testUUID := q.Get("uuid")
 	// getting profile id from URL
 
-	headersString := q.Get("headers")
-	cookiesString := q.Get("cookies")
 	contentType := q.Get("contentType")
 	bodyString := q.Get("reqBody")
 
-	headers := h.jsonToMap(headersString)
-	cookies := h.jsonToMap(cookiesString)
+	headers, ok := h.parseLoadTestMapParam(w, q, "headers")
+	if !ok {
+		return
+	}
+	cookies, ok := h.parseLoadTestMapParam(w, q, "cookies")
+	if !ok {
+		return
+	}
 	body = []byte(bodyString)
-	h.log.Debug("Headers : ", headers)
+	if h != nil && h.log != nil {
+		h.log.Debug("Headers : ", headers)
+	}
 
 	loadTestOptions.Headers = headers
 	loadTestOptions.Cookies = cookies
 	loadTestOptions.Body = body
 	loadTestOptions.ContentType = contentType
 
-	tt, _ := strconv.Atoi(q.Get("t"))
+	tt, ok := h.parseLoadTestIntParam(w, q, "t")
+	if !ok {
+		return
+	}
 	if tt < 1 {
 		tt = 1
 	}
@@ -337,12 +495,17 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	loadTestOptions.Duration, err = time.ParseDuration(fmt.Sprintf("%d%s", tt, dur))
 	if err != nil {
 		obj := "load test duration"
-		h.log.Error(ErrParseBool(err, obj))
-		writeMeshkitError(w, ErrParseBool(err, obj), http.StatusForbidden)
+		if h != nil && h.log != nil {
+			h.log.Error(ErrParseBool(err, obj))
+		}
+		writeMeshkitError(w, ErrParseBool(err, obj), http.StatusBadRequest)
 		return
 	}
 
-	cc, _ := strconv.Atoi(q.Get("c"))
+	cc, ok := h.parseLoadTestIntParam(w, q, "c")
+	if !ok {
+		return
+	}
 	if cc < 1 {
 		cc = 1
 	}
@@ -355,7 +518,9 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 		if err != nil {
 			invalidURL = fmt.Sprintf("%s (%v)", loadTestURL, err)
 		}
-		h.log.Error(ErrInvalidLTURL(invalidURL))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrInvalidLTURL(invalidURL))
+		}
 		writeMeshkitError(w, ErrInvalidLTURL(loadTestURL), http.StatusBadRequest)
 		return
 	}
@@ -363,7 +528,19 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	loadTestOptions.Name = testName
 	loadTestOptions.AllowInitialErrors = true
 
-	qps, _ := strconv.ParseFloat(q.Get("qps"), 64)
+	qps := 0.0
+	if qpsStr := q.Get("qps"); qpsStr != "" {
+		parsedQPS, err := strconv.ParseFloat(qpsStr, 64)
+		if err != nil || math.IsNaN(parsedQPS) || math.IsInf(parsedQPS, 0) {
+			obj := "qps"
+			if h != nil && h.log != nil {
+				h.log.Error(ErrParseBool(err, obj))
+			}
+			writeMeshkitError(w, ErrParseBool(err, obj), http.StatusBadRequest)
+			return
+		}
+		qps = parsedQPS
+	}
 	if qps < 0 {
 		qps = 0
 	}
@@ -372,8 +549,12 @@ func (h *Handler) LoadTestHandler(w http.ResponseWriter, req *http.Request, pref
 	// fortio is the only supported load generator. Any generator passed by
 	// the client (including the removed "wrk2") runs on fortio.
 	loadTestOptions.LoadGenerator = models.FortioLG
-	h.log.Info("perf test with config: ", loadTestOptions)
-	h.loadTestHelperHandler(w, req, profileID, testName, meshName, testUUID, prefObj, []loadTestTarget{{options: loadTestOptions}}, provider)
+	if h != nil && h.log != nil {
+		h.log.Info("perf test with config: ", loadTestOptions)
+	}
+	if h.loadTestHelperHandler(w, req, profileID, testName, meshName, testUUID, prefObj, []loadTestTarget{{options: loadTestOptions}}, provider, cleanUpFiles) {
+		cleanUpFiles = nil
+	}
 }
 
 func (h *Handler) loadTestHelperHandler(
@@ -383,13 +564,16 @@ func (h *Handler) loadTestHelperHandler(
 	prefObj *models.Preference,
 	targets []loadTestTarget,
 	provider models.Provider,
-) {
+	cleanUpFiles []string,
+) bool {
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		h.log.Error(ErrEventStreamingNotSupported)
+		if h != nil && h.log != nil {
+			h.log.Error(ErrEventStreamingNotSupported)
+		}
 		writeMeshkitError(w, ErrEventStreamingNotSupported, http.StatusInternalServerError)
-		return
+		return false
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -426,7 +610,9 @@ func (h *Handler) loadTestHelperHandler(
 		defer close(endChan)
 		defer func() {
 			if r := recover(); r != nil {
-				h.log.Error(ErrPanicRecovery(r))
+				if h != nil && h.log != nil {
+					h.log.Error(ErrPanicRecovery(r))
+				}
 				// Drain respChan in recovery path so producer cannot block if it continues sending
 				for range respChan {
 				}
@@ -451,7 +637,9 @@ func (h *Handler) loadTestHelperHandler(
 					// exits, and an early return would block the worker once
 					// the buffered slots fill. Continue draining so the worker
 					// can finish and close(respChan) terminates this loop.
-					h.log.Error(models.ErrMarshal(err, "meshery result for shipping"))
+					if h != nil && h.log != nil {
+						h.log.Error(models.ErrMarshal(err, "meshery result for shipping"))
+					}
 					errPayload, mErr := json.Marshal(&models.LoadTestResponse{
 						Status:  models.LoadTestError,
 						Message: models.ErrMarshal(err, "meshery result for shipping").Error(),
@@ -465,46 +653,73 @@ func (h *Handler) loadTestHelperHandler(
 					_, _ = fmt.Fprintf(w, "data: %s\n\n", errPayload)
 					flusher.Flush()
 				} else {
-					h.log.Debug("received new data on response channel")
+					if h != nil && h.log != nil {
+						h.log.Debug("received new data on response channel")
+					}
 					_ = responseController.SetWriteDeadline(time.Now().Add(loadTestStreamWriteTimeout))
 					_, _ = fmt.Fprintf(w, "data: %s\n\n", bd)
 					flusher.Flush()
-					h.log.Debug("Flushed the messages on the wire...")
+					if h != nil && h.log != nil {
+						h.log.Debug("Flushed the messages on the wire...")
+					}
 				}
 			}
 			writeMu.Unlock()
 		}
-		h.log.Debug("response channel closed")
+		if h != nil && h.log != nil {
+			h.log.Debug("response channel closed")
+		}
 	}()
+	// Snapshot request-scoped state and transfer temp certificate cleanup to the
+	// worker goroutine so client disconnect cannot delete files mid-run or expose
+	// the live server *http.Request after this handler returns.
+	k8sContexts, hasK8sContexts := req.Context().Value(models.KubeClustersKey).([]models.K8sContext)
+	k8sContextsSnapshot := slices.Clone(k8sContexts)
+	reqSnapshot := cloneLoadTestRequest(req)
+	if hasK8sContexts {
+		reqSnapshot = reqSnapshot.WithContext(context.WithValue(reqSnapshot.Context(), models.KubeClustersKey, k8sContextsSnapshot))
+	}
+	cleanupFilesSnapshot := slices.Clone(cleanUpFiles)
+
 	go func() {
 		defer close(respChan)
+		defer h.cleanupCertificateFiles(cleanupFilesSnapshot)
 		defer func() {
 			if r := recover(); r != nil {
-				h.log.Error(ErrPanicRecovery(r))
+				if h != nil && h.log != nil {
+					h.log.Error(ErrPanicRecovery(r))
+				}
 			}
 		}()
 		ctx := context.Background()
-		h.executeLoadTest(ctx, req, profileID, testName, meshName, testUUID, prefObj, provider, targets, respChan)
+		h.executeLoadTest(ctx, reqSnapshot, k8sContextsSnapshot, hasK8sContexts, profileID, testName, meshName, testUUID, prefObj, provider, targets, respChan)
 	}()
 	select {
 	case <-notify.Done():
-		h.log.Debug("received signal to close connection and channels")
+		if h != nil && h.log != nil {
+			h.log.Debug("received signal to close connection and channels")
+		}
 		writeMu.Lock()
 		disconnected = true
 		writeMu.Unlock()
 	case <-endChan:
-		h.log.Debug("load test completed")
+		if h != nil && h.log != nil {
+			h.log.Debug("load test completed")
+		}
 	}
 	_ = req.Body.Close()
+	return true
 }
 
-func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profileID, testName, meshName, testUUID string, prefObj *models.Preference, provider models.Provider, targets []loadTestTarget, respChan chan *models.LoadTestResponse) {
+func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, k8sContexts []models.K8sContext, hasK8sContexts bool, profileID, testName, meshName, testUUID string, prefObj *models.Preference, provider models.Provider, targets []loadTestTarget, respChan chan *models.LoadTestResponse) {
 	respChan <- &models.LoadTestResponse{Status: models.LoadTestInfo, Message: "Initiating load test . . . "}
 	for _, target := range targets {
 		options := target.options
-		resultsMap, resultInst, err := helpers.FortioLoadTest(options, h.log)
+		resultsMap, resultInst, err := helpers.FortioLoadTest(options, h.getLogger())
 		if err != nil {
-			h.log.Error(ErrLoadTest(err, "unable to perform"))
+			if h != nil && h.log != nil {
+				h.log.Error(ErrLoadTest(err, "unable to perform"))
+			}
 			respChan <- &models.LoadTestResponse{Status: models.LoadTestError, Message: fmt.Sprintf("unable to perform load test for client %d endpoint %s", target.clientIndex+1, options.URL)}
 			continue
 		}
@@ -517,9 +732,10 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 		resultsMap["client-index"] = target.clientIndex + 1
 		resultsMap["load-generator"] = options.LoadGenerator
 
-		k8sContexts, ok := req.Context().Value(models.KubeClustersKey).([]models.K8sContext)
-		if !ok {
-			h.log.Warn(ErrInvalidK8SConfigNil)
+		if !hasK8sContexts {
+			if h != nil && h.log != nil {
+				h.log.Warn(ErrInvalidK8SConfigNil)
+			}
 		}
 		if len(k8sContexts) == 0 {
 			result := &models.MesheryResult{Name: testName, Mesh: meshName, Result: resultsMap}
@@ -541,23 +757,29 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 					versionChan := make(chan string)
 					meshesChan := make(chan map[string][]corev1.Pod)
 					go func() {
-						value, fetchErr := helpers.FetchKubernetesNodes(k8sConfig, k8sContext.Name, h.log)
+						value, fetchErr := helpers.FetchKubernetesNodes(k8sConfig, k8sContext.Name, h.getLogger())
 						if fetchErr != nil {
-							h.log.Warn(ErrFetchKubernetes(errors.Wrap(fetchErr, "unable to ping kubernetes for context: "+k8sContext.ID)))
+							if h != nil && h.log != nil {
+								h.log.Warn(ErrFetchKubernetes(pkgerrors.Wrap(fetchErr, "unable to ping kubernetes for context: "+k8sContext.ID)))
+							}
 						}
 						nodesChan <- value
 					}()
 					go func() {
-						value, fetchErr := helpers.FetchKubernetesVersion(k8sConfig, k8sContext.Name, h.log)
+						value, fetchErr := helpers.FetchKubernetesVersion(k8sConfig, k8sContext.Name, h.getLogger())
 						if fetchErr != nil {
-							h.log.Error(ErrFetchKubernetes(fetchErr))
+							if h != nil && h.log != nil {
+								h.log.Error(ErrFetchKubernetes(fetchErr))
+							}
 						}
 						versionChan <- value
 					}()
 					go func() {
-						value, fetchErr := helpers.ScanKubernetes(k8sConfig, k8sContext.Name, h.log)
+						value, fetchErr := helpers.ScanKubernetes(k8sConfig, k8sContext.Name, h.getLogger())
 						if fetchErr != nil {
-							h.log.Warn(ErrFetchKubernetes(fetchErr))
+							if h != nil && h.log != nil {
+								h.log.Warn(ErrFetchKubernetes(fetchErr))
+							}
 						}
 						meshesChan <- value
 					}()
@@ -581,13 +803,19 @@ func (h *Handler) executeLoadTest(ctx context.Context, req *http.Request, profil
 		}
 		wg.Wait()
 	}
+	// Keep the terminal frame at the outer execution boundary: every target and
+	// every Kubernetes context has finished sending its result before clients
+	// are told that this run is complete.
+	respChan <- &models.LoadTestResponse{Status: models.LoadTestComplete}
 }
 
 // persistPerformanceTestResult takes the test result and saves it on the provider
 func (h *Handler) persistPerformanceTestResult(ctx context.Context, req *http.Request, result *models.MesheryResult, testUUID, profileID string, resultInst *periodic.RunnerResults, prefObj *models.Preference, provider models.Provider, respChan chan *models.LoadTestResponse) {
 	resultID, err := provider.PublishResults(req, result, profileID)
 	if err != nil {
-		h.log.Error(ErrLoadTest(err, "unable to persist in cluster"))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrLoadTest(err, "unable to persist in cluster"))
+		}
 		respChan <- &models.LoadTestResponse{
 			Status:  models.LoadTestError,
 			Message: "unable to persist",
@@ -630,4 +858,22 @@ func savedAdditionalOptions(metadata map[string]interface{}) string {
 
 func assignCertificatePath(key, path string, loadTestOptions *models.LoadTestOptions) {
 	loadTestOptions.CACert = path
+}
+
+func (h *Handler) cleanupCertificateFiles(files []string) {
+	for _, file := range files {
+		if err := os.Remove(file); err != nil {
+			if h != nil && h.log != nil {
+				h.log.Error(ErrCleanupCertificate(err, file))
+			}
+		}
+	}
+}
+
+func cloneLoadTestRequest(req *http.Request) *http.Request {
+	cloned := req.Clone(context.WithoutCancel(req.Context()))
+	cloned.Body = http.NoBody
+	cloned.GetBody = nil
+	cloned.MultipartForm = nil
+	return cloned
 }

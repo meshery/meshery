@@ -1,21 +1,9 @@
-// @ts-check
 import React from 'react';
 import RJSFWrapper from './RJSF_wrapper';
+import type { PatternServiceProps } from '../../../types/patterns';
 
 /**
- * PatternService returns a component for the given jsonSchema
- * @param {{
- *  jsonSchema: Record<string, any>;
- *  onChange: Function;
- *  onSubmit?: Function;
- *  onDelete?: Function;
- *  type: "trait" | "workload"
- *  formData: Record<string, any>;
- *  RJSFWrapperComponent?: any;
- *  RJSFFormChildComponent?: any;
- * }} props
- *
- * @returns
+ * PatternService returns a component for the given jsonSchema.
  */
 function PatternService({
   formData,
@@ -26,8 +14,14 @@ function PatternService({
   onDelete,
   RJSFWrapperComponent,
   RJSFFormChildComponent,
-}) {
-  if (Object.keys(jsonSchema?.properties).length > 0)
+}: PatternServiceProps) {
+  const properties = jsonSchema?.properties;
+  if (
+    properties &&
+    typeof properties === 'object' &&
+    !Array.isArray(properties) &&
+    Object.keys(properties).length > 0
+  ) {
     return (
       <RJSFWrapper
         formData={formData}
@@ -41,6 +35,7 @@ function PatternService({
         RJSFFormChildComponent={RJSFFormChildComponent}
       />
     );
+  }
   return null;
 }
 

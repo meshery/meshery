@@ -72,6 +72,15 @@ func registerRegistryRoute(gMux *mux.Router, subpath string, handler http.Handle
 	gMux.Handle("/api/meshmodels"+subpath, handler).Methods(methods...) // Deprecated: /api/meshmodels alias
 }
 
+func otelmuxMiddleware(service string) mux.MiddlewareFunc {
+	otelMW := otelmux.Middleware(service)
+	return func(next http.Handler) http.Handler {
+		return otelMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(preserveFlushError(w), r)
+		}))
+	}
+}
+
 // NewRouter returns a new ServeMux with app routes.
 func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Handler, gp http.Handler, opts ...Option) *Router {
 	var options routerOptions
@@ -80,9 +89,12 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 	}
 
 	gMux := mux.NewRouter()
-	gMux.Use(otelmux.Middleware("meshery-server"))
-	// Registered after otelmux so a contained panic is traced as the 500 it
-	// was answered with.
+	gMux.Use(otelmuxMiddleware("meshery-server"))
+	for _, mw := range options.preRecoveryMiddlewares {
+		gMux.Use(mw)
+	}
+	// Registered after otelmux and pre-recovery middlewares so a contained panic is traced as the 500 it
+	// was answered with and recorded by telemetry.
 	gMux.Use(recoveryMiddleware(options.log))
 
 	// shuttingDown is cancelled when the HTTP server starts shutting down.
@@ -202,8 +214,8 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 	gMux.Handle("/api/system/adapter/operation", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.KubernetesMiddleware(h.MeshOpsHandler)), models.ProviderAuth))).
 		Methods("POST")
 	// SSE stream of adapter operation events, read by mesheryctl adapter deploy
-	// and validate. Adapter events are only collected while this stream is open,
-	// and it also publishes them to the event broadcaster. It stays off /api/events,
+	// and validate. The results of operations are saved whether or not this stream
+	// is open; see listenForAdapterResults. It stays off /api/events,
 	// which is reserved for /api/system/events once the UI migration finishes.
 	gMux.Handle("/api/system/adapter/events", stream(h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.EventStreamHandler), models.ProviderAuth)))).
 		Methods("GET")
@@ -236,6 +248,8 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 		Methods("GET")
 	gMux.Handle("/api/system/events/status/bulk", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.BulkUpdateEventStatus), models.ProviderAuth))).
 		Methods("PUT")
+	gMux.Handle("/api/events/mark-all-read", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.MarkAllEventsRead), models.ProviderAuth))).
+		Methods("POST")
 	gMux.Handle("/api/system/events/status/{id}", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.UpdateEventStatus), models.ProviderAuth))).
 		Methods("PUT")
 	gMux.Handle("/api/system/events/bulk", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.BulkDeleteEvent), models.ProviderAuth))).
@@ -286,6 +300,8 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 	gMux.Handle("/api/pattern", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.PatternFileRequestHandler), models.ProviderAuth))).
 		Methods("POST", "GET")
 
+	gMux.Handle("/api/pattern/security", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.AnalyzeDesignSecurityHandler), models.ProviderAuth))).
+		Methods("POST")
 	gMux.Handle("/api/pattern/import", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.DesignFileImportHandler), models.ProviderAuth))).
 		Methods("POST")
 	gMux.Handle("/api/pattern/clone", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.CloneMesheryPatternHandler), models.ProviderAuth))).
@@ -562,16 +578,6 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 		http.ServeFile(w, r, "../ui/out/static/img/meshery-logo/meshery-logo.svg")
 	}))
 
-	// Handlers for User Credentials
-	gMux.Handle("/api/integrations/credentials", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.SaveUserCredential), models.ProviderAuth))).
-		Methods("POST")
-	gMux.Handle("/api/integrations/credentials", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.GetUserCredentials), models.ProviderAuth))).
-		Methods("GET")
-	gMux.Handle("/api/integrations/credentials", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.UpdateUserCredential), models.ProviderAuth))).
-		Methods("PUT")
-	gMux.Handle("/api/integrations/credentials", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.DeleteUserCredential), models.ProviderAuth))).
-		Methods("DELETE")
-
 	// Handlers for User Connections
 	gMux.Handle("/api/integrations/connections", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.SaveConnection), models.ProviderAuth))).
 		Methods("POST")
@@ -601,17 +607,49 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 	gMux.Handle("/api/integrations/connections/{connectionId}/controllers/config", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.UpdateConnectionControllersConfig), models.ProviderAuth))).
 		Methods("PUT")
 
-	gMux.HandleFunc("/auth/redirect", func(w http.ResponseWriter, r *http.Request) {
+	// Interactive consoles against the resources of a connection. The terminal
+	// and log routes upgrade to a WebSocket; the browser sends its session
+	// cookie on the handshake, so the usual auth chain applies unchanged. The
+	// console kinds a given resource admits are discovered via /capabilities
+	// before either socket is opened.
+	gMux.Handle("/api/integrations/connections/{connectionId}/console/capabilities", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.GetConsoleCapabilities), models.ProviderAuth))).
+		Methods("GET")
+	gMux.Handle("/api/integrations/connections/{connectionId}/console/terminal", stream(h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.TerminalConsoleHandler), models.ProviderAuth)))).
+		Methods("GET")
+	gMux.Handle("/api/integrations/connections/{connectionId}/console/logs", stream(h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.LogConsoleHandler), models.ProviderAuth)))).
+		Methods("GET")
+
+	// Like TokenHandler, never plant a session cookie for an unvalidated
+	// token: empty/invalid tokens, or no resolvable remote provider to
+	// validate against, send the browser back to provider selection.
+	gMux.Handle("/auth/redirect", h.ProviderMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
+		if token == "" {
+			http.Redirect(w, r, "/provider", http.StatusFound)
+			return
+		}
+		validator, ok := r.Context().Value(models.ProviderCtxKey).(interface {
+			ValidateLoginToken(context.Context, string) error
+		})
+		if !ok || validator == nil {
+			http.Redirect(w, r, "/provider", http.StatusFound)
+			return
+		}
+		if err := validator.ValidateLoginToken(r.Context(), token); err != nil {
+			http.Redirect(w, r, "/provider", http.StatusFound)
+			return
+		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     models.TokenCookieName,
 			Value:    token,
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   models.RequestIsTLS(r),
+			SameSite: http.SameSiteLaxMode,
 			Expires:  time.Now().Add(24 * time.Hour),
 		})
 		h.ServeUI(w, r, "/provider", "../../provider-ui/out/")
-	}).
+	}))).
 		Methods("GET")
 
 	// Kubernetes Health Probes

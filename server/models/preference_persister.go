@@ -45,8 +45,20 @@ func (s *SessionPreferencePersister) ReadFromPersister(userID string) (*Preferen
 	return data, nil
 }
 
-// WriteToPersister persists session for the user
+// WriteToPersister persists session for the user. It stamps UpdatedAt on
+// update, because the write is a local edit.
 func (s *SessionPreferencePersister) WriteToPersister(userID string, data *Preference) error {
+	return s.writePreferences(userID, data, true)
+}
+
+// writePreservingUpdatedAt persists data as given, without stamping UpdatedAt.
+// It is for remote-originated writes rather than local edits, so neither an
+// adopted remote timestamp nor a local version is overwritten with time.Now().
+func (s *SessionPreferencePersister) writePreservingUpdatedAt(userID string, data *Preference) error {
+	return s.writePreferences(userID, data, false)
+}
+
+func (s *SessionPreferencePersister) writePreferences(userID string, data *Preference, stampUpdatedAt bool) error {
 	if s.DB == nil {
 		return ErrDBConnection
 	}
@@ -62,7 +74,9 @@ func (s *SessionPreferencePersister) WriteToPersister(userID string, data *Prefe
 	var u UserPreference
 	err := s.DB.Model(&UserPreference{}).Where("id = ?", userID).First(&u).Error
 	if err == nil {
-		data.UpdatedAt = time.Now()
+		if stampUpdatedAt {
+			data.UpdatedAt = time.Now()
+		}
 		p, err := json.Marshal(data)
 		if err != nil {
 			return ErrMarshal(err, "User Config Data")

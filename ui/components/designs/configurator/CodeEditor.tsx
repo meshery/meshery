@@ -20,6 +20,9 @@ export default function CodeEditor({ yaml, saveCodeEditorChanges, onChange }) {
               lineNumbers: true,
               lineWrapping: true,
               gutters: ['CodeMirror-lint-markers'],
+              // Show YAML parse errors inline, at the line they occur, instead of
+              // interrupting typing with notifications (#25360).
+              lint: true,
               mode: 'text/x-yaml',
             }}
             onChange={(a, b, c) => {

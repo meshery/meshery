@@ -1,5 +1,6 @@
 import { api, mesheryApiPath } from './index';
 import { normalizeKubernetesContextsResponse } from './transforms';
+import { isPreferenceSavedLocallyError } from './preferenceSyncError';
 
 const TAGS = {
   SYSTEM: 'system',
@@ -120,7 +121,8 @@ const systemApi = api.injectEndpoints({
           body: `meshLocationURL=${encodeURIComponent(queryArg.meshLocationURL)}`,
         };
       },
-      invalidatesTags: [TAGS.ADAPTERS],
+      invalidatesTags: (_result, error) =>
+        !error || isPreferenceSavedLocallyError(error) ? [TAGS.ADAPTERS] : [],
     }),
   }),
 });

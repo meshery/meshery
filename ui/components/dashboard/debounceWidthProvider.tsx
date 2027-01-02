@@ -6,13 +6,21 @@ interface DebounceWidthProviderProps {
   className?: string;
   style?: React.CSSProperties;
   debounceTimeout?: number;
+  onWidthChange?: (width: number) => void;
 }
 
 const debounceWidthProvider = <P extends object>(
   ComposedComponent: React.ComponentType<P & { width: number }>,
 ) => {
   const Wrapper = (props: Omit<P, 'width'> & DebounceWidthProviderProps) => {
-    const { measureBeforeMount = false, className, style, debounceTimeout = 100, ...rest } = props;
+    const {
+      measureBeforeMount = false,
+      className,
+      style,
+      debounceTimeout = 100,
+      onWidthChange,
+      ...rest
+    } = props;
 
     const [width, setWidth] = useState(DEFAULT_WIDTH);
     const [mounted, setMounted] = useState(!measureBeforeMount);
@@ -21,6 +29,8 @@ const debounceWidthProvider = <P extends object>(
     const rafIdRef = useRef<number | null>(null);
     const debounceTimerRef = useRef<number | null>(null);
     const hasMeasuredRef = useRef(false);
+    const onWidthChangeRef = useRef(onWidthChange);
+    onWidthChangeRef.current = onWidthChange;
 
     useEffect(() => {
       const node = elementRef.current;
@@ -31,6 +41,7 @@ const debounceWidthProvider = <P extends object>(
           setWidth(newWidth);
           setMounted(true);
           hasMeasuredRef.current = true;
+          onWidthChangeRef.current?.(newWidth);
         };
 
         if (hasMeasuredRef.current && debounceTimeout > 0) {

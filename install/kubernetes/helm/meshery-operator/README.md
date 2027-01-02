@@ -1,8 +1,8 @@
 <!--
   HAND-MAINTAINED - do NOT regenerate with `make helm-operator-docs` (helm-docs).
-  values.yaml carries no `# --` description comments and there is no
-  README.md.gotmpl here, so the generator would delete the extended chart
-  description, the "CRD lifecycle" section, and every Description cell below.
+  This chart has no README.md.gotmpl, and only some values have `# --`
+  description comments. Regeneration would drop the extended chart description,
+  the "CRD lifecycle" section, and descriptions maintained only here.
   Regenerating is safe only after that migration (curated prose -> README.md.gotmpl,
   descriptions -> `# --` comments in values.yaml); until then edit by hand and keep
   the badges, Requirements and Values defaults in step with Chart.yaml/values.yaml.
@@ -11,7 +11,7 @@
 
 # meshery-operator
 
-![Version: 1.0.6](https://img.shields.io/badge/Version-1.0.6-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 1.0.6](https://img.shields.io/badge/AppVersion-1.0.6-informational?style=flat-square)
+![Version: 1.0.7](https://img.shields.io/badge/Version-1.0.7-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 1.0.7](https://img.shields.io/badge/AppVersion-1.0.7-informational?style=flat-square)
 
 Meshery Operator chart. Deploys the [meshery-operator](https://github.com/meshery/meshery-operator) manager, which reconciles the `Broker` (NATS) and `MeshSync` custom resources.
 
@@ -42,8 +42,13 @@ The chart's `version`/`appVersion` and the CRD bundles under `crds/` and
   conversion strategy `None`, which is exact while the two schemas are
   field-identical — no webhook and no cert-manager required. When the schemas
   diverge upstream, enable `webhook.enabled` (chart-generated self-signed
-  certificate) or `webhook.certManager.enabled` (cert-manager v1) and the CRD
-  update Job patches webhook conversion onto the CRDs.
+  certificate) or additionally enable `webhook.certManager.enabled` for cert-manager.
+  During install and upgrade the chart keeps conversion local until the webhook
+  completes a conversion over trusted TLS. Rollback resets conversion before
+  restoring the release and reactivates it if the destination enables the webhook.
+  Helm uses the hooks stored in the destination revision. Before rolling back to
+  a revision predating these hooks with the webhook disabled, disable the webhook
+  through an upgrade of the current chart.
 
 ## MeshSync identity and RBAC
 
@@ -174,13 +179,14 @@ to opt out.
 | fullnameOverride | string | `"meshery-operator"` |  |
 | image.pullPolicy | string | `"IfNotPresent"` |  |
 | image.repository | string | `"meshery/meshery-operator"` |  |
-| image.tag | string | `"1.0.6"` | Pinned operator release, stamped by the sync workflow. Kept explicit because server-release chart publishing re-stamps appVersion with the server tag; empty falls back to the chart appVersion |
-| imagePullSecrets | list | `[]` |  |
-| ingress.annotations | object | `{}` |  |
-| ingress.enabled | bool | `false` |  |
+| image.tag | string | `"1.0.7"` | Pinned operator release, stamped by the sync workflow. Kept explicit because server-release chart publishing re-stamps appVersion with the server tag; empty falls back to the chart appVersion |
+| imagePullSecrets | list | `[]` | Image pull secrets used by the operator manager and its Helm hook Jobs. |
+| ingress.annotations | object | `{}` | Configure HTTPS from the ingress controller to the operator metrics Service. For ingress-nginx, set `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`. For other controllers, use their HTTPS backend setting. |
+| ingress.enabled | bool | `false` | Enabling Ingress routes `/metrics` through the configured host. Restrict a public ingress to your scrapers, for example with a source IP allowlist. Scrape over HTTPS using a bearer token for a ServiceAccount bound to `meshery-metrics-reader`. |
 | ingress.hosts[0].host | string | `"chart-example.local"` |  |
-| ingress.hosts[0].paths | list | `[]` |  |
-| ingress.tls | list | `[]` |  |
+| ingress.hosts[0].paths | list | `["/metrics"]` | Path strings (for example, `/metrics`). Each path routes to the operator Service on `service.port`, using the Service name resolved by the chart. |
+| ingress.pathType | string | `"ImplementationSpecific"` | On Kubernetes 1.18 and later, sets the [path matching type](https://kubernetes.io/docs/concepts/services-networking/ingress/#path-types) for all hosts and paths. The chart omits this field on earlier versions. |
+| ingress.tls | list | `[]` | Configure a TLS certificate for the ingress host to protect the scraper’s bearer token in transit. |
 | leaderElection.enabled | bool | `true` | Leader election (adds the leases Role/RoleBinding and `--enable-leader-election`) |
 | meshery-broker.enabled | bool | `true` |  |
 | meshery-broker.fullnameOverride | string | `"meshery-broker"` |  |
@@ -202,6 +208,6 @@ to opt out.
 | service.type | string | `"ClusterIP"` |  |
 | serviceAccount.create | bool | `true` |  |
 | serviceAccount.name | string | `"meshery-operator"` |  |
-| tolerations | list | `[]` |  |
+| tolerations | list | `[]` | Applies the same tolerations to the operator manager and all Helm hook Jobs (CRD update, custom resource cleanup, webhook activation, and webhook teardown). The chart omits the field when the list is empty, including by default. |
 | webhook.certManager.enabled | bool | `false` | Issue the webhook serving cert with cert-manager (cert-manager.io/v1) + CA injection instead of the chart-generated self-signed certificate |
 | webhook.enabled | bool | `false` | Serve v1alpha1<->v1alpha2 CRD conversion through the operator's webhook; not required while the schemas are field-identical |

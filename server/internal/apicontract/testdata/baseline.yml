@@ -1,0 +1,198 @@
+# Known mismatches between the server's responses and docs/data/openapi.yml.
+# Shrink this list by fixing the server, or the spec in meshery/schemas, then run:
+#   go test ./server/internal/apicontract -update
+GET /api/environments/{environmentId}/connections -> 200:
+    - '/connections/*/modelReference: nullable'
+    - '/connections/*/styles: nullable'
+GET /api/environments/{environmentId}?orgId={orgId} -> 200:
+    - '/createdAt: not in the spec'
+    - '/deletedAt: not in the spec'
+    - '/description: not in the spec'
+    - '/id: not in the spec'
+    - '/metadata: not in the spec'
+    - '/name: not in the spec'
+    - '/organizationId: not in the spec'
+    - '/owner: not in the spec'
+    - '/purpose: not in the spec'
+    - '/schemaVersion: not in the spec'
+    - '/updatedAt: not in the spec'
+GET /api/environments/{unknownId}?orgId={orgId} -> 404:
+    - content type "application/json", want text/plain
+GET /api/environments/not-a-uuid?orgId={orgId} -> 400:
+    - content type "application/json", want text/plain
+GET /api/environments?orgId={orgId} -> 200:
+    - '/environments/*/metadata: nullable'
+GET /api/identity/orgs -> 200:
+    - '/organizations/*/deletedAt: nullable'
+    - '/organizations/*/metadata/preferences/dashboard: nullable'
+    - '/page_size: not in the spec'
+    - '/total_count: not in the spec'
+GET /api/identity/orgs/{unknownId}/users/keys -> 404:
+    - content type "application/json", want text/plain
+GET /api/identity/users/profile -> 200:
+    - '/bio: nullable'
+    - '/country: nullable'
+    - '/organizations: nullable'
+    - '/preferences: nullable'
+    - '/region: nullable'
+    - '/roleNames: nullable'
+    - '/socials: nullable'
+    - '/status: enum'
+    - '/teams: nullable'
+    - '/userId: required'
+GET /api/identity/users/profile/{unknownId} -> 404:
+    - content type "application/json", want text/plain
+GET /api/identity/users/profile/{userId} -> 200:
+    - '/bio: nullable'
+    - '/country: nullable'
+    - '/organizations: nullable'
+    - '/preferences: nullable'
+    - '/region: nullable'
+    - '/roleNames: nullable'
+    - '/socials: nullable'
+    - '/status: enum'
+    - '/teams: nullable'
+    - '/userId: required'
+GET /api/integrations/connections -> 200:
+    - '/connections/*/credentialId: nullable'
+    - '/connections/*/environments/*/metadata: nullable'
+    - '/connections/*/modelReference: nullable'
+    - '/connections/*/owner: nullable'
+    - '/connections/*/styles: nullable'
+GET /api/integrations/connections/{connectionId} -> 200:
+    - '/modelReference: nullable'
+    - '/styles: nullable'
+GET /api/integrations/connections/{unknownId} -> 404:
+    - content type "application/json", want text/plain
+GET /api/integrations/credentials -> 200:
+    - '/credentials/*/deletedAt: nullable'
+GET /api/integrations/credentials/{credentialId} -> 200:
+    - '/deletedAt: nullable'
+GET /api/integrations/credentials/{unknownId} -> 404:
+    - content type "application/json", want text/plain
+GET /api/performance/profiles/{unknownId} -> 404:
+    - content type "application/json", want text/plain
+GET /api/registry/categories -> 200:
+    - '/categories/*/metadata: required'
+GET /api/registry/components -> 200:
+    - '/components/*/capabilities: nullable'
+    - '/components/*/configuration: nullable'
+    - '/components/*/deletedAt: nullable'
+    - '/components/*/metadata/instanceDetails: nullable'
+    - '/components/*/model/category/metadata: required'
+    - '/components/*/model/categoryId: required'
+    - '/components/*/model/components: nullable'
+    - '/components/*/model/registrant/credentialId: nullable'
+    - '/components/*/model/registrant/modelReference: nullable'
+    - '/components/*/model/registrant/owner: nullable'
+    - '/components/*/model/registrant/schemaVersion: minLength'
+    - '/components/*/model/registrant/schemaVersion: pattern'
+    - '/components/*/model/registrant/styles: nullable'
+    - '/components/*/model/relationships: nullable'
+    - '/components/*: property "duplicates" is unsupported'
+GET /api/registry/connections/{unknownId} -> 404:
+    - content type "application/json", want text/plain
+GET /api/registry/models -> 200:
+    - '/models/*/category/metadata: required'
+    - '/models/*/categoryId: required'
+    - '/models/*/components: nullable'
+    - '/models/*/componentsCount: required'
+    - '/models/*/registrant/organizationId: required'
+    - '/models/*/registrant/schemaVersion: minLength'
+    - '/models/*/registrant/schemaVersion: pattern'
+    - '/models/*/registrant: property "created_at" is unsupported'
+    - '/models/*/registrant: property "deleted_at" is unsupported'
+    - '/models/*/registrant: property "updated_at" is unsupported'
+    - '/models/*/registrantId: required'
+    - '/models/*/relationships: nullable'
+    - '/models/*/relationshipsCount: required'
+    - '/models/*: property "components_count" is unsupported'
+    - '/models/*: property "connection_id" is unsupported'
+    - '/models/*: property "created_at" is unsupported'
+    - '/models/*: property "duplicates" is unsupported'
+    - '/models/*: property "relationships_count" is unsupported'
+    - '/models/*: property "updated_at" is unsupported'
+GET /api/registry/models/kubernetes -> 200:
+    - '/models/*/category/metadata: required'
+    - '/models/*/categoryId: required'
+    - '/models/*/components: nullable'
+    - '/models/*/componentsCount: required'
+    - '/models/*/registrant/organizationId: required'
+    - '/models/*/registrant/schemaVersion: minLength'
+    - '/models/*/registrant/schemaVersion: pattern'
+    - '/models/*/registrant: property "created_at" is unsupported'
+    - '/models/*/registrant: property "deleted_at" is unsupported'
+    - '/models/*/registrant: property "updated_at" is unsupported'
+    - '/models/*/registrantId: required'
+    - '/models/*/relationships: nullable'
+    - '/models/*/relationshipsCount: required'
+    - '/models/*: property "components_count" is unsupported'
+    - '/models/*: property "connection_id" is unsupported'
+    - '/models/*: property "created_at" is unsupported'
+    - '/models/*: property "duplicates" is unsupported'
+    - '/models/*: property "relationships_count" is unsupported'
+    - '/models/*: property "updated_at" is unsupported'
+GET /api/registry/models/kubernetes/components -> 200:
+    - '/components/*/capabilities: nullable'
+    - '/components/*/configuration: nullable'
+    - '/components/*/deletedAt: nullable'
+    - '/components/*/metadata/instanceDetails: nullable'
+    - '/components/*/model/category/metadata: required'
+    - '/components/*/model/categoryId: required'
+    - '/components/*/model/components: nullable'
+    - '/components/*/model/registrant/credentialId: nullable'
+    - '/components/*/model/registrant/modelReference: nullable'
+    - '/components/*/model/registrant/owner: nullable'
+    - '/components/*/model/registrant/schemaVersion: minLength'
+    - '/components/*/model/registrant/schemaVersion: pattern'
+    - '/components/*/model/registrant/styles: nullable'
+    - '/components/*/model/relationships: nullable'
+    - '/components/*: property "duplicates" is unsupported'
+GET /api/registry/registrants -> 200:
+    - '/registrants/*/deleted_at: nullable'
+    - '/registrants/*/schemaVersion: minLength'
+    - '/registrants/*/schemaVersion: pattern'
+    - '/registrants/*: property "summary" is unsupported'
+GET /api/workspaces/{unknownId}?orgId={orgId} -> 404:
+    - content type "application/json", want text/plain
+GET /api/workspaces/{workspaceId}/designs -> 200:
+    - '/designs/*/catalogData/compatibility: nullable'
+    - '/designs/*/catalogData/patternInfo: minLength'
+    - '/designs/*/catalogData/type: enum'
+GET /api/workspaces/{workspaceId}/environments -> 200:
+    - '/environments/*/metadata: nullable'
+GET /api/workspaces/{workspaceId}?orgId={orgId} -> 200:
+    - '/deletedAt: nullable'
+    - '/metadata: nullable'
+GET /api/workspaces/not-a-uuid?orgId={orgId} -> 400:
+    - content type "application/json", want text/plain
+GET /api/workspaces?orgId={orgId} -> 200:
+    - '/workspaces/*/deletedAt: nullable'
+POST /api/environments -> 201:
+    - '/metadata: nullable'
+POST /api/environments -> 400:
+    - content type "application/json", want text/plain
+POST /api/integrations/connections -> 400:
+    - content type "application/json", want text/plain
+POST /api/integrations/credentials -> 400:
+    - content type "application/json", want text/plain
+POST /api/workspaces -> 201:
+    - '/deletedAt: nullable'
+    - '/metadata: nullable'
+POST /api/workspaces -> 400:
+    - content type "application/json", want text/plain
+PUT /api/environments/{environmentId} -> 200:
+    - '/createdAt: not in the spec'
+    - '/deletedAt: not in the spec'
+    - '/description: not in the spec'
+    - '/id: not in the spec'
+    - '/metadata: not in the spec'
+    - '/name: not in the spec'
+    - '/organizationId: not in the spec'
+    - '/owner: not in the spec'
+    - '/purpose: not in the spec'
+    - '/schemaVersion: not in the spec'
+    - '/updatedAt: not in the spec'
+PUT /api/integrations/connections/{connectionId} -> 200:
+    - '/modelReference: nullable'
+    - '/styles: nullable'

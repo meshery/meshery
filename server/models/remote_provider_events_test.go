@@ -364,3 +364,89 @@ func TestRemoteProviderCorrelatesConditionsFollowsCorrelatedCreates(t *testing.T
 		t.Fatal("a correlated create answered without a disposition left the remote provider known to correlate")
 	}
 }
+
+// A remote provider that reports no events and sends null (or omits) data and
+// countBySeverityLevel. GetEvents must still return empty slices so the JSON
+// the handler encodes carries arrays, never null.
+func TestRemoteProviderGetEventsReturnsEmptySlicesForNullOrMissing(t *testing.T) {
+	for name, body := range map[string]string{
+		"null":    `{"data":null,"countBySeverityLevel":null,"totalCount":0}`,
+		"missing": `{"totalCount":0}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := newEventsRemoteProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(body))
+			})
+
+			resp, err := provider.GetEvents("token", &events.EventsFilter{}, 0, mustUUID(t), mustUUID(t))
+			if err != nil {
+				t.Fatalf("GetEvents: %v", err)
+			}
+			if resp.Events == nil || resp.CountBySeverityLevel == nil {
+				t.Fatalf("got nil slices: events=%v countBySeverityLevel=%v", resp.Events, resp.CountBySeverityLevel)
+			}
+
+			encoded, err := json.Marshal(resp)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			var got map[string]json.RawMessage
+			if err := json.Unmarshal(encoded, &got); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			for _, key := range []string{"events", "countBySeverityLevel"} {
+				if string(got[key]) != "[]" {
+					t.Errorf("%s = %s, want []", key, got[key])
+				}
+			}
+		})
+	}
+}
+
+// A provider that stops answering must not block the save forever.
+func TestRemoteProviderPersistEventTimesOut(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sendStatus bool
+		wantLocal  int64
+	}{
+		"no answer":               {sendStatus: false, wantLocal: 1},
+		"body stalls after a 201": {sendStatus: true, wantLocal: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			release := make(chan struct{})
+			provider := newEventsRemoteProvider(t, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if tc.sendStatus {
+					w.WriteHeader(http.StatusCreated)
+					w.(http.Flusher).Flush()
+				}
+				<-release
+			})
+			// Runs before the server closes, which waits for the handler.
+			t.Cleanup(func() { close(release) })
+			provider.saveConnectionTimeout = 50 * time.Millisecond
+
+			event := events.NewEvent().FromOwner(mustUUID(t)).WithCategory("design").WithAction("save").
+				WithSeverity(events.Informational).WithDescription("saved").Build()
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := provider.PersistEvent(*event, "token")
+				done <- err
+			}()
+
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("PersistEvent: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("PersistEvent is still waiting for the remote provider")
+			}
+			if n := localEventCount(t, provider); n != tc.wantLocal {
+				t.Fatalf("local events = %d, want %d", n, tc.wantLocal)
+			}
+		})
+	}
+}

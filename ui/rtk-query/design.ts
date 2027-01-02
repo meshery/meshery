@@ -3,6 +3,7 @@ import { api, mesheryApiPath } from './index';
 import { ctxUrl } from '@/utils/multi-ctx';
 import { appendInvalidatesTags, initiateQuery } from './utils';
 import _ from 'lodash';
+import { defaultSerializeQueryArgs } from '@reduxjs/toolkit/query';
 
 const TAGS = {
   DESIGNS: 'designs',
@@ -59,9 +60,17 @@ export const designsApi = api
           });
           return mesheryApiPath(`extensions/api/content/patterns?${params}`);
         },
-        serializeQueryArgs: ({ endpointName }) => {
-          return endpointName;
-        },
+        // Key the cache on every filter except `page`, so infinite scroll still
+        // merges pages of one list while callers with different filters (the
+        // dashboard widget, the workspace switcher tabs) keep separate entries.
+        // `shared` is defaulted as the query does, so requests that send the
+        // same params share an entry.
+        serializeQueryArgs: ({ endpointName, queryArgs, endpointDefinition }) =>
+          defaultSerializeQueryArgs({
+            endpointName,
+            queryArgs: { ..._.omit(queryArgs, 'page'), shared: queryArgs?.shared || false },
+            endpointDefinition,
+          }),
 
         // Always merge incoming data to the cache entry
         merge: (currentCache, newItems, { arg }) => {

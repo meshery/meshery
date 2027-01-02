@@ -18,7 +18,6 @@ import (
 // v1beta3 → v1beta2 bridge happens in FindCompDefinitionWithVersion.
 func (s *Selector) GetDefinition(name string, version string, modelName string, apiVersion string, allowEmptyAPIVersion bool) (componentv1beta2.ComponentDefinition, error) {
 	name = strings.Split(name, ".")[0]
-	fmt.Println(name, modelName, version, apiVersion)
 	if modelName == "" {
 		return componentv1beta2.ComponentDefinition{}, fmt.Errorf("model name is required")
 	}
@@ -27,11 +26,14 @@ func (s *Selector) GetDefinition(name string, version string, modelName string, 
 		return componentv1beta2.ComponentDefinition{}, fmt.Errorf("apiVersion is required")
 	}
 
-	entities, _, _, _ := s.registry.GetEntities(&regv1beta1.ComponentFilter{
+	entities, _, _, err := s.registry.GetEntities(&regv1beta1.ComponentFilter{
 		Name:       name,
 		ModelName:  modelName,
 		APIVersion: apiVersion,
 	})
+	if err != nil {
+		return componentv1beta2.ComponentDefinition{}, fmt.Errorf("failed to look up component with name: %s, model: %s, apiVersion: %s: %w", name, modelName, apiVersion, err)
+	}
 
 	comp, found := FindCompDefinitionWithVersion(entities, version)
 	if !found || comp == nil {

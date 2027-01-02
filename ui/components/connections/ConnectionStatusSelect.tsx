@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { FormControl, MenuItem } from '@sistent/sistent';
 import { ConnectionStyledSelect, ConnectionStyledMenuItem } from './styles';
 import { ConnectionStateChip } from './ConnectionChip';
@@ -25,6 +26,7 @@ export const ConnectionStatusSelect = ({
   disabled,
   onChange,
 }: ConnectionStatusSelectProps) => {
+  const selectId = useId();
   // Only the reachable next states go into the menu; current status is
   // shown in the closed trigger via renderValue.
   const nextStates = getNextStates(transitionMap, status);
@@ -32,8 +34,8 @@ export const ConnectionStatusSelect = ({
   return (
     <FormControl sx={{ width: 'fit-content' }}>
       <ConnectionStyledSelect
-        labelId="connection-status-select-label"
-        id="connection-status-select"
+        id={selectId}
+        inputProps={{ 'aria-label': 'Connection status' }}
         disabled={disabled}
         value={status}
         // renderValue owns the closed-trigger chip; menu options are next-states only.

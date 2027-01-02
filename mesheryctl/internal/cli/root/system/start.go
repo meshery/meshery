@@ -17,13 +17,17 @@ package system
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/docker/compose/v2/pkg/api"
 	"github.com/pkg/errors"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -32,7 +36,6 @@ import (
 	pkgconstants "github.com/meshery/meshery/mesheryctl/pkg/constants"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 
-	meshkitutils "github.com/meshery/meshkit/utils"
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -43,16 +46,14 @@ type cmdSystemStart struct {
 	SkipUpdate  bool   `json:"skipUpdate" validate:"boolean"`
 	SkipBrowser bool   `json:"skipBrowser" validate:"boolean"`
 	Reset       bool   `json:"reset" validate:"boolean"`
-	Platform    string `json:"platform" validate:"omitempty"`
+	Platform    string `json:"platform" validate:"omitempty,oneof=docker kubernetes"`
 	Provider    string `json:"provider" validate:"omitempty"`
 }
 
 var systemStart cmdSystemStart
 
-var (
-	skipUpdateFlag  bool
-	skipBrowserFlag bool
-)
+var startUsageMsg = `Usage: mesheryctl system start [flags]
+Run 'mesheryctl system start --help' to see detailed help message`
 
 // startCmd represents the start command
 var startCmd = &cobra.Command{
@@ -60,7 +61,12 @@ var startCmd = &cobra.Command{
 	Short: "Start Meshery",
 	Long: `Start Meshery and each of its cloud native components.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/start`,
-	Args: cobra.NoArgs,
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", startUsageMsg))
+		}
+		return nil
+	},
 	Example: `
 // Start meshery
 mesheryctl system start
@@ -89,6 +95,7 @@ mesheryctl system start --provider Meshery
 			IsPreRunE:  true,
 			PrintLogs:  false,
 			Subcommand: cmd.Use,
+			Platform:   systemStart.Platform,
 		}
 		hc, err := NewHealthChecker(hcOptions)
 		if err != nil {
@@ -115,14 +122,18 @@ mesheryctl system start --provider Meshery
 		if err != nil {
 			return ErrGetCurrentContext(err)
 		}
-		err = ctx.ValidateVersion()
-		if err != nil {
-			return ErrValidateVersion(err)
+		// --reset replaces the saved context with defaults, so an invalid saved
+		// version must not block the reset in PreRunE.
+		if !systemStart.Reset {
+			err = ctx.ValidateVersion()
+			if err != nil {
+				return ErrValidateVersion(err)
+			}
 		}
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := start(); err != nil {
+		if err := startContext(cmd.Context()); err != nil {
 			return errors.Wrap(err, utils.SystemError("failed to start Meshery"))
 		}
 		return nil
@@ -134,6 +145,14 @@ mesheryctl system start --provider Meshery
 }
 
 func start() error {
+	return startContext(context.Background())
+}
+
+// startContext starts Meshery with the caller's context.
+func startContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ensureMesheryFolder(); err != nil {
 		return err
 	}
@@ -146,7 +165,7 @@ func start() error {
 	utils.Log.Debugf("Starting Meshery using platform: %s", currCtx.GetPlatform())
 	switch currCtx.GetPlatform() {
 	case platformDocker:
-		if err := startDockerDeployment(mctlCfg, currCtx, mesheryImageVersion, callbackURL); err != nil {
+		if err := startDockerDeployment(ctx, mctlCfg, currCtx, mesheryImageVersion, callbackURL); err != nil {
 			return err
 		}
 	case platformKubernetes:
@@ -157,7 +176,7 @@ func start() error {
 		return unsupportedPlatformError(currCtx.GetPlatform())
 	}
 
-	if skipBrowserFlag {
+	if systemStart.SkipBrowser {
 		utils.Log.Info("Meshery deployed. Use `mesheryctl system dashboard` to access the UI.")
 		return nil
 	}
@@ -178,6 +197,22 @@ func ensureMesheryFolder() error {
 }
 
 func prepareStartContext() (*config.MesheryCtlConfig, *config.Context, string, string, string, error) {
+	if systemStart.Reset {
+		if err := resetMesheryConfig(systemStart.Platform); err != nil {
+			return nil, nil, "", "", "", ErrResetMeshconfig(err)
+		}
+		// Reset writes config through viper.Set overrides, which survive
+		// ReadInConfig. Reset viper before re-reading so a context changed in
+		// another terminal during the manifest fetch is kept.
+		configPath := viper.ConfigFileUsed()
+		viper.Reset()
+		viper.SetConfigFile(configPath)
+		viper.AutomaticEnv()
+		if err := viper.ReadInConfig(); err != nil {
+			return nil, nil, "", "", "", errors.Wrap(err, "error reloading config after reset")
+		}
+	}
+
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
 		return nil, nil, "", "", "", errors.Wrap(err, "error processing config")
@@ -194,27 +229,21 @@ func prepareStartContext() (*config.MesheryCtlConfig, *config.Context, string, s
 		return nil, nil, "", "", "", err
 	}
 
-	if utils.PlatformFlag != "" {
-		switch utils.PlatformFlag {
+	if systemStart.Platform != "" {
+		switch systemStart.Platform {
 		case platformDocker, platformKubernetes:
-			currCtx.SetPlatform(utils.PlatformFlag)
+			currCtx.SetPlatform(systemStart.Platform)
 		default:
-			return nil, nil, "", "", "", ErrUnsupportedPlatform(utils.PlatformFlag, utils.CfgFile)
+			return nil, nil, "", "", "", ErrUnsupportedPlatform(systemStart.Platform, utils.CfgFile)
 		}
 	}
 
-	if providerFlag != "" {
-		currCtx.SetProvider(providerFlag)
+	if systemStart.Provider != "" {
+		currCtx.SetProvider(systemStart.Provider)
 	}
 
 	if err := config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName()); err != nil {
 		return nil, nil, "", "", "", err
-	}
-
-	if utils.ResetFlag {
-		if err := resetMesheryConfig(); err != nil {
-			return nil, nil, "", "", "", ErrResetMeshconfig(err)
-		}
 	}
 
 	callbackURL := viper.GetString(pkgconstants.CallbackURLENV)
@@ -231,34 +260,19 @@ func resolveMesheryImageVersion(currCtx *config.Context) string {
 	return currCtx.GetVersion()
 }
 
-func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, mesheryImageVersion, callbackURL string) error {
-	if err := utils.DownloadDockerComposeFile(currCtx, true); err != nil {
-		return utils.ErrDownloadFile(err, utils.DockerComposeFile)
-	}
-
-	utils.ViperCompose.SetConfigFile(utils.DockerComposeFile)
-	if err := utils.ViperCompose.ReadInConfig(); err != nil {
-		return err
-	}
-
-	compose := &utils.DockerCompose{}
-	if err := utils.ViperCompose.Unmarshal(&compose); err != nil {
-		return ErrUnmarshalDockerCompose(err, utils.DockerComposeFile)
-	}
-
-	userPort, err := configureDockerServices(currCtx, mesheryImageVersion, callbackURL)
+func startDockerDeployment(ctx context.Context, mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, mesheryImageVersion, callbackURL string) error {
+	host, port, err := writeDockerComposeFile(currCtx, mesheryImageVersion, callbackURL)
 	if err != nil {
 		return err
 	}
 
-	if skipUpdateFlag {
+	if systemStart.SkipUpdate {
 		utils.Log.Info("Skipping Meshery update...")
 	} else if err := utils.UpdateMesheryContainers(); err != nil {
 		return ErrUpdateContainers(err)
 	}
 
-	endpoint, err := resolveDockerEndpoint(mctlCfg, currCtx, userPort)
-	if err != nil {
+	if err := resolveDockerEndpoint(mctlCfg, currCtx, host, port); err != nil {
 		return err
 	}
 
@@ -267,37 +281,72 @@ func startDockerDeployment(mctlCfg *config.MesheryCtlConfig, currCtx *config.Con
 		return ErrCreatingDockerClient(err)
 	}
 
-	if err := startDockerCompose(composeClient); err != nil {
+	ctx, stopInterrupts := interruptibleContext(ctx)
+	defer stopInterrupts()
+
+	if err := startDockerCompose(ctx, composeClient); err != nil {
 		return err
 	}
 
-	if err := waitForMesheryContainer(composeClient); err != nil {
+	if err := waitForMesheryContainer(ctx, composeClient); err != nil {
 		return err
 	}
 
-	waitForMesheryEndpoint(endpoint)
-	return nil
+	return waitForMesheryEndpoint(ctx, composeClient, currCtx.GetEndpoint())
 }
 
-func configureDockerServices(currCtx *config.Context, mesheryImageVersion, callbackURL string) ([]string, error) {
-	userPort := strings.Split(currCtx.GetEndpoint(), ":")
+// writeDockerComposeFile downloads the compose file for the context's version
+// and writes the services of the context into it. To keep an existing file, see
+// updateDockerComposeImages.
+func writeDockerComposeFile(currCtx *config.Context, mesheryImageVersion, callbackURL string) (string, string, error) {
+	if err := utils.DownloadDockerComposeFile(currCtx, true); err != nil {
+		return "", "", utils.ErrDownloadFile(err, utils.DockerComposeFile)
+	}
+
+	utils.ViperCompose.SetConfigFile(utils.DockerComposeFile)
+	if err := utils.ViperCompose.ReadInConfig(); err != nil {
+		return "", "", err
+	}
+
+	compose := &utils.DockerCompose{}
+	if err := utils.ViperCompose.Unmarshal(&compose); err != nil {
+		return "", "", ErrUnmarshalDockerCompose(err, utils.DockerComposeFile)
+	}
+
+	return configureDockerServices(currCtx, mesheryImageVersion, callbackURL)
+}
+
+func configureDockerServices(currCtx *config.Context, mesheryImageVersion, callbackURL string) (string, string, error) {
+	host, port, err := endpointHostPort(currCtx.GetEndpoint())
+	if err != nil {
+		return "", "", err
+	}
 	containerPort := strings.Split(utils.Services["meshery"].Ports[0], ":")
-	userPortMapping := userPort[len(userPort)-1] + ":" + containerPort[len(containerPort)-1]
+	userPortMapping := port + ":" + containerPort[len(containerPort)-1]
 	utils.Services["meshery"].Ports[0] = userPortMapping
 
 	allowedServices, err := buildAllowedDockerServices(currCtx, mesheryImageVersion, callbackURL)
 	if err != nil {
-		return nil, err
+		return "", "", err
+	}
+
+	// The compose file declares meshery-config without options. Viper drops such
+	// empty keys when it writes the file, and compose then rejects the mount as
+	// an undefined volume, so set the (default) driver explicitly. A volume that
+	// already has a driver or is external keeps its own settings.
+	if utils.ViperCompose.GetString("volumes.meshery-config.driver") == "" && !utils.ViperCompose.GetBool("volumes.meshery-config.external") {
+		utils.ViperCompose.Set("volumes.meshery-config.driver", "local")
 	}
 
 	for name, service := range allowedServices {
+		service.Volumes = utils.HostVolumes(service.Volumes)
 		utils.ViperCompose.Set(fmt.Sprintf("services.%s", name), service)
 		if err := utils.ViperCompose.WriteConfig(); err != nil {
-			return nil, ErrWriteConfig(err)
+			return "", "", ErrWriteConfig(err)
 		}
 	}
 
-	return userPort, nil
+	return host, port, nil
 }
 
 func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, callbackURL string) (map[string]utils.Service, error) {
@@ -308,13 +357,30 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 		return nil, err
 	}
 
+	var adapterURLs []string
+	seenAdapter := map[string]bool{}
 	for _, component := range currCtx.GetComponents() {
+		if component == "watchtower" {
+			continue
+		}
 		service := utils.Services[component]
 
-		spliter := strings.Split(service.Image, ":")
-		service.Image = fmt.Sprintf("%s:%s-%s", spliter[0], currCtx.GetChannel(), "latest")
+		repo := imageRepository(service.Image)
+		service.Image = fmt.Sprintf("%s:%s-%s", repo, currCtx.GetChannel(), "latest")
 		utils.Services[component] = service
 		allowedServices[component] = utils.Services[component]
+
+		// Point the server only at the adapters that are actually started. The
+		// built-in service no longer hardcodes ADAPTER_URLS, matching the
+		// published compose when no adapter components are selected. meshery and
+		// watchtower are not adapters, so skip the required services, skip a
+		// repeated component, and skip anything without a port to advertise.
+		if slices.Contains(requiredServices, component) || seenAdapter[component] || len(service.Ports) == 0 {
+			continue
+		}
+		seenAdapter[component] = true
+		ports := strings.Split(service.Ports[0], ":")
+		adapterURLs = append(adapterURLs, component+":"+ports[len(ports)-1])
 	}
 
 	for _, serviceName := range requiredServices {
@@ -328,20 +394,30 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 			return nil, errors.New("unable to extract meshery version")
 		}
 
-		spliter := strings.Split(service.Image, ":")
-		service.Image = fmt.Sprintf("%s:%s-%s", spliter[0], currCtx.GetChannel(), "latest")
+		repo := imageRepository(service.Image)
+		service.Image = fmt.Sprintf("%s:%s-%s", repo, currCtx.GetChannel(), "latest")
 		if serviceName == "meshery" {
 			service.Environment = upsertServiceEnvVar(service.Environment, pkgconstants.CallbackURLENV, callbackURL)
 
 			providerEnvVar := currCtx.GetProvider()
-			if providerFlag != "" {
-				providerEnvVar = providerFlag
+			if systemStart.Provider != "" {
+				providerEnvVar = systemStart.Provider
 			}
 			service.Environment = upsertServiceEnvVar(service.Environment, pkgconstants.ProviderENV, providerEnvVar)
-			service.Image = fmt.Sprintf("%s:%s-%s", spliter[0], currCtx.GetChannel(), mesheryImageVersion)
+			service.Image = fmt.Sprintf("%s:%s-%s", repo, currCtx.GetChannel(), mesheryImageVersion)
 
 			for key, value := range currCtx.GetEnvs() {
-				service.Environment = append(service.Environment, fmt.Sprintf("%s=%v", strings.ToUpper(key), value))
+				service.Environment = setServiceEnvVar(service.Environment, strings.ToUpper(key), fmt.Sprintf("%v", value))
+			}
+
+			// ADAPTER_URLS must reflect the adapters actually started, so derive
+			// it from the selected adapter components rather than inheriting a
+			// stale value. The service is cached in utils.Services across calls
+			// and a context env may also set the key, so drop every existing
+			// entry first and set exactly one when adapters are selected.
+			service.Environment = removeServiceEnvVar(service.Environment, "ADAPTER_URLS")
+			if len(adapterURLs) > 0 {
+				service.Environment = setServiceEnvVar(service.Environment, "ADAPTER_URLS", strings.Join(adapterURLs, " "))
 			}
 		}
 
@@ -350,6 +426,19 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 	}
 
 	return allowedServices, nil
+}
+
+// imageRepository returns the image reference without any digest or tag,
+// preserving colons that belong to a registry port.
+func imageRepository(image string) string {
+	// Strip digest first so a ':' inside "@sha256:..." is not treated as a tag separator.
+	if idx := strings.Index(image, "@"); idx != -1 {
+		image = image[:idx]
+	}
+	if lastColon := strings.LastIndex(image, ":"); lastColon > strings.LastIndex(image, "/") {
+		return image[:lastColon]
+	}
+	return image
 }
 
 func upsertServiceEnvVar(environment []string, key, value string) []string {
@@ -363,49 +452,63 @@ func upsertServiceEnvVar(environment []string, key, value string) []string {
 	return environment
 }
 
-func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, userPort []string) (meshkitutils.HostPort, error) {
-	var endpoint meshkitutils.HostPort
+// removeServiceEnvVar returns environment without any "key=..." entry. Unlike
+// FindInSlice (which matches a whole element), it compares the key before the
+// "=", so it removes every entry that sets key.
+func removeServiceEnvVar(environment []string, key string) []string {
+	out := environment[:0:0]
+	for _, kv := range environment {
+		if k, _, _ := strings.Cut(kv, "="); k == key {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// setServiceEnvVar sets key to value, leaving exactly one entry for key by
+// first removing any existing ones.
+func setServiceEnvVar(environment []string, key, value string) []string {
+	return append(removeServiceEnvVar(environment, key), fmt.Sprintf("%s=%s", key, value))
+}
+
+func resolveDockerEndpoint(mctlCfg *config.MesheryCtlConfig, currCtx *config.Context, host, port string) error {
+	// A localhost endpoint that already has a scheme is rewritten without asking.
+	// A scheme-less one is saved back with http:// added, so it still asks first,
+	// as it did before the host and port were read from the parsed URL.
+	hasScheme := strings.Contains(currCtx.GetEndpoint(), "://")
+
+	// localhost, its .localhost subdomains and loopback IPs (127.0.0.0/8, ::1)
+	// are local; a hostname that merely ends in "localhost" (notlocalhost) is not.
+	isLocal := isLoopbackHost(host) || strings.HasSuffix(host, ".localhost")
 
 	userResponse := false
-	if utils.SilentFlag || strings.HasSuffix(userPort[1], "localhost") {
+	if utils.SilentFlag || (hasScheme && isLocal) {
 		userResponse = true
 	} else {
 		var err error
 		userResponse, err = utils.AskForConfirmation("The endpoint address will be changed to localhost. Are you sure you want to continue?")
 		if err != nil {
-			return endpoint, err
+			return err
 		}
 	}
 
-	// endpoint is dialed by TcpCheck as "<Address>:<Port>", so Address holds
-	// the host only. The endpoint saved in the context keeps its scheme.
 	if userResponse {
-		endpoint.Address = "localhost"
-		currCtx.SetEndpoint(utils.EndpointProtocol + "://localhost:" + userPort[len(userPort)-1])
+		currCtx.SetEndpoint(utils.EndpointProtocol + "://localhost:" + port)
 		if err := config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName()); err != nil {
-			return endpoint, err
+			return err
 		}
-	} else {
-		host, err := endpointHost(currCtx.GetEndpoint())
-		if err != nil {
-			return endpoint, err
-		}
-		endpoint.Address = host
 	}
 
-	tempPort, err := strconv.Atoi(userPort[len(userPort)-1])
-	if err != nil {
-		return endpoint, err
-	}
-	endpoint.Port = int32(tempPort)
-
-	return endpoint, nil
+	return nil
 }
 
-// endpointHost returns the host of a Meshery endpoint. Contexts normally store
-// a URL with a scheme, such as "http://meshery.example.com:9081", but an
-// endpoint saved as "meshery.example.com:9081" is accepted too.
-func endpointHost(endpoint string) (string, error) {
+// endpointHostPort returns the host and port of a Meshery endpoint. Contexts
+// normally store a scheme (http://localhost:9081) but may omit it
+// (meshery.example.com:9081). A missing port falls back to the scheme default,
+// 443 for https and 80 otherwise, so an endpoint such as http://localhost does
+// not yield a bogus port from a text split on ":".
+func endpointHostPort(endpoint string) (string, string, error) {
 	raw := endpoint
 	if !strings.Contains(raw, "://") {
 		// Without "//", url.Parse reads the host as the scheme.
@@ -413,36 +516,118 @@ func endpointHost(endpoint string) (string, error) {
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Hostname() == "" {
-		return "", utils.ErrInvalidArgument(fmt.Errorf("invalid Meshery endpoint %q in the current context", endpoint))
+		return "", "", utils.ErrInvalidArgument(fmt.Errorf("invalid Meshery endpoint %q in the current context", endpoint))
 	}
-	return parsed.Hostname(), nil
+	port := parsed.Port()
+	if port == "" {
+		port = "80"
+		if parsed.Scheme == "https" {
+			port = "443"
+		}
+	}
+	// A port outside 1-65535 would otherwise reach the compose port mapping and
+	// fail later with an error that does not name the endpoint.
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return "", "", utils.ErrInvalidArgument(fmt.Errorf("invalid Meshery endpoint %q in the current context: port %q is not between 1 and 65535", endpoint, port))
+	}
+	return parsed.Hostname(), port, nil
 }
 
-func startDockerCompose(composeClient *utils.ComposeClient) error {
-	spinner := utils.CreateDefaultSpinner("Starting Meshery...", "\nMeshery containers started.")
+// sleepFn pauses between retries until d elapses or ctx is canceled. Tests
+// replace it to avoid real waits.
+var sleepFn = func(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := sleepFn(ctx, d); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+// dockerComposeClient is the subset of utils.ComposeClient used to start and
+// wait for Meshery containers. Tests replace it with a fake.
+type dockerComposeClient interface {
+	Up(ctx context.Context, composefile string) error
+	Ps(ctx context.Context, composefile string) ([]api.ContainerSummary, error)
+	Logs(ctx context.Context, composefile string, opts utils.LogsOptions, out io.Writer, services ...string) error
+}
+
+func startDockerCompose(ctx context.Context, client dockerComposeClient) error {
+	spinner := newSystemSpinner("Starting Meshery...", "\nMeshery containers started.")
 	spinner.Start()
 
-	if err := composeClient.Up(context.Background(), utils.DockerComposeFile); err != nil {
-		spinner.Stop()
+	if err := client.Up(ctx, utils.DockerComposeFile); err != nil {
+		stopSpinnerWithResult(spinner, false)
 		return errors.Wrap(err, utils.SystemError("failed to run Meshery Server"))
 	}
 
-	spinner.Stop()
+	stopSpinnerWithResult(spinner, true)
 	return nil
 }
 
-func waitForMesheryContainer(composeClient *utils.ComposeClient) error {
-	spinner := utils.CreateDefaultSpinner("Waiting for Meshery containers to be ready...", "\nMeshery containers are ready.")
+// stoppedMesheryContainer returns the Meshery container if it has stopped, and
+// nil otherwise. The compose file sets no restart policy, so a stopped container
+// stays stopped and there is nothing left to wait for.
+func stoppedMesheryContainer(containers []api.ContainerSummary) *api.ContainerSummary {
+	var stopped *api.ContainerSummary
+	for i := range containers {
+		if containers[i].Service != "meshery" {
+			continue
+		}
+		if state := containers[i].State; state != "exited" && state != "dead" {
+			return nil
+		}
+		stopped = &containers[i]
+	}
+	return stopped
+}
+
+// mesheryContainerStoppedError shows the Meshery logs, which hold the reason the
+// server stopped, and returns an error with the container's exit code. If ctx is
+// canceled while the logs are read, it returns the context error instead.
+func mesheryContainerStoppedError(ctx context.Context, client dockerComposeClient, container *api.ContainerSummary) error {
+	utils.Log.Info("\nShowing Meshery logs:")
+	err := client.Logs(ctx, utils.DockerComposeFile, utils.LogsOptions{}, os.Stdout, "meshery")
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if err != nil {
+		utils.Log.Warnf("failed to get logs: %v", err)
+	}
+	return ErrMesheryContainerStopped(container.ExitCode)
+}
+
+func waitForMesheryContainer(ctx context.Context, client dockerComposeClient) error {
+	spinner := newSystemSpinner("Waiting for Meshery containers to be ready...", "\nMeshery containers are ready.")
 	spinner.Start()
 
 	mesheryRunning := false
 	const maxRetries = 60
 	for i := 0; i < maxRetries; i++ {
-		time.Sleep(5 * time.Second)
+		if err := sleepWithContext(ctx, 5*time.Second); err != nil {
+			stopSpinnerWithResult(spinner, false)
+			return err
+		}
 
-		containers, err := composeClient.Ps(context.Background(), utils.DockerComposeFile)
+		containers, err := client.Ps(ctx, utils.DockerComposeFile)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			stopSpinnerWithResult(spinner, false)
+			return ctxErr
+		}
 		if err != nil {
-			spinner.Stop()
+			stopSpinnerWithResult(spinner, false)
 			return errors.Wrap(err, utils.SystemError("failed to fetch the list of containers"))
 		}
 
@@ -454,21 +639,32 @@ func waitForMesheryContainer(composeClient *utils.ComposeClient) error {
 		}
 
 		if mesheryRunning {
-			spinner.Stop()
+			stopSpinnerWithResult(spinner, true)
 			return nil
 		}
 
+		if container := stoppedMesheryContainer(containers); container != nil {
+			stopSpinnerWithResult(spinner, false)
+			return mesheryContainerStoppedError(ctx, client, container)
+		}
+
 		if i > 0 && i%6 == 0 {
-			spinner.Stop()
+			stopSpinnerWithResult(spinner, false)
 			utils.Log.Infof("Still waiting for Meshery to start... (%d seconds elapsed)", i*5)
-			spinner = utils.CreateDefaultSpinner("Waiting for Meshery containers to be ready...", "\nMeshery containers are ready.")
+			spinner = newSystemSpinner("Waiting for Meshery containers to be ready...", "\nMeshery containers are ready.")
 			spinner.Start()
 		}
 	}
 
-	spinner.Stop()
+	stopSpinnerWithResult(spinner, false)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	utils.Log.Info("Timeout waiting for Meshery container to start. Checking container status...")
-	containers, err := composeClient.Ps(context.Background(), utils.DockerComposeFile)
+	containers, err := client.Ps(ctx, utils.DockerComposeFile)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
 	if err != nil {
 		return ErrFetchContainers(err)
 	}
@@ -479,52 +675,124 @@ func waitForMesheryContainer(composeClient *utils.ComposeClient) error {
 	}
 
 	utils.Log.Info("\nShowing Meshery logs:")
-	if err := composeClient.Logs(context.Background(), utils.DockerComposeFile, false, os.Stdout); err != nil {
+	if err := client.Logs(ctx, utils.DockerComposeFile, utils.LogsOptions{}, os.Stdout); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		return errors.Wrap(err, utils.SystemError("failed to get logs"))
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
 	}
 
 	return errors.New("timeout: Meshery container did not start within the expected time. Please check the logs above for more details")
 }
 
-func waitForMesheryEndpoint(endpoint meshkitutils.HostPort) {
-	spinner := utils.CreateDefaultSpinner("Verifying Meshery endpoint accessibility...", "\nMeshery endpoint is accessible.")
+// mesheryReadyTimeout bounds one readiness request, so a server that accepts the
+// connection but does not answer cannot hang the wait.
+const mesheryReadyTimeout = 5 * time.Second
+
+// isMesheryReady reports whether Meshery Server answers at the endpoint of a
+// context. An open port is not enough: Docker accepts connections on a published
+// port as soon as the container starts, before the server listens on it.
+func isMesheryReady(ctx context.Context, endpoint string) bool {
+	if !strings.Contains(endpoint, "://") {
+		endpoint = utils.EndpointProtocol + "://" + endpoint
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/healthz/ready", nil)
+	if err != nil {
+		return false
+	}
+
+	client := http.Client{Timeout: mesheryReadyTimeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	utils.SafeClose(resp.Body)
+
+	// Releases that predate the health endpoint redirect it to their provider page,
+	// which also returns 200. Any other status is not an answer from a ready
+	// Meshery Server: it may come from a proxy or an unrelated service.
+	return resp.StatusCode == http.StatusOK
+}
+
+// waitForMesheryEndpoint waits until Meshery Server answers at the endpoint. It
+// fails if the Meshery container stops. A server that is still starting when the
+// wait ends is only warned about, because it may yet become ready.
+func waitForMesheryEndpoint(ctx context.Context, client dockerComposeClient, endpoint string) error {
+	spinner := newSystemSpinner("Verifying Meshery endpoint accessibility...", "\nMeshery endpoint is accessible.")
 	spinner.Start()
-	defer spinner.Stop()
 
 	const maxEndpointRetries = 30
 	for i := 0; i < maxEndpointRetries; i++ {
-		time.Sleep(2 * time.Second)
-		if meshkitutils.TcpCheck(&endpoint, nil) {
+		if err := sleepWithContext(ctx, 2*time.Second); err != nil {
+			stopSpinnerWithResult(spinner, false)
+			return err
+		}
+		ready := isMesheryReady(ctx, endpoint)
+		if err := ctx.Err(); err != nil {
+			stopSpinnerWithResult(spinner, false)
+			return err
+		}
+		if ready {
 			utils.Log.Info("Meshery is now running!")
-			return
+			stopSpinnerWithResult(spinner, true)
+			return nil
+		}
+
+		// A failed lookup does not mean that Meshery stopped, so keep waiting.
+		containers, err := client.Ps(ctx, utils.DockerComposeFile)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			stopSpinnerWithResult(spinner, false)
+			return ctxErr
+		}
+		if err != nil {
+			utils.Log.Debugf("failed to fetch the list of containers: %v", err)
+			continue
+		}
+		if container := stoppedMesheryContainer(containers); container != nil {
+			stopSpinnerWithResult(spinner, false)
+			return mesheryContainerStoppedError(ctx, client, container)
 		}
 	}
 
 	utils.Log.Warn(ErrMesheryEndpointNotAccessible())
 	utils.Log.Info("You can check the status later with: mesheryctl system status")
+	stopSpinnerWithResult(spinner, false)
+	return nil
 }
 
+// newKubeClient creates the Kubernetes client used to deploy Meshery. Tests
+// replace it to avoid requiring a cluster.
+var newKubeClient = meshkitkube.New
+
+// mesheryReadinessHealthCheckFn waits for the Meshery pod to be running. Tests
+// replace it to control the readiness result.
+var mesheryReadinessHealthCheckFn = mesheryReadinessHealthCheck
+
 func startKubernetesDeployment(currCtx *config.Context, mesheryImageVersion, callbackURL, providerURL string) error {
-	kubeClient, err := meshkitkube.New([]byte(""))
+	kubeClient, err := newKubeClient([]byte(""))
 	if err != nil {
 		return err
 	}
 
-	spinner := utils.CreateDefaultSpinner("Deploying Meshery on Kubernetes", "\nMeshery deployed on Kubernetes.")
+	spinner := newSystemSpinner("Deploying Meshery on Kubernetes", "\nMeshery deployed on Kubernetes.")
 	spinner.Start()
-	defer spinner.Stop()
+	deployed := false
+	defer func() { stopSpinnerWithResult(spinner, deployed) }()
 
 	if err := utils.CreateManifestsFolder(); err != nil {
-		utils.Log.Error(utils.ErrCreateManifestsFolder(err))
+		return utils.ErrCreateManifestsFolder(err)
+	}
+
+	if err = applyHelmChartsFn(kubeClient, currCtx, mesheryImageVersion, false, meshkitkube.INSTALL, callbackURL, providerURL); err != nil {
 		return err
 	}
 
-	if err = applyHelmCharts(kubeClient, currCtx, mesheryImageVersion, false, meshkitkube.INSTALL, callbackURL, providerURL); err != nil {
-		return err
-	}
-
-	time.Sleep(20 * time.Second)
-	ready, err := mesheryReadinessHealthCheck()
+	_ = sleepFn(context.Background(), 20*time.Second)
+	ready, err := mesheryReadinessHealthCheckFn()
 	if err != nil {
 		return err
 	}
@@ -533,17 +801,18 @@ func startKubernetesDeployment(currCtx *config.Context, mesheryImageVersion, cal
 		utils.Log.Info("\nTimeout. Meshery pod(s) is not running, yet.\nCheck status of Meshery pod(s) by executing “mesheryctl system status`. Expose Meshery UI with `mesheryctl system dashboard` as needed.")
 		return nil
 	}
+	deployed = true
 	utils.Log.Info("Meshery is starting...")
 
 	return nil
 }
 
 func init() {
-	startCmd.PersistentFlags().StringVarP(&utils.PlatformFlag, "platform", "p", "", "platform to deploy Meshery to.")
-	startCmd.Flags().BoolVarP(&skipUpdateFlag, "skip-update", "", false, "(optional) skip checking for new Meshery's container images.")
-	startCmd.Flags().BoolVarP(&utils.ResetFlag, "reset", "", false, "(optional) reset Meshery's configuration file to default settings.")
-	startCmd.Flags().BoolVarP(&skipBrowserFlag, "skip-browser", "", false, "(optional) skip opening of MesheryUI in browser.")
-	startCmd.PersistentFlags().StringVar(&providerFlag, "provider", "", "(optional) Defaults to the provider specified in the current context")
+	startCmd.PersistentFlags().StringVarP(&systemStart.Platform, "platform", "p", "", "platform to deploy Meshery to (docker or kubernetes).")
+	startCmd.Flags().BoolVarP(&systemStart.SkipUpdate, "skip-update", "", false, "(optional) skip checking for new Meshery's container images.")
+	startCmd.Flags().BoolVarP(&systemStart.Reset, "reset", "", false, "(optional) reset Meshery's configuration file to default settings.")
+	startCmd.Flags().BoolVarP(&systemStart.SkipBrowser, "skip-browser", "", false, "(optional) skip opening of MesheryUI in browser.")
+	startCmd.PersistentFlags().StringVar(&systemStart.Provider, "provider", "", "(optional) Defaults to the provider specified in the current context")
 }
 
 // Apply Meshery helm charts

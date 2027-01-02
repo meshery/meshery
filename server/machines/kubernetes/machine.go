@@ -3,12 +3,15 @@ package kubernetes
 import (
 	"context"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/meshery/schemas/models/core"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
@@ -46,6 +49,7 @@ func Registered() machines.State {
 func Connected() machines.State {
 	return machines.State{
 		Events: machines.Events{
+			machines.Connect:    machines.CONNECTED,
 			machines.Disconnect: machines.DISCONNECTED,
 			machines.Delete:     machines.DELETED,
 			machines.NotFound:   machines.NOTFOUND,
@@ -78,8 +82,11 @@ func Disconnected() machines.State {
 func NotFound() machines.State {
 	return machines.State{
 		Events: machines.Events{
-			machines.Discovery: machines.DISCOVERED,
-			machines.Delete:    machines.DELETED,
+			machines.Discovery:  machines.DISCOVERED,
+			machines.Connect:    machines.CONNECTED,
+			machines.Disconnect: machines.DISCONNECTED,
+			machines.Ignore:     machines.IGNORED,
+			machines.Delete:     machines.DELETED,
 		},
 		Action: &NotFoundAction{},
 	}
@@ -120,10 +127,137 @@ type MachineCtx struct {
 	K8scontextChannel  *models.K8scontextChan
 	RegistryManager    *meshmodel.RegistryManager
 	setupLock          sync.Mutex
-	lifecycleLock      sync.Mutex
-	setupInProgress    bool
-	retryPending       bool
-	disconnected       bool
+	// controllerLock serializes connect attach and async detach work without
+	// holding setupLock across I/O. Lock order: controllerLock -> setupLock,
+	// and controllerLock -> MesheryControllersHelper.lifecycleMu.
+	controllerLock   sync.Mutex
+	lifecycleLock    sync.Mutex
+	probeCommitLock  sync.Mutex
+	setupInProgress  bool
+	setupBumpedEpoch bool
+	retryPending     bool
+	disconnected     bool
+	probeSetupStatus connections.ConnectionStatus
+	// lifecycleEpoch increments when a new lifecycle context begins after
+	// disconnect/init so a queued detachFromClusterAsyncForEpoch skips teardown
+	// if a newer connected epoch has already started.
+	lifecycleEpoch      uint64
+	sessionEpoch        uint64
+	explicitConnectGen  uint64
+	probeCommitGen      atomic.Uint64
+	lifecycleCtx        context.Context
+	lifecycleCancel     context.CancelFunc
+	detachFromClusterFn func(context.Context, models.K8sContext)
+	detachWG            sync.WaitGroup
+	beforeFastPathLock  func()
+	stopMeshSyncFn      func(context.Context, string) // hook to record MeshSync handler stops in tests
+	lastKnownServerID   *core.Uuid                    // last non-nil server ID, survives a refresh that drops it
+
+	// controllersConfigApplyLock makes applies of the controllers configuration
+	// run one after another. The retry and StopControllersConfigRetry never
+	// take it.
+	controllersConfigApplyLock sync.Mutex
+
+	// controllersConfigRetryLock guards the pending controllers configuration
+	// retry. It is not held across I/O or while taking another lock.
+	controllersConfigRetryLock     sync.Mutex
+	controllersConfigRetry         *controllersConfigRetry
+	controllersConfigGeneration    uint64
+	controllersConfigRetryInterval time.Duration // tests shorten it, zero means the default
+	controllersConfigRetryLimit    time.Duration // tests shorten it, zero means the default
+}
+
+// Clientset returns the Kubernetes client associated with this machine context, or nil if unset.
+func (m *MachineCtx) Clientset() *kubernetes.Client {
+	if m == nil {
+		return nil
+	}
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
+	return m.clientset
+}
+
+// SetClientset sets the Kubernetes client on this machine context.
+func (m *MachineCtx) SetClientset(c *kubernetes.Client) {
+	if m == nil {
+		return
+	}
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
+	m.clientset = c
+}
+
+// resetLifecycleLocked initializes a fresh cancellable lifecycle context under setupLock.
+func (m *MachineCtx) resetLifecycleLocked() {
+	if m.lifecycleCancel != nil {
+		m.lifecycleCancel()
+	}
+	m.lifecycleCtx, m.lifecycleCancel = context.WithCancel(context.Background())
+}
+
+// lifecycleContextLocked returns the current lifecycle context; callers must hold setupLock.
+func (m *MachineCtx) lifecycleContextLocked() context.Context {
+	if m.disconnected {
+		if m.lifecycleCtx == nil {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			m.lifecycleCtx = ctx
+			m.lifecycleCancel = nil
+		}
+		return m.lifecycleCtx
+	}
+	if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
+		m.resetLifecycleLocked()
+	}
+	return m.lifecycleCtx
+}
+
+// LifecycleContext returns a context that is cancelled when the connection transitions
+// to disconnected or deleted.
+func (m *MachineCtx) LifecycleContext() context.Context {
+	m.setupLock.Lock()
+	defer m.setupLock.Unlock()
+	return m.lifecycleContextLocked()
+}
+
+func (m *MachineCtx) detachFromClusterAsync(ctx context.Context, k8sCtx models.K8sContext) {
+	m.setupLock.Lock()
+	epoch := m.lifecycleEpoch
+	m.setupLock.Unlock()
+	m.detachFromClusterAsyncForEpoch(ctx, k8sCtx, epoch)
+}
+
+func (m *MachineCtx) detachFromClusterAsyncForEpoch(ctx context.Context, k8sCtx models.K8sContext, detachEpoch uint64) {
+	detachBaseCtx := context.WithoutCancel(ctx)
+	m.detachWG.Add(1)
+	go func() {
+		defer m.detachWG.Done()
+		m.controllerLock.Lock()
+		defer m.controllerLock.Unlock()
+
+		m.setupLock.Lock()
+		if m.lifecycleEpoch != detachEpoch {
+			m.setupLock.Unlock()
+			return
+		}
+		detachFn := m.detachFromClusterFn
+		ctrlsHelper := m.MesheryCtrlsHelper
+		operatorTracker := m.OperatorTracker
+		m.setupLock.Unlock()
+
+		detachCtx, cancelDetach := context.WithTimeout(detachBaseCtx, 30*time.Second)
+		defer cancelDetach()
+		if detachFn != nil {
+			detachFn(detachCtx, k8sCtx)
+			return
+		}
+		if ctrlsHelper != nil {
+			// Releases this connection's claim on the cluster's Meshery Operator
+			// without uninstalling it: the operator is cluster-scoped and other
+			// connections may still depend on it.
+			ctrlsHelper.DetachFromCluster(detachCtx, operatorTracker, k8sCtx)
+		}
+	}()
 }
 
 // IsSetupInProgress reports whether background connection setup is currently running.
@@ -147,17 +281,58 @@ func (m *MachineCtx) IsDisconnected() bool {
 	return m.disconnected
 }
 
-// SetDisconnected updates the connection lifecycle state while serializing
-// against cache flushes. Always acquire lifecycleLock before setupLock.
-func (m *MachineCtx) SetDisconnected(disconnected bool) {
+func (m *MachineCtx) setDisconnectedLocked(disconnected bool) {
+	m.disconnected = disconnected
+	if disconnected {
+		m.lifecycleEpoch++
+		m.probeCommitGen.Add(1)
+		m.probeSetupStatus = ""
+		m.retryPending = false
+		m.setupBumpedEpoch = false
+		if m.lifecycleCancel != nil {
+			m.lifecycleCancel()
+			m.lifecycleCancel = nil
+		} else if m.lifecycleCtx == nil {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			m.lifecycleCtx = ctx
+		}
+		return
+	}
+	if m.lifecycleCtx == nil || m.lifecycleCtx.Err() != nil {
+		m.lifecycleEpoch++
+		m.sessionEpoch++
+		m.probeCommitGen.Add(1)
+		m.resetLifecycleLocked()
+	}
+}
+
+func (m *MachineCtx) disconnectForDetach() (models.K8sContext, uint64) {
+	m.probeCommitLock.Lock()
+	defer m.probeCommitLock.Unlock()
+
 	m.lifecycleLock.Lock()
 	defer m.lifecycleLock.Unlock()
 
 	m.setupLock.Lock()
-	m.disconnected = disconnected
-	if disconnected {
-		m.retryPending = false
-	}
+	m.setDisconnectedLocked(true)
+	k8sCtx := m.K8sContext
+	epoch := m.lifecycleEpoch
+	m.setupLock.Unlock()
+	return k8sCtx, epoch
+}
+
+// SetDisconnected updates the connection lifecycle state while serializing
+// against cache flushes. Always acquire lifecycleLock before setupLock.
+func (m *MachineCtx) SetDisconnected(disconnected bool) {
+	m.probeCommitLock.Lock()
+	defer m.probeCommitLock.Unlock()
+
+	m.lifecycleLock.Lock()
+	defer m.lifecycleLock.Unlock()
+
+	m.setupLock.Lock()
+	m.setDisconnectedLocked(disconnected)
 	m.setupLock.Unlock()
 }
 

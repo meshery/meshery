@@ -17,7 +17,7 @@ interface ConnectionPickerProps {
 }
 
 /**
- * ConnectionPicker selects which registered telemetry connection the section is
+ * ConnectionPicker selects which connected telemetry connection the section is
  * operating against. Product-agnostic — pass a label per module.
  */
 const ConnectionPicker: React.FC<ConnectionPickerProps> = ({

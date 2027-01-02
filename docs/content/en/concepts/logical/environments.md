@@ -7,17 +7,17 @@ aliases:
 
 Meshery Environments allow you to logically group related [Connections](#connections) and their associated [Credentials](#credentials). Environments make it easier for you to manage, share, and work with a collection of resources as a group, instead of dealing with all your Connections and Credentials on an individual basis.
 
-### Assigning Resources to an Environment
+## Assigning Resources to an Environment
 
 Assign any number of Connections to an environment whether that Connection is managed or unmanaged (see [MeshSync]({{< ref "concepts/architecture/meshsync.md" >}}) to learn more about managed and unmanaged Connections). In-turn, assign any number of Environments to one or more [Workspaces]({{< ref "concepts/logical/workspaces.md" >}}). Connections (and any associated Credentials) that are assigned to an Environment become immediately available for use in any associated Workspace.
 
-### Sharing Resources between Environments
+## Sharing Resources between Environments
 
-Environments can share resources. For example, you might create an environment named "production" and assign three connections: a GitHub connection, a Kubernetes connection, and a Prometheus connection. Subsequently, you also define a an environment named "dev/test "and assign three connections: a different Kubernetes connection, a different Prometheus connection, _and_ the same GitHub connection that is also assigned to the "production" environment.
+Environments can share resources. For example, you might create an environment named "production" and assign three connections: a GitHub connection, a Kubernetes connection, and a Prometheus connection. Subsequently, you also define an environment named "dev/test" and assign three connections: a different Kubernetes connection, a different Prometheus connection, _and_ the same GitHub connection that is also assigned to the "production" environment.
 
-### Deleting an Environment
+## Deleting an Environment
 
-Deleting an environment does not delete any resources (e.g. connections) currently contained with the environment. Resources that belong to others environments will continue to belong to those other environments. Learn more about the behavior of [lifecycle of connections]({{< ref "concepts/logical/connections/index.md" >}}).
+Deleting an environment does not delete any resources (e.g. connections) currently contained within the environment. Resources that belong to other environments will continue to belong to those other environments. Learn more about the behavior of [lifecycle of connections]({{< ref "concepts/logical/connections/index.md" >}}).
 
 ## Key Features
 
@@ -46,9 +46,10 @@ Environments in Meshery follow a defined lifecycle that helps maintain organizat
 ### Creating Environments
 
 1. Create environments through Meshery UI or via `mesheryctl`
-2. Give your environment a meaningful name and description
-3. Optionally add tags for better organization
-4. Start assigning connections and credentials
+2. **Name** (required): Give your environment a meaningful name. The name must be non-empty.
+3. **Description** (optional): Add a description for better clarity
+4. **Tags** (optional): Add tags for better organization
+5. Start assigning connections and credentials
 
 ### Managing Environments 
 
@@ -87,4 +88,4 @@ By following these lifecycle and security practices, you can maintain well-organ
 
 ## Summary
 
-Environments represent a collection of resources in the form of Connections - both of managed and unmanaged Connections. Environment resources are comprised of Connections (and implicitly any Credentials used by those assigned Connections). Create and use environments to organize your connections and credentials into groups, and then make these resources available to you and your teams by assigning environments to [Workspaces]({{< ref "concepts/logical/workspaces.md" >}}).
+Environments represent a collection of resources in the form of Connections - both managed and unmanaged Connections. Environment resources comprise Connections (and implicitly any Credentials used by those assigned Connections). Create and use environments to organize your connections and credentials into groups, and then make these resources available to you and your teams by assigning environments to [Workspaces]({{< ref "concepts/logical/workspaces.md" >}}).

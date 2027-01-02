@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TypingFilter from './index';
@@ -238,6 +238,107 @@ describe('TypingFilter', () => {
 
     await user.click(screen.getByRole('button', { name: 'emit-remove' }));
     expect(handleFilter).toHaveBeenCalled();
+  });
+
+  describe('selecting a value for a filter that already has one', () => {
+    const select = (option: { type: string; value: string; label: string }) => {
+      act(() => lastAutocompleteProps.onInputChange(null, `${option.label.split(':')[0]}: `));
+      act(() => lastAutocompleteProps.onChange(null, [], 'selectOption', { option }));
+    };
+
+    it('replaces the previous value of a single-value filter in both the chips and handleFilter', () => {
+      const handleFilter = vi.fn();
+      render(
+        <TypingFilter
+          filterSchema={{ ...filterSchema, STATUS: { ...filterSchema.STATUS, multiple: false } }}
+          placeholder="Filter..."
+          handleFilter={handleFilter}
+          defaultFilters={[{ type: 'STATUS', value: 'Open', label: 'status: Open' }]}
+        />,
+      );
+
+      select({ type: 'STATUS', value: 'Closed', label: 'status: Closed' });
+
+      expect(handleFilter).toHaveBeenLastCalledWith({ status: 'Closed' });
+      expect(screen.getAllByTestId('chip').map((chip) => chip.textContent)).toEqual([
+        'status: Closed',
+      ]);
+
+      select({ type: 'STATUS', value: 'Open', label: 'status: Open' });
+
+      expect(handleFilter).toHaveBeenLastCalledWith({ status: 'Open' });
+      expect(screen.getAllByTestId('chip').map((chip) => chip.textContent)).toEqual([
+        'status: Open',
+      ]);
+    });
+
+    it('keeps earlier values of a multi-value filter', () => {
+      const handleFilter = vi.fn();
+      render(
+        <TypingFilter
+          filterSchema={filterSchema}
+          placeholder="Filter..."
+          handleFilter={handleFilter}
+          defaultFilters={[{ type: 'AUTHOR', value: 'alice', label: 'author: alice' }]}
+        />,
+      );
+
+      select({ type: 'AUTHOR', value: 'bob', label: 'author: bob' });
+
+      expect(handleFilter).toHaveBeenLastCalledWith({ author: ['alice', 'bob'] });
+      expect(screen.getAllByTestId('chip').map((chip) => chip.textContent)).toEqual([
+        'author: alice',
+        'author: bob',
+      ]);
+    });
+
+    it('builds each selection on the previous one across separate events', () => {
+      const handleFilter = vi.fn();
+      render(
+        <TypingFilter
+          filterSchema={filterSchema}
+          placeholder="Filter..."
+          handleFilter={handleFilter}
+          defaultFilters={[{ type: 'AUTHOR', value: 'alice', label: 'author: alice' }]}
+        />,
+      );
+
+      select({ type: 'AUTHOR', value: 'bob', label: 'author: bob' });
+      select({ type: 'AUTHOR', value: 'carol', label: 'author: carol' });
+
+      expect(handleFilter).toHaveBeenLastCalledWith({ author: ['alice', 'bob', 'carol'] });
+      expect(screen.getAllByTestId('chip').map((chip) => chip.textContent)).toEqual([
+        'author: alice',
+        'author: bob',
+        'author: carol',
+      ]);
+    });
+
+    it('does not duplicate a value when the same option is selected twice before a re-render', () => {
+      const handleFilter = vi.fn();
+      render(
+        <TypingFilter
+          filterSchema={filterSchema}
+          placeholder="Filter..."
+          handleFilter={handleFilter}
+          defaultFilters={[{ type: 'AUTHOR', value: 'alice', label: 'author: alice' }]}
+        />,
+      );
+      const bob = { type: 'AUTHOR', value: 'bob', label: 'author: bob' };
+
+      act(() => lastAutocompleteProps.onInputChange(null, 'author: '));
+      act(() => {
+        const { onChange } = lastAutocompleteProps;
+        onChange(null, [], 'selectOption', { option: bob });
+        onChange(null, [], 'selectOption', { option: bob });
+      });
+
+      expect(handleFilter).toHaveBeenLastCalledWith({ author: ['alice', 'bob'] });
+      expect(screen.getAllByTestId('chip').map((chip) => chip.textContent)).toEqual([
+        'author: alice',
+        'author: bob',
+      ]);
+    });
   });
 
   it('opens and closes via onOpen / onClose blur', async () => {

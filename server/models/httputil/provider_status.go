@@ -4,6 +4,8 @@ import (
 	stderrors "errors"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 )
 
 // ProviderStatus is the HTTP status a remote provider responded with, carried
@@ -36,8 +38,15 @@ func (s ProviderStatus) Error() string {
 // success status here would mean the provider layer mislabelled a failure), so
 // err is returned unchanged and ProviderStatusCode reports "unknown", letting
 // the caller pick its own defensible default.
+//
+// An err that already carries a status is returned unchanged: ProviderStatusCode
+// reports the first status in the chain, so a second one would only repeat it
+// in the error text.
 func WithProviderStatus(err error, statusCode int) error {
 	if err == nil || statusCode < http.StatusBadRequest || statusCode > 599 {
+		return err
+	}
+	if _, ok := ProviderStatusCode(err); ok {
 		return err
 	}
 	return stderrors.Join(err, ProviderStatus(statusCode))
@@ -54,6 +63,56 @@ func ProviderStatusCode(err error) (int, bool) {
 		return int(status), true
 	}
 	return 0, false
+}
+
+// providerRetryAfter is the provider's Retry-After delay, in seconds, carried
+// as internal metadata in an error chain. Only the delta-seconds form accepted
+// by Meshery's OpenAPI contract is retained.
+type providerRetryAfter string
+
+func (r providerRetryAfter) Error() string {
+	return fmt.Sprintf("remote provider requested a retry after %s seconds", string(r))
+}
+
+// WithProviderRetryAfter tags err with a valid, positive Retry-After delay.
+// Invalid or missing values are dropped rather than copied onto a response,
+// and an err that already carries a delay is returned unchanged.
+func WithProviderRetryAfter(err error, retryAfter string) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := ProviderRetryAfterSeconds(err); ok {
+		return err
+	}
+	seconds, parseErr := strconv.ParseUint(strings.TrimSpace(retryAfter), 10, 63)
+	if parseErr != nil || seconds == 0 {
+		return err
+	}
+	return stderrors.Join(err, providerRetryAfter(strconv.FormatUint(seconds, 10)))
+}
+
+// ProviderRetryAfterSeconds reports a valid Retry-After delay carried by err.
+func ProviderRetryAfterSeconds(err error) (string, bool) {
+	var retryAfter providerRetryAfter
+	if stderrors.As(err, &retryAfter) && retryAfter != "" {
+		return string(retryAfter), true
+	}
+	return "", false
+}
+
+// PreserveProviderResponseMetadata reattaches provider response metadata after
+// a higher-level MeshKit error replaces the lower-level error chain.
+func PreserveProviderResponseMetadata(err, source error) error {
+	if err == nil {
+		return nil
+	}
+	if status, ok := ProviderStatusCode(source); ok {
+		err = WithProviderStatus(err, status)
+	}
+	if retryAfter, ok := ProviderRetryAfterSeconds(source); ok {
+		err = WithProviderRetryAfter(err, retryAfter)
+	}
+	return err
 }
 
 // StatusForProviderError maps a provider-layer error onto the HTTP status the

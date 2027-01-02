@@ -1,6 +1,7 @@
 import { createSlice } from '@reduxjs/toolkit';
 import { MESHERY_EXTENSION_EVENT } from '@sistent/sistent';
 import { getK8sClusterIdsFromCtxId, persistSelectedK8sContexts } from '@/utils/multi-ctx';
+import { setSessionStorageItem } from '@/utils/sessionStorage';
 import { mesheryEventBus } from '@/utils/eventBus';
 import { store } from '..';
 
@@ -78,15 +79,15 @@ const coreSlice = createSlice({
     },
     setOrganization: (state, action) => {
       state.organization = action.payload.organization;
-      sessionStorage.setItem('currentOrg', JSON.stringify(action.payload.organization));
+      setSessionStorageItem('currentOrg', JSON.stringify(action.payload.organization));
     },
     setWorkspace: (state, action) => {
       state.workspace = action.payload.workspace;
-      sessionStorage.setItem('currentWorkspace', JSON.stringify(action.payload.workspace));
+      setSessionStorageItem('currentWorkspace', JSON.stringify(action.payload.workspace));
     },
     setKeys: (state, action) => {
       state.keys = action.payload.keys;
-      sessionStorage.setItem('keys', JSON.stringify(action.payload.keys));
+      setSessionStorageItem('keys', JSON.stringify(action.payload.keys));
     },
   },
 });

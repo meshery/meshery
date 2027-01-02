@@ -10,6 +10,7 @@ import {
   useUnassignEnvironmentFromWorkspaceMutation,
   useUpdateWorkspaceMutation as useSchemasUpdateWorkspaceMutation,
 } from '@meshery/schemas/mesheryApi';
+import type { useGetWorkspacesQuery as useGeneratedGetWorkspacesQuery } from '@meshery/schemas/mesheryApi';
 import { api, mesheryApiPath } from './index';
 import _ from 'lodash';
 import { normalizePaginatedCollectionResponse } from './transforms';
@@ -31,8 +32,8 @@ const TAGS = {
 // it. That string is truthy, so a naive by-id profile lookup fires a
 // guaranteed-miss request per resource. Guard against the nil UUID (and an
 // absent id) before dispatching the lookup.
-const NIL_UUID = '00000000-0000-0000-0000-000000000000';
-const isResolvableOwnerId = (id?: string): id is string => Boolean(id) && id !== NIL_UUID;
+export const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+export const isResolvableOwnerId = (id?: string): id is string => Boolean(id) && id !== NIL_UUID;
 
 // KNOWN DEAD CODE - meshery/meshery#21175.
 //
@@ -364,6 +365,38 @@ export const {
   useUnassignTeamFromWorkspaceMutation,
   useGetEventsOfWorkspaceQuery,
 } = workspacesApi;
+
+// Sistent's WorkspaceContentMoveModal, which moves designs and views to another
+// workspace, calls the workspaces query it is given with the organization as
+// `orgID`. The generated getWorkspaces query sends only `orgId`, so the list
+// was requested with no organization, the server rejected it, and the modal
+// offered no workspace to move to. Pass this adapter to that modal instead.
+// Sistent types the modal's hook prop as `any`, so a further rename there is
+// caught by the test that renders the real modal with this adapter
+// (ui/__tests__/workspaces/WorkspaceContentMoveModal-org.test.tsx), not by
+// these types. They come from the generated hook: this module's
+// useGetWorkspacesQuery takes `any`, because of the local getWorkspaces above.
+type GetWorkspacesArgs = Exclude<
+  Parameters<typeof useGeneratedGetWorkspacesQuery>[0],
+  symbol | undefined
+>;
+type MoveModalWorkspacesArgs = Omit<GetWorkspacesArgs, 'orgId' | 'pagesize'> & {
+  orgId?: string;
+  orgID?: string;
+  // The modal asks for every workspace with pagesize 'all'.
+  pagesize?: GetWorkspacesArgs['pagesize'] | 'all';
+};
+export const useGetWorkspacesForMoveModalQuery = (
+  queryArg: MoveModalWorkspacesArgs = {},
+  options?: Parameters<typeof useGeneratedGetWorkspacesQuery>[1],
+) => {
+  const { orgID, pagesize, ...rest } = queryArg;
+  return useGetWorkspacesQuery(
+    // The server takes pagesize=all, which the generated type does not list.
+    { ...rest, orgId: rest.orgId ?? orgID, pagesize: pagesize as GetWorkspacesArgs['pagesize'] },
+    options,
+  );
+};
 
 // Re-exported straight from the schemas client: identical path, method and
 // args, so there is nothing for this module to add beyond the cache tags

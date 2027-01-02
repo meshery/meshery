@@ -14,6 +14,7 @@ import { ErrorIcon, Box, Button, ButtonGroup } from '@sistent/sistent';
 import { useTheme } from '@/theme';
 import { useSelector } from 'react-redux';
 import { selectAllSelectedK8sConnections } from '@/store/slices/globalEnvironmentContext';
+import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
 import { CrossClusterCompatibilityAnalysis } from './CrossClusterCompatibilityAnalysis';
 import { FormatStructuredData } from '../../data-formatter';
 import {
@@ -46,12 +47,19 @@ export function getTotalCountOfDeploymentErrors(errors) {
     .reduce((preCount, currEle) => preCount + currEle.errors.length, 0);
 }
 
-function getFieldPathString(fieldPath) {
-  if (!fieldPath) {
+// fieldPath is "<componentName>.settings.<path>", or "<componentName>.<field>" for metadata
+// such as name and labels.
+function getFieldPathString(fieldPath, componentName) {
+  const componentPrefix = `${componentName}.`;
+  if (!fieldPath?.startsWith(componentPrefix)) {
     return '';
   }
 
-  return fieldPath.split('.').splice(2).join(' > ');
+  return fieldPath
+    .slice(componentPrefix.length)
+    .replace(/^settings\./, '')
+    .split('.')
+    .join(' > ');
 }
 
 // errors - [{type, fieldPath, message}]
@@ -176,7 +184,8 @@ const ExpandableComponentErrors = ({
                       disablePadding
                       style={{ fontWeight: 'bold', marginBottom: '0.25rem' }}
                     >
-                      {breakCapitalizedWords(err.Type || '')}: {getFieldPathString(err.FieldPath)}
+                      {breakCapitalizedWords(err.Type || '')}:{' '}
+                      {getFieldPathString(err.FieldPath, componentName)}
                     </Typography>
 
                     <Typography variant="subtitle2" disablePadding>
@@ -392,17 +401,22 @@ export const DryRunDesign = ({
     return null;
   }
 
+  // Wrapped so the component always reads Meshery's store, even when an embedding
+  // host (e.g. the Kanvas designer extension) renders it under a different Redux
+  // Provider whose store has no globalEnvironmentContext slice.
   return (
-    <DryRunComponent
-      design={design}
-      includeDependencies={includeDependencies}
-      validationMachine={validationMachine}
-      canNavigateToErrors={canNavigateToErrors}
-      deployment_type={deployment_type}
-      handleClose={handleClose}
-      selectedK8sContexts={selectedK8sContexts}
-      currentComponentId={currentComponentId}
-      currentComponentName={currentComponentName}
-    />
+    <ProviderStoreWrapper>
+      <DryRunComponent
+        design={design}
+        includeDependencies={includeDependencies}
+        validationMachine={validationMachine}
+        canNavigateToErrors={canNavigateToErrors}
+        deployment_type={deployment_type}
+        handleClose={handleClose}
+        selectedK8sContexts={selectedK8sContexts}
+        currentComponentId={currentComponentId}
+        currentComponentName={currentComponentName}
+      />
+    </ProviderStoreWrapper>
   );
 };

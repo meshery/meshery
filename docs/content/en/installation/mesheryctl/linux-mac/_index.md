@@ -22,7 +22,7 @@ To set up and run Meshery on Linux or macOS, install `mesheryctl`, Meshery's com
 
 {{< related-discussions tag="mesheryctl" >}}
 
-### Installation Options
+# Installation Options
 <!-- 
 1. You can either use **Bash** or **Brew** to install <a href="{{< ref "guides/mesheryctl/_index.md" >}}">mesheryctl</a> ( Meshery command line interface ).
 2. To run **Meshery**, execute the following command.

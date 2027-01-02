@@ -12,11 +12,12 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshery/server/models/pattern/utils"
 	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
-	"github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/v1beta2/model"
 	"github.com/meshery/schemas/models/v1beta3/component"
 )
 
@@ -41,7 +42,7 @@ func (h *Handler) GetMesheryFilterFileHandler(
 		if h.log != nil {
 			h.log.Error(ErrGetFilter(err))
 		}
-		writeMeshkitError(rw, ErrGetFilter(err), providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -157,6 +158,24 @@ func (h *Handler) handleFilterPOST(
 		return
 	}
 
+	if parsedBody == nil {
+		err := fmt.Errorf("request body cannot be empty")
+		errSaveFilter := ErrSaveFilter(err)
+		if h.log != nil {
+			h.log.Error(errSaveFilter)
+		}
+		event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
+			"error": errSaveFilter,
+		}).WithDescription("Filter request body is empty.").Build()
+		h.persistAndPublish(provider, token, userID, event)
+		writeMeshkitError(rw, errSaveFilter, http.StatusBadRequest)
+		addMeshkitErr(&res, errSaveFilter)
+		if h.EventsBuffer != nil {
+			go h.EventsBuffer.Publish(&res)
+		}
+		return
+	}
+
 	if parsedBody.FilterData != nil && parsedBody.FilterData.ID != nil {
 		actedUpon = parsedBody.FilterData.ID
 	}
@@ -165,13 +184,37 @@ func (h *Handler) handleFilterPOST(
 
 	format := r.URL.Query().Get("output")
 
-	filterResource, err := h.generateFilterComponent(parsedBody.Config)
+	// A save that updates an existing filter without sending a configuration,
+	// such as a rename, keeps the stored one: the filter resource stays empty,
+	// which the local persister treats as not sent, and no component is built.
+	existing, err := savesExistingLocalFilter(r, provider, parsedBody)
 	if err != nil {
+		errGetFilter := ErrGetFilter(err)
 		if h.log != nil {
-			h.log.Error(ErrEncodeFilter(err))
+			h.log.Error(errGetFilter)
 		}
-		writeMeshkitError(rw, ErrEncodeFilter(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, errGetFilter, providerStatusOrInternal(err))
 		return
+	}
+	filterResource := ""
+	if parsedBody.Config != nil || !existing {
+		config := ""
+		if parsedBody.Config != nil {
+			config = *parsedBody.Config
+		}
+		filterResource, err = h.generateFilterComponent(config)
+		if err == nil && existing && filterResource == "" {
+			// An empty resource would keep the stored configuration, so the
+			// replacement the request asked for would silently not happen.
+			err = fmt.Errorf("the WASMFilter component is unavailable, so the filter configuration cannot be replaced")
+		}
+		if err != nil {
+			if h.log != nil {
+				h.log.Error(ErrEncodeFilter(err))
+			}
+			writeMeshkitError(rw, ErrEncodeFilter(err), http.StatusInternalServerError)
+			return
+		}
 	}
 
 	// If Content is not empty then assume it's a local upload
@@ -199,6 +242,10 @@ func (h *Handler) handleFilterPOST(
 			Location:       parsedBody.FilterData.Location,
 			FilterResource: filterResource,
 			CatalogData:    parsedBody.FilterData.CatalogData,
+			// Preserve the visibility the caller asked for. Without
+			// this the rebuild drops it to "", so even an explicitly
+			// sent "private" never reaches the provider.
+			Visibility: parsedBody.FilterData.Visibility,
 		}
 
 		if parsedBody.Save {
@@ -208,7 +255,7 @@ func (h *Handler) handleFilterPOST(
 				if h.log != nil {
 					h.log.Error(errFilterSave)
 				}
-				writeMeshkitError(rw, errFilterSave, http.StatusInternalServerError)
+				writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(errFilterSave, err), providerStatusOrInternal(err))
 
 				event := eventBuilder.WithSeverity(events.Error).WithMetadata(map[string]interface{}{
 					"error": errFilterSave,
@@ -249,7 +296,7 @@ func (h *Handler) handleFilterPOST(
 			if h.log != nil {
 				h.log.Error(ErrImportFilter(err))
 			}
-			writeMeshkitError(rw, ErrImportFilter(err), http.StatusInternalServerError)
+			writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrImportFilter(err), err), providerStatusOrInternal(err))
 			return
 		}
 
@@ -300,7 +347,7 @@ func (h *Handler) GetMesheryFiltersHandler(
 		}
 	}
 
-	resp, err := provider.GetMesheryFilters(tokenString, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), filter.Visibility)
+	resp, err := provider.GetMesheryFilters(tokenString, q.Get("page"), pageSizeQueryParam(q), q.Get("search"), q.Get("order"), filter.Visibility)
 	if err != nil {
 		if isPaginationError(err) {
 			writeMeshkitError(rw, err, http.StatusBadRequest)
@@ -309,7 +356,7 @@ func (h *Handler) GetMesheryFiltersHandler(
 		if h.log != nil {
 			h.log.Error(ErrFetchFilter(err))
 		}
-		writeMeshkitError(rw, ErrFetchFilter(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -339,12 +386,12 @@ func (h *Handler) GetCatalogMesheryFiltersHandler(
 		return
 	}
 
-	resp, err := provider.GetCatalogMesheryFilters(tokenString, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"))
+	resp, err := provider.GetCatalogMesheryFilters(tokenString, q.Get("page"), pageSizeQueryParam(q), q.Get("search"), q.Get("order"))
 	if err != nil {
 		if h.log != nil {
 			h.log.Error(ErrFetchFilter(err))
 		}
-		writeMeshkitError(rw, ErrFetchFilter(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -395,7 +442,7 @@ func (h *Handler) DeleteMesheryFilterHandler(
 		if h.log != nil {
 			h.log.Error(ErrDeleteFilter(err))
 		}
-		writeMeshkitError(rw, ErrDeleteFilter(err), providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrDeleteFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -422,6 +469,14 @@ func (h *Handler) CloneMesheryFilterHandler(
 		return
 	}
 
+	if r.Body == nil {
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(fmt.Errorf("request body is nil")))
+		}
+		writeMeshkitError(rw, ErrRequestBody(fmt.Errorf("request body is nil")), http.StatusBadRequest)
+		return
+	}
+
 	defer func() {
 		_ = r.Body.Close()
 	}()
@@ -430,9 +485,17 @@ func (h *Handler) CloneMesheryFilterHandler(
 	if !ok {
 		return
 	}
+	if parsedUUID, _ := uuid.FromString(filterID); parsedUUID == uuid.Nil {
+		invalidIDErr := models.ErrInvalidUUID(fmt.Errorf("invalid filter ID: %s", filterID))
+		if h.log != nil {
+			h.log.Warn(invalidIDErr)
+		}
+		writeMeshkitError(rw, invalidIDErr, http.StatusBadRequest)
+		return
+	}
 
 	var parsedBody *models.MesheryCloneFilterRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&parsedBody); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&parsedBody); err != nil || parsedBody == nil {
 		if h.log != nil {
 			h.log.Error(ErrRequestBody(err))
 		}
@@ -440,7 +503,7 @@ func (h *Handler) CloneMesheryFilterHandler(
 		return
 	}
 
-	if parsedBody == nil || parsedBody.Name == "" {
+	if parsedBody.Name == "" {
 		cloneErr := ErrCloneFilter(fmt.Errorf("filter name is required"))
 		if h.log != nil {
 			h.log.Error(cloneErr)
@@ -451,10 +514,18 @@ func (h *Handler) CloneMesheryFilterHandler(
 
 	resp, err := provider.CloneMesheryFilter(r, filterID, parsedBody)
 	if err != nil {
+		if errors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+			if h.log != nil {
+				h.log.Warnf("No filter with ID %q found to clone", filterID)
+			}
+			writeMeshkitError(rw, err, http.StatusNotFound)
+			return
+		}
+
 		if h.log != nil {
 			h.log.Error(ErrCloneFilter(err))
 		}
-		writeMeshkitError(rw, ErrCloneFilter(err), providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrCloneFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -520,6 +591,21 @@ func (h *Handler) PublishCatalogFilterHandler(
 		return
 	}
 
+	if parsedBody == nil {
+		err := fmt.Errorf("request body cannot be empty")
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		e := eventBuilder.WithSeverity(events.Error).
+			WithMetadata(map[string]interface{}{
+				"error": ErrRequestBody(err),
+			}).
+			WithDescription("Filter payload cannot be empty.").Build()
+		h.persistAndPublish(provider, token, userID, e)
+		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		return
+	}
+
 	resp, err := provider.PublishCatalogFilter(r, parsedBody)
 	if err != nil {
 		if h.log != nil {
@@ -531,7 +617,7 @@ func (h *Handler) PublishCatalogFilterHandler(
 			}).
 			WithDescription("Error publishing filter.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrPublishCatalogFilter(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrPublishCatalogFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -614,6 +700,22 @@ func (h *Handler) UnPublishCatalogFilterHandler(
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
+
+	if parsedBody == nil {
+		err := fmt.Errorf("request body cannot be empty")
+		if h.log != nil {
+			h.log.Error(ErrRequestBody(err))
+		}
+		e := eventBuilder.WithSeverity(events.Error).
+			WithMetadata(map[string]interface{}{
+				"error": ErrRequestBody(err),
+			}).
+			WithDescription("Filter payload cannot be empty.").Build()
+		h.persistAndPublish(provider, token, userID, e)
+		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		return
+	}
+
 	resp, err := provider.UnPublishCatalogFilter(r, parsedBody)
 	if err != nil {
 		if h.log != nil {
@@ -625,7 +727,7 @@ func (h *Handler) UnPublishCatalogFilterHandler(
 			}).
 			WithDescription("Error publishing filter.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrPublishCatalogFilter(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrPublishCatalogFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -676,7 +778,7 @@ func (h *Handler) GetMesheryFilterHandler(
 		if h.log != nil {
 			h.log.Error(ErrGetFilter(err))
 		}
-		writeMeshkitError(rw, ErrGetFilter(err), providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetFilter(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -746,6 +848,27 @@ func (h *Handler) FilterFileHandler(
 ) {
 	// Filter files are just pattern files
 	h.PatternFileHandler(rw, r, prefObj, user, provider)
+}
+
+// savesExistingLocalFilter reports whether the request saves over a filter
+// that the local provider already stores. Only the local persister treats
+// an empty filter resource as "keep the stored one", and a caller-chosen ID
+// can also name a new filter, so the filter is looked up. Only a not-found
+// result means a new filter: any other lookup failure is returned, so it
+// cannot fall through to overwriting the stored configuration.
+func savesExistingLocalFilter(r *http.Request, provider models.Provider, body *models.MesheryFilterRequestBody) (bool, error) {
+	if !body.Save || body.FilterData == nil || body.FilterData.ID == nil ||
+		provider.GetProviderType() != models.LocalProviderType {
+		return false, nil
+	}
+	_, err := provider.GetMesheryFilter(r, body.FilterData.ID.String())
+	if err == nil {
+		return true, nil
+	}
+	if errors.GetCode(err) == models.ErrResultNotFoundCode || providerStatus(err) == http.StatusNotFound {
+		return false, nil
+	}
+	return false, err
 }
 
 // wasmFilterModelName is the model that ships the WASMFilter component.
