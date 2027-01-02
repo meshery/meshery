@@ -16,12 +16,23 @@ package system
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitutils "github.com/meshery/meshkit/utils"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
 )
 
 // TestStatusCmdArgs validates that system status rejects unexpected positional arguments
@@ -167,110 +178,154 @@ func TestResolveDisplayEndpoint(t *testing.T) {
 	}
 }
 
-type fakePsOutputClient struct {
-	output string
-	err    error
-	ctx    context.Context
-	file   string
-	calls  int
-}
-
-func (f *fakePsOutputClient) GetPsOutput(ctx context.Context, composefile string) (string, error) {
-	f.calls++
-	f.ctx = ctx
-	f.file = composefile
-	return f.output, f.err
-}
-
-func stubPsOutputClient(t *testing.T, client psOutputClient, err error) {
-	t.Helper()
-	original := newPsOutputClient
-	newPsOutputClient = func() (psOutputClient, error) { return client, err }
-	t.Cleanup(func() { newPsOutputClient = original })
-}
-
-type statusCtxKey struct{}
-
-// TestDockerPsOutputUsesCommandContext validates that the context of the command
-// reaches the compose client, so that canceling the command stops the request.
-func TestDockerPsOutputUsesCommandContext(t *testing.T) {
-	ctx := context.WithValue(context.Background(), statusCtxKey{}, "command")
-	client := &fakePsOutputClient{output: "meshery-meshery-1 running"}
-	stubPsOutputClient(t, client, nil)
-
-	got, err := dockerPsOutput(ctx)
-	if err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-	if got != client.output {
-		t.Errorf("dockerPsOutput() = %q, want %q", got, client.output)
-	}
-	if client.calls != 1 {
-		t.Fatalf("GetPsOutput called %d times, want 1", client.calls)
-	}
-	if client.ctx != ctx {
-		t.Error("GetPsOutput did not get the context of the command")
-	}
-	if client.file != utils.DockerComposeFile {
-		t.Errorf("GetPsOutput compose file = %q, want %q", client.file, utils.DockerComposeFile)
-	}
-}
-
-func TestDockerPsOutputKeepsCanceledContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	client := &fakePsOutputClient{err: context.Canceled}
-	stubPsOutputClient(t, client, nil)
-
-	_, err := dockerPsOutput(ctx)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected context.Canceled, got: %v", err)
-	}
-	if client.ctx == nil || client.ctx.Err() == nil {
-		t.Error("GetPsOutput did not get the canceled context")
-	}
-}
-
-func TestDockerPsOutputWithoutContext(t *testing.T) {
-	client := &fakePsOutputClient{}
-	stubPsOutputClient(t, client, nil)
-
-	// A command that was run without a context has a nil one.
-	var ctx context.Context
-	if _, err := dockerPsOutput(ctx); err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-	if client.ctx == nil {
-		t.Error("GetPsOutput got a nil context")
-	}
-}
-
-func TestDockerPsOutputErrors(t *testing.T) {
-	createErr := errors.New("cannot reach docker")
-	psErr := errors.New("ps failed")
+func TestStatusDockerUsesCommandContext(t *testing.T) {
+	const containerListBody = `[{"Id":"0123456789abcdef0123456789abcdef","Names":["/meshery-meshery-1"],"Image":"meshery/meshery:stable-latest","Command":"meshery-server","Created":1700000000,"State":"running","Labels":{"com.docker.compose.project":"meshery","com.docker.compose.service":"meshery"}}]`
+	const containerInspectBody = `{"Id":"0123456789abcdef0123456789abcdef","Name":"/meshery-meshery-1","State":{"Status":"running"}}`
 
 	tests := []struct {
-		name      string
-		newClient error
-		psErr     error
-		want      error
+		name              string
+		extensionFallback bool
+		cancelInFlight    bool
 	}{
-		{name: "client cannot be created", newClient: createErr, want: createErr},
-		{name: "listing the containers fails", psErr: psErr, want: psErr},
+		{
+			name: "compose ps succeeds",
+		},
+		{
+			name:           "compose ps cancels with command context",
+			cancelInFlight: true,
+		},
+		{
+			name:              "extension fallback ContainerList cancels with command context",
+			extensionFallback: true,
+			cancelInFlight:    true,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var client psOutputClient
-			if tt.newClient == nil {
-				client = &fakePsOutputClient{err: tt.psErr}
-			}
-			stubPsOutputClient(t, client, tt.newClient)
+			isolateComposeGlobals(t)
+			composeFile := utils.DockerComposeFile
+			cfgFile, defaultConfigPath := utils.CfgFile, utils.DefaultConfigPath
+			prevContext, meshconfig := tempContext, utils.ViperMeshconfig
+			prevVerbose, prevCmdCtx := systemStatusFlags.Verbose, statusCmd.Context()
+			t.Cleanup(func() {
+				utils.DockerComposeFile = composeFile
+				utils.CfgFile, utils.DefaultConfigPath = cfgFile, defaultConfigPath
+				tempContext, utils.ViperMeshconfig = prevContext, meshconfig
+				systemStatusFlags.Verbose = prevVerbose
+				statusCmd.SetContext(prevCmdCtx)
+				viper.Reset()
+			})
 
-			_, err := dockerPsOutput(context.Background())
-			if !errors.Is(err, tt.want) {
-				t.Fatalf("expected error caused by %v, got: %v", tt.want, err)
+			configPath := utils.CopyMeshconfigFixture(t, filepath.Join("testdata", "update", "docker.yaml"))
+			utils.SetupCustomContextEnv(t, configPath)
+			logBuf := utils.SetupMeshkitLoggerTesting(t, false)
+			utils.DockerComposeFile = filepath.Join(t.TempDir(), "meshery.yaml")
+			require.NoError(t, os.WriteFile(utils.DockerComposeFile, []byte(composeFor("stable-latest")), 0o600))
+			tempContext = "latest"
+			systemStatusFlags.Verbose = false
+
+			var (
+				listCalls   atomic.Int32
+				seenOnce    sync.Once
+				cancelOnce  sync.Once
+				releaseOnce sync.Once
+			)
+			requestSeen := make(chan struct{})
+			serverCanceled := make(chan struct{})
+			release := make(chan struct{})
+
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Api-Version", "1.47")
+				w.Header().Set("Ostype", "linux")
+				w.Header().Set("Content-Type", "application/json")
+				if !strings.HasSuffix(r.URL.Path, "/containers/json") {
+					if strings.Contains(r.URL.Path, "/containers/") && strings.HasSuffix(r.URL.Path, "/json") {
+						_, _ = w.Write([]byte(containerInspectBody))
+						return
+					}
+					_, _ = w.Write([]byte(`{}`))
+					return
+				}
+
+				if tt.extensionFallback {
+					var filters map[string]map[string]bool
+					if err := json.Unmarshal([]byte(r.URL.Query().Get("filters")), &filters); err != nil ||
+						!filters["name"]["meshery"] ||
+						!filters["label"]["com.docker.compose.project"] {
+						_, _ = w.Write([]byte(`[]`))
+						return
+					}
+				}
+
+				call := listCalls.Add(1)
+				if tt.cancelInFlight && call == 2 {
+					seenOnce.Do(func() { close(requestSeen) })
+					select {
+					case <-r.Context().Done():
+						cancelOnce.Do(func() { close(serverCanceled) })
+						return
+					case <-release:
+						_, _ = w.Write([]byte(containerListBody))
+						return
+					}
+				}
+
+				_, _ = w.Write([]byte(containerListBody))
+			}))
+			t.Cleanup(daemon.Close)
+			t.Cleanup(func() {
+				releaseOnce.Do(func() { close(release) })
+			})
+			t.Setenv("DOCKER_HOST", strings.Replace(daemon.URL, "http://", "tcp://", 1))
+			t.Setenv("DOCKER_CONFIG", t.TempDir())
+			t.Setenv("DOCKER_CONTEXT", "")
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			statusCmd.SetContext(ctx)
+
+			if !tt.cancelInFlight {
+				err := statusCmd.RunE(statusCmd, nil)
+				require.NoError(t, err)
+				require.Equal(t, int32(2), listCalls.Load())
+				require.Contains(t, logBuf.String(), "meshery-meshery-1")
+				require.Contains(t, logBuf.String(), "Meshery endpoint is http://localhost:9081")
+				return
 			}
+
+			errCh := make(chan error, 1)
+			go func() {
+				errCh <- statusCmd.RunE(statusCmd, nil)
+			}()
+
+			select {
+			case <-requestSeen:
+			case err := <-errCh:
+				t.Fatalf("statusCmd.RunE returned before second container list request: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for second container list request")
+			}
+
+			cancel()
+
+			var err error
+			select {
+			case err = <-errCh:
+			case <-time.After(5 * time.Second):
+				releaseOnce.Do(func() { close(release) })
+				<-errCh
+				t.Fatal("statusCmd.RunE did not stop when command context was canceled")
+			}
+
+			select {
+			case <-serverCanceled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("expected Docker API request context to be canceled")
+			}
+
+			require.True(t, errors.Is(err, context.Canceled), "expected context.Canceled, got: %v", err)
+			require.Contains(t, err.Error(), "failed to get Meshery status")
 		})
 	}
 }

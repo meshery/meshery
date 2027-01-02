@@ -338,7 +338,7 @@ func (c *ComposeClient) GetPsOutput(ctx context.Context, composefile string) (st
 			"name":  "meshery",
 			"label": "com.docker.compose.project",
 		}
-		containersSummary, err := dockerClient.ContainerList(context.Background(), container.ListOptions{All: true, Filters: setContainerListOptionsFilter(listOptionFilters)})
+		containersSummary, err := dockerClient.ContainerList(ctx, container.ListOptions{All: true, Filters: setContainerListOptionsFilter(listOptionFilters)})
 		if err != nil {
 			return "", err
 		}
