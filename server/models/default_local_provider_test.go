@@ -14,6 +14,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
@@ -268,6 +269,116 @@ func TestUpdateEventStatusPersistsStatus(t *testing.T) {
 			t.Fatalf("event status = %q, want %q", stored.Status, events.Read)
 		}
 	}
+}
+
+func TestDeleteEventReportsMissingEvent(t *testing.T) {
+	provider, db := newTestProviderWithEventDB(t)
+	seeded := events.Event{Status: events.Unread}
+	if err := db.Create(&seeded).Error; err != nil {
+		t.Fatalf("failed to seed event: %v", err)
+	}
+
+	err := provider.DeleteEvent("token", uuid.Must(uuid.NewV4()))
+	if got := meshkiterrors.GetCode(err); got != ErrResultNotFoundCode {
+		t.Fatalf("error code = %q, want %q; err=%v", got, ErrResultNotFoundCode, err)
+	}
+
+	var count int64
+	if err := db.Model(&events.Event{}).Count(&count).Error; err != nil {
+		t.Fatalf("failed to count events: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("event count = %d, want 1", count)
+	}
+
+	if err := provider.DeleteEvent("token", seeded.ID); err != nil {
+		t.Fatalf("DeleteEvent() on existing event error = %v", err)
+	}
+	if err := db.Model(&events.Event{}).Count(&count).Error; err != nil {
+		t.Fatalf("failed to count events: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("event count after delete = %d, want 0", count)
+	}
+}
+
+func TestBulkDeleteEventContract(t *testing.T) {
+	unknown := func() *uuid.UUID {
+		id := uuid.Must(uuid.NewV4())
+		return &id
+	}
+
+	t.Run("all unknown returns not found", func(t *testing.T) {
+		provider, db := newTestProviderWithEventDB(t)
+		seeded := events.Event{Status: events.Unread}
+		if err := db.Create(&seeded).Error; err != nil {
+			t.Fatalf("failed to seed event: %v", err)
+		}
+
+		err := provider.BulkDeleteEvent("token", []*uuid.UUID{unknown(), unknown()})
+		if got := meshkiterrors.GetCode(err); got != ErrResultNotFoundCode {
+			t.Fatalf("error code = %q, want %q; err=%v", got, ErrResultNotFoundCode, err)
+		}
+		var count int64
+		if err := db.Model(&events.Event{}).Count(&count).Error; err != nil {
+			t.Fatalf("failed to count events: %v", err)
+		}
+		if count != 1 {
+			t.Errorf("event count = %d, want 1", count)
+		}
+	})
+
+	t.Run("mixed deletes existing and succeeds", func(t *testing.T) {
+		provider, db := newTestProviderWithEventDB(t)
+		seeded := events.Event{Status: events.Unread}
+		kept := events.Event{Status: events.Unread}
+		if err := db.Create(&[]*events.Event{&seeded, &kept}).Error; err != nil {
+			t.Fatalf("failed to seed events: %v", err)
+		}
+
+		if err := provider.BulkDeleteEvent("token", []*uuid.UUID{&seeded.ID, unknown()}); err != nil {
+			t.Fatalf("BulkDeleteEvent() error = %v", err)
+		}
+		var stored []events.Event
+		if err := db.Find(&stored).Error; err != nil {
+			t.Fatalf("failed to load events: %v", err)
+		}
+		if len(stored) != 1 || stored[0].ID != kept.ID {
+			t.Errorf("stored events = %+v, want only %s", stored, kept.ID)
+		}
+	})
+
+	t.Run("invalid lists return bad request without deleting events", func(t *testing.T) {
+		provider, db := newTestProviderWithEventDB(t)
+		seeded := events.Event{Status: events.Unread}
+		if err := db.Create(&seeded).Error; err != nil {
+			t.Fatalf("failed to seed event: %v", err)
+		}
+		for _, tc := range []struct {
+			name string
+			ids  []*uuid.UUID
+		}{
+			{"empty", []*uuid.UUID{}},
+			{"nil", nil},
+			{"nil entry", []*uuid.UUID{nil}},
+			{"valid ID and nil entry", []*uuid.UUID{&seeded.ID, nil}},
+		} {
+			err := provider.BulkDeleteEvent("token", tc.ids)
+			if got := meshkiterrors.GetCode(err); got != ErrInvalidEventDataCode {
+				t.Errorf("%s: error code = %q, want %q; err=%v", tc.name, got, ErrInvalidEventDataCode, err)
+			}
+			if got := httputil.StatusForProviderError(err, http.StatusInternalServerError); got != http.StatusBadRequest {
+				t.Errorf("%s: status = %d, want 400", tc.name, got)
+			}
+		}
+		var count int64
+		if err := db.Model(&events.Event{}).Count(&count).Error; err != nil {
+			t.Fatalf("failed to count events: %v", err)
+		}
+		if count != 1 {
+			t.Errorf("event count = %d, want 1", count)
+		}
+	})
 }
 
 func TestMarkAllEventsReadUpdatesOnlyAuthenticatedUsersUnreadEvents(t *testing.T) {
