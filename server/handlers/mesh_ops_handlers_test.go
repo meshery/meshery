@@ -10,8 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"time"
 	"testing"
+	"time"
 
 	"github.com/meshery/meshery/server/helpers"
 	"github.com/meshery/meshery/server/meshes"
@@ -795,8 +795,8 @@ func TestFindAdapterIndex(t *testing.T) {
 
 func TestMeshOpsHandlerPassesDeleteOpToAdapter(t *testing.T) {
 	for _, tt := range []struct {
-		name      string
-		deleteOp  string
+		name       string
+		deleteOp   string
 		wantDelete bool
 	}{
 		{name: "omitted", wantDelete: false},
@@ -807,8 +807,8 @@ func TestMeshOpsHandlerPassesDeleteOpToAdapter(t *testing.T) {
 			applyRequests := make(chan *meshes.ApplyRuleRequest, 1)
 			adapterAddr := startTestMeshAdapterServerWithApply(t, "meshery-istio", "v1.0.0", "abc123", applyRequests)
 			h := &Handler{
-				config:           &models.HandlerConfig{},
-				log:              newTestLogger(t),
+				config:            &models.HandlerConfig{},
+				log:               newTestLogger(t),
 				adapterOperations: newAdapterOperationOwners(),
 			}
 			form := url.Values{
