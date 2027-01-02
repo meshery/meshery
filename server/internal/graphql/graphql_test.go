@@ -35,6 +35,16 @@ func doGraphQLRequest(t *testing.T, h http.Handler, query string) (*httptest.Res
 	return rec, resp
 }
 
+func aliasedTypenameQuery(count int) string {
+	var b strings.Builder
+	b.WriteString("query { ")
+	for i := 0; i < count; i++ {
+		fmt.Fprintf(&b, "a%d: __typename ", i)
+	}
+	b.WriteString("}")
+	return b.String()
+}
+
 func TestGraphQLQueryComplexityLimit(t *testing.T) {
 	h := New(Options{})
 
@@ -48,15 +58,18 @@ func TestGraphQLQueryComplexityLimit(t *testing.T) {
 		}
 	})
 
-	t.Run("oversized aliased query is rejected before resolvers run", func(t *testing.T) {
-		var aliases strings.Builder
-		aliases.WriteString("query { ")
-		for i := 0; i < 105; i++ {
-			fmt.Fprintf(&aliases, "a%d: __typename ", i)
+	t.Run("exact limit of 100 aliases passes", func(t *testing.T) {
+		rec, resp := doGraphQLRequest(t, h, aliasedTypenameQuery(100))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
 		}
-		aliases.WriteString("}")
+		if len(resp.Errors) > 0 {
+			t.Fatalf("unexpected GraphQL errors at limit 100: %+v", resp.Errors)
+		}
+	})
 
-		_, resp := doGraphQLRequest(t, h, aliases.String())
+	t.Run("oversized aliased query of 101 aliases is rejected before resolvers run", func(t *testing.T) {
+		_, resp := doGraphQLRequest(t, h, aliasedTypenameQuery(101))
 		if len(resp.Errors) == 0 {
 			t.Fatalf("expected complexity limit error, got none (data=%s)", string(resp.Data))
 		}
