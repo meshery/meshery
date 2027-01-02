@@ -2,6 +2,7 @@ package planner
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -671,5 +672,130 @@ func TestCreatePlanAcceptsAnIncompleteDefinition(t *testing.T) {
 
 	if len(plan.Edges) != 0 {
 		t.Errorf("edges %v, want none", plan.Edges)
+	}
+}
+
+func newPod(displayName, namespace string, spec map[string]interface{}) *component.ComponentDefinition {
+	comp := newResource(displayName, "v1", "Pod")
+	comp.Configuration = map[string]interface{}{"spec": spec}
+	if namespace != "" {
+		comp.Configuration["metadata"] = map[string]interface{}{"namespace": namespace}
+	}
+
+	return comp
+}
+
+func ofKind(comp *component.ComponentDefinition, apiVersion, kind string) *component.ComponentDefinition {
+	comp.Component = component.Component{Kind: kind, Version: apiVersion}
+
+	return comp
+}
+
+func inNamespace(comp *component.ComponentDefinition, namespace string) *component.ComponentDefinition {
+	comp.Configuration = map[string]interface{}{"metadata": map[string]interface{}{"namespace": namespace}}
+
+	return comp
+}
+
+func withMetadataName(comp *component.ComponentDefinition, name string) *component.ComponentDefinition {
+	comp.Configuration = map[string]interface{}{"metadata": map[string]interface{}{"name": name}}
+
+	return comp
+}
+
+// The cluster refuses a Pod until the resources it names exist, so the order
+// holds without a declared dependency. An undeploy runs in reverse.
+func TestCreatePlanOrdersPodsBehindWhatTheirAdmissionNeeds(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		prerequisite *component.ComponentDefinition
+		pod          *component.ComponentDefinition
+		ordered      bool
+	}{
+		{"service account", newResource("web", "v1", "ServiceAccount"), newPod("web", "", map[string]interface{}{"serviceAccountName": "web"}), true},
+		{"deprecated service account field", newResource("web", "v1", "ServiceAccount"), newPod("app", "", map[string]interface{}{"serviceAccount": "web"}), true},
+		{"no namespace is the default one", newResource("web", "v1", "ServiceAccount"), newPod("app", "default", map[string]interface{}{"serviceAccountName": "web"}), true},
+		{"same namespace", inNamespace(newResource("web", "v1", "ServiceAccount"), "prod"), newPod("app", "prod", map[string]interface{}{"serviceAccountName": "web"}), true},
+		{"priority class", newResource("high", "scheduling.k8s.io/v1", "PriorityClass"), newPod("app", "prod", map[string]interface{}{"priorityClassName": "high"}), true},
+		{"runtime class", newResource("gvisor", "node.k8s.io/v1", "RuntimeClass"), newPod("app", "prod", map[string]interface{}{"runtimeClassName": "gvisor"}), true},
+		{"service account of another namespace", inNamespace(newResource("web", "v1", "ServiceAccount"), "dev"), newPod("app", "prod", map[string]interface{}{"serviceAccountName": "web"}), false},
+		{"service account of another name", newResource("api", "v1", "ServiceAccount"), newPod("app", "", map[string]interface{}{"serviceAccountName": "web"}), false},
+		{"kind of another group", newResource("web", "example.com/v1", "ServiceAccount"), newPod("app", "", map[string]interface{}{"serviceAccountName": "web"}), false},
+		{"explicit default namespace on the service account", inNamespace(newResource("web", "v1", "ServiceAccount"), "default"), newPod("app", "", map[string]interface{}{"serviceAccountName": "web"}), true},
+		{"namespace only on the service account", inNamespace(newResource("web", "v1", "ServiceAccount"), "prod"), newPod("app", "", map[string]interface{}{"serviceAccountName": "web"}), false},
+		{"namespace only on the pod", newResource("web", "v1", "ServiceAccount"), newPod("app", "prod", map[string]interface{}{"serviceAccountName": "web"}), false},
+		{"service account renamed after import", withMetadataName(newResource("web", "v1", "ServiceAccount"), "old"), newPod("app", "", map[string]interface{}{"serviceAccountName": "web"}), true},
+		{"name that a service account had before", withMetadataName(newResource("web", "v1", "ServiceAccount"), "old"), newPod("app", "", map[string]interface{}{"serviceAccountName": "old"}), false},
+		{"priority class renamed after import", withMetadataName(newResource("high", "scheduling.k8s.io/v1", "PriorityClass"), "old"), newPod("app", "", map[string]interface{}{"priorityClassName": "high"}), true},
+		{"runtime class renamed after import", withMetadataName(newResource("gvisor", "node.k8s.io/v1", "RuntimeClass"), "old"), newPod("app", "", map[string]interface{}{"runtimeClassName": "gvisor"}), true},
+		{"pod without a spec", newResource("web", "v1", "ServiceAccount"), newResource("app", "v1", "Pod"), false},
+		{"another kind with the same field", newResource("web", "v1", "ServiceAccount"), ofKind(newPod("app", "", map[string]interface{}{"serviceAccountName": "web"}), "example.com/v1", "Widget"), false},
+		{"workload with a controller", newResource("web", "v1", "ServiceAccount"), ofKind(newPod("app", "", map[string]interface{}{"template": map[string]interface{}{"spec": map[string]interface{}{"serviceAccountName": "web"}}}), "apps/v1", "Deployment"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, invert := range []bool{false, true} {
+				plan, err := CreatePlan(newDesign("pods", tc.pod, tc.prerequisite), nil, invert)
+				if err != nil {
+					t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+				}
+
+				from, to := tc.prerequisite.ID.String(), tc.pod.ID.String()
+				if invert {
+					from, to = to, from
+				}
+				if !tc.ordered {
+					if len(plan.Edges) != 0 {
+						t.Errorf("invert=%v: edges %v, want none", invert, plan.Edges)
+					}
+					continue
+				}
+				if len(plan.Edges) != 1 || len(plan.Edges[from]) != 1 || plan.Edges[from][0] != to {
+					t.Errorf("invert=%v: edges %v, want only %s to %s", invert, plan.Edges, from, to)
+				}
+			}
+		})
+	}
+}
+
+// A design may declare the opposite order, directly or through another component.
+// It could be deployed when the ServiceAccount was there already, and it still
+// has to be.
+func TestCreatePlanKeepsTheDeclaredOrderOfAPodAndItsServiceAccount(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		chain []string
+	}{
+		{"direct", []string{"app", "web"}},
+		{"through another component", []string{"app", "config", "web"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, invert := range []bool{false, true} {
+				pod := newPod("app", "", map[string]interface{}{"serviceAccountName": "web"})
+				components := []*component.ComponentDefinition{pod}
+				for i, name := range tc.chain[1:] {
+					next := newComponent(name, tc.chain[i])
+					if name == "web" {
+						next = ofKind(next, "v1", "ServiceAccount")
+					}
+					components = append(components, next)
+				}
+
+				plan, err := CreatePlan(newDesign("declared", components...), nil, invert)
+				if err != nil {
+					t.Fatalf("CreatePlan() returned an unexpected error: %v", err)
+				}
+
+				run := newExecution()
+				run.run(t, plan, nil)
+
+				want := slices.Clone(tc.chain)
+				if invert {
+					slices.Reverse(want)
+				}
+				if got := run.order(); !slices.Equal(got, want) {
+					t.Errorf("invert=%v: dispatched %v, want %v", invert, got, want)
+				}
+			}
+		})
 	}
 }

@@ -78,6 +78,27 @@ func (g *Graph) AddEdge(src, dest string) *Graph {
 	return g
 }
 
+// reaches returns true if the edges lead from src to dest
+func (g *Graph) reaches(src, dest string) bool {
+	g.RLock()
+	defer g.RUnlock()
+
+	seen := map[string]bool{src: true}
+	for pending := []string{src}; len(pending) > 0; pending = pending[1:] {
+		for _, next := range g.Edges[pending[0]] {
+			if next == dest {
+				return true
+			}
+			if !seen[next] {
+				seen[next] = true
+				pending = append(pending, next)
+			}
+		}
+	}
+
+	return false
+}
+
 // DetectCycle will return true if there is a cycle
 // in the graph
 func (g *Graph) DetectCycle() (bool, error) {
