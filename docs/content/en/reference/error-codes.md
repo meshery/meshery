@@ -49,28 +49,7 @@ td {
   justify-content:flex-start;
 }
 
-.tbl .tbl-body .tbl-hidden-row{
-  visibility:hidden;
-  display:none;
-  background-color:#FAFAFA;
-  width:100%
-}
-
 </style>
-
-<script type="text/javascript">
-    function toggle_visibility(id) {
-       var e = document.getElementById(id);
-       if(e.style.visibility == 'visible') {
-          e.style.display = 'none';
-          e.style.visibility = 'hidden';
-      }
-       else {
-          e.style.display = 'table-row';
-          e.style.visibility = 'visible';
-          }
-    }
-</script>
 
 # Error Code Reference
 
