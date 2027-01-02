@@ -50,6 +50,7 @@ func TestStructuredOutputRequested(t *testing.T) {
 		{"version YAML", []string{"version", "--output-format=yaml"}, true},
 		{"version table", []string{"version", "-o", "table"}, false},
 		{"no output flag", []string{"environment", "list"}, false},
+		{"design view default YAML", []string{"design", "view", "sample"}, true},
 		{"json format", []string{"perf", "profile", "-o", "json"}, true},
 		{"yaml format", []string{"environment", "list", "--output-format", "yaml"}, true},
 		{"equals form", []string{"environment", "list", "--output-format=json"}, true},

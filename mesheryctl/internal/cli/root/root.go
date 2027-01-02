@@ -361,7 +361,13 @@ func structuredOutputRequested(args []string) bool {
 		return false
 	}
 	output := cmd.Flags().Lookup("output-format")
-	if output == nil || !output.Changed {
+	if output == nil {
+		return false
+	}
+
+	// design view promises redirectable YAML even without an explicit format.
+	isDesignView := cmd.Parent() == design.DesignCmd && cmd.Name() == "view"
+	if !output.Changed && !isDesignView {
 		return false
 	}
 	format := strings.TrimSpace(output.Value.String())
