@@ -12,7 +12,8 @@ jest.mock("@sistent/sistent", () => ({
     <div data-testid="catalog-card">{`${pattern.name}: ${patternType}`}</div>
   ),
 }));
-jest.mock("../Catalog/Chart", () => () => null);
+jest.mock("../Chart/BBChart", () => () => null);
+jest.mock("billboard.js", () => ({ bar: () => "bar" }));
 jest.mock("../Walkthrough/Tour", () => () => null);
 jest.mock("../MesheryAnimation/MesheryAnimation", () => ({
   MesheryAnimation: () => null,
@@ -112,11 +113,20 @@ describe("ExtensionComponent", () => {
     expect(screen.queryByTestId("catalog-card")).not.toBeInTheDocument();
   });
 
-  it("keeps the page usable when the catalog has no design list", async () => {
-    mockApi({ "/api/catalog/content/pattern": respond({}) });
+  it.each([
+    ["designs", "missing", "pattern", {}],
+    ["designs", "an object", "pattern", { patterns: { id: "1" } }],
+    ["designs", "a string", "pattern", { patterns: "unavailable" }],
+    ["filters", "missing", "filter", {}],
+    ["filters", "an object", "filter", { filters: { id: "1" } }],
+  ])("keeps the page usable when the list of %s is %s", async (...args) => {
+    const [, , kind, body] = args;
+    mockApi({ [`/api/catalog/content/${kind}`]: respond(body) });
     render(<ExtensionComponent />);
 
     expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();
-    expect(screen.getByText("Publish your own design")).toBeInTheDocument();
+    expect(screen.queryAllByTestId("catalog-card")).toHaveLength(
+      kind === "pattern" ? 0 : catalog.patterns.length,
+    );
   });
 });

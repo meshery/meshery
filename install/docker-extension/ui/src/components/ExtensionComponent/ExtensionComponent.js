@@ -53,6 +53,14 @@ const fetchJson = (url) =>
     return res.json();
   });
 
+// The content is rendered as a list, so treat a missing or malformed one as empty.
+const fetchCatalog = (kind) => {
+  const key = `${kind}s`;
+  return fetchJson(`${providerUrl}/api/catalog/content/${kind}`).then(
+    (body) => ({ [key]: Array.isArray(body?.[key]) ? body[key] : [] }),
+  );
+};
+
 const useThemeDetector = () => {
   const getCurrentTheme = () =>
     window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -156,12 +164,8 @@ const ExtensionsComponent = () => {
             .then((result) => result.text())
             .then((result) => setMesheryVersion(JSON.parse(result)?.build))
             .catch(console.error);
-          fetchJson(`${providerUrl}/api/catalog/content/pattern`)
-            .then(setCatalogDesigns)
-            .catch(console.error);
-          fetchJson(`${providerUrl}/api/catalog/content/filter`)
-            .then(setFilter)
-            .catch(console.error);
+          fetchCatalog("pattern").then(setCatalogDesigns).catch(console.error);
+          fetchCatalog("filter").then(setFilter).catch(console.error);
         }
       })
       .catch(console.error);
