@@ -469,6 +469,14 @@ describe('WorkspaceDataTable column wiring', () => {
     assertFormattedDates(nextPageRow);
   });
 
+  it('clears unparseable dates so they never render as "Invalid date"', () => {
+    renderWithRow({ ...WORKSPACE_ROW, createdAt: 'not-a-date' });
+    const { data } = (ResponsiveDataTable as unknown as Mock).mock.calls.at(-1)[0];
+
+    expect(data[0].createdAt).toBeNull();
+    expect(data[0].updatedAt).toBe(WORKSPACE_ROW.updatedAt);
+  });
+
   it('keeps excluded backing columns excluded in tableCols across row updates', () => {
     const { rerenderRow } = renderWithRow(WORKSPACE_ROW);
     const getExcludedDisplay = () => {

@@ -28,14 +28,31 @@ import {
   ErrorBoundary,
   useHasPermission,
 } from '@sistent/sistent';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { iconSmall } from 'css/icons.styles';
 import WorkSpaceContentDataTable from './WorkSpaceContentDataTable';
 import WorkspaceActionList from './WorkspaceActionList';
 import { useGetSelectedOrganization } from '@/rtk-query/user';
 import { useTableColumnsForRows } from '@/utils/hooks/useTableColumnsForRows';
 
-const EMPTY_WORKSPACES = [];
+type WorkspaceRow = Record<string, unknown> & {
+  id?: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+};
+
+const EMPTY_WORKSPACES: WorkspaceRow[] = [];
+
+// ResponsiveDataTable installs its own date renderer for createdAt/updatedAt, so
+// unparseable values are cleared in the row data rather than in customBodyRender.
+const toValidDate = (value?: string | null) =>
+  value && !Number.isNaN(Date.parse(value)) ? value : null;
+
+const sanitizeDates = (workspace: WorkspaceRow): WorkspaceRow => ({
+  ...workspace,
+  createdAt: toValidDate(workspace.createdAt),
+  updatedAt: toValidDate(workspace.updatedAt),
+});
 
 const WorkspaceDataTable = ({
   handleWorkspaceModalOpen,
@@ -95,7 +112,11 @@ const WorkspaceDataTable = ({
     },
   );
 
-  const workspacesData = workspaces?.workspaces ? workspaces.workspaces : EMPTY_WORKSPACES;
+  // Memoized: useTableColumnsForRows needs a referentially stable rows value.
+  const workspacesData = useMemo(
+    () => workspaces?.workspaces?.map(sanitizeDates) ?? EMPTY_WORKSPACES,
+    [workspaces?.workspaces],
+  );
 
   const columns = [
     {
