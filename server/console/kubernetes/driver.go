@@ -397,7 +397,7 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 	}
 
 	command := opts.Command
-	stdout := stream.Stdout
+	stdin, stdout := stream.Stdin, stream.Stdout
 	streamCtx := ctx
 	var shell *shellOutput
 	if len(command) == 0 {
@@ -407,6 +407,7 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 		var cancel context.CancelFunc
 		streamCtx, cancel = shell.outlive(ctx)
 		defer cancel()
+		stdin = shellInput{streamCtx: streamCtx, client: stream.Stdin}
 	}
 
 	executor, err := d.newExecutor(d.execURL(target.Namespace, pod.Name, &corev1.PodExecOptions{
@@ -425,7 +426,7 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 	}
 
 	err = executor.StreamWithContext(streamCtx, remotecommand.StreamOptions{
-		Stdin:             stream.Stdin,
+		Stdin:             stdin,
 		Stdout:            stdout,
 		Tty:               true,
 		TerminalSizeQueue: &resizeQueue{ctx: ctx, sizes: stream.Resize},

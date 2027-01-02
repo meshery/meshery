@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -23,11 +24,12 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-// Channels of the exec WebSocket protocol.
+// Channels of the exec WebSocket protocol, and the signal that closes one.
 const (
 	stdinChannel  = 0
 	stdoutChannel = 1
 	statusChannel = 3
+	closeSignal   = 255
 )
 
 // execution is one command a cluster was asked to run.
@@ -38,7 +40,8 @@ type execution struct {
 
 // cluster stands in for the API server and the container runtime behind it. It
 // runs the commands it is asked to exec on this machine and, like Kubernetes,
-// leaves them running when the connection drops.
+// leaves them running when the connection drops. Like containerd and Docker, it
+// stops forwarding a terminal's output once its stdin is closed.
 type cluster struct {
 	// startDelay is how long an exec'd command takes to start.
 	startDelay time.Duration
@@ -95,7 +98,6 @@ func (c *cluster) exec(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = conn.Close() }()
 	c.requested <- struct{}{}
-	time.Sleep(c.startDelay)
 
 	argv := r.URL.Query()["command"]
 	run := execution{cmd: exec.Command(argv[0], argv[1:]...), exited: make(chan struct{})}
@@ -111,10 +113,29 @@ func (c *cluster) exec(t *testing.T, w http.ResponseWriter, r *http.Request) {
 		defer writing.Unlock()
 		_ = conn.WriteMessage(websocket.BinaryMessage, append([]byte{channel}, payload...))
 	}
+	var detached atomic.Bool
 	run.cmd.Stdout = writerFunc(func(p []byte) (int, error) {
-		send(stdoutChannel, p)
+		if !detached.Load() {
+			send(stdoutChannel, p)
+		}
 		return len(p), nil
 	})
+	go func() {
+		for {
+			_, message, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			switch {
+			case message[0] == stdinChannel:
+				_, _ = stdin.Write(message[1:])
+			case bytes.Equal(message, []byte{closeSignal, stdinChannel}):
+				detached.Store(true)
+			}
+		}
+	}()
+	time.Sleep(c.startDelay)
+
 	c.mu.Lock()
 	err = run.cmd.Start()
 	if err == nil {
@@ -126,17 +147,6 @@ func (c *cluster) exec(t *testing.T, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go func() {
-		for {
-			_, message, err := conn.ReadMessage()
-			if err != nil {
-				return
-			}
-			if message[0] == stdinChannel {
-				_, _ = stdin.Write(message[1:])
-			}
-		}
-	}()
 	status := metav1.Status{Status: metav1.StatusSuccess}
 	if err := run.cmd.Wait(); err != nil {
 		status = metav1.Status{Status: metav1.StatusFailure, Message: err.Error()}

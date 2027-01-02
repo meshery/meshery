@@ -98,6 +98,20 @@ func (s *shellOutput) outlive(ctx context.Context) (context.Context, context.Can
 	return streamCtx, cancel
 }
 
+type shellInput struct {
+	streamCtx context.Context
+	client    io.Reader
+}
+
+func (s shellInput) Read(p []byte) (int, error) {
+	n, err := s.client.Read(p)
+	if n > 0 || err == nil {
+		return n, nil
+	}
+	<-s.streamCtx.Done()
+	return 0, err
+}
+
 // hangUp ends a shell whose connection is gone, along with the program running
 // in it. It is best effort: nobody is left to tell, and the usual failure is
 // that the shell or its pod has already ended.
