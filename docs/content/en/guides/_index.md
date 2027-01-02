@@ -1,9 +1,8 @@
 ---
 title: Guides
 linkTitle: "📚 Guides & Tutorials"
-aliases: 
-- /guides/
-- /tasks
+aliases:
+- /tasks/
 description: Using, operating, and troubleshooting Meshery.
 weight: 12
 ---
