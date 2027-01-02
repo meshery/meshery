@@ -46,6 +46,8 @@ Use this guide to measure the latency and throughput of a service with Meshery. 
 
 To run a saved profile again, click the run icon on the profile in **Performance → Profiles**. Every run is stored under its profile.
 
+CA certificate contents are kept with the profile for test execution, but Meshery removes them from profile responses. Other profile metadata remains available.
+
 ### Compare results
 
 See how to [compare results across runs]({{< ref "guides/performance-management/interpreting-performance-test-results/index.md#compare-results" >}}).
