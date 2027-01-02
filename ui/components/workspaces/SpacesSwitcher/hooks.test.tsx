@@ -193,18 +193,38 @@ describe('visibility update helpers', () => {
     expect(updatePatterns).not.toHaveBeenCalled();
   });
 
-  it('handleUpdatePatternVisibility does not save a design file it cannot read', async () => {
-    const updatePatterns = vi.fn();
+  it.each([undefined, '', '{}'])(
+    'handleUpdatePatternVisibility does not save when the loaded design has no content: %j',
+    async (patternFile) => {
+      getDesign.mockResolvedValue({ data: { id: 'p-1', patternFile } });
+      const updatePatterns = vi.fn();
 
-    const { error } = await handleUpdatePatternVisibility({
-      value: 'public',
-      updatePatterns,
-      selectedResource: { id: 'p-1', name: 'design', patternFile: 'components: [' },
-    });
+      const { error } = await handleUpdatePatternVisibility({
+        value: 'public',
+        updatePatterns,
+        selectedResource: { id: 'p-1', name: 'design' },
+      });
 
-    expect(error).toBe('The design file could not be read.');
-    expect(updatePatterns).not.toHaveBeenCalled();
-  });
+      expect(error).toBe('The design file could not be read.');
+      expect(updatePatterns).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['components: [', '{}', {}])(
+    'handleUpdatePatternVisibility does not save an unreadable or empty design file: %j',
+    async (patternFile) => {
+      const updatePatterns = vi.fn();
+
+      const { error } = await handleUpdatePatternVisibility({
+        value: 'public',
+        updatePatterns,
+        selectedResource: { id: 'p-1', name: 'design', patternFile },
+      });
+
+      expect(error).toBe('The design file could not be read.');
+      expect(updatePatterns).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ['YAML text', 'name: design\ncomponents: []\n'],
@@ -233,7 +253,12 @@ describe('visibility update helpers', () => {
       .fn()
       .mockResolvedValueOnce({ data: [{ id: 'p-1', updatedAt: 't2' }] })
       .mockResolvedValueOnce({ error: { status: 412, data: { error: 'The design has changed' } } });
-    const selectedResource = { id: 'p-1', name: 'design', patternFile: '{}', updatedAt: 't1' };
+    const selectedResource = {
+      id: 'p-1',
+      name: 'design',
+      patternFile: JSON.stringify({ name: 'design' }),
+      updatedAt: 't1',
+    };
     const change = () =>
       handleUpdatePatternVisibility({ value: 'public', updatePatterns, selectedResource });
 

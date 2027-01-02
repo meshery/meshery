@@ -132,7 +132,7 @@ export const handleUpdatePatternVisibility = async ({
     patternFile = data?.patternFile;
   }
   const designFile = typeof patternFile === 'string' ? parseDesignFile(patternFile) : patternFile;
-  if (!_.isPlainObject(designFile)) {
+  if (!_.isPlainObject(designFile) || _.isEmpty(designFile)) {
     return { error: 'The design file could not be read.' };
   }
 
