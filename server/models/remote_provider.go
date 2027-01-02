@@ -6211,6 +6211,11 @@ var stalePartialInstallAge = time.Hour
 // is a variable so tests can lower it.
 var maxProviderPackageExtractedBytes int64 = 512 << 20
 
+// maxProviderPackageEntries bounds the number of tar headers processed,
+// including metadata and zero-byte files, independently of their byte size.
+// It is a variable so tests can lower the limit.
+var maxProviderPackageEntries = 4096
+
 // TarXZF takes in a source url downloads the tar.gz file
 // uncompresses and then save the file to the destination
 //
@@ -6404,6 +6409,7 @@ func extractTarGz(gzipStream io.Reader, destination string) error {
 
 	tarReader := tar.NewReader(uncompressedStream)
 	var extracted int64
+	var entries int
 
 	for {
 		header, err := tarReader.Next()
@@ -6415,6 +6421,11 @@ func extractTarGz(gzipStream io.Reader, destination string) error {
 		if err != nil {
 			return err
 		}
+
+		if entries >= maxProviderPackageEntries {
+			return fmt.Errorf("provider package exceeds the maximum of %d entries", maxProviderPackageEntries)
+		}
+		entries++
 
 		// A PAX global header describes the archive as a whole (GitHub's
 		// /archive tarballs and `git archive` begin with one, carrying the
