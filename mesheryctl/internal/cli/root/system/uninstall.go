@@ -77,6 +77,9 @@ mesheryctl system uninstall --force
 		return nil
 	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		if ctx := cmd.Context(); ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		// A Docker installation that is not there has nothing to stop, so a
 		// missing daemon must not turn the no-op into a preflight failure.
 		if skipPreflightForAbsentDockerInstallation() {
@@ -90,7 +93,7 @@ mesheryctl system uninstall --force
 		return hc.RunPreflightHealthChecks()
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := uninstallMeshery(); err != nil {
+		if err := uninstallMesheryContext(cmd.Context()); err != nil {
 			return errors.Wrap(err, utils.SystemError("failed to uninstall Meshery"))
 		}
 		return nil
@@ -152,6 +155,17 @@ func uninstallHealthCheckOptions(cmd *cobra.Command) *HealthCheckOptions {
 }
 
 func uninstallMeshery() error {
+	return uninstallMesheryContext(context.Background())
+}
+
+func uninstallMesheryContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	// Get viper instance used for context
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
@@ -171,7 +185,7 @@ func uninstallMeshery() error {
 
 	switch currCtx.GetPlatform() {
 	case platformDocker:
-		return uninstallDockerInstallation()
+		return uninstallDockerInstallationContext(ctx)
 	case platformKubernetes:
 		// The Kubernetes configuration is resolved here, once, and every teardown
 		// stage works from this client: the custom resources through its dynamic
@@ -182,18 +196,24 @@ func uninstallMeshery() error {
 		if err != nil {
 			return err
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 
 		// ask user for confirmation
 		userResponse := false
 		if utils.SilentFlag {
 			userResponse = true
 		} else {
-			userResponse, err = utils.AskForConfirmation("Meshery deployments will be deleted from your cluster. Are you sure you want to continue")
+			userResponse, err = utils.AskForConfirmationContext(ctx, "Meshery deployments will be deleted from your cluster. Are you sure you want to continue")
 			if err != nil {
 				return ErrUninstallMeshery(errors.Wrap(err, "cannot read the confirmation prompt"))
 			}
 		}
 
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if !userResponse {
 			utils.Log.Info("Uninstall aborted.")
 			return nil
@@ -201,7 +221,7 @@ func uninstallMeshery() error {
 
 		utils.Log.Info("Uninstalling Meshery resources...")
 
-		if err := uninstallKubernetesInstallation(client, currCtx); err != nil {
+		if err := uninstallKubernetesInstallationContext(ctx, client, currCtx); err != nil {
 			// The stages say what failed; classify the failure as an uninstall
 			// failure so its error code and recovery instructions reach the user.
 			return ErrUninstallMeshery(err)
@@ -227,6 +247,16 @@ func uninstallMeshery() error {
 // of ~/.meshery are left in place. Uninstall must not create ~/.meshery either,
 // because a missing compose file means there is nothing to remove.
 func uninstallDockerInstallation() error {
+	return uninstallDockerInstallationContext(context.Background())
+}
+
+func uninstallDockerInstallationContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !dockerInstallationPresent() {
 		utils.Log.Info("Meshery is not installed. Nothing to uninstall.")
 		return nil
@@ -238,12 +268,15 @@ func uninstallDockerInstallation() error {
 		userResponse = true
 	} else {
 		var err error
-		userResponse, err = utils.AskForConfirmation("Meshery containers will be stopped and removed. Are you sure you want to continue")
+		userResponse, err = utils.AskForConfirmationContext(ctx, "Meshery containers will be stopped and removed. Are you sure you want to continue")
 		if err != nil {
 			return ErrUninstallMeshery(errors.Wrap(err, "cannot read the confirmation prompt"))
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !userResponse {
 		utils.Log.Info("Uninstall aborted.")
 		return nil
@@ -251,19 +284,22 @@ func uninstallDockerInstallation() error {
 
 	utils.Log.Info("Uninstalling Meshery resources...")
 
+	stopCtx, cancel := interruptibleContext(ctx)
+	defer cancel()
+
 	composeClient, err := utils.NewComposeClient()
 	if err != nil {
 		return utils.ErrDockerComposeClient(err)
 	}
 
 	// Stop all Docker containers
-	if err := composeClient.Stop(context.Background(), utils.DockerComposeFile); err != nil {
+	if err := composeClient.Stop(stopCtx, utils.DockerComposeFile); err != nil {
 		return utils.ErrDockerComposeStop(err)
 	}
 
 	// Remove all Docker containers. Remove forces container removal, so the
 	// Kubernetes-only --force flag does not change this path.
-	if err := composeClient.Remove(context.Background(), utils.DockerComposeFile); err != nil {
+	if err := composeClient.Remove(stopCtx, utils.DockerComposeFile); err != nil {
 		return utils.ErrDockerComposeRemove(err)
 	}
 	utils.Log.Info("Meshery uninstalled.")
@@ -291,22 +327,49 @@ type uninstallStage struct {
 // Without force the first failure is returned immediately: a normal uninstall
 // reports what blocked it and changes nothing after that point. With force every
 // stage is attempted and the genuine failures are returned as one aggregate, so
-// --force keeps making progress on a cluster that resists cleanup.
+// --force keeps making progress on a cluster that resists cleanup. Cancellation
+// always stops the teardown rather than being retried and aggregated per stage.
 func runUninstallStages(stages []uninstallStage, force bool) error {
+	return runUninstallStagesContext(context.Background(), stages, force)
+}
+
+func isContextError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func recordStageFailure(failures []error, err error, stopImmediately bool) ([]error, error) {
+	if stopImmediately {
+		if len(failures) == 0 {
+			return nil, err
+		}
+		return nil, utilerrors.NewAggregate(append(failures, err))
+	}
+	return append(failures, err), nil
+}
+
+func runUninstallStagesContext(ctx context.Context, stages []uninstallStage, force bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	var failures []error
 
 	for _, stage := range stages {
+		if err := ctx.Err(); err != nil {
+			_, stopErr := recordStageFailure(failures, err, true)
+			return stopErr
+		}
+
 		err := stage.run()
 		if err == nil {
 			continue
 		}
 
-		err = errors.Wrap(err, stage.description)
-		if !force {
-			return err
+		var stopErr error
+		failures, stopErr = recordStageFailure(failures, errors.Wrap(err, stage.description), !force || isContextError(err))
+		if stopErr != nil {
+			return stopErr
 		}
-
-		failures = append(failures, err)
 	}
 
 	return utilerrors.NewAggregate(failures)
@@ -314,7 +377,11 @@ func runUninstallStages(stages []uninstallStage, force bool) error {
 
 // uninstallKubernetesInstallation removes Meshery from the current cluster.
 func uninstallKubernetesInstallation(client *meshkitkube.Client, currCtx *config.Context) error {
-	return runUninstallStages(kubernetesUninstallStages(client, currCtx), forceDelete)
+	return uninstallKubernetesInstallationContext(context.Background(), client, currCtx)
+}
+
+func uninstallKubernetesInstallationContext(ctx context.Context, client *meshkitkube.Client, currCtx *config.Context) error {
+	return runUninstallStagesContext(ctx, kubernetesUninstallStagesContext(ctx, client, currCtx), forceDelete)
 }
 
 // kubernetesUninstallStages returns the teardown stages in the order they run.
@@ -328,10 +395,18 @@ func uninstallKubernetesInstallation(client *meshkitkube.Client, currCtx *config
 // chain: it exists for the case where a stage cannot complete at all, so it runs
 // every stage and aggregates the failures instead of stopping.
 func kubernetesUninstallStages(client *meshkitkube.Client, currCtx *config.Context) []uninstallStage {
+	return kubernetesUninstallStagesContext(context.Background(), client, currCtx)
+}
+
+func kubernetesUninstallStagesContext(ctx context.Context, client *meshkitkube.Client, currCtx *config.Context) []uninstallStage {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	stages := []uninstallStage{
 		{
 			description: "cannot delete Meshery custom resources",
-			run:         func() error { return deleteMesheryCRs(client) },
+			run:         func() error { return deleteMesheryCRsContext(ctx, client) },
 		},
 	}
 
@@ -340,13 +415,18 @@ func kubernetesUninstallStages(client *meshkitkube.Client, currCtx *config.Conte
 			description: "cannot clean up Meshery resources",
 			// The configuration resolved when the command started is reused, so
 			// the force cleanup targets the cluster the teardown began on.
-			run: func() error { return forceCleanupCluster(client.KubeClient) },
+			run: func() error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				return forceCleanupCluster(client.KubeClient)
+			},
 		})
 	} else {
 		// Delete meshery components by uninstalling the helm releases
 		stages = append(stages, uninstallStage{
 			description: "cannot uninstall the Meshery Helm release",
-			run:         func() error { return uninstallHelmReleases(client.KubeClient, client, currCtx) },
+			run:         func() error { return uninstallHelmReleasesContext(ctx, client.KubeClient, client, currCtx) },
 		})
 	}
 
@@ -355,12 +435,12 @@ func kubernetesUninstallStages(client *meshkitkube.Client, currCtx *config.Conte
 			description: "cannot delete Meshery custom resource definitions",
 			// The configuration resolved when the command started is reused, so
 			// every stage targets the cluster the teardown began on.
-			run: func() error { return deleteMesheryCRDs(&client.RestConfig) },
+			run: func() error { return deleteMesheryCRDsContext(ctx, &client.RestConfig) },
 		},
 		uninstallStage{
 			description: "cannot delete the Meshery namespace",
 			run: func() error {
-				return uninstallNamespace(utils.KeepNamespace, utils.MesheryNamespace, client.KubeClient)
+				return uninstallNamespaceContext(ctx, utils.KeepNamespace, utils.MesheryNamespace, client.KubeClient)
 			},
 		},
 	)
@@ -396,6 +476,17 @@ var applyHelmChart = func(client *meshkitkube.Client, cfg meshkitkube.ApplyHelmC
 // deleting the custom resource definitions, and the retry must reach the
 // remaining stages instead of stopping here.
 func uninstallHelmReleases(kubeClient kubernetes.Interface, chartClient *meshkitkube.Client, currCtx *config.Context) error {
+	return uninstallHelmReleasesContext(context.Background(), kubeClient, chartClient, currCtx)
+}
+
+func uninstallHelmReleasesContext(ctx context.Context, kubeClient kubernetes.Interface, chartClient *meshkitkube.Client, currCtx *config.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	var failures []error
 
 	for _, release := range []struct {
@@ -405,7 +496,7 @@ func uninstallHelmReleases(kubeClient kubernetes.Interface, chartClient *meshkit
 		{mesheryReleaseName, utils.HelmChartName},
 		{mesheryOperatorReleaseName, utils.HelmChartOperatorName},
 	} {
-		if err := uninstallHelmRelease(kubeClient, chartClient, currCtx, release.releaseName, release.chartName); err != nil {
+		if err := uninstallHelmReleaseContext(ctx, kubeClient, chartClient, currCtx, release.releaseName, release.chartName); err != nil {
 			failures = append(failures, errors.Wrapf(err, "cannot uninstall the %s Helm release", release.releaseName))
 		}
 	}
@@ -422,12 +513,25 @@ func uninstallHelmReleases(kubeClient kubernetes.Interface, chartClient *meshkit
 // it, leaving nothing to match with errors.Is. The release is therefore looked up
 // before it is uninstalled instead of its failure being recognised afterwards.
 func uninstallHelmRelease(kubeClient kubernetes.Interface, chartClient *meshkitkube.Client, currCtx *config.Context, releaseName, chartName string) error {
-	installed, err := isHelmReleaseInstalled(kubeClient, utils.MesheryNamespace, releaseName)
+	return uninstallHelmReleaseContext(context.Background(), kubeClient, chartClient, currCtx, releaseName, chartName)
+}
+
+func uninstallHelmReleaseContext(ctx context.Context, kubeClient kubernetes.Interface, chartClient *meshkitkube.Client, currCtx *config.Context, releaseName, chartName string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	installed, err := isHelmReleaseInstalled(ctx, kubeClient, utils.MesheryNamespace, releaseName)
 	if err != nil {
 		return errors.Wrapf(err, "cannot tell whether the %s release is installed", releaseName)
 	}
 	if !installed {
 		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	// The install path passes no chart version for "latest", which makes MeshKit
@@ -455,7 +559,7 @@ func uninstallHelmRelease(kubeClient kubernetes.Interface, chartClient *meshkitk
 
 // isHelmReleaseInstalled is the lookup uninstallHelmRelease performs. It is a
 // variable so the Helm stage can be exercised without a cluster.
-var isHelmReleaseInstalled = helmReleaseExists
+var isHelmReleaseInstalled = helmReleaseExistsContext
 
 // helmReleaseExists reports whether Helm still stores a release of the given
 // name in the namespace.
@@ -466,7 +570,17 @@ var isHelmReleaseInstalled = helmReleaseExists
 // does not exist, so asking the cluster for it answers the question uninstall
 // needs without matching error strings.
 func helmReleaseExists(client kubernetes.Interface, namespace, releaseName string) (bool, error) {
-	secrets, err := client.CoreV1().Secrets(namespace).List(context.TODO(), metav1.ListOptions{
+	return helmReleaseExistsContext(context.Background(), client, namespace, releaseName)
+}
+
+func helmReleaseExistsContext(ctx context.Context, client kubernetes.Interface, namespace, releaseName string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	secrets, err := client.CoreV1().Secrets(namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: fmt.Sprintf("%s=%s,%s=%s",
 			helmReleaseOwnerLabel, helmReleaseOwnerLabelValue,
 			helmReleaseNameLabel, releaseName),
@@ -483,6 +597,17 @@ func helmReleaseExists(client kubernetes.Interface, namespace, releaseName strin
 // resource that is already gone is not a failure: uninstall has to be
 // re-runnable.
 func deleteMesheryCRs(client *meshkitkube.Client) error {
+	return deleteMesheryCRsContext(context.Background(), client)
+}
+
+func deleteMesheryCRsContext(ctx context.Context, client *meshkitkube.Client) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	const (
 		brokerResourceName   = "brokers"
 		brokerInstanceName   = "meshery-broker"
@@ -499,8 +624,12 @@ func deleteMesheryCRs(client *meshkitkube.Client) error {
 		{brokerResourceName, brokerInstanceName},
 		{meshsyncResourceName, meshsyncInstanceName},
 	} {
-		if err := deleteCRInstance(resource.resourceName, resource.instanceName, client); err != nil {
-			failures = append(failures, errors.Wrapf(err, "cannot delete CR %s", resource.instanceName))
+		if err := deleteCRInstanceContext(ctx, resource.resourceName, resource.instanceName, client); err != nil {
+			var stopErr error
+			failures, stopErr = recordStageFailure(failures, errors.Wrapf(err, "cannot delete CR %s", resource.instanceName), isContextError(err))
+			if stopErr != nil {
+				return stopErr
+			}
 		}
 	}
 
@@ -527,13 +656,24 @@ var (
 // to clear those finalizers: the instances then stay stuck and the namespace
 // never becomes deletable.
 func deleteCRInstance(resourceName, instanceName string, client *meshkitkube.Client) error {
+	return deleteCRInstanceContext(context.Background(), resourceName, instanceName, client)
+}
+
+func deleteCRInstanceContext(ctx context.Context, resourceName, instanceName string, client *meshkitkube.Client) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	resource := client.DynamicKubeClient.Resource(schema.GroupVersionResource{
 		Group:    v1alpha1.GroupVersion.Group,
 		Version:  v1alpha1.GroupVersion.Version,
 		Resource: resourceName,
 	}).Namespace(utils.MesheryNamespace)
 
-	err := resource.Delete(context.TODO(), instanceName, metav1.DeleteOptions{})
+	err := resource.Delete(ctx, instanceName, metav1.DeleteOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
@@ -541,9 +681,9 @@ func deleteCRInstance(resourceName, instanceName string, client *meshkitkube.Cli
 		return err
 	}
 
-	err = wait.PollUntilContextTimeout(context.TODO(), crDeletionPollInterval, crDeletionTimeout, true,
-		func(ctx context.Context) (bool, error) {
-			_, err := resource.Get(ctx, instanceName, metav1.GetOptions{})
+	err = wait.PollUntilContextTimeout(ctx, crDeletionPollInterval, crDeletionTimeout, true,
+		func(pollCtx context.Context) (bool, error) {
+			_, err := resource.Get(pollCtx, instanceName, metav1.GetOptions{})
 			if apierrors.IsNotFound(err) {
 				return true, nil
 			}
@@ -571,6 +711,17 @@ var apiExtensionsClient = func(cfg *rest.Config) (apiextension.Interface, error)
 // reporting every genuine failure together. As with the custom resources, an
 // already deleted CRD is not a failure.
 func deleteMesheryCRDs(cfg *rest.Config) error {
+	return deleteMesheryCRDsContext(context.Background(), cfg)
+}
+
+func deleteMesheryCRDsContext(ctx context.Context, cfg *rest.Config) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	const (
 		brokerCRDName   = "brokers.meshery.io"
 		meshsyncCRDName = "meshsyncs.meshery.io"
@@ -583,9 +734,13 @@ func deleteMesheryCRDs(cfg *rest.Config) error {
 
 	var failures []error
 	for _, name := range []string{brokerCRDName, meshsyncCRDName} {
-		err := client.ApiextensionsV1().CustomResourceDefinitions().Delete(context.TODO(), name, metav1.DeleteOptions{})
+		err := client.ApiextensionsV1().CustomResourceDefinitions().Delete(ctx, name, metav1.DeleteOptions{})
 		if err != nil && !apierrors.IsNotFound(err) {
-			failures = append(failures, errors.Wrapf(err, "cannot delete CRD %s", name))
+			var stopErr error
+			failures, stopErr = recordStageFailure(failures, errors.Wrapf(err, "cannot delete CRD %s", name), isContextError(err))
+			if stopErr != nil {
+				return stopErr
+			}
 		}
 	}
 
@@ -595,7 +750,18 @@ func deleteMesheryCRDs(cfg *rest.Config) error {
 // deleteNamespace deletes the given namespace, treating an already deleted
 // namespace as success.
 func deleteNamespace(ns string, client kubernetes.Interface) error {
-	err := client.CoreV1().Namespaces().Delete(context.TODO(), ns, metav1.DeleteOptions{})
+	return deleteNamespaceContext(context.Background(), ns, client)
+}
+
+func deleteNamespaceContext(ctx context.Context, ns string, client kubernetes.Interface) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	err := client.CoreV1().Namespaces().Delete(ctx, ns, metav1.DeleteOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
@@ -616,13 +782,26 @@ var forceCleanupCluster = utils.ForceCleanupClusterWithClient
 // report success while the namespace (and therefore Meshery's resources) is
 // still present.
 func uninstallNamespace(keepNamespace bool, ns string, client kubernetes.Interface) error {
+	return uninstallNamespaceContext(context.Background(), keepNamespace, ns, client)
+}
+
+func uninstallNamespaceContext(ctx context.Context, keepNamespace bool, ns string, client kubernetes.Interface) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if keepNamespace {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	utils.Log.Info("Deleting Meshery Namespace...")
-	if err := deleteNamespace(ns, client); err != nil {
+	if err := deleteNamespaceContext(ctx, ns, client); err != nil {
 		return ErrUninstallMeshery(errors.Wrapf(err, "cannot delete namespace %s", ns))
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	deleted, err := waitForMesheryNamespaceDeletion()
