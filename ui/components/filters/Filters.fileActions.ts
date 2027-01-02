@@ -205,16 +205,20 @@ export function createHandleImportFilter({
 }: CreateHandleImportFilterArgs) {
   return function handleImportFilter(data: {
     uploadType: string;
-    config: string;
+    config?: string;
     name: string;
-    url: string;
-    file: ArrayBuffer | string;
+    filterFile?: string;
+    filterResource?: string;
   }) {
     updateProgress({ showProgress: true });
-    const { uploadType, name, config, url, file } = data;
+    const { uploadType, name, config, filterFile, filterResource } = data;
     let requestBody: any = null;
     switch (uploadType) {
       case 'File Upload':
+        if (!filterFile) {
+          handleError(ACTION_TYPES.UPLOAD_FILTERS)(new Error('No filter file selected'));
+          return;
+        }
         // The server reads the binary from `filterData.filterFile`. It still
         // accepts the legacy `filter_data` wrapper, but not an inner
         // `filter_file`, which is silently dropped (filter saved empty).
@@ -224,7 +228,7 @@ export function createHandleImportFilter({
           save: true,
           filterData: {
             name,
-            filterFile: getUnit8ArrayDecodedFile(file),
+            filterFile: getUnit8ArrayDecodedFile(filterFile),
           },
         });
         break;
@@ -234,7 +238,7 @@ export function createHandleImportFilter({
         requestBody = JSON.stringify({
           config,
           save: true,
-          url,
+          url: filterResource,
         });
         break;
     }

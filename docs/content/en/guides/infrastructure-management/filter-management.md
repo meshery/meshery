@@ -20,7 +20,7 @@ Meshery stores Envoy WebAssembly (WASM) filters alongside your designs, so you c
 {{% tab header="Meshery UI" %}}
 1. Open `/configuration/filters` on your Meshery Server (for example `http://localhost:9081/configuration/filters`).
 2. Click **Import Filters**.
-3. Enter a **Name** for the filter.
+3. Enter a **Name** for the filter. The name applies only to **File Upload**; URL imports do not support custom names.
 4. Choose an **Upload method**:
    - **File Upload**: select the `.wasm` file on your machine.
    - **URL Upload**: paste the URL that serves the file.
