@@ -80,17 +80,15 @@ export const DynamicFullScreenLoader = ({
       entryRef.current.message = message;
       if (activeLoaderRef.current && activeLoaderRef.current !== loader) {
         releaseLoader(activeLoaderRef.current, entryRef.current);
-        activeLoaderRef.current = null;
       }
       let entries = activeLoaderEntries.get(loader);
       if (!entries) {
         entries = new Set();
         activeLoaderEntries.set(loader, entries);
       }
-      if (!activeLoaderRef.current) {
-        entries.add(entryRef.current);
-        activeLoaderRef.current = loader;
-      }
+      entries.delete(entryRef.current);
+      entries.add(entryRef.current);
+      activeLoaderRef.current = loader;
       loader.show?.();
       applyLoaderMessage(loader, message);
       return;
