@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	log "github.com/sirupsen/logrus"
+	"github.com/spf13/cast"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/httpstream"
@@ -46,14 +48,15 @@ type PortForward struct {
 // NewPortForward returns an instance of the PortForward struct that can be used
 // to establish a port-forward connection to a pod in the deployment that's
 // specified by namespace and deployName. If localPort is 0, it will use a
-// random ephemeral port.
+// random ephemeral port. A zero remotePort resolves the target from the selected
+// pod's Meshery container. A nonzero remotePort is used as supplied.
 // Note that the connection remains open for the life of the process, as this
 // function is typically called by the CLI.
 func NewPortForward(
 	ctx context.Context,
 	client *meshkitkube.Client,
 	namespace, deployName string,
-	host string, localPort, remotePort int, // I think "remotePort" should be idenitified dynamically based on the retrieved Pod configuration, instead of assuming 8080, or asking from user?
+	host string, localPort, remotePort int,
 	emitLogs bool,
 ) (*PortForward, error) {
 	timeoutSeconds := int64(30)
@@ -67,6 +70,13 @@ func NewPortForward(
 		if pod.Status.Phase == corev1.PodRunning {
 			if deployName == GetCleanPodName(pod.Name) {
 				podName = pod.Name
+				if remotePort == 0 {
+					var fromReference bool
+					remotePort, fromReference = mesheryHTTPPort(pod.Spec.Containers)
+					if fromReference {
+						log.Warnf("Meshery PORT is set via valueFrom in pod %s/%s. Forwarding to %d as a fallback; verify that the server listens on this port.", namespace, pod.Name, remotePort)
+					}
+				}
 				break
 			}
 		}
@@ -77,6 +87,30 @@ func NewPortForward(
 	}
 
 	return newPortForward(client, namespace, podName, host, localPort, remotePort, emitLogs)
+}
+
+func mesheryHTTPPort(containers []corev1.Container) (port int, fromReference bool) {
+	for _, container := range containers {
+		if container.Name != "meshery" {
+			continue
+		}
+		// Kubernetes applies environment entries in order; only the final PORT is effective.
+		for _, env := range slices.Backward(container.Env) {
+			if env.Name == "PORT" {
+				fromReference = env.ValueFrom != nil
+				if port, err := cast.ToIntE(env.Value); !fromReference && err == nil && port > 0 && port <= 65535 {
+					return port, false
+				}
+				break
+			}
+		}
+		for _, port := range container.Ports {
+			if port.Name == "http" && port.Protocol == corev1.ProtocolTCP {
+				return int(port.ContainerPort), fromReference
+			}
+		}
+	}
+	return 8080, fromReference
 }
 
 func newPortForward(
@@ -211,6 +245,11 @@ func (pf *PortForward) URLFor(path string) string {
 // LocalPort returns the local port the port-forward connection listens on.
 func (pf *PortForward) LocalPort() int {
 	return pf.localPort
+}
+
+// RemotePort returns the target port in the selected pod.
+func (pf *PortForward) RemotePort() int {
+	return pf.remotePort
 }
 
 // IsPortBusyError reports whether err indicates the requested local port is
