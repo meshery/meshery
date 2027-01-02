@@ -5,11 +5,24 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/database"
+	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/meshkit/models/events"
+	"github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/utils/kubernetes"
+	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta1/capability"
+	"github.com/meshery/schemas/models/v1beta2/model"
+	"github.com/meshery/schemas/models/v1beta3/component"
+	"github.com/spf13/viper"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	k8sclientset "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -600,6 +613,140 @@ func TestGetK8sMeshModelComponents_AllAPIGroupsHealthy(t *testing.T) {
 	}
 	if len(components) != 1 || components[0].Component.Kind != "Pod" {
 		t.Fatalf("expected one Pod component, got %d", len(components))
+	}
+}
+
+// systemEventSink is the only part of a provider that component registration
+// uses: it receives the registration event.
+type systemEventSink struct {
+	models.Provider
+}
+
+func (systemEventSink) PersistSystemEvent(event events.Event) (models.PersistedEvent, error) {
+	return models.PersistedEvent{Event: &event}, nil
+}
+
+// TestApplyTemplateCapabilities_OnlyKubernetesModel covers a component whose registry
+// definition belongs to another model. writeK8sMetadata can hand such a component
+// that model, and it must keep no capabilities from the Kubernetes template.
+func TestApplyTemplateCapabilities_OnlyKubernetesModel(t *testing.T) {
+	template := models.ModelTemplate{
+		ModelName:    "kubernetes",
+		Capabilities: &[]capability.Capability{{DisplayName: "Performance Test"}},
+	}
+	previous := models.K8sMeshModelMetadata
+	models.K8sMeshModelMetadata = template
+	t.Cleanup(func() { models.K8sMeshModelMetadata = previous })
+
+	pod := component.ComponentDefinition{Model: &model.ModelDefinition{Name: "kubernetes"}}
+	applyTemplateCapabilities(&pod)
+	if pod.Capabilities == nil || len(*pod.Capabilities) != 1 || (*pod.Capabilities)[0].DisplayName != "Performance Test" {
+		t.Fatalf("a kubernetes component takes the template's capabilities, got %v", pod.Capabilities)
+	}
+
+	knative := component.ComponentDefinition{Model: &model.ModelDefinition{Name: "knative-serving"}}
+	applyTemplateCapabilities(&knative)
+	if knative.Capabilities != nil {
+		t.Fatalf("a component of another model must keep no template capabilities, got %v", *knative.Capabilities)
+	}
+
+	var unmodelled component.ComponentDefinition
+	applyTemplateCapabilities(&unmodelled)
+	if unmodelled.Capabilities != nil {
+		t.Fatalf("a component without a model must keep no template capabilities, got %v", *unmodelled.Capabilities)
+	}
+}
+
+// TestRegisterK8sMeshModelComponents_AppliesTemplateCapabilities registers a
+// cluster's components with the shipped model template and reads them back from
+// the registry. A component generated from a cluster has no capabilities of its
+// own, so it must carry the template's.
+func TestRegisterK8sMeshModelComponents_AppliesTemplateCapabilities(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "models", "kubernetes", "model_template.json"))
+	if err != nil {
+		t.Fatalf("failed to read the shipped model template: %v", err)
+	}
+	var file struct {
+		Capabilities []struct {
+			DisplayName string `json:"displayName"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatalf("failed to decode the shipped model template: %v", err)
+	}
+	want := make([]string, 0, len(file.Capabilities))
+	for _, c := range file.Capabilities {
+		want = append(want, c.DisplayName)
+	}
+	if len(want) == 0 {
+		t.Fatal("the shipped model template declares no capabilities")
+	}
+
+	var template models.ModelTemplate
+	if err := json.Unmarshal(raw, &template); err != nil {
+		t.Fatalf("failed to decode the model template: %v", err)
+	}
+	// This test replaces the package-level K8sMeshModelMetadata and changes the working
+	// directory, so no test in this package may run in parallel with it.
+	previous := models.K8sMeshModelMetadata
+	models.K8sMeshModelMetadata = template
+	t.Cleanup(func() { models.K8sMeshModelMetadata = previous })
+
+	// Registration writes component icons to ../../ui, relative to the working
+	// directory, so it runs two levels down in a temporary tree.
+	workDir := filepath.Join(t.TempDir(), "server", "cmd")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(workDir)
+	previousLogFile := viper.Get("REGISTRY_LOG_FILE")
+	viper.Set("REGISTRY_LOG_FILE", filepath.Join(workDir, "registry-logs.log"))
+	t.Cleanup(func() { viper.Set("REGISTRY_LOG_FILE", previousLogFile) })
+
+	db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(workDir, "registry.db")})
+	if err != nil {
+		t.Fatalf("failed to open the database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.DBClose() })
+	reg, err := registry.NewRegistryManager(&db)
+	if err != nil {
+		t.Fatalf("failed to create the registry manager: %v", err)
+	}
+	log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := fakeKubeAPIServer(t, map[string]http.HandlerFunc{
+		"api/v1": respond(http.StatusOK, podOpenAPIDoc),
+	}, map[string]http.HandlerFunc{
+		"/api/v1/namespaces/kube-system": respond(http.StatusOK, `{"kind":"Namespace","apiVersion":"v1","metadata":{"name":"kube-system","uid":"0b3c5b0e-6c0b-4d0e-9f0e-2f6a1c7d8e90"}}`),
+	})
+	var provider models.Provider = systemEventSink{}
+	id := uuid.Must(uuid.NewV4())
+	if err := RegisterK8sMeshModelComponents(&provider, t.Context(), kubeconfigFor(srv.URL), "ctx", id.String(), id.String(), core.Uuid(id), reg, models.NewBroadcaster("test"), log, "fake"); err != nil {
+		t.Fatalf("registration failed: %v", err)
+	}
+
+	// Read the stored row directly: the registry's component filter also selects
+	// by status, which this test does not cover.
+	var stored []component.ComponentDefinition
+	if err := db.Find(&stored).Error; err != nil {
+		t.Fatalf("failed to read the registered components: %v", err)
+	}
+	if len(stored) != 1 || stored[0].Component.Kind != "Pod" {
+		t.Fatalf("expected only the Pod component to be registered, got %d components", len(stored))
+	}
+	pod := stored[0]
+	if pod.Capabilities == nil {
+		t.Fatal("the registered Pod component has no capabilities")
+	}
+	got := make([]string, 0, len(*pod.Capabilities))
+	for _, c := range *pod.Capabilities {
+		got = append(got, c.DisplayName)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("capabilities of the registered Pod component = %q, want the template's %q", got, want)
 	}
 }
 
