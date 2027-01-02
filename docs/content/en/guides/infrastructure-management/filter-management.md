@@ -62,7 +62,7 @@ The Filters page lists every filter you own, in grid or table view. Filter the l
 - **Clone**: copy a published filter into your own filters.
 {{% /tab %}}
 {{% tab header="mesheryctl" %}}
-List filters, 25 per page, optionally searching by name:
+List filters or search by name. Use `--pagesize` to change the default of 25 filters per page.
 
 ```bash
 mesheryctl filter list
@@ -70,6 +70,10 @@ mesheryctl filter list "rate"
 mesheryctl filter list --page 2
 mesheryctl filter list --count
 ```
+
+In an interactive terminal, press Enter, Space, or the Down Arrow to fetch the next page, or press `q` to quit. The same search applies to every page.
+
+Use `--page 2` to show only the second page. If you redirect input or output, the command shows only the first page unless you specify `--page`.
 
 View one filter by name, ID, or a unique prefix of either, or view them all:
 

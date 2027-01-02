@@ -3,6 +3,7 @@ package display
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -17,6 +18,11 @@ var (
 	nextPageKeyboardKeys = []keyboard.Key{keyboard.KeyEnter, keyboard.KeyArrowDown, keyboard.KeySpace}
 	escapeKeyboardKeys   = []keyboard.Key{keyboard.KeyEsc, keyboard.KeyCtrlC}
 )
+
+var ReadNavigationKey = func() (<-chan keyboard.KeyEvent, func(), error) {
+	events, err := keyboard.GetKeys(10)
+	return events, func() { _ = keyboard.Close() }, err
+}
 
 // listPageHandler creates a pageHandler that displays each fetched page as a table.
 // It tracks the current index across pages to determine when all data has been shown
@@ -72,32 +78,27 @@ func listPageHandler[T any](displayData DisplayDataAsync, processDataFunc listRo
 			return false, nil
 		}
 
-		// Wait for user input to navigate pages
-		keysEvents, err := keyboard.GetKeys(10)
+		events, closeKeyboard, err := ReadNavigationKey()
 		if err != nil {
 			return false, err
 		}
+		defer closeKeyboard()
 
-		defer func() {
-			_ = keyboard.Close()
-		}()
+		for event := range events {
+			if event.Err != nil {
+				return false, event.Err
+			}
 
-		event := <-keysEvents
-		if event.Err != nil {
-			utils.Log.Error(fmt.Errorf("unable to capture keyboard events"))
-			return false, event.Err
+			if slices.Contains(escapeKeyboardKeys, event.Key) || event.Rune == 'q' || event.Rune == 'Q' {
+				return false, nil
+			}
+
+			if slices.Contains(nextPageKeyboardKeys, event.Key) {
+				startIndex += pgSize
+				return true, nil
+			}
 		}
-
-		if slices.Contains(escapeKeyboardKeys, event.Key) {
-			return false, nil
-		}
-
-		if slices.Contains(nextPageKeyboardKeys, event.Key) {
-			startIndex += pgSize
-			return true, nil
-		} else {
-			return false, nil
-		}
+		return false, io.EOF
 	}
 }
 
