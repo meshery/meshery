@@ -188,7 +188,7 @@ func TestDashboardForwardUsesSelectedPodHTTPPort(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pod := corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: "meshery-test-abcde"},
+				ObjectMeta: metav1.ObjectMeta{Name: "meshery-79bc88f9d6-abcde"},
 				Status:     corev1.PodStatus{Phase: corev1.PodRunning},
 				Spec: corev1.PodSpec{Containers: []corev1.Container{
 					{Name: "sidecar", Ports: []corev1.ContainerPort{{Name: "admin", ContainerPort: 15000}}},
