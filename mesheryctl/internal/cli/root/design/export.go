@@ -262,11 +262,12 @@ func truncateExportName(name string, limit int) string {
 }
 
 func centerAlign(text string, width int) string {
-	if len(text) >= width {
+	n := utf8.RuneCountInString(text)
+	if n >= width {
 		return text
 	}
-	leftPadding := (width - len(text)) / 2
-	rightPadding := width - len(text) - leftPadding
+	leftPadding := (width - n) / 2
+	rightPadding := width - n - leftPadding
 	return strings.Repeat(" ", leftPadding) + text + strings.Repeat(" ", rightPadding)
 }
 
