@@ -49,7 +49,7 @@ type Report struct {
 }
 
 // Analyze evaluates d for pre-deploy security risks (SEC-RBAC-001, SEC-NET-001,
-// SEC-SECRET-001) in deterministic order. Annotation-only components and
+// SEC-SECRET-001, SEC-POD-001) in deterministic order. Annotation-only components and
 // relationships are skipped, and so are components with status ignored, because
 // deploy leaves them out.
 func Analyze(d design.PatternFile) Report {
@@ -76,6 +76,7 @@ func Analyze(d design.PatternFile) Report {
 
 	findings = append(findings, findNetworkFindings(comps)...)
 	findings = append(findings, findSecretFindings(comps)...)
+	findings = append(findings, findPodPrivilegeFindings(comps)...)
 
 	sort.SliceStable(findings, func(i, j int) bool {
 		if findings[i].Severity != findings[j].Severity {
