@@ -2,25 +2,13 @@
 # Purpose: Automatically merges pull requests that ONLY modify files in docs/meetings/ directory
 # This helps expedite the routine process of updating weekly meeting minutes and attendance records.
 #
-# Security: Uses COMMUNITY_MANAGER_TOKEN PAT to bypass branch protection for this specific use case.
-# Validation: Strictly validates that ALL changed files are within docs/meetings/ before merging.
+# Security: Uses COMMUNITY_MANAGER_TOKEN PAT to approve and enable auto-merge for this specific use case.
+# Validation: Strictly validates that ALL changed files are within docs/meetings/ before enabling auto-merge.
+# Merge queue: Auto-merge waits for required checks and merges through GitHub's merge queue.
 
 name: Auto-Merge Meeting Minutes
 
 on:
-  # Manual trigger for testing and operations
-  workflow_dispatch:
-    inputs:
-      pr_number:
-        description: 'Pull Request number to process (required)'
-        required: true
-        type: string
-      debug_mode:
-        description: 'Enable debug logging'
-        required: false
-        default: 'false'
-        type: boolean
-
   # Trigger on PR events targeting master branch
   pull_request_target:
     types: [opened, synchronize, reopened]
@@ -28,6 +16,12 @@ on:
       - master
     paths:
       - 'docs/meetings/**'
+
+# Serialize runs per PR so an older run's fail-closed cleanup cannot race with
+# a newer run that validated the current head and enabled auto-merge.
+concurrency:
+  group: auto-merge-meeting-minutes-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -37,6 +31,7 @@ jobs:
   auto-merge-meeting-minutes:
     name: Validate and Auto-Merge Meeting Minutes
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     # Only run in the main repository, not forks
     if: github.repository == 'meshery/meshery'
     
@@ -48,11 +43,6 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
-          echo "::group::Workflow Inputs"
-          echo "Debug Mode: ${{ inputs.debug_mode }}"
-          echo "Manual PR Number: ${{ inputs.pr_number }}"
-          echo "::endgroup::"
-          
           echo "::group::GitHub Context"
           echo "Actor: ${{ github.actor }}"
           echo "Event Name: ${{ github.event_name }}"
@@ -74,7 +64,9 @@ jobs:
         with:
           # Use the PAT to checkout so we can merge
           token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
-          fetch-depth: 0
+          # Only the validation script is needed. A full fetch takes up to an hour.
+          fetch-depth: 1
+          sparse-checkout: .github/scripts
 
       # Core validation step using GitHub Script
       # This validates that ALL files in the PR are strictly within docs/meetings/
@@ -84,75 +76,79 @@ jobs:
         with:
           github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
           script: |
+            const path = require('path');
+            const {
+              listAllChangedFiles,
+              validateFiles,
+              ALLOWED_PATH_PREFIX,
+              MAX_ENUMERABLE_FILES,
+            } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'validate-meeting-minutes.js'));
+
             const { owner, repo } = context.repo;
-            
-            // Determine PR number from event or manual input
-            let prNumber = context.payload.pull_request?.number;
-            if (!prNumber && '${{ inputs.pr_number }}') {
-              prNumber = parseInt('${{ inputs.pr_number }}', 10);
-            }
-            
+
+            // Determine PR number from the pull_request_target event
+            const prNumber = context.payload.pull_request?.number;
+
             if (!prNumber) {
-              core.setFailed('No PR number found. This workflow must be triggered by a pull_request event or with a pr_number input.');
+              core.setFailed('No PR number found. This workflow must be triggered by a pull_request_target event.');
               return;
             }
-            
-            core.info(`Validating PR #${prNumber} for ${owner}/${repo}`);
+
+            const baseRef = context.payload.pull_request?.base?.ref;
+            const headSha = context.payload.pull_request?.head?.sha;
+            if (baseRef !== 'master') {
+              core.setFailed(`PR #${prNumber} targets '${baseRef}', expected 'master'. Refusing to auto-merge.`);
+              return;
+            }
+            if (!headSha) {
+              core.setFailed(`No head commit SHA found for PR #${prNumber}. Refusing to auto-merge.`);
+              return;
+            }
+
+            core.info(`Validating PR #${prNumber} for ${owner}/${repo} at commit ${headSha}`);
             core.setOutput('pr_number', prNumber);
-            
+            core.setOutput('validated_head_sha', headSha);
+
             try {
-              // Fetch all files changed in this PR
-              const { data: files } = await github.rest.pulls.listFiles({
-                owner,
-                repo,
-                pull_number: prNumber,
-                per_page: 100
-              });
-              
+              // Enumerate EVERY changed file (follows pagination). A single-page
+              // listFiles({ per_page: 100 }) would miss files beyond the first
+              // 100 and let them be auto-merged. See issue #22684.
+              const files = await listAllChangedFiles(github, owner, repo, prNumber);
               core.info(`Found ${files.length} changed file(s) in PR #${prNumber}`);
-              
-              // Define the allowed directory pattern
-              // Files MUST start with 'docs/meetings/' to be auto-merged
-              const allowedPathPrefix = 'docs/meetings/';
-              
-              // Track validation results
-              let allFilesValid = true;
-              const invalidFiles = [];
-              const validFiles = [];
-              
-              // Validate each file
-              for (const file of files) {
-                const filePath = file.filename;
-                const isValid = filePath.startsWith(allowedPathPrefix);
-                
-                if (isValid) {
-                  validFiles.push(filePath);
-                  core.info(`✅ Valid: ${filePath}`);
-                } else {
-                  invalidFiles.push(filePath);
-                  core.warning(`❌ Invalid: ${filePath} - not in ${allowedPathPrefix}`);
-                  allFilesValid = false;
-                }
+
+              const result = validateFiles(files);
+              for (const filePath of result.validFiles) {
+                core.info(`✅ Valid: ${filePath}`);
               }
-              
+              for (const filePath of result.invalidFiles) {
+                core.warning(`❌ Invalid: ${filePath} - not in ${ALLOWED_PATH_PREFIX}`);
+              }
+
               // Set outputs for subsequent steps
-              core.setOutput('files_count', files.length);
-              core.setOutput('valid_files', JSON.stringify(validFiles));
-              core.setOutput('invalid_files', JSON.stringify(invalidFiles));
-              core.setOutput('is_valid', allFilesValid.toString());
-              
-              if (!allFilesValid) {
-                core.setFailed(`PR #${prNumber} contains files outside of ${allowedPathPrefix}. Found ${invalidFiles.length} invalid file(s): ${invalidFiles.join(', ')}`);
+              core.setOutput('files_count', result.filesCount);
+              core.setOutput('valid_files', JSON.stringify(result.validFiles));
+              core.setOutput('invalid_files', JSON.stringify(result.invalidFiles));
+              core.setOutput('is_valid', result.isValid.toString());
+
+              // Fail closed: if the PR hit the listFiles enumeration ceiling we
+              // cannot prove every file is in scope, so refuse to auto-merge.
+              if (result.enumerationCapped) {
+                core.setFailed(`PR #${prNumber} changes ${result.filesCount} files, which reaches the listFiles enumeration ceiling (${MAX_ENUMERABLE_FILES}). Refusing to auto-merge a PR that cannot be fully inspected.`);
                 return;
               }
-              
-              if (files.length === 0) {
+
+              if (result.invalidFiles.length > 0) {
+                core.setFailed(`PR #${prNumber} contains files outside of ${ALLOWED_PATH_PREFIX}. Found ${result.invalidFiles.length} invalid file(s): ${result.invalidFiles.join(', ')}`);
+                return;
+              }
+
+              if (result.filesCount === 0) {
                 core.setFailed('PR contains no files. Nothing to merge.');
                 return;
               }
-              
-              core.info(`✅ All ${files.length} file(s) are within ${allowedPathPrefix}. PR is eligible for auto-merge.`);
-              
+
+              core.info(`✅ All ${result.filesCount} file(s) are within ${ALLOWED_PATH_PREFIX}. PR is eligible for auto-merge.`);
+
             } catch (error) {
               core.setFailed(`Failed to validate PR files: ${error.message}`);
             }
@@ -160,80 +156,188 @@ jobs:
       # Approve the PR using the community manager token
       - name: ✅ Auto-Approve PR
         if: steps.validate.outputs.is_valid == 'true'
+        env:
+          PR_NUMBER: ${{ steps.validate.outputs.pr_number }}
+          VALIDATED_HEAD_SHA: ${{ steps.validate.outputs.validated_head_sha }}
         uses: actions/github-script@v8
         with:
           github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
           script: |
             const { owner, repo } = context.repo;
-            const prNumber = ${{ steps.validate.outputs.pr_number }};
-            
-            core.info(`Approving PR #${prNumber}`);
-            
-            try {
-              await github.rest.pulls.createReview({
-                owner,
-                repo,
-                pull_number: prNumber,
-                event: 'APPROVE',
-                body: '✅ Auto-approved: This PR contains only meeting minutes updates in `docs/meetings/`.'
-              });
-              
-              core.info(`Successfully approved PR #${prNumber}`);
-            } catch (error) {
-              core.warning(`Failed to approve PR: ${error.message}`);
-              // Don't fail the workflow if approval fails, still try to merge
+            const safeLog = (value) => String(value || '').replace(/[\r\n]/g, ' ').replace(/::/g, ';');
+            const prNumber = parseInt(process.env.PR_NUMBER, 10);
+            const expectedHeadSha = process.env.VALIDATED_HEAD_SHA;
+
+            if (!prNumber || Number.isNaN(prNumber) || prNumber <= 0) {
+              core.setFailed(`Invalid PR number: ${safeLog(process.env.PR_NUMBER)}`);
+              return;
+            }
+            if (!expectedHeadSha) {
+              core.setFailed('Missing validated head SHA from validation step.');
+              return;
             }
 
-      # Merge the PR using merge commit
-      - name: 🚀 Auto-Merge PR
-        if: steps.validate.outputs.is_valid == 'true'
-        uses: actions/github-script@v8
-        with:
-          github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
-          script: |
-            const { owner, repo } = context.repo;
-            const prNumber = ${{ steps.validate.outputs.pr_number }};
-            
-            core.info(`Attempting to merge PR #${prNumber}`);
-            
+            core.info(`Approving PR #${prNumber} bound to validated commit ${expectedHeadSha}`);
+
             try {
-              // First, check if the PR is mergeable
               const { data: pr } = await github.rest.pulls.get({
                 owner,
                 repo,
                 pull_number: prNumber
               });
-              
+
               if (pr.merged) {
                 core.info(`PR #${prNumber} is already merged.`);
                 return;
               }
-              
               if (pr.state !== 'open') {
-                core.setFailed(`PR #${prNumber} is not open (state: ${pr.state}).`);
+                core.setFailed(`PR #${prNumber} is not open (state: ${safeLog(pr.state)}). Aborting approval.`);
                 return;
               }
-              
-              // Merge the PR using squash merge
-              const result = await github.rest.pulls.merge({
-                owner,
-                repo,
-                pull_number: prNumber,
-                merge_method: 'merge',
-                commit_title: `[Docs] Auto-merge meeting minutes (#${prNumber})`,
-                commit_message: `Auto-merged meeting minutes update.\n\nThis PR contained only changes to \`docs/meetings/\` and was auto-merged by the community manager workflow.`
-              });
-              
-              core.info(`Successfully merged PR #${prNumber}`);
-              core.info(`Merge SHA: ${result.data.sha}`);
-              
+              if (pr.base?.ref !== 'master') {
+                core.setFailed(`PR #${prNumber} targets '${safeLog(pr.base?.ref)}', expected 'master'. Aborting approval.`);
+                return;
+              }
+              if (pr.head?.sha !== expectedHeadSha) {
+                core.setFailed(`PR #${prNumber} head changed from ${expectedHeadSha} to ${safeLog(pr.head?.sha)}. Aborting approval.`);
+                return;
+              }
+
+              try {
+                await github.rest.pulls.createReview({
+                  owner,
+                  repo,
+                  pull_number: prNumber,
+                  commit_id: expectedHeadSha,
+                  event: 'APPROVE',
+                  body: '✅ Auto-approved: This PR contains only meeting minutes updates in `docs/meetings/`.'
+                });
+                core.info(`Successfully approved PR #${prNumber} at commit ${expectedHeadSha}`);
+              } catch (error) {
+                core.warning(`Failed to approve PR #${prNumber}: ${safeLog(error.message)}`);
+                // Non-blocking: the auto-merge step independently re-verifies safety checks.
+              }
             } catch (error) {
-              core.setFailed(`Failed to merge PR: ${error.message}`);
+              core.setFailed(`Failed to inspect PR #${prNumber} before approval: ${safeLog(error.message)}`);
             }
 
-      # Post status comment on successful merge
-      - name: 📢 Post Success Comment
-        if: steps.validate.outputs.is_valid == 'true' && success()
+      # Enable auto-merge so GitHub queues the PR once required checks pass.
+      - name: 🚀 Enable Auto-Merge
+        id: enable_auto_merge
+        if: steps.validate.outputs.is_valid == 'true'
+        env:
+          PR_NUMBER: ${{ steps.validate.outputs.pr_number }}
+          VALIDATED_HEAD_SHA: ${{ steps.validate.outputs.validated_head_sha }}
+        uses: actions/github-script@v8
+        with:
+          github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const safeLog = (value) => String(value || '').replace(/[\r\n]/g, ' ').replace(/::/g, ';');
+            const prNumber = parseInt(process.env.PR_NUMBER, 10);
+            const expectedHeadSha = process.env.VALIDATED_HEAD_SHA;
+
+            if (!prNumber || Number.isNaN(prNumber) || prNumber <= 0) {
+              core.setFailed(`Invalid PR number: ${safeLog(process.env.PR_NUMBER)}`);
+              return;
+            }
+            if (!expectedHeadSha) {
+              core.setFailed('Missing validated head SHA from validation step.');
+              return;
+            }
+
+            core.info(`Enabling auto-merge for PR #${prNumber} bound to validated commit ${expectedHeadSha}`);
+
+            try {
+              const { data: pr } = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: prNumber
+              });
+
+              if (pr.merged) {
+                core.info(`PR #${prNumber} is already merged.`);
+                return;
+              }
+              if (pr.state !== 'open') {
+                core.setFailed(`PR #${prNumber} is not open (state: ${safeLog(pr.state)}). Aborting auto-merge.`);
+                return;
+              }
+              if (pr.base?.ref !== 'master') {
+                core.setFailed(`PR #${prNumber} targets '${safeLog(pr.base?.ref)}', expected 'master'. Aborting auto-merge.`);
+                return;
+              }
+              if (pr.head?.sha !== expectedHeadSha) {
+                core.setFailed(`PR #${prNumber} head changed from ${expectedHeadSha} to ${safeLog(pr.head?.sha)}. Aborting auto-merge.`);
+                return;
+              }
+
+              const query = `query($owner: String!, $repo: String!, $number: Int!) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    id
+                    autoMergeRequest { enabledAt mergeMethod commitBody }
+                  }
+                }
+              }`;
+              const { repository: { pullRequest } } = await github.graphql(query, {
+                owner,
+                repo,
+                number: prNumber
+              });
+
+              const validatedHeadMarker = `Validated-Head: ${expectedHeadSha}`;
+              if (pullRequest.autoMergeRequest) {
+                const existingBody = pullRequest.autoMergeRequest.commitBody || '';
+                if (
+                  pullRequest.autoMergeRequest.mergeMethod === 'MERGE' &&
+                  existingBody.includes(validatedHeadMarker)
+                ) {
+                  core.info(`Auto-merge is already enabled for PR #${prNumber} with MERGE for validated commit ${expectedHeadSha}.`);
+                  core.setOutput('auto_merge_enabled', 'true');
+                  return;
+                }
+                core.info(`Replacing existing auto-merge request with MERGE bound to validated commit ${expectedHeadSha} for PR #${prNumber}.`);
+                const disableMutation = `mutation($pullRequestId: ID!) {
+                  disablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId}) {
+                    pullRequest {
+                      number
+                      autoMergeRequest { enabledAt }
+                    }
+                  }
+                }`;
+                await github.graphql(disableMutation, {
+                  pullRequestId: pullRequest.id
+                });
+              }
+
+              const mutation = `mutation($input: EnablePullRequestAutoMergeInput!) {
+                enablePullRequestAutoMerge(input: $input) {
+                  pullRequest {
+                    number
+                    autoMergeRequest { enabledAt }
+                  }
+                }
+              }`;
+              await github.graphql(mutation, {
+                input: {
+                  pullRequestId: pullRequest.id,
+                  expectedHeadOid: expectedHeadSha,
+                  mergeMethod: 'MERGE',
+                  commitHeadline: `[Docs] Auto-merge meeting minutes (#${prNumber})`,
+                  commitBody: `Auto-merged meeting minutes update.\n\n${validatedHeadMarker}\n\nThis PR contained only changes to \`docs/meetings/\` and was auto-merged by the community manager workflow.`
+                }
+              });
+
+              core.setOutput('auto_merge_enabled', 'true');
+              core.info(`Enabled auto-merge for PR #${prNumber} at commit ${expectedHeadSha}. GitHub will merge it through the merge queue once required checks pass.`);
+            } catch (error) {
+              core.setFailed(`Failed to enable auto-merge: ${safeLog(error.message)}`);
+            }
+
+      # Post status comment after auto-merge is enabled
+      - name: 📢 Post Auto-Merge Comment
+        if: steps.validate.outputs.is_valid == 'true' && steps.enable_auto_merge.outputs.auto_merge_enabled == 'true' && success()
         uses: actions/github-script@v8
         with:
           github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
@@ -241,17 +345,18 @@ jobs:
             const { owner, repo } = context.repo;
             const prNumber = ${{ steps.validate.outputs.pr_number }};
             const filesCount = ${{ steps.validate.outputs.files_count }};
-            
-            const body = `### ✅ Meeting Minutes Auto-Merged 🗓️
-            
-            This pull request has been automatically merged because it contains **only** changes to meeting minutes in \`docs/meetings/\`.
-            
+
+            const body = `### ✅ Meeting Minutes Auto-Merge Enabled 🗓️
+
+            This pull request has auto-merge enabled because it contains **only** changes to meeting minutes in \`docs/meetings/\`. GitHub will merge it through the merge queue once required checks pass.
+
             **Summary:**
             - Files modified: ${filesCount}
-            - Merged by: @meshery-ci (Community Manager Bot)
-            
+            - Auto-merge method: MERGE through the merge queue
+            - Managed by: @meshery-ci (Community Manager Bot)
+
             Thank you for keeping our meeting records up to date! 📝`;
-            
+
             try {
               await github.rest.issues.createComment({
                 owner,
@@ -260,7 +365,103 @@ jobs:
                 body
               });
             } catch (error) {
-              core.warning(`Failed to post success comment: ${error.message}`);
+              core.warning(`Failed to post auto-merge comment: ${error.message}`);
+            }
+
+      # Disable a previously armed auto-merge when the PR head is no longer valid
+      - name: 🛑 Disable Auto-Merge When Validation or Head Check Fails
+        id: disable_auto_merge
+        if: always()
+        env:
+          PR_NUMBER: ${{ steps.validate.outputs.pr_number }}
+          VALIDATED_HEAD_SHA: ${{ steps.validate.outputs.validated_head_sha }}
+          IS_VALID: ${{ steps.validate.outputs.is_valid }}
+        uses: actions/github-script@v8
+        with:
+          github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const safeLog = (value) => String(value || '').replace(/[\r\n]/g, ' ').replace(/::/g, ';');
+            const rawPrNumber = process.env.PR_NUMBER || String(context.payload.pull_request?.number || '');
+            const prNumber = parseInt(rawPrNumber, 10);
+            const expectedHeadSha = process.env.VALIDATED_HEAD_SHA || '';
+            const isValid = process.env.IS_VALID === 'true';
+
+            if (!prNumber || Number.isNaN(prNumber) || prNumber <= 0) {
+              core.info('No PR number available; skipping auto-merge cleanup.');
+              return;
+            }
+
+            try {
+              const query = `query($owner: String!, $repo: String!, $number: Int!) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    id
+                    state
+                    baseRefName
+                    headRefOid
+                    autoMergeRequest { enabledAt mergeMethod commitBody }
+                  }
+                }
+              }`;
+              const { repository: { pullRequest } } = await github.graphql(query, {
+                owner,
+                repo,
+                number: prNumber
+              });
+
+              if (pullRequest.state !== 'OPEN' || !pullRequest.autoMergeRequest) {
+                return;
+              }
+
+              const eventHeadSha = `${context.payload.pull_request?.head?.sha || ''}`.toLowerCase();
+              const currentHeadSha = `${pullRequest.headRefOid || ''}`.toLowerCase();
+              const requestBody = pullRequest.autoMergeRequest.commitBody || '';
+              const requestHeadMatch = /(?:^|\n)Validated-Head: ([0-9a-f]{40})(?:\r?\n|$)/i.exec(requestBody);
+              const requestHeadSha = requestHeadMatch ? requestHeadMatch[1].toLowerCase() : '';
+              const isStaleRun = eventHeadSha && currentHeadSha !== eventHeadSha;
+              if (isStaleRun && requestHeadSha !== eventHeadSha) {
+                core.info(`Skipping cleanup for stale run on PR #${prNumber}: auto-merge request is not owned by validated commit ${safeLog(eventHeadSha)}.`);
+                return;
+              }
+
+              let reason = '';
+              if (!isValid) {
+                reason = 'validation did not pass for this head';
+              } else if (!expectedHeadSha) {
+                reason = 'validated head SHA is missing';
+              } else if (pullRequest.baseRefName !== 'master') {
+                reason = `base branch is ${safeLog(pullRequest.baseRefName)} instead of master`;
+              } else if (pullRequest.headRefOid !== expectedHeadSha) {
+                reason = `head changed from ${expectedHeadSha} to ${safeLog(pullRequest.headRefOid)}`;
+              }
+
+              if (!reason) {
+                return;
+              }
+
+              core.warning(`Disabling auto-merge for PR #${prNumber}: ${reason}.`);
+              const mutation = `mutation($pullRequestId: ID!) {
+                disablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId}) {
+                  pullRequest {
+                    number
+                    autoMergeRequest { enabledAt }
+                  }
+                }
+              }`;
+              try {
+                await github.graphql(mutation, { pullRequestId: pullRequest.id });
+                core.info(`Disabled auto-merge for PR #${prNumber}.`);
+              } catch (error) {
+                const message = safeLog(error.message);
+                if (/not enabled|does not have auto.?merge|no auto.?merge/i.test(message)) {
+                  core.info(`Auto-merge was no longer enabled for PR #${prNumber}: ${message}`);
+                  return;
+                }
+                throw error;
+              }
+            } catch (error) {
+              core.setFailed(`Failed to disable auto-merge for PR #${prNumber}: ${safeLog(error.message)}`);
             }
 
       # Post rejection comment if validation failed

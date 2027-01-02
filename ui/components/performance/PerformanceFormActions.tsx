@@ -38,7 +38,6 @@ const PerformanceFormActions: React.FC<PerformanceFormActionsProps> = ({
         color="primary"
         size="large"
         sx={{ marginLeft: '1rem' }}
-        disabled={disableTest}
         onClick={onAbort}
       >
         Clear
@@ -50,7 +49,9 @@ const PerformanceFormActions: React.FC<PerformanceFormActionsProps> = ({
           color="primary"
           size="large"
           sx={{ marginLeft: '1rem' }}
-          disabled={disableTest}
+          // Results stay locked until the run's terminal `complete` event so a
+          // partial result set is never shown while targets are still pending.
+          disabled={disableTest || blockRunTest}
           onClick={onShowResults}
         >
           Results

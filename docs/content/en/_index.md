@@ -7,7 +7,7 @@ linkTitle: Documentation
 ---
 
 <div style="display:grid; justify-items:center">
-  <div class="home-hero-logo" style="align-self: center; margin: 0; padding: 0; width: clamp(170px, 50%, 800px);">
+  <div class="home-hero-logo" style="align-self: center; margin: 2rem 0 0; padding: 0; width: clamp(170px, 50%, 800px);">
     {{< svg/meshery-logo >}}
   </div>
   <h3 style="font-size:1.6rem">As a self-service engineering platform, Meshery enables collaborative design and operation of cloud and cloud native infrastructure.</h3>
@@ -20,7 +20,7 @@ linkTitle: Documentation
         <div class="btn-primary">Overview & Installation</div>
     </a>
     <ul>
-        <li>🚀 <a href="{{< ref "installation/quick-start/index.md" >}}">Quick Start</a> , <a href="{{< ref "project/_index.md" >}}">Overview</a>, and <a href="{{< ref "project/FAQ.md" >}}">FAQs</a></li>
+        <li>🚀 <a href="{{< ref "installation/quick-start/index.md" >}}">Quick Start</a> , <a href="{{< ref "installation/overview.md" >}}">Overview</a>, and <a href="{{< ref "project/FAQ.md" >}}">FAQs</a></li>
     </ul>
     <details>
       <summary>Installation</summary>
@@ -162,7 +162,7 @@ linkTitle: Documentation
       <summary>Reference</summary>
       <ul class="section-title">
         <li><a href="{{< ref "reference/_index.md" >}}">Getting Started</a></li>
-        {{< section-pages section="reference/references" >}}
+        {{< section-pages section="reference" exclude="extensibility" >}}
       </ul>
     </details>
     <!-- Extensibility -->

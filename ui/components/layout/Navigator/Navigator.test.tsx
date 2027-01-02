@@ -1,8 +1,18 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const dispatchMock = vi.fn();
+// The /api/system/version body the Navigator footer renders; tests override it.
+const versionMock = vi.hoisted(() => ({
+  data: {
+    build: '1.0.0',
+    latest: '1.0.0',
+    outdated: false,
+    commitsha: 'abc',
+    releaseChannel: 'stable',
+  } as Record<string, unknown>,
+}));
 const useMediaQueryMock = vi.fn(() => false);
 
 const stateContainer: {
@@ -82,6 +92,10 @@ vi.mock('@sistent/sistent', () => ({
 
 vi.mock('../../meshery-mesh-interface/PatternService/CustomTextTooltip', () => ({
   CustomTextTooltip: ({ children }: any) => <>{children}</>,
+}));
+
+vi.mock('@/components/console/MinimizedConsoles', () => ({
+  default: () => null,
 }));
 
 vi.mock('../../../utils/ExtensionPointSchemaValidator', () => ({
@@ -211,13 +225,7 @@ vi.mock('@/rtk-query/user', () => ({
   ),
   getSystemVersion: vi.fn(() =>
     Promise.resolve({
-      data: {
-        build: '1.0.0',
-        latest: '1.0.0',
-        outdated: false,
-        commitsha: 'abc',
-        release_channel: 'stable',
-      },
+      data: versionMock.data,
       isSuccess: true,
       isError: false,
     }),
@@ -289,6 +297,13 @@ describe('Navigator', () => {
     stateContainer.isDrawerCollapsed = false;
     stateContainer.catalogVisibility = true;
     stateContainer.meshAdapters = [];
+    versionMock.data = {
+      build: '1.0.0',
+      latest: '1.0.0',
+      outdated: false,
+      commitsha: 'abc',
+      releaseChannel: 'stable',
+    };
   });
 
   it('renders the sidebar drawer wrapper and logo', () => {
@@ -336,6 +351,68 @@ describe('Navigator', () => {
     });
   });
 
+  // The server sends releaseChannel (camelCase) in /api/system/version.
+  it('shows the stable channel and build in the version footer', async () => {
+    versionMock.data = {
+      build: 'v0.8.120',
+      latest: 'v0.8.120',
+      outdated: false,
+      commitsha: 'abc',
+      releaseChannel: 'stable',
+    };
+    render(<Navigator />);
+    const footer = screen.getByTestId('sidebar-footer');
+    expect(await within(footer).findByText(/stable-v0\.8\.120/)).toBeInTheDocument();
+    expect(
+      footer.querySelector('a[href="https://docs.meshery.io/project/releases/v0.8.120"]'),
+    ).not.toBeNull();
+  });
+
+  it('shows the build, not edge-latest, for an outdated edge build', async () => {
+    versionMock.data = {
+      build: 'v0.8.118',
+      latest: 'v0.8.120',
+      outdated: true,
+      commitsha: 'abc',
+      releaseChannel: 'edge',
+    };
+    render(<Navigator />);
+    const footer = screen.getByTestId('sidebar-footer');
+    expect(await within(footer).findByText(/v0\.8\.118/)).toBeInTheDocument();
+    expect(within(footer).queryByText(/edge-latest/)).toBeNull();
+    expect(
+      footer.querySelector('a[href="https://docs.meshery.io/project/releases/v0.8.120"]'),
+    ).not.toBeNull();
+  });
+
+  it('shows edge-latest and links the release list for an up-to-date edge build', async () => {
+    versionMock.data = {
+      build: 'v0.8.120',
+      latest: 'v0.8.120',
+      outdated: false,
+      commitsha: 'abc',
+      releaseChannel: 'edge',
+    };
+    render(<Navigator />);
+    const footer = screen.getByTestId('sidebar-footer');
+    expect(await within(footer).findByText(/edge-latest/)).toBeInTheDocument();
+    expect(
+      footer.querySelector('a[href="https://docs.meshery.io/project/releases"]'),
+    ).not.toBeNull();
+  });
+
+  it('shows the build, not edge-latest, when the latest release is unknown', async () => {
+    versionMock.data = {
+      build: 'v0.8.118',
+      commitsha: 'abc',
+      releaseChannel: 'edge',
+    };
+    render(<Navigator />);
+    const footer = screen.getByTestId('sidebar-footer');
+    expect(await within(footer).findByText(/v0\.8\.118/)).toBeInTheDocument();
+    expect(within(footer).queryByText(/edge-latest/)).toBeNull();
+  });
+
   it('renders the chevron and version footer area', () => {
     render(<Navigator />);
     expect(screen.getByTestId('sidebar-footer')).toBeInTheDocument();
@@ -364,5 +441,18 @@ describe('Navigator', () => {
     expect(kanvasIcon.style.transform).toBe('');
     expect(kanvasIcon.style.top).toBe('');
     expect(kanvasIcon.style.right).toBe('');
+  });
+
+  it('falls back to the default Meshery icon when an extension icon fails to load', async () => {
+    render(<Navigator />);
+    const kanvasIcon = await screen.findByRole('img', { name: 'Kanvas icon' });
+    expect(kanvasIcon).toHaveAttribute('src', '/provider/navigator/img/kanvas-icon.svg');
+
+    fireEvent.error(kanvasIcon);
+
+    expect(screen.getByRole('img', { name: 'Kanvas icon' })).toHaveAttribute(
+      'src',
+      '/static/img/meshery-logo/meshery-logo.svg',
+    );
   });
 });

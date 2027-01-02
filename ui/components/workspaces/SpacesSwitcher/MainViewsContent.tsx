@@ -37,7 +37,7 @@ import { WorkspaceModalContext } from '@/utils/context/WorkspaceModalContextProv
 import {
   useAssignDesignToWorkspaceMutation,
   useAssignViewToWorkspaceMutation,
-  useGetWorkspacesQuery,
+  useGetWorkspacesForMoveModalQuery,
 } from '@/rtk-query/workspace';
 
 const MainViewsContent = ({
@@ -305,6 +305,7 @@ const MainViewsContent = ({
           viewId={selectedView?.id}
           viewName={selectedView?.name}
           metadata={selectedView?.metadata}
+          refetch={refetch}
         />
       )}
       {moveModal && (
@@ -315,7 +316,7 @@ const MainViewsContent = ({
           type={RESOURCE_TYPE.VIEW}
           workspaceContentMoveModal={moveModal}
           refetch={refetch}
-          useGetWorkspacesQuery={useGetWorkspacesQuery}
+          useGetWorkspacesQuery={useGetWorkspacesForMoveModalQuery}
           WorkspaceModalContext={WorkspaceModalContext}
           assignDesignToWorkspace={assignDesignToWorkspace}
           assignViewToWorkspace={assignViewToWorkspace}

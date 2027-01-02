@@ -3,14 +3,16 @@ package models
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"unicode"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
-	"github.com/sirupsen/logrus"
+	"github.com/meshery/meshkit/utils"
 	"github.com/spf13/viper"
+	"gorm.io/gorm"
 )
 
 // SanitizeOrderInput takes in the "order by" query, a validColums
@@ -83,7 +85,22 @@ var (
 	mx        sync.Mutex
 )
 
-func setNewDBInstance() {
+// UserDataFolder returns the directory containing mesherydb.sql, matching
+// USER_DATA_FOLDER when configured and otherwise falling back to ~/.meshery/config
+// via os.UserHomeDir (or utils.GetHome if os.UserHomeDir fails).
+func UserDataFolder() string {
+	if dir := viper.GetString("USER_DATA_FOLDER"); dir != "" {
+		return dir
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".meshery", "config")
+	}
+	return filepath.Join(utils.GetHome(), ".meshery", "config")
+}
+
+// setNewDBInstance opens the database and, only if that works, makes it the package's
+// handler. A failure leaves any handler that is already in place untouched.
+func setNewDBInstance() error {
 	mx.Lock()
 	defer mx.Unlock()
 
@@ -94,26 +111,80 @@ func setNewDBInstance() {
 		LogLevel: logLevel,
 	})
 	if err != nil {
-		logrus.Error(err)
-		os.Exit(1)
+		return ErrInitLogger(err)
 	}
 
-	dbHandler, err = database.New(database.Options{
+	handler, err := database.New(database.Options{
 		Filename: fmt.Sprintf("file:%s/mesherydb.sql?cache=private&mode=rwc&_busy_timeout=10000&_journal_mode=WAL", viper.GetString("USER_DATA_FOLDER")),
 		Engine:   database.SQLITE,
 		Logger:   log,
 	})
 	if err != nil {
-		err = ErrInitializeDBHandler(err)
-		log.Error(err)
+		return ErrInitializeDBHandler(err)
 	}
+
+	dbHandler = handler
+	return nil
 }
 
-func GetNewDBInstance() *database.Handler {
-	setNewDBInstance()
-	return &dbHandler
+// GetNewDBInstance opens the database and returns its handler. It returns an error,
+// and no handler, when the database cannot be opened, because database.New hands back
+// an empty handler with a nil *gorm.DB in that case.
+func GetNewDBInstance() (*database.Handler, error) {
+	if err := setNewDBInstance(); err != nil {
+		return nil, err
+	}
+	return &dbHandler, nil
 }
 
 func GetDBInstance() *database.Handler {
 	return &dbHandler
+}
+
+// withSerializedWriteTransaction runs fn in a transaction that holds SQLite's
+// write lock before its first read. A deferred SQLite WAL transaction cannot
+// upgrade its read snapshot after another writer commits, so concurrent
+// read-then-write callers must serialize on the write lock instead.
+func withSerializedWriteTransaction(db *database.Handler, fn func(tx *gorm.DB) error) error {
+	var callbackErr error
+	run := func(tx *gorm.DB) error {
+		callbackErr = fn(tx)
+		return callbackErr
+	}
+	if db.Name() != database.SQLITE {
+		err := db.Transaction(func(tx *gorm.DB) error {
+			return run(tx.Session(&gorm.Session{SkipDefaultTransaction: true}))
+		})
+		if err != nil && callbackErr == nil {
+			return ErrDBCreate(err)
+		}
+		return err
+	}
+
+	enteredConn := false
+	err := db.Connection(func(conn *gorm.DB) error {
+		enteredConn = true
+		tx := conn.Session(&gorm.Session{SkipDefaultTransaction: true})
+		if err := tx.Exec("BEGIN IMMEDIATE").Error; err != nil {
+			return ErrDBLock(err)
+		}
+		committed := false
+		defer func() {
+			if !committed {
+				_ = tx.Exec("ROLLBACK").Error
+			}
+		}()
+		if err := run(tx); err != nil {
+			return err
+		}
+		if err := tx.Exec("COMMIT").Error; err != nil {
+			return ErrDBCreate(err)
+		}
+		committed = true
+		return nil
+	})
+	if err != nil && !enteredConn {
+		return ErrDBLock(err)
+	}
+	return err
 }

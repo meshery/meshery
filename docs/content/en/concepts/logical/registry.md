@@ -6,20 +6,20 @@ display_title: false
 
 # Meshery Registry: A Central Hub for Capabilities
 
-The Meshery Registry is a vital component within Meshery, serving as a centralized repository for managing a diverse range of cloud and cloud native resources. It stores and organizes crucial information such as models, categories, components, and relationships, enabling efficient interaction and utilization of these resources within the Meshery ecosystem. You can conveniently [access and manage registry data](#interacting-with-the-meshery-registry) through Meshery UI, and through Meshery CLI ([mesheryctl registry]({{< ref "reference/references/mesheryctl/registry/_index.md" >}})).
+The Meshery Registry is a vital component within Meshery, serving as a centralized repository for managing a diverse range of cloud and cloud native resources. It stores and organizes crucial information such as models, categories, components, and relationships, enabling efficient interaction and utilization of these resources within the Meshery ecosystem. You can conveniently [access and manage registry data](#interacting-with-the-meshery-registry) through Meshery UI, and through Meshery CLI ([mesheryctl registry]({{< ref "reference/mesheryctl/registry/_index.md" >}})).
 
 As the central repository for all capabilities known to Meshery, the registry contains various entities.
 
 <details>
   <summary>Contents of the Registry</summary>
   <br /><br />
-  <a href="{{< ref "models/index.md" >}}">Models</a>: Blueprints defining configurations for interacting with cloud native infrastructure. They consist of operations, components, relationships, and policies.
+  <a href="{{< ref "concepts/logical/models/index.md" >}}">Models</a>: Blueprints defining configurations for interacting with cloud native infrastructure. They consist of operations, components, relationships, and policies.
   <ul>
-    <li><a href="{{< ref "components.md" >}}">Components</a>: Reusable building blocks for depicting capabilities defined within models.</li>
-    <li><a href="{{< ref "relationships/index.md" >}}">Relationships</a>: Define the nature of connections between components within a model, describing how they interact and depend on each other.</li>
-    <li><a href="{{< ref "policies/index.md" >}}">Policies</a>: Enforce specific rules and governance for system behavior under Meshery's management.</li>
-    <li><a href="{{< ref "connections/index.md" >}}">Connections</a>: Managed and unmanaged resources that Meshery can interact with.</li>
-    <li><a href="{{< ref "credentials.md" >}}">Credentials</a>: Optionally, included secrets associated with connections contained in a model.</li>
+    <li><a href="{{< ref "concepts/logical/components.md" >}}">Components</a>: Reusable building blocks for depicting capabilities defined within models.</li>
+    <li><a href="{{< ref "concepts/logical/relationships/index.md" >}}">Relationships</a>: Define the nature of connections between components within a model, describing how they interact and depend on each other.</li>
+    <li><a href="{{< ref "concepts/logical/policies/index.md" >}}">Policies</a>: Enforce specific rules and governance for system behavior under Meshery's management.</li>
+    <li><a href="{{< ref "concepts/logical/connections/index.md" >}}">Connections</a>: Managed and unmanaged resources that Meshery can interact with.</li>
+    <li><a href="{{< ref "concepts/logical/credentials.md" >}}">Credentials</a>: Optionally, included secrets associated with connections contained in a model.</li>
   </ul>
   <br />
 </details>
@@ -55,13 +55,13 @@ The process of generating a Model (and its entities) is a multi-step process and
 
 Meshery CLI supports the generation of models from a Google Spreadsheet. The Google Spreadsheet should contain a list of model names and source locations from any supported Registrant (e.g. GitHub, Artifact Hub) repositories. The source locations can be a URL to a folder containing Kubernetes CRDs, or to a Helm Chart tar.gz, or an individual Kubernetes Manifest with custom resource definition.
 
-See [`mesheryctl registry generate`]({{< ref "reference/references/mesheryctl/registry/generate.md" >}}) for more information.
+See [`mesheryctl registry generate`]({{< ref "reference/mesheryctl/registry/generate.md" >}}) for more information.
 
 ### Model Registration
 
 Once registered in the Meshery Registry, Models and their entities are available for use within that specific Meshery Server.
 
-Meshery [Adapters]({{< ref "concepts/architecture/adapters.md" >}}) are one example of a Registrant. Registrants are responsible for the registration of entities in the Meshery Registry. Adapters are responsible for the sourcing and registration of entities and the packaging of these enties into one or more models.
+Meshery [Adapters]({{< ref "concepts/architecture/adapters.md" >}}) are one example of a Registrant. Registrants are responsible for the registration of entities in the Meshery Registry. Adapters are responsible for the sourcing and registration of entities and the packaging of these entities into one or more models.
 
 A model's registrant is not only a record of provenance. At deployment time, the registrant of a component's model determines who fulfills that component: Meshery Server itself, or an Adapter reached over the network. See [Deployment Engine]({{< ref "concepts/architecture/deployment-engine/index.md" >}}).
 
