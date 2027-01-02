@@ -51,11 +51,11 @@ type names struct {
 	Kind string `json:"kind"`
 }
 
-func RegisterK8sMeshModelComponents(provider *models.Provider, _ context.Context, config []byte, ctxID string, connectionID string, userID string, mesheryInstanceID core.Uuid, reg *registry.RegistryManager, ec *models.Broadcast, log logger.Handler, ctxName string) (err error) {
+func RegisterK8sMeshModelComponents(provider *models.Provider, ctxt context.Context, config []byte, ctxID string, connectionID string, userID string, mesheryInstanceID core.Uuid, reg *registry.RegistryManager, ec *models.Broadcast, log logger.Handler, ctxName string) (err error) {
 	connectionUUID := uuid.FromStringOrNil(connectionID)
 	userUUID := uuid.FromStringOrNil(userID)
 
-	man, err := GetK8sMeshModelComponents(config)
+	man, err := GetK8sMeshModelComponents(ctxt, config)
 	genErr := err
 	eventMetadata := make(map[string]interface{}, 0)
 	// config belongs to a context Meshery already registered: uploads lost
@@ -163,7 +163,7 @@ type apiResult struct {
 // in the /openapi/v3 index. A group that cannot be fetched does not discard the
 // others: the documents that were fetched are returned together with an error
 // naming every group that failed.
-func mergeAllAPIResults(content []byte, cli *kubernetes.Client) ([]apiResult, error) {
+func mergeAllAPIResults(ctxt context.Context, content []byte, cli *kubernetes.Client) ([]apiResult, error) {
 	var res OpenAPIV3Response
 	if err := json.Unmarshal(content, &res); err != nil {
 		return nil, fmt.Errorf("failed to decode Kubernetes OpenAPI v3 index: %w", err)
@@ -179,7 +179,7 @@ func mergeAllAPIResults(content []byte, cli *kubernetes.Client) ([]apiResult, er
 			apiPath = k
 		}
 		req := cli.KubeClient.RESTClient().Get().RequestURI(path.URL)
-		res := req.Do(context.Background())
+		res := req.Do(ctxt)
 		content, err := res.Raw()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("failed to fetch OpenAPI document for API group %s: %w", apiPath, err))
@@ -219,7 +219,7 @@ func extractCRDsFromManifests(contents []apiResult, arrAPIResources []string) ([
 // GetK8sMeshModelComponents fetches Kubernetes CRDs and OpenAPI definitions using the given kubeconfig and converts them into MeshModel component definitions.
 // When only some API groups fail OpenAPI fetch or discovery, the components of the healthy groups
 // are returned together with the joined error; it fails with no components only when nothing is usable.
-func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefinition, error) {
+func GetK8sMeshModelComponents(ctxt context.Context, kubeconfig []byte) ([]component.ComponentDefinition, error) {
 	cli, err := kubernetes.New(kubeconfig)
 	if err != nil {
 		return nil, patterncore.ErrGetK8sComponents(err)
@@ -230,7 +230,7 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 		return nil, patterncore.ErrGetK8sComponents(err)
 	}
 	var customResources = make(map[string]bool)
-	crdresult, err := cli.KubeClient.RESTClient().Get().RequestURI("/apis/apiextensions.k8s.io/v1/customresourcedefinitions").Do(context.Background()).Raw()
+	crdresult, err := cli.KubeClient.RESTClient().Get().RequestURI("/apis/apiextensions.k8s.io/v1/customresourcedefinitions").Do(ctxt).Raw()
 	if err != nil {
 		return nil, patterncore.ErrGetK8sComponents(err)
 	}
@@ -243,12 +243,12 @@ func GetK8sMeshModelComponents(kubeconfig []byte) ([]component.ComponentDefiniti
 	for _, item := range xcrd.Items {
 		customResources[item.Spec.Names.Kind] = true
 	}
-	res := req.Do(context.Background())
+	res := req.Do(ctxt)
 	content, err := res.Raw()
 	if err != nil {
 		return nil, patterncore.ErrGetK8sComponents(err)
 	}
-	contents, fetchErr := mergeAllAPIResults(content, cli)
+	contents, fetchErr := mergeAllAPIResults(ctxt, content, cli)
 	if len(contents) == 0 {
 		if fetchErr == nil {
 			fetchErr = errors.New("the Kubernetes OpenAPI v3 index lists no API group documents")

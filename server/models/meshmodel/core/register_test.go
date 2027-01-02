@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -378,7 +379,7 @@ func TestMergeAllAPIResults_PartialSuccess(t *testing.T) {
 	})
 	index := openAPIIndex(t, "apis/good.example.com/v1", "apis/metrics.k8s.io/v1beta1")
 
-	results, err := mergeAllAPIResults(index, newTestKubeClient(t, srv.URL))
+	results, err := mergeAllAPIResults(context.Background(), index, newTestKubeClient(t, srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error for the unavailable API group, got nil")
@@ -410,7 +411,7 @@ func TestMergeAllAPIResults_AllSuccess(t *testing.T) {
 	// fake server fails the test if one is requested.
 	index := openAPIIndex(t, "api/v1", "apis/apps/v1", "apis/networking.k8s.io/v1", "openid/v1/jwks")
 
-	results, err := mergeAllAPIResults(index, newTestKubeClient(t, srv.URL))
+	results, err := mergeAllAPIResults(context.Background(), index, newTestKubeClient(t, srv.URL))
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -439,7 +440,7 @@ func TestMergeAllAPIResults_MultipleFailures(t *testing.T) {
 	})
 	index := openAPIIndex(t, "api/v1", "apis/metrics.k8s.io/v1beta1", "apis/broken.example.com/v1")
 
-	results, err := mergeAllAPIResults(index, newTestKubeClient(t, srv.URL))
+	results, err := mergeAllAPIResults(context.Background(), index, newTestKubeClient(t, srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error for the failing API groups, got nil")
@@ -466,7 +467,7 @@ func TestMergeAllAPIResults_AllFailures(t *testing.T) {
 	})
 	index := openAPIIndex(t, "apis/a.example.com/v1", "apis/b.example.com/v1")
 
-	results, err := mergeAllAPIResults(index, newTestKubeClient(t, srv.URL))
+	results, err := mergeAllAPIResults(context.Background(), index, newTestKubeClient(t, srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error when every API group fails, got nil")
@@ -483,7 +484,7 @@ func TestMergeAllAPIResults_MalformedIndex(t *testing.T) {
 	// No handlers: decoding must fail before any API group is requested.
 	srv := newFakeAPIServer(t, map[string]http.HandlerFunc{})
 
-	results, err := mergeAllAPIResults([]byte(`{"paths": {not-json`), newTestKubeClient(t, srv.URL))
+	results, err := mergeAllAPIResults(context.Background(), []byte(`{"paths": {not-json`), newTestKubeClient(t, srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error for a malformed index, got nil")
@@ -509,7 +510,7 @@ func TestMergeAllAPIResults_EmptyIndex(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv := newFakeAPIServer(t, map[string]http.HandlerFunc{})
 
-			results, err := mergeAllAPIResults([]byte(index), newTestKubeClient(t, srv.URL))
+			results, err := mergeAllAPIResults(context.Background(), []byte(index), newTestKubeClient(t, srv.URL))
 
 			if err != nil {
 				t.Fatalf("expected no error for an empty index, got: %v", err)
@@ -572,7 +573,7 @@ func TestGetK8sMeshModelComponents_PartialAPIGroupFailure(t *testing.T) {
 		"apis/metrics.k8s.io/v1beta1": respond(http.StatusServiceUnavailable, "the server is currently unable to handle the request"),
 	}, nil)
 
-	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+	components, err := GetK8sMeshModelComponents(context.Background(), kubeconfigFor(srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error naming the unavailable API group, got nil")
@@ -593,7 +594,7 @@ func TestGetK8sMeshModelComponents_AllAPIGroupsHealthy(t *testing.T) {
 		"api/v1": respond(http.StatusOK, podOpenAPIDoc),
 	}, nil)
 
-	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+	components, err := GetK8sMeshModelComponents(context.Background(), kubeconfigFor(srv.URL))
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -608,7 +609,7 @@ func TestGetK8sMeshModelComponents_AllAPIGroupsFail(t *testing.T) {
 		"api/v1": respond(http.StatusServiceUnavailable, "unavailable"),
 	}, nil)
 
-	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+	components, err := GetK8sMeshModelComponents(context.Background(), kubeconfigFor(srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error when no API group could be fetched, got nil")
@@ -666,7 +667,7 @@ func TestGetK8sMeshModelComponents_PartialDiscoveryFailure(t *testing.T) {
 				"/apis/metrics.k8s.io/v1beta1": unavailable,
 			})
 
-			components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+			components, err := GetK8sMeshModelComponents(context.Background(), kubeconfigFor(srv.URL))
 
 			if err == nil {
 				t.Fatal("expected an error naming the group that failed discovery, got nil")
@@ -699,7 +700,7 @@ func TestGetK8sMeshModelComponents_AllDiscoveryFails(t *testing.T) {
 		"/api/v1": respond(http.StatusServiceUnavailable, "unavailable"),
 	})
 
-	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+	components, err := GetK8sMeshModelComponents(context.Background(), kubeconfigFor(srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error when no resource list could be discovered, got nil")
@@ -715,7 +716,7 @@ const emptyCoreResources = `{"kind":"APIResourceList","groupVersion":"v1","resou
 func TestGetK8sMeshModelComponents_EmptyOpenAPIIndex(t *testing.T) {
 	srv := fakeKubeAPIServer(t, nil, nil)
 
-	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+	components, err := GetK8sMeshModelComponents(context.Background(), kubeconfigFor(srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error when the OpenAPI index lists no API groups, got nil")
@@ -735,7 +736,7 @@ func TestGetK8sMeshModelComponents_EmptyDiscovery(t *testing.T) {
 		"/api/v1": respond(http.StatusOK, emptyCoreResources),
 	})
 
-	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+	components, err := GetK8sMeshModelComponents(context.Background(), kubeconfigFor(srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error when discovery returns no resources, got nil")
@@ -760,7 +761,7 @@ func TestGetK8sMeshModelComponents_FetchAndDiscoveryFail(t *testing.T) {
 		"/apis/metrics.k8s.io/v1beta1": respond(http.StatusServiceUnavailable, "unavailable"),
 	})
 
-	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+	components, err := GetK8sMeshModelComponents(context.Background(), kubeconfigFor(srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error when no resources were discovered, got nil")
@@ -786,7 +787,7 @@ func TestGetK8sMeshModelComponents_NoDiscoveredKindInOpenAPI(t *testing.T) {
 		"/api/v1": respond(http.StatusOK, serviceOnlyResources),
 	})
 
-	components, err := GetK8sMeshModelComponents(kubeconfigFor(srv.URL))
+	components, err := GetK8sMeshModelComponents(context.Background(), kubeconfigFor(srv.URL))
 
 	if err == nil {
 		t.Fatal("expected an error when no discovered kind is defined in the OpenAPI documents, got nil")
