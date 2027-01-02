@@ -66,6 +66,20 @@ describe('useStorageTableConfig', () => {
     expect(config.StorageClass.columns.length).toBeGreaterThan(0);
   });
 
+  it('distinguishes identically named claims in different namespaces', () => {
+    const column = config.PersistentVolume.columns.find((c) => c.label === 'Claim')!;
+    const display = (namespace?: string) => {
+      const cell = column.options.customBodyRender!(
+        JSON.stringify({ claimRef: { name: 'data', namespace } }),
+        { rowIndex: 0 },
+      );
+      return render(<>{cell}</>).container.textContent;
+    };
+    expect(display('team-a')).toBe('team-a/data');
+    expect(display('team-b')).toBe('team-b/data');
+    expect(display()).toBe('data');
+  });
+
   it('formats PV storage class via spec attribute parsing', () => {
     const pvCols = config.PersistentVolume.columns;
     const scCol = pvCols.find((c: any) => c.label === 'Storage Class');
