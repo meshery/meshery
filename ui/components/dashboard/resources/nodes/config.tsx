@@ -209,12 +209,11 @@ export const useNodeTableConfig = (
             return <DefaultTableCell columnData={column} />;
           },
           customBodyRender: function CustomBody(val) {
-            let status = getStatus(val);
-            if (status) {
-              return <>{status}</>;
-            } else {
-              return <>-</>;
-            }
+            const conditions = safeJsonParse(val)?.conditions;
+            const ready = Array.isArray(conditions) && conditions.find((c) => c?.type === 'Ready');
+            if (ready?.status === 'False') return <>NotReady</>;
+            if (ready?.status === 'Unknown') return <>Unknown</>;
+            return <>{getStatus(val) || '-'}</>;
           },
         },
       },
