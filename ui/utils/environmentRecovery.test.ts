@@ -59,6 +59,8 @@ describe('extractExpectedResources', () => {
           component('Web'),
           component('web_svc'),
           component('-web'),
+          component('api..v1'),
+          component(`${'a'.repeat(64)}.v1`),
           component('a'.repeat(254)),
           component('web-svc.v1'),
         ],

@@ -96,11 +96,12 @@ const UNHEALTHY_PHASES = new Set(['failed', 'unknown', 'crashloopbackoff', 'erro
 
 const normalize = (value?: string) => (value ?? '').trim().toLowerCase();
 
-// DNS-1123 subdomain: the name format most Kubernetes kinds require.
-const RESOURCE_NAME_PATTERN = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
+const DNS_1123_LABEL_PATTERN = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 
 const isValidResourceName = (value?: string): value is string =>
-  !!value && value.length <= 253 && RESOURCE_NAME_PATTERN.test(value);
+  !!value &&
+  value.length <= 253 &&
+  value.split('.').every((label) => label.length <= 63 && DNS_1123_LABEL_PATTERN.test(label));
 
 const keyOf = (r: ExpectedResource) => `${normalize(r.kind)}/${normalize(r.namespace)}/${r.name}`;
 
