@@ -117,4 +117,19 @@ func TestGraphQLQueryComplexityLimit(t *testing.T) {
 			t.Fatalf("error = %q, want message containing %q", resp.Errors[0].Message, "exceeds the limit of 100")
 		}
 	})
+
+	t.Run("oversized __schema alias batch is rejected", func(t *testing.T) {
+		q := `query {
+			s1: __schema { queryType { name } }
+			s2: __schema { queryType { name } }
+			s3: __schema { queryType { name } }
+		}`
+		_, resp := doGraphQLRequest(t, h, q)
+		if len(resp.Errors) == 0 {
+			t.Fatalf("expected __schema selection limit error, got none")
+		}
+		if !strings.Contains(resp.Errors[0].Message, "__schema selections") {
+			t.Fatalf("error = %q, want message containing %q", resp.Errors[0].Message, "__schema selections")
+		}
+	})
 }

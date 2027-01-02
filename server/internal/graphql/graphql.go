@@ -63,8 +63,12 @@ func New(opts Options) http.Handler {
 	// Playground __schema introspection: 0) to block alias/nesting DoS
 	// before resolvers execute.
 	const maxGraphQLQueryComplexity = 100
+	const maxGraphQLSchemaSelections = 2
 	srv.Use(extension.Introspection{})
-	srv.Use(&boundedComplexityLimit{limit: maxGraphQLQueryComplexity})
+	srv.Use(&boundedComplexityLimit{
+		limit:       maxGraphQLQueryComplexity,
+		schemaLimit: maxGraphQLSchemaSelections,
+	})
 
 	// Only request/response transports. The schema has no `type Subscription`
 	// any more, so the graphql-ws WebSocket transport served nothing — and its
@@ -89,8 +93,9 @@ func NewPlayground(opts Options) http.Handler {
 // memoization and early-exit budgeting so deeply nested fragment spreads cannot
 // trigger exponential complexity-calculation work (CWE-407).
 type boundedComplexityLimit struct {
-	limit int
-	es    graphql.ExecutableSchema
+	limit       int
+	schemaLimit int
+	es          graphql.ExecutableSchema
 }
 
 func (b *boundedComplexityLimit) ExtensionName() string {
@@ -108,13 +113,19 @@ func (b *boundedComplexityLimit) MutateOperationContext(ctx context.Context, opC
 		return nil
 	}
 	w := boundedComplexityWalker{
-		es:        b.es,
-		schema:    b.es.Schema(),
-		vars:      opCtx.Variables,
-		limit:     b.limit,
-		fragCache: make(map[string]int),
+		es:          b.es,
+		schema:      b.es.Schema(),
+		vars:        opCtx.Variables,
+		limit:       b.limit,
+		schemaLimit: b.schemaLimit,
+		fragCache:   make(map[string]int),
 	}
 	c := w.selectionSetComplexity(ctx, op.SelectionSet, 0)
+	if w.schemaLimit > 0 && w.schemaCount > w.schemaLimit {
+		err := gqlerror.Errorf("operation has %d __schema selections, which exceeds the limit of %d", w.schemaCount, w.schemaLimit)
+		errcode.Set(err, "COMPLEXITY_LIMIT_EXCEEDED")
+		return err
+	}
 	if c > b.limit {
 		err := gqlerror.Errorf("operation has complexity %d, which exceeds the limit of %d", c, b.limit)
 		errcode.Set(err, "COMPLEXITY_LIMIT_EXCEEDED")
@@ -124,11 +135,13 @@ func (b *boundedComplexityLimit) MutateOperationContext(ctx context.Context, opC
 }
 
 type boundedComplexityWalker struct {
-	es        graphql.ExecutableSchema
-	schema    *ast.Schema
-	vars      map[string]any
-	limit     int
-	fragCache map[string]int
+	es          graphql.ExecutableSchema
+	schema      *ast.Schema
+	vars        map[string]any
+	limit       int
+	schemaLimit int
+	schemaCount int
+	fragCache   map[string]int
 }
 
 func (w *boundedComplexityWalker) selectionSetComplexity(ctx context.Context, set ast.SelectionSet, running int) int {
@@ -139,6 +152,10 @@ func (w *boundedComplexityWalker) selectionSetComplexity(ctx context.Context, se
 		case *ast.Field:
 			fieldDef := w.schema.Types[s.Definition.Type.Name()]
 			if fieldDef.Name == "__Schema" {
+				w.schemaCount++
+				if w.schemaLimit > 0 && w.schemaCount > w.schemaLimit {
+					return total
+				}
 				continue
 			}
 			var child int
