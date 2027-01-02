@@ -16,10 +16,16 @@ export function getMultiSelectOptionHighlight(theme) {
   return alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.28 : 0.12);
 }
 
+const isSameOption = (left, right) =>
+  left.value === right.value && (left.value !== undefined || left.label === right.label);
+
 const MultiSelectWrapper = (props) => {
   const [selectInput, setSelectInput] = useState('');
   const allOption = { value: '*' };
   const theme = useTheme();
+  const getOptionValue =
+    props.getOptionValue ??
+    ((option) => (option.value === undefined ? (option.label ?? '') : option.value));
 
   const filterOptions = (options, input) =>
     options?.filter(({ label }) => label?.toLowerCase().includes(input.toLowerCase()));
@@ -197,9 +203,9 @@ const MultiSelectWrapper = (props) => {
         [
           ...(props.value ?? []),
           ...props.options.filter(
-            ({ label }) =>
+            ({ label, value }) =>
               label?.toLowerCase().includes(selectInput?.toLowerCase()) &&
-              (props.value ?? []).filter((opt) => opt.label === label).length === 0,
+              !(props.value ?? []).some((opt) => isSameOption(opt, { label, value })),
           ),
         ].sort(comparator),
         [],
@@ -210,7 +216,7 @@ const MultiSelectWrapper = (props) => {
       JSON.stringify(selected.sort(comparator)) !== JSON.stringify(filteredOptions.sort(comparator))
     ) {
       let filteredUnselectedOptions = filteredSelectedOptions.filter(
-        (opts) => !selected.some((sel) => sel.value === opts.value),
+        (opts) => !selected.some((sel) => isSameOption(sel, opts)),
       );
       setSelectInput('');
       return props.onChange(selected, filteredUnselectedOptions);
@@ -339,6 +345,7 @@ const MultiSelectWrapper = (props) => {
       inputValue={selectInput}
       onInputChange={onInputChange}
       onKeyDown={onKeyDown}
+      getOptionValue={getOptionValue}
       options={filterOptions(props.options, selectInput)}
       onChange={handleChange}
       components={{
