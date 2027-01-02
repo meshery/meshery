@@ -8155,24 +8155,31 @@ func (l *RemoteProvider) AddTeamToWorkspace(req *http.Request, workspaceID strin
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/teams/" + teamID)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/teams/" + teamID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodPost, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
 		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -8196,24 +8203,31 @@ func (l *RemoteProvider) RemoveTeamFromWorkspace(req *http.Request, workspaceID 
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/teams/" + teamID)
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/teams/" + teamID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
 		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
