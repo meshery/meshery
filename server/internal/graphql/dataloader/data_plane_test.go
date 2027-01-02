@@ -238,12 +238,13 @@ func TestBatchGetDataPlaneState_DuplicateSelectors(t *testing.T) {
 	assert.Equal(t, "gw-dup", dps[0].Proxies[0].ControlPlaneMemberName)
 }
 
-func TestBatchGetDataPlaneState_NamespacePushdownExcludesNonMatching(t *testing.T) {
+func TestBatchGetDataPlaneState_IncludesIstioWorkloadNamespacesAndPreservesClusterScope(t *testing.T) {
 	db, _ := setupTestDB(t)
 	t.Cleanup(func() { _ = db.DBClose() })
 
 	seedDataPlanePod(t, db, "pod-match", "cluster-ns", "gw-match", "istio-system", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
-	seedDataPlanePod(t, db, "pod-nonmatch", "cluster-ns", "app-default", "default", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+	seedDataPlanePod(t, db, "pod-workload", "cluster-ns", "app-bookinfo", "bookinfo", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
+	seedDataPlanePod(t, db, "pod-other-cluster", "cluster-other", "app-other", "bookinfo", "istio-proxy", "docker.io/istio/proxyv2:1.20.0")
 
 	var sqlFetchedIDs []string
 	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:capture_ns_pushdown", func(tx *gorm.DB) {
@@ -267,9 +268,12 @@ func TestBatchGetDataPlaneState_NamespacePushdownExcludesNonMatching(t *testing.
 	dps := resultMap["cluster-ns"]
 	require.Len(t, dps, 1)
 	assert.Equal(t, "istio", dps[0].Name)
-	require.Len(t, dps[0].Proxies, 1)
-	assert.Equal(t, "gw-match", dps[0].Proxies[0].ControlPlaneMemberName)
-	assert.Equal(t, []string{"pod-match"}, sqlFetchedIDs, "SQL EXISTS namespace pushdown must exclude non-matching namespaces")
+	require.Len(t, dps[0].Proxies, 2)
+	assert.ElementsMatch(t, []string{"gw-match", "app-bookinfo"}, []string{
+		dps[0].Proxies[0].ControlPlaneMemberName,
+		dps[0].Proxies[1].ControlPlaneMemberName,
+	})
+	assert.ElementsMatch(t, []string{"pod-match", "pod-workload"}, sqlFetchedIDs, "Istio workload proxies should be included while cluster_id pushdown excludes other clusters")
 }
 
 func TestBatchGetDataPlaneState_MismatchedSpecAndStatusSkipped(t *testing.T) {
