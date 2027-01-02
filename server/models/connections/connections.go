@@ -86,15 +86,10 @@ func ShouldConnectionBeManaged(c Connection) bool {
 
 type ConnectionPage = schemasConnection.ConnectionPage
 
-// MergePayloadOntoExisting backfills fields the caller left empty in payload
-// with the values from the persisted connection. UpdateConnectionById persists
-// via a full-row write (GORM Save() locally, a full PUT remotely), so a partial
-// payload — e.g. the UI's connect action sending only {status}, or an FSM status
-// transition sending only {kind, metadata, status} — would otherwise zero every
-// field it omits. Wiping a kubernetes connection's kind to "" in particular
-// later trips the FSM's "connection is not of kind kubernetes" guard on connect.
-// It never overwrites a field the caller explicitly set, so intentional changes
-// still apply.
+// MergePayloadOntoExisting backfills omitted connection fields from the
+// stored connection. Without this step, a status-only update
+// could erase the kind and cause the Kubernetes state machine to reject the
+// next connect attempt. A non-nil metadata map replaces the stored map.
 func MergePayloadOntoExisting(payload *ConnectionPayload, existing *Connection) {
 	if payload == nil || existing == nil {
 		return

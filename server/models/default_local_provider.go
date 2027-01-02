@@ -1884,10 +1884,9 @@ func (l *DefaultLocalProvider) UpdateConnectionMetadataFieldIfConnected(token st
 	return l.ConnectionPersister.UpdateConnectionMetadataFieldIfConnected(connectionID, expectedUpdatedAt, field, value)
 }
 
-// UpdateConnectionById updates an existing connection identified by connId (or
-// conn.ID when connId is not set), backfilling any fields omitted by the
-// partial payload and preserving the connection's original creation time and
-// owner.
+// UpdateConnectionById applies a partial update to conn.ID, falling back to
+// connId when the payload omits the ID. It preserves the owner and creation
+// time and returns ErrResultNotFound for a missing or soft-deleted connection.
 func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connections.ConnectionPayload, connId string) (*connections.Connection, error) {
 	if l == nil || l.ConnectionPersister == nil {
 		return nil, ErrDBConnection
@@ -1910,10 +1909,6 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 		return nil, ErrResultNotFound(gorm.ErrRecordNotFound)
 	}
 	conn.ID = id
-	// A partial payload (e.g. the UI's connect action sending only {status}, or an
-	// FSM status transition sending only {kind, metadata, status}) must not
-	// clobber the columns it omits — UpdateConnection writes every column.
-	// Backfill omitted fields and immutable row metadata from the persisted row.
 	existing, gerr := l.ConnectionPersister.GetConnectionIncludingDeleted(id, "")
 	if gerr != nil {
 		if stderrors.Is(gerr, gorm.ErrRecordNotFound) {
@@ -1926,25 +1921,35 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 	}
 	createdAt := time.Now()
 	var owner *core.Uuid
-	if existing != nil {
-		connections.MergePayloadOntoExisting(conn, existing)
-		if !existing.CreatedAt.IsZero() {
-			createdAt = existing.CreatedAt
-		}
-		owner = existing.Owner
+	if existing == nil {
+		return nil, ErrResultNotFound(fmt.Errorf("connection %s not found", id))
 	}
+	connections.MergePayloadOntoExisting(conn, existing)
+	if !existing.CreatedAt.IsZero() {
+		createdAt = existing.CreatedAt
+	}
+	owner = existing.Owner
+	// UpdateConnection writes zero values too. Copy the description, URL,
+	// model reference and both schemas from the stored row because
+	// ConnectionPayload cannot express them. Copying the maps directly
+	// preserves the distinction between nil and an empty schema.
 	connection := connections.Connection{
-		ID:             id,
-		Name:           conn.Name,
-		ConnectionType: conn.Type,
-		SubType:        conn.SubType,
-		Kind:           conn.Kind,
-		Metadata:       conn.MetaData,
-		Status:         conn.Status,
-		Owner:          owner,
-		CreatedAt:      createdAt,
-		UpdatedAt:      time.Now(),
-		CredentialID:   conn.CredentialID,
+		ID:               id,
+		Name:             conn.Name,
+		Description:      existing.Description,
+		Url:              existing.Url,
+		ConnectionType:   conn.Type,
+		SubType:          conn.SubType,
+		Kind:             conn.Kind,
+		ModelReference:   existing.ModelReference,
+		ConnectionSchema: existing.ConnectionSchema,
+		CredentialSchema: existing.CredentialSchema,
+		Metadata:         conn.MetaData,
+		Status:           conn.Status,
+		Owner:            owner,
+		CreatedAt:        createdAt,
+		UpdatedAt:        time.Now(),
+		CredentialID:     conn.CredentialID,
 	}
 	return l.UpdateConnection(nil, &connection)
 }
