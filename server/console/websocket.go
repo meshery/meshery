@@ -170,7 +170,9 @@ func Reject(w http.ResponseWriter, r *http.Request, log logger.Handler, err erro
 	socket, upgradeErr := Upgrade(w, r, log)
 	if upgradeErr != nil {
 		// The upgrader has already written an HTTP error response.
-		log.Error(upgradeErr)
+		if log != nil {
+			log.Error(upgradeErr)
+		}
 		return
 	}
 	socket.Start(r.Context())
@@ -246,7 +248,7 @@ func (s *Socket) readPump() {
 	for {
 		messageType, payload, err := s.ws.ReadMessage()
 		if err != nil {
-			if websocket.IsUnexpectedCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) && s.log != nil {
 				s.log.Debug("console socket closed unexpectedly: " + err.Error())
 			}
 			return
@@ -271,7 +273,9 @@ func (s *Socket) readPump() {
 func (s *Socket) handleControl(payload []byte) {
 	var msg ControlMessage
 	if err := json.Unmarshal(payload, &msg); err != nil {
-		s.log.Debug("discarding malformed console control frame: " + err.Error())
+		if s.log != nil {
+			s.log.Debug("discarding malformed console control frame: " + err.Error())
+		}
 		return
 	}
 	if msg.Type != ControlResize {
@@ -322,7 +326,9 @@ func (s *Socket) writePump() {
 			}
 			_ = s.ws.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := s.ws.WriteMessage(f.messageType, f.payload); err != nil {
-				s.log.Debug("console socket write failed: " + err.Error())
+				if s.log != nil {
+					s.log.Debug("console socket write failed: " + err.Error())
+				}
 				s.shutdown()
 				return
 			}
@@ -368,7 +374,9 @@ func (s *Socket) enqueue(f frame) error {
 	case <-s.done:
 		return io.ErrClosedPipe
 	case <-timer.C:
-		s.log.Warn(ErrSlowConsumer())
+		if s.log != nil {
+			s.log.Warn(ErrSlowConsumer())
+		}
 		s.shutdown()
 		return io.ErrClosedPipe
 	}
