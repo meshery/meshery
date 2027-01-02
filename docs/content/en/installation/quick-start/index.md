@@ -56,7 +56,7 @@ You can install <code>mesheryctl</code> in <a href='{{< ref "installation/mesher
 
 ## 2. Access Meshery
 
-When Meshery is ready, `mesheryctl` opens Meshery UI in your default browser. On Docker, Meshery UI listens at `http://localhost:9081`. On Kubernetes, `mesheryctl` opens the address of the `meshery` service in the `meshery` namespace. If your browser cannot reach that address, run `mesheryctl system dashboard --port-forward` to forward Meshery UI to `http://localhost:9081`. To skip opening the browser, pass `--skip-browser` to `mesheryctl system start`.
+When Meshery is ready, `mesheryctl` opens Meshery UI in your default browser. On Docker, Meshery UI listens at `http://localhost:9081`. On Kubernetes, `mesheryctl` opens the address of the `meshery` service in the `meshery` namespace. If your browser cannot reach that address, run `mesheryctl system dashboard --port-forward`. See the [dashboard command reference]({{< ref "reference/mesheryctl/system/dashboard.md" >}}) for port selection. To skip opening the browser, pass `--skip-browser` to `mesheryctl system start`.
 
 {{% alert color="light" title="Accessing Meshery Server with Meshery UI" %}}
 Meshery Server serves Meshery UI, so the UI is available as soon as Meshery starts. The address and port depend on how you deployed Meshery. See <a href='{{< ref "installation/accessing-meshery-ui.md" >}}'>accessing Meshery UI</a> for deployment-specific details.

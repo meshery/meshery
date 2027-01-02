@@ -1,6 +1,7 @@
 package system
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -8,8 +9,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +24,9 @@ import (
 	meshkitutils "github.com/meshery/meshkit/utils"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/httpstream"
+	"k8s.io/apimachinery/pkg/util/httpstream/spdy"
 )
 
 // trackingBody wraps an io.ReadCloser to track when Close is called.
@@ -415,6 +421,123 @@ tokens:
 	})
 
 	return meshconfig
+}
+
+func TestDashboardPortForward(t *testing.T) {
+	const podPath = "/api/v1/namespaces/meshery/pods"
+	const selectedPod = "meshery-79bc88f9d6-abcde"
+	const payload = "Meshery dashboard"
+
+	for _, tc := range []struct {
+		name     string
+		busy     bool
+		upgrades int32
+	}{
+		{name: "initial listener", upgrades: 1},
+		{name: "retry with an ephemeral listener", busy: true, upgrades: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var upgrades atomic.Int32
+			setupK8sDashboardTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == podPath:
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(w, `{"apiVersion":"v1","kind":"PodList","items":[
+						{"metadata":{"name":"meshery-79bc88f9d6-other"},"status":{"phase":"Pending"}},
+						{"metadata":{"name":"meshery-operator-79bc88f9d6-abcde"},"status":{"phase":"Running"}},
+						{"metadata":{"name":%q},"status":{"phase":"Running"},"spec":{"containers":[
+							{"name":"sidecar","ports":[{"name":"http","containerPort":15000,"protocol":"TCP"}]},
+							{"name":"meshery","env":[{"name":"PORT","value":"9090"}],"ports":[{"containerPort":9090,"protocol":"TCP"}]}
+						]}}
+					]}`, selectedPod)
+				case r.Method == http.MethodPost && r.URL.Path == podPath+"/"+selectedPod+"/portforward":
+					upgrades.Add(1)
+					if _, err := httpstream.Handshake(r, w, []string{"portforward.k8s.io"}); err != nil {
+						t.Error(err)
+						return
+					}
+					conn := spdy.NewResponseUpgrader().UpgradeResponse(w, r, func(stream httpstream.Stream, replied <-chan struct{}) error {
+						if stream.Headers().Get(corev1.PortHeader) != "9090" {
+							return fmt.Errorf("unexpected forwarded port %q, want 9090", stream.Headers().Get(corev1.PortHeader))
+						}
+						go func() {
+							<-replied
+							defer func() { _ = stream.Close() }()
+							if stream.Headers().Get(corev1.StreamType) == corev1.StreamTypeData {
+								request, err := http.ReadRequest(bufio.NewReader(stream))
+								if err != nil {
+									t.Error(err)
+									return
+								}
+								defer func() { _ = request.Body.Close() }()
+								_, _ = fmt.Fprintf(stream, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(payload), payload)
+							}
+						}()
+						return nil
+					})
+					if conn != nil {
+						<-conn.CloseChan()
+					}
+				default:
+					t.Errorf("unexpected Kubernetes request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			})
+
+			listener, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defaultPort := listener.Addr().(*net.TCPAddr).Port
+			if tc.busy {
+				defer func() { _ = listener.Close() }()
+				if ipv6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(defaultPort))); err == nil {
+					defer func() { _ = ipv6.Close() }()
+				}
+			} else if err := listener.Close(); err != nil {
+				t.Fatal(err)
+			}
+			dashboardCmdFlags = cmdDashboardFlags{PortForward: true, Port: defaultPort}
+
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			origCtx, origNavigate := dashboardCmd.Context(), navigateToBrowser
+			dashboardCmd.SetContext(ctx)
+			t.Cleanup(func() {
+				dashboardCmd.SetContext(origCtx)
+				navigateToBrowser = origNavigate
+			})
+
+			var opened bool
+			navigateToBrowser = func(endpoint string) error {
+				defer cancel()
+				opened = true
+				parsed, err := url.Parse(endpoint)
+				if !assert.NoError(t, err) {
+					return err
+				}
+				localPort, err := strconv.Atoi(parsed.Port())
+				assert.NoError(t, err)
+				assert.Positive(t, localPort)
+				assert.Equal(t, !tc.busy, localPort == defaultPort)
+				client := &http.Client{Timeout: 3 * time.Second}
+				resp, err := client.Get(endpoint)
+				if !assert.NoError(t, err) {
+					return err
+				}
+				defer func() { _ = resp.Body.Close() }()
+				body, err := io.ReadAll(resp.Body)
+				assert.NoError(t, err)
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+				assert.Equal(t, payload, string(body))
+				return nil
+			}
+
+			assert.NoError(t, dashboardCmd.RunE(dashboardCmd, nil))
+			assert.True(t, opened, "dashboard did not open the forwarded URL")
+			assert.Equal(t, tc.upgrades, upgrades.Load(), "port-forward requests to the selected pod")
+		})
+	}
 }
 
 // TestDashboardEndpointLookupContext verifies that cancelling cmd.Context()

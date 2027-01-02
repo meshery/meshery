@@ -37,7 +37,7 @@ mesheryctl system dashboard
 </div>
 </pre> 
 
-Open Meshery UI in browser and use port-forwarding (if default port is taken already)
+Open Meshery UI through port forwarding. If local port 9081 is busy, use an available local port.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -47,7 +47,7 @@ mesheryctl system dashboard --port-forward
 </div>
 </pre> 
 
-Open Meshery UI in browser and use port-forwarding, listen on port 9081 locally, forwarding traffic to meshery server in the pod
+Require local port 9081. For either invocation, the last `PORT` entry in the selected Meshery container takes precedence. A literal uses Meshery Server's integer syntax (for example, `9090` is decimal, `0x1000` is hexadecimal, and `010000` is octal) and must resolve to 1–65535. The fallback is the TCP port named `http`, then 8080. If the last `PORT` uses `valueFrom`, the CLI warns and prints the fallback target.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

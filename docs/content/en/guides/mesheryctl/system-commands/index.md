@@ -103,7 +103,9 @@ On Docker, `stop`, `delete` and `uninstall` keep the `meshery-config` volume, wh
 
 <a href="images/dashboard skip.png"><img class="content-image" alt="mesheryctl system dashboard --skip-browser" src="images/dashboard skip.png" /></a>
 
-<a href="images/portforward.png"><img class="content-image" alt="mesheryctl system dashboard --port-forward" src="images/portforward.png" /></a>
+See the [dashboard command reference]({{< ref "reference/mesheryctl/system/dashboard.md" >}}) for port selection.
+
+If the effective `PORT` entry uses `valueFrom`, `mesheryctl` selects the fallback using only the Pod lookup. This requires no permissions to read Secrets or ConfigMaps.
 
 ### check
 
