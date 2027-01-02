@@ -526,7 +526,7 @@ describe('MeshSyncTable', () => {
     render(statusCol.options.customBodyRender('discovered', { rowData, rowIndex: 0 }));
 
     act(() => {
-      statusSelectProps.onChange();
+      statusSelectProps.onChange({ target: { value: 'register' } });
     });
 
     expect(registerConnectionModalProps.connectionData).toEqual({
@@ -570,7 +570,7 @@ describe('MeshSyncTable', () => {
 
     expect(() => {
       act(() => {
-        statusSelectProps.onChange();
+        statusSelectProps.onChange({ target: { value: 'register' } });
       });
     }).not.toThrow();
 
