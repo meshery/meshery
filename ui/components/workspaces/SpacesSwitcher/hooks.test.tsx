@@ -1,9 +1,10 @@
 import React from 'react';
 import { renderHook, act, render } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import * as yaml from 'js-yaml';
 
 const isInOperatorMode = vi.fn();
-const JsonParse = vi.fn((s: string) => JSON.parse(s));
+const getDesign = vi.fn();
 const notify = vi.fn();
 const deleteView = vi.fn();
 const deletePatternFile = vi.fn();
@@ -18,10 +19,17 @@ vi.mock('@/utils/Enum', () => ({
 
 vi.mock('@/utils/utils', () => ({
   isInOperatorMode: () => isInOperatorMode(),
-  JsonParse: (s: string) => JsonParse(s),
+  parseDesignFile: (file: string) => {
+    try {
+      return yaml.load(file);
+    } catch {
+      return null;
+    }
+  },
 }));
 
 vi.mock('@/rtk-query/design', () => ({
+  getDesign: (...args: unknown[]) => getDesign(...args),
   useDeletePatternFileMutation: () => [deletePatternFile],
 }));
 
@@ -71,7 +79,7 @@ import useInfiniteScroll, {
 
 beforeEach(() => {
   isInOperatorMode.mockReset();
-  JsonParse.mockClear();
+  getDesign.mockReset();
   notify.mockReset();
   deletePatternFile.mockReset();
   deleteView.mockReset();
@@ -150,12 +158,107 @@ describe('visibility update helpers', () => {
     });
   });
 
+  it.each([undefined, ''])(
+    'handleUpdatePatternVisibility loads the design file when the list left it out: %j',
+    async (patternFile) => {
+      const stored = { name: 'design', components: [{ displayName: 'web' }] };
+      getDesign.mockResolvedValue({ data: { id: 'p-1', patternFile: JSON.stringify(stored) } });
+      const updatePatterns = vi.fn().mockResolvedValue({});
+
+      await handleUpdatePatternVisibility({
+        value: 'public',
+        updatePatterns,
+        selectedResource: { id: 'p-1', name: 'design', patternFile },
+      });
+
+      expect(getDesign).toHaveBeenCalledWith({ design_id: 'p-1' });
+      expect(updatePatterns.mock.calls[0][0].updateBody).toMatchObject({
+        designFile: stored,
+        visibility: 'public',
+      });
+    },
+  );
+
+  it('handleUpdatePatternVisibility does not save when the design cannot be loaded', async () => {
+    getDesign.mockResolvedValue({ error: { status: 500, data: { error: 'No such design' } } });
+    const updatePatterns = vi.fn();
+
+    const { error } = await handleUpdatePatternVisibility({
+      value: 'public',
+      updatePatterns,
+      selectedResource: { id: 'p-1', name: 'design', patternFile: '' },
+    });
+
+    expect(error).toBe('No such design');
+    expect(updatePatterns).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, '', '{}'])(
+    'handleUpdatePatternVisibility does not save when the loaded design has no content: %j',
+    async (patternFile) => {
+      getDesign.mockResolvedValue({ data: { id: 'p-1', patternFile } });
+      const updatePatterns = vi.fn();
+
+      const { error } = await handleUpdatePatternVisibility({
+        value: 'public',
+        updatePatterns,
+        selectedResource: { id: 'p-1', name: 'design' },
+      });
+
+      expect(error).toBe('The design file could not be read.');
+      expect(updatePatterns).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['components: [', '{}', {}])(
+    'handleUpdatePatternVisibility does not save an unreadable or empty design file: %j',
+    async (patternFile) => {
+      const updatePatterns = vi.fn();
+
+      const { error } = await handleUpdatePatternVisibility({
+        value: 'public',
+        updatePatterns,
+        selectedResource: { id: 'p-1', name: 'design', patternFile },
+      });
+
+      expect(error).toBe('The design file could not be read.');
+      expect(updatePatterns).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['YAML text', 'name: design\ncomponents: []\n'],
+    ['an object', { name: 'design', components: [] }],
+  ])(
+    'handleUpdatePatternVisibility keeps a design file returned as %s',
+    async (_kind, patternFile) => {
+      const updatePatterns = vi.fn().mockResolvedValue({});
+
+      await handleUpdatePatternVisibility({
+        value: 'public',
+        updatePatterns,
+        selectedResource: { id: 'p-1', name: 'design', patternFile },
+      });
+
+      expect(getDesign).not.toHaveBeenCalled();
+      expect(updatePatterns.mock.calls[0][0].updateBody.designFile).toEqual({
+        name: 'design',
+        components: [],
+      });
+    },
+  );
+
   it('handleUpdatePatternVisibility sends the time of its copy and reports a refused save', async () => {
     const updatePatterns = vi
       .fn()
       .mockResolvedValueOnce({ data: [{ id: 'p-1', updatedAt: 't2' }] })
       .mockResolvedValueOnce({ error: { status: 412, data: { error: 'The design has changed' } } });
-    const selectedResource = { id: 'p-1', name: 'design', patternFile: '{}', updatedAt: 't1' };
+    const selectedResource = {
+      id: 'p-1',
+      name: 'design',
+      patternFile: JSON.stringify({ name: 'design' }),
+      updatedAt: 't1',
+    };
     const change = () =>
       handleUpdatePatternVisibility({ value: 'public', updatePatterns, selectedResource });
 

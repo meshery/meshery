@@ -1,8 +1,8 @@
 import { APP_MODE, RESOURCE_TYPE } from '@/utils/Enum';
-import { isInOperatorMode, JsonParse } from '@/utils/utils';
+import { isInOperatorMode, parseDesignFile } from '@/utils/utils';
 import _ from 'lodash';
 import { useEffect, useRef } from 'react';
-import { useDeletePatternFileMutation } from '@/rtk-query/design';
+import { getDesign, useDeletePatternFileMutation } from '@/rtk-query/design';
 import { useDeleteViewMutation } from '@/rtk-query/view';
 import { useNotification } from '@/utils/hooks/useNotification';
 import { DesignIcon, PROMPT_VARIANTS, useTheme, ViewIcon } from '@sistent/sistent';
@@ -121,12 +121,27 @@ export const handleUpdatePatternVisibility = async ({
   updatePatterns,
   selectedResource,
 }) => {
+  // Design lists can leave out the design file, and the save replaces the stored
+  // one, so load it first rather than save an empty design.
+  let { patternFile } = selectedResource;
+  if (!patternFile) {
+    const { data, error } = await getDesign({ design_id: selectedResource.id });
+    if (error) {
+      return { error: formatApiError(error).message };
+    }
+    patternFile = data?.patternFile;
+  }
+  const designFile = typeof patternFile === 'string' ? parseDesignFile(patternFile) : patternFile;
+  if (!_.isPlainObject(designFile) || _.isEmpty(designFile)) {
+    return { error: 'The design file could not be read.' };
+  }
+
   const res = await updatePatterns({
     updateBody: {
       id: selectedResource?.id,
       name: selectedResource.name,
       catalogData: selectedResource.catalogData,
-      designFile: JsonParse(selectedResource.patternFile),
+      designFile,
       visibility: value,
       expectedUpdatedAt: selectedResource.updatedAt,
     },
