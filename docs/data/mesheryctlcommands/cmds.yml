@@ -611,6 +611,11 @@ perf:
       description: (required) Path to Meshery user's access token.
       usage: mesheryctl perf --token [path to access token]
       example: mesheryctl perf --token "~/Downloads/auth.json"
+    yes:
+      name: --yes, -y
+      description: (optional) assume yes for user interactive prompts.
+      usage: mesheryctl perf [command] --yes
+      example: mesheryctl perf delete test-3 --yes
 
   subcommands:
     apply:
@@ -707,6 +712,18 @@ perf:
           arg: apply
           description: (optional) Do not use certificate present in the profile
           usage: mesheryctl perf apply [profile-name] --url "https://google.com" --disable-cert
+        body:
+          name: --body, -b
+          arg: apply
+          description: (optional) load test body, as a string or a path to a file.
+          usage: mesheryctl perf apply [profile-name] --url [URL] --body [body or path to file]
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --content-type application/json --body body.json
+        options:
+          name: --options
+          arg: apply
+          description: (optional) additional options for the load generator, as a JSON string or a path to a JSON file.
+          usage: mesheryctl perf apply [profile-name] --url [URL] --options [JSON or path to file]
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --options options.json
     profile:
       name: profile
       description: List all the available performance profiles
@@ -733,6 +750,11 @@ perf:
           description: "(optional) View more information of the performance profile."
           usage: mesheryctl perf profile --view
           example: mesheryctl perf profile --view
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of performance profiles per page (default 25).
+          usage: mesheryctl perf profile --pagesize [number]
+          example: mesheryctl perf profile --pagesize 10
 
     result:
       name: result
@@ -757,6 +779,11 @@ perf:
           description: "(optional) View more information of the performance test results."
           usage: mesheryctl perf result --view
           example: mesheryctl perf result --view
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of performance results per page (default 25).
+          usage: mesheryctl perf result [profile-name] --pagesize [number]
+          example: mesheryctl perf result soak-test --pagesize 10
 
     delete:
       name: delete
