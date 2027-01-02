@@ -331,6 +331,11 @@ const MultiSelectWrapper = (props) => {
       ...chipType,
       color: optionTextColor,
     }),
+    noOptionsMessage: (base) => ({
+      ...base,
+      ...chipType,
+      color: theme.palette.text.secondary ?? optionTextColor,
+    }),
   };
 
   return (
