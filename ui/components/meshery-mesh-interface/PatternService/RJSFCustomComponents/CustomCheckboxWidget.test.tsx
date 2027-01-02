@@ -9,7 +9,9 @@ vi.mock('@sistent/sistent', () => ({
       <span>{label}</span>
     </label>
   ),
-  IconButton: ({ children }: any) => <button>{children}</button>,
+  IconButton: ({ children, 'aria-label': ariaLabel }: any) => (
+    <button aria-label={ariaLabel}>{children}</button>
+  ),
   Checkbox: ({ checked, onChange, id, disabled, required }: any) => (
     <input
       data-testid="checkbox"
@@ -81,5 +83,29 @@ describe('CustomCheckboxWidget', () => {
       />,
     );
     expect(screen.getByTestId('tooltip')).toHaveAttribute('data-title', 'helpful text');
+  });
+
+  it('sets an accessible aria-label on the help IconButton when description is provided', () => {
+    render(
+      <CustomCheckboxWidget
+        id="c1"
+        schema={{ type: 'boolean', description: 'Helpful description' }}
+        label="Enable"
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Help for Enable' })).toBeInTheDocument();
+  });
+
+  it('falls back to "Help" aria-label when label is empty', () => {
+    render(
+      <CustomCheckboxWidget
+        id="c1"
+        schema={{ type: 'boolean', description: 'Helpful description' }}
+        label=""
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Help' })).toBeInTheDocument();
   });
 });

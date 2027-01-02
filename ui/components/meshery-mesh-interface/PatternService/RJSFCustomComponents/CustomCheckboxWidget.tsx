@@ -53,7 +53,11 @@ export const CustomCheckboxWidget = (props) => {
                 title={descriptionStr}
                 interactive={true}
               >
-                <IconButton component="span" size="small">
+                <IconButton
+                  component="span"
+                  size="small"
+                  aria-label={safeLabel ? `Help for ${safeLabel}` : 'Help'}
+                >
                   <HelpOutlineIcon
                     width="14px"
                     height="14px"
