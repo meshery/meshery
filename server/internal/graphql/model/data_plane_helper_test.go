@@ -134,7 +134,7 @@ func TestGetDataPlaneState_ContainerStartedStates(t *testing.T) {
 			expectedReady:   false,
 		},
 		{
-			name: "mismatched container and status slice lengths are skipped safely",
+			name: "partial container statuses retain the reported proxy",
 			containers: []corev1.Container{
 				{Name: "app", Image: "nginx:1.25"},
 				{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0"},
@@ -142,7 +142,8 @@ func TestGetDataPlaneState_ContainerStartedStates(t *testing.T) {
 			statuses: []corev1.ContainerStatus{
 				{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20.0", Started: nil},
 			},
-			expectedProxies: 0,
+			expectedProxies: 1,
+			expectedName:    "istio-proxy",
 		},
 	}
 
@@ -501,7 +502,7 @@ func TestGetDataPlaneState_MatchedPodsWithNoExtractedProxiesEmitSingleEmptyEntry
 		require.NoError(t, err)
 		require.Len(t, res, 1)
 		assert.Equal(t, "istio", res[0].Name)
-		assert.Empty(t, res[0].Proxies)
+		assert.Len(t, res[0].Proxies, 2)
 	})
 
 	t.Run("matched pod whose container statuses do not match proxy filter", func(t *testing.T) {
@@ -607,4 +608,40 @@ func TestGetDataPlaneState_BatchedSingleQueryAndSQLPushdown(t *testing.T) {
 		names = append(names, dp.Name)
 	}
 	assert.ElementsMatch(t, []string{"all_mesh", "istio", "linkerd"}, names)
+}
+
+func TestIstioWorkloadProxySelection(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+	always := corev1.ContainerRestartPolicyAlways
+	istio := corev1.Container{Name: "istio-proxy", Image: "docker.io/istio/proxyv2:1.20"}
+	linkerd := corev1.Container{Name: "linkerd-proxy", Image: "cr.l5d.io/linkerd/proxy"}
+	app := corev1.Container{Name: "app", Image: "nginx"}
+	istioStatus := corev1.ContainerStatus{Name: istio.Name, Image: istio.Image}
+	linkerdStatus := corev1.ContainerStatus{Name: linkerd.Name, Image: linkerd.Image}
+	seedDataPlanePod(t, db, "partial", "cluster-1", "partial", "bookinfo", corev1.PodSpec{Containers: []corev1.Container{app, istio, linkerd}}, corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{istioStatus, linkerdStatus}})
+	istio.RestartPolicy = &always
+	seedDataPlanePod(t, db, "native", "cluster-1", "native", "bookinfo", corev1.PodSpec{Containers: []corev1.Container{app}, InitContainers: []corev1.Container{istio, linkerd}}, corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{istioStatus, linkerdStatus}})
+	seedDataPlanePod(t, db, "other-cluster", "cluster-2", "other", "bookinfo", corev1.PodSpec{Containers: []corev1.Container{istio}}, corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{istioStatus}})
+	// Identity in unrelated fields cannot classify a workload as an Istio proxy.
+	seedDataPlanePod(t, db, "decoy", "cluster-1", "decoy", "bookinfo", corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "istio-proxy-app"}, linkerd}}, corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "different", Image: "istio-proxy-app"}, linkerdStatus}})
+	provider := &mockPersister{dbHandler: db}
+	selectors := []model.MeshType{model.MeshTypeIstio, model.MeshTypeAllMesh}
+	direct, err := model.GetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	batch, err := model.BatchGetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	for name, planes := range map[string][]*model.DataPlane{"direct": direct, "batch": batch["cluster-1"]} {
+		t.Run(name, func(t *testing.T) {
+			require.Len(t, planes, 2)
+			for _, plane := range planes {
+				var pods []string
+				for _, proxy := range plane.Proxies {
+					assert.Equal(t, "istio-proxy", proxy.ContainerName)
+					pods = append(pods, proxy.ControlPlaneMemberName)
+				}
+				assert.ElementsMatch(t, []string{"partial", "native"}, pods, plane.Name)
+			}
+		})
+	}
 }

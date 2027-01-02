@@ -14,9 +14,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container, bool, error) {
+func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container, []*Container, bool, error) {
 	if obj.Spec == nil || obj.Status == nil || obj.KubernetesResourceMeta == nil {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	hasIstioProxy := containsIstioProxyIdentity(obj.Spec.Attribute) && containsIstioProxyIdentity(obj.Status.Attribute)
 
@@ -25,29 +25,29 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 
 	// unmarshal resource_specs
 	if err := encoding.Unmarshal([]byte(obj.Spec.Attribute), &objspec); err != nil {
-		return nil, hasIstioProxy, err
+		return nil, nil, hasIstioProxy, err
 	}
 
 	// unmarshal resource_statuses
 	if err := encoding.Unmarshal([]byte(obj.Status.Attribute), &objstatus); err != nil {
-		return nil, hasIstioProxy, err
+		return nil, nil, hasIstioProxy, err
 	}
 
-	hasIstioProxy = hasIstioProxy || hasIstioProxyContainer(objspec.Containers, objstatus.ContainerStatuses)
-	var proxies []*Container
+	var proxies, istioInitProxies []*Container
 	podName := obj.KubernetesResourceMeta.Name
-	if len(objspec.Containers) == len(objstatus.ContainerStatuses) {
-		proxies = appendProxyContainers(proxies, podName, objspec.Containers, objstatus.ContainerStatuses)
-	}
-
-	// Native sidecars report status alongside one-shot init containers, even before app containers start.
+	proxies = appendProxyContainers(proxies, podName, objspec.Containers, objstatus.ContainerStatuses)
 	for _, container := range objspec.InitContainers {
-		if container.Name == "linkerd-proxy" && container.RestartPolicy != nil && *container.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+		if container.RestartPolicy == nil || *container.RestartPolicy != corev1.ContainerRestartPolicyAlways {
+			continue
+		}
+		if container.Name == "linkerd-proxy" {
 			proxies = appendProxyContainers(proxies, podName, []corev1.Container{container}, objstatus.InitContainerStatuses)
-			break
+		} else if hasIstioProxyContainer([]corev1.Container{container}, objstatus.InitContainerStatuses) {
+			istioInitProxies = appendProxyContainers(istioInitProxies, podName, []corev1.Container{container}, objstatus.InitContainerStatuses)
 		}
 	}
-	return proxies, hasIstioProxy, nil
+	hasIstioProxy = hasIstioProxyContainer(objspec.Containers, objstatus.ContainerStatuses) || len(istioInitProxies) > 0
+	return proxies, istioInitProxies, hasIstioProxy, nil
 }
 
 func isIstioProxyContainer(name, image string) bool {
@@ -81,9 +81,7 @@ func appendProxyContainers(proxies []*Container, podName string, containers []co
 		var container corev1.Container
 		status := statuses[i]
 		// filter based on Name/Image since the GORM query matches any container in the pod
-		if !strings.Contains(status.Name, "proxy") && !strings.Contains(status.Image, "proxy") {
-			continue
-		}
+
 		found := false
 		for j := range containers {
 			if containers[j].Name == status.Name {
@@ -92,7 +90,7 @@ func appendProxyContainers(proxies []*Container, podName string, containers []co
 				break
 			}
 		}
-		if !found {
+		if !found || (!strings.Contains(status.Name, "proxy") && !strings.Contains(status.Image, "proxy") && !strings.Contains(container.Image, "proxy")) {
 			continue
 		}
 		// Started is nil until the kubelet reports startup-probe status; treat unknown as not started.
@@ -194,18 +192,30 @@ func meshSelectorsForPod(namespace string, nsToMeshTypes map[string][]MeshType, 
 	return affectedSelectors
 }
 
-func proxiesForSelector(selector MeshType, proxies []*Container) []*Container {
-	if selector != MeshTypeIstio {
+func containsMeshType(selectors []MeshType, selector MeshType) bool {
+	for _, candidate := range selectors {
+		if candidate == selector {
+			return true
+		}
+	}
+	return false
+}
+
+func proxiesForSelector(selector MeshType, proxies, istioInitProxies []*Container, namespaceMatched bool) []*Container {
+	if selector != MeshTypeIstio && (selector != MeshTypeAllMesh || namespaceMatched) {
+		if selector == MeshTypeAllMesh {
+			return append(append([]*Container(nil), proxies...), istioInitProxies...)
+		}
 		return proxies
 	}
 
 	istioProxies := make([]*Container, 0, len(proxies))
 	for _, proxy := range proxies {
-		if proxy != nil && isIstioProxyContainer(proxy.ContainerName, proxy.Image) {
+		if proxy != nil && (isIstioProxyContainer(proxy.ContainerName, proxy.Image) || (proxy.Status != nil && isIstioProxyContainer(proxy.Status.ContainerStatusName, proxy.Status.Image))) {
 			istioProxies = append(istioProxies, proxy)
 		}
 	}
-	return istioProxies
+	return append(istioProxies, istioInitProxies...)
 }
 
 // GetDataPlaneState fetches data-plane proxy containers for the given mesh
@@ -244,7 +254,7 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 		if !cidMap[obj.ClusterID] || !meshsyncmodel.IsObject(obj) {
 			continue
 		}
-		podProxies, hasIstioProxy, err := extractProxyContainers(obj)
+		podProxies, istioInitProxies, hasIstioProxy, err := extractProxyContainers(obj)
 		if err != nil {
 			return nil, err
 		}
@@ -256,13 +266,13 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 			matchedSelectors[meshType] = true
 		}
 		for _, meshType := range affectedSelectors {
-			proxiesBySelector[meshType] = append(proxiesBySelector[meshType], proxiesForSelector(meshType, podProxies)...)
+			proxiesBySelector[meshType] = append(proxiesBySelector[meshType], proxiesForSelector(meshType, podProxies, istioInitProxies, containsMeshType(nsToMeshTypes[obj.KubernetesResourceMeta.Namespace], meshType))...)
 		}
 	}
 
 	// Emit one DataPlane entry per selector whenever at least one pod matched
 	// the mesh namespace or Istio proxy identity and cluster filter, even if no
-	// proxy containers were extracted (e.g. mismatched container/status slices).
+	// proxy containers were extracted.
 	for _, selector := range selectors {
 		if !matchedSelectors[selector] {
 			continue
@@ -347,7 +357,7 @@ func BatchGetDataPlaneStateDetailed(ctx context.Context, selectors []MeshType, p
 			if !ok {
 				continue
 			}
-			podProxies, hasIstioProxy, err := extractProxyContainers(obj)
+			podProxies, istioInitProxies, hasIstioProxy, err := extractProxyContainers(obj)
 			if err != nil {
 				affectedSelectors := meshSelectorsForPod(obj.KubernetesResourceMeta.Namespace, nsToMeshTypes, selectors, hasIstioProxy && includeIstioWorkloads)
 				for _, meshType := range affectedSelectors {
@@ -361,12 +371,12 @@ func BatchGetDataPlaneStateDetailed(ctx context.Context, selectors []MeshType, p
 			if len(affectedSelectors) == 0 {
 				continue
 			}
-			if len(podProxies) == 0 {
+			if len(podProxies) == 0 && len(istioInitProxies) == 0 {
 				continue
 			}
 			clusterBuckets := proxiesByCluster[obj.ClusterID]
 			for _, meshType := range affectedSelectors {
-				clusterBuckets[meshType] = append(clusterBuckets[meshType], proxiesForSelector(meshType, podProxies)...)
+				clusterBuckets[meshType] = append(clusterBuckets[meshType], proxiesForSelector(meshType, podProxies, istioInitProxies, containsMeshType(nsToMeshTypes[obj.KubernetesResourceMeta.Namespace], meshType))...)
 			}
 		}
 	}
