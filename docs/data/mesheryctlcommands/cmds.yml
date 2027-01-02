@@ -1897,6 +1897,33 @@ connection-meshsync:
           name: -c, --count
           description: Display the number of discovered resources only
           usage: mesheryctl connection meshsync list --count
+
+eks:
+  name: eks
+  description: Authenticate to Amazon EKS
+  usage: mesheryctl eks [command]
+  subcommands:
+    get-token:
+      name: get-token
+      description: Return a Kubernetes exec credential for a provisioned EKS cluster. Kubernetes clients such as kubectl run this command; running it by itself fails.
+      usage: mesheryctl eks get-token --region [region] --cluster-name [cluster name] --cluster-sha256 [fingerprint]
+      flags:
+        region:
+          name: --region
+          description: (required) AWS signing region
+        cluster-name:
+          name: --cluster-name
+          description: name of the regional EKS cluster. Exactly one of --cluster-name or --cluster-id is required.
+        cluster-id:
+          name: --cluster-id
+          description: ID of the local EKS cluster on AWS Outposts. Exactly one of --cluster-name or --cluster-id is required.
+        cluster-sha256:
+          name: --cluster-sha256
+          description: (required) fingerprint of the provisioned EKS cluster, as recorded in the generated kubeconfig
+        profile:
+          name: --profile
+          description: (optional) shared AWS profile
+
 event:
   name: event
   description: View the events recorded by Meshery
