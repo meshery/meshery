@@ -705,6 +705,25 @@ func TestIstioWorkloadImageTransition(t *testing.T) {
 	}
 }
 
+func TestMalformedWorkloadAttributesDoNotRouteIncidentalIstioText(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+	seedDataPlanePod(t, db, "malformed", "cluster-1", "malformed", "bookinfo", corev1.PodSpec{Containers: []corev1.Container{{Name: "linkerd-proxy", Image: "linkerd/proxy"}}}, corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "linkerd-proxy", Image: "linkerd/proxy"}}})
+	require.NoError(t, db.Model(&meshsyncmodel.KubernetesResourceSpec{}).Where("id = ?", "malformed").Update("attribute", `{"annotations":"istio-proxy",}`).Error)
+	provider := &mockPersister{dbHandler: db}
+	selectors := []model.MeshType{model.MeshTypeIstio}
+
+	direct, err := model.GetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	assert.Empty(t, direct)
+
+	batch, err := model.BatchGetDataPlaneStateDetailed(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	require.Contains(t, batch, "cluster-1")
+	assert.Empty(t, batch["cluster-1"].SelectorErrors)
+	assert.Empty(t, batch["cluster-1"].Data[0].Proxies)
+}
+
 func TestLinkerdPartialStatusPreservesExistingBehavior(t *testing.T) {
 	db := setupTestDB(t)
 	t.Cleanup(func() { _ = db.DBClose() })
