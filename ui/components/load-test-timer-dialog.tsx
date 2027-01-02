@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Box, CircularProgress, NoSsr, Typography } from '@sistent/sistent';
+import { Box, Button, CircularProgress, NoSsr, Typography } from '@sistent/sistent';
 
 const parseDuration = (value) => {
   if (!value) {
@@ -23,7 +23,13 @@ const parseDuration = (value) => {
   }
 };
 
-const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
+interface LoadTestTimerDialogProps {
+  open: boolean;
+  t?: string;
+  onClose?: () => void;
+}
+
+const LoadTestTimerDialog = ({ onClose, t, open }: LoadTestTimerDialogProps) => {
   const [dur, setDur] = useState(() => parseDuration(t));
   const [timeLeft, setTimeLeft] = useState(() => parseDuration(t));
 
@@ -31,36 +37,36 @@ const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
     setDur(parseDuration(t));
   }, [t]);
 
+  // Count down to a fixed end time and read the clock on each tick. Browsers
+  // slow timers in background tabs, so counting ticks would fall behind.
+  // performance.now() never goes back, unlike the system clock.
   useEffect(() => {
     if (!open) {
       setTimeLeft(0);
-      return;
-    }
-
-    setTimeLeft(dur);
-  }, [dur, open]);
-
-  useEffect(() => {
-    if (!open || dur <= 0) {
       return undefined;
     }
 
-    const interval = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          if (countDownComplete) {
-            countDownComplete();
-          }
-          return 0;
-        }
+    setTimeLeft(dur);
+    if (dur <= 0) {
+      return undefined;
+    }
 
-        return prev - 1;
-      });
-    }, 1000);
+    const endsAt = performance.now() + dur * 1000;
+    const update = () => {
+      const left = Math.max(0, Math.ceil((endsAt - performance.now()) / 1000));
+      setTimeLeft(left);
+      if (left === 0) {
+        clearInterval(interval);
+      }
+    };
+    const interval = setInterval(update, 1000);
+    document.addEventListener('visibilitychange', update);
 
-    return () => clearInterval(interval);
-  }, [countDownComplete, dur, open]);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [dur, open]);
 
   const formatTime = (seconds) => {
     const totalSeconds = Math.max(0, seconds);
@@ -114,6 +120,8 @@ const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
               right: 0,
               position: 'absolute',
               display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
               alignItems: 'center',
               justifyContent: 'center',
             }}
@@ -121,6 +129,11 @@ const LoadTestTimerDialog = ({ countDownComplete, t, open }) => {
             <Typography variant="h4" component="div" color="#667C89">
               {formattedTime}
             </Typography>
+            {onClose ? (
+              <Button variant="contained" onClick={onClose}>
+                Hide timer
+              </Button>
+            ) : null}
           </Box>
         </Box>
       </Box>

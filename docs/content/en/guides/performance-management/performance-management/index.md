@@ -36,7 +36,7 @@ Use this guide to measure the latency and throughput of a service with Meshery. 
 
     <a href="images/running-tests.png"><img alt="Performance Test Configuration" src="images/running-tests.png" /></a>
 
-4. Click **Save Profile** to keep the settings, then **Run Test**. The test keeps running in the background if you close the wizard.
+4. Click **Save Profile** to keep the settings, then **Run Test**. Meshery shows a countdown timer for the test. Hide the timer or close the wizard to keep working; the test keeps running in the background.
 
     <a href="images/running-tests-spinner.png"><img alt="Running a performance test" src="images/running-tests-spinner.png" /></a>
 

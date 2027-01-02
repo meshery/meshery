@@ -22,6 +22,7 @@ import { isRunnableLoadTestDuration, normalizeLoadTestPrefs } from '../../lib/lo
 import PerformanceForm from './PerformanceForm';
 import PerformanceFormActions from './PerformanceFormActions';
 import PerformanceTestResults from './PerformanceTestResults';
+import type { TimedRun } from './RunTimerModal';
 import { generatePerformanceProfile } from './performance-helpers';
 import {
   createPerformanceFormChangeHandler,
@@ -57,6 +58,8 @@ const MesheryPerformanceComponent_ = (props) => {
     contentType,
     metadata,
     closeModal,
+    onRunStart,
+    onRunEnd,
     onRunComplete,
   } = props;
   // Create individual state variables for each property
@@ -92,6 +95,7 @@ const MesheryPerformanceComponent_ = (props) => {
   );
   const eventStreamRef = useRef<EventSource | null>(null);
   const runActiveRef = useRef(false);
+  const runRef = useRef<TimedRun | null>(null);
   const runResultsRef = useRef<any[]>([]);
   const latestUrlRef = useRef(urlState);
   latestUrlRef.current = urlState;
@@ -200,6 +204,7 @@ const MesheryPerformanceComponent_ = (props) => {
       return;
     }
 
+    beginRun();
     if (!performanceProfileIDState) {
       submitProfile(({ id }) => submitLoadTest(id));
       closeModal && closeModal();
@@ -266,6 +271,7 @@ const MesheryPerformanceComponent_ = (props) => {
     return;
   };
 
+  // Only Run Test passes cb, so a failed save with cb also ends the run.
   const handleProfileUpload = (body, generateNotif, cb) => {
     if (generateNotif) updateProgress({ showProgress: true });
     savePerformanceProfile({ body: body })
@@ -281,6 +287,8 @@ const MesheryPerformanceComponent_ = (props) => {
               event_type: EVENT_TYPES.SUCCESS,
             });
           }
+        } else if (cb) {
+          endRun();
         }
       })
       .catch((err) => {
@@ -290,6 +298,7 @@ const MesheryPerformanceComponent_ = (props) => {
           message: formatApiErrorWithContext(err, 'Failed to create performance profile'),
           event_type: EVENT_TYPES.ERROR,
         });
+        if (cb) endRun();
       });
   };
 
@@ -321,9 +330,23 @@ const MesheryPerformanceComponent_ = (props) => {
       .join('&');
 
     const runURL = buildPerformanceRunUrl(id, selectedK8sContexts, params);
-    setBlockRunTest(true); // to block the button
     startEventStream(runURL);
   };
+
+  // Runs on click, before an unsaved profile is saved, so the wait has a timer too.
+  function beginRun() {
+    setBlockRunTest(true); // to block the button
+    setTimerDialogOpen(true);
+    // A host that unmounts us on submit has to show the timer itself.
+    runRef.current = { id: generateUUID(), duration: tState };
+    onRunStart?.(runRef.current);
+  }
+
+  function endRun() {
+    setBlockRunTest(false);
+    setTimerDialogOpen(false);
+    onRunEnd?.(runRef.current);
+  }
 
   function handleSuccess(result) {
     if (!runActiveRef.current || !(result?.runnerResults || result?.runner_results)) {
@@ -384,7 +407,6 @@ const MesheryPerformanceComponent_ = (props) => {
   }
 
   function handleEvents() {
-    let track = 0;
     return (e) => {
       if (!runActiveRef.current) return;
       let data;
@@ -401,11 +423,6 @@ const MesheryPerformanceComponent_ = (props) => {
       switch (data.status) {
         case 'info':
           notify({ message: data.message, event_type: EVENT_TYPES.INFO });
-          if (track === 0) {
-            setTimerDialogOpen(true);
-            // setResult({});
-            track++;
-          }
           break;
         case 'error':
           // A target can fail while other targets or contexts are still running.
@@ -519,8 +536,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
   function finalizeEventStream() {
     closeEventStream();
-    setBlockRunTest(false);
-    setTimerDialogOpen(false);
+    endRun();
   }
 
   const handleCertificateUpload = (event) => {
@@ -610,7 +626,6 @@ const MesheryPerformanceComponent_ = (props) => {
                   open={timerDialogOpenState}
                   t={tState}
                   onClose={handleTimerDialogClose}
-                  countDownComplete={handleTimerDialogClose}
                 />
               </CenterTimer>
             ) : null}
