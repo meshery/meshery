@@ -36,9 +36,10 @@ node, so they are priced only with --nodes.
 Components with no CPU, memory, or storage requests are listed as skipped and are not
 counted as free. Components with some missing resource requests are listed as
 incomplete, and their estimates omit those resources. Jobs and CronJobs are listed as
-skipped because they have no fixed monthly cost. Other unsupported component kinds are
-reported separately. The estimate does not cover autoscaling, network traffic, managed
-cloud services or discounts.
+skipped because they have no fixed monthly cost, and ignored components because Meshery
+does not deploy them. Other unsupported component kinds are reported separately. The
+estimate does not cover autoscaling, network traffic, managed cloud services or
+discounts.
 
 Missing or negative prices are errors. With --max-monthly, the command prints the
 estimate and exits 1 when the total is above that amount; otherwise it exits 0.
