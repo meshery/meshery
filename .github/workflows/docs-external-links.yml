@@ -25,9 +25,9 @@ jobs:
   check:
     if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-24.04
-    # About 30 minutes: 1325 discuss.meshery.io links at one request per
-    # second take the longest.
-    timeout-minutes: 60
+    # The link check ran for over 40 minutes on the first try: 1325
+    # discuss.meshery.io links at one request per second take the longest.
+    timeout-minutes: 120
     permissions:
       contents: read
       # Only to open, update and close the tracking issue.
