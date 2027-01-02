@@ -19,20 +19,42 @@ type DynamicFullScreenLoaderProps = {
   message?: string;
 };
 
-// Track active references per Loader instance so overlapping/nested mounts
-// (e.g. _app.tsx, AbilityProvider, NavigatorExtension, extension page) do not
-// hide or reset the shared window.Loader while another instance is still loading.
-const activeLoaderCounts = new WeakMap<Loader, number>();
+type LoaderEntry = {
+  message?: string;
+};
 
-const releaseLoader = (loader: Loader) => {
-  const nextCount = Math.max(0, (activeLoaderCounts.get(loader) ?? 0) - 1);
-  if (nextCount === 0) {
-    activeLoaderCounts.delete(loader);
+// Track active entries per Loader instance so overlapping/nested mounts
+// (e.g. _app.tsx, AbilityProvider, NavigatorExtension, extension page) do not
+// hide or reset the shared window.Loader while another instance is still loading,
+// and restore the remaining active loader's message when a sibling finishes.
+const activeLoaderEntries = new WeakMap<Loader, Set<LoaderEntry>>();
+
+const applyLoaderMessage = (loader: Loader, message?: string) => {
+  if (message) {
+    loader.setMessage?.(message);
+  } else {
+    loader.resetMessage?.();
+  }
+};
+
+const releaseLoader = (loader: Loader, entry: LoaderEntry) => {
+  const entries = activeLoaderEntries.get(loader);
+  if (!entries) {
     loader.resetMessage?.();
     loader.hide?.();
     return;
   }
-  activeLoaderCounts.set(loader, nextCount);
+
+  entries.delete(entry);
+  if (entries.size === 0) {
+    activeLoaderEntries.delete(loader);
+    loader.resetMessage?.();
+    loader.hide?.();
+    return;
+  }
+
+  const remaining = Array.from(entries);
+  applyLoaderMessage(loader, remaining[remaining.length - 1]?.message);
 };
 
 export const DynamicFullScreenLoader = ({
@@ -40,34 +62,52 @@ export const DynamicFullScreenLoader = ({
   isLoading,
   message,
 }: DynamicFullScreenLoaderProps) => {
+  const entryRef = useRef<LoaderEntry>({});
   const activeLoaderRef = useRef<Loader | null>(null);
 
   useEffect(() => {
     const loader = window.Loader;
-    if (!loader) return;
+    if (!loader) {
+      if (activeLoaderRef.current) {
+        const previousLoader = activeLoaderRef.current;
+        activeLoaderRef.current = null;
+        releaseLoader(previousLoader, entryRef.current);
+      }
+      return;
+    }
 
     if (isLoading) {
+      entryRef.current.message = message;
+      if (activeLoaderRef.current && activeLoaderRef.current !== loader) {
+        releaseLoader(activeLoaderRef.current, entryRef.current);
+        activeLoaderRef.current = null;
+      }
+      let entries = activeLoaderEntries.get(loader);
+      if (!entries) {
+        entries = new Set();
+        activeLoaderEntries.set(loader, entries);
+      }
       if (!activeLoaderRef.current) {
-        activeLoaderCounts.set(loader, (activeLoaderCounts.get(loader) ?? 0) + 1);
+        entries.add(entryRef.current);
         activeLoaderRef.current = loader;
       }
       loader.show?.();
-      if (message) {
-        loader.setMessage?.(message);
-      } else {
-        loader.resetMessage?.();
-      }
+      applyLoaderMessage(loader, message);
       return;
     }
 
     if (activeLoaderRef.current) {
       const activeLoader = activeLoaderRef.current;
       activeLoaderRef.current = null;
-      releaseLoader(activeLoader);
+      releaseLoader(activeLoader, entryRef.current);
+      if (activeLoader !== loader && !activeLoaderEntries.has(loader)) {
+        loader.resetMessage?.();
+        loader.hide?.();
+      }
       return;
     }
 
-    if ((activeLoaderCounts.get(loader) ?? 0) === 0) {
+    if (!activeLoaderEntries.has(loader)) {
       loader.resetMessage?.();
       loader.hide?.();
     }
@@ -80,7 +120,7 @@ export const DynamicFullScreenLoader = ({
         return;
       }
       activeLoaderRef.current = null;
-      releaseLoader(loader);
+      releaseLoader(loader, entryRef.current);
     };
   }, []);
 

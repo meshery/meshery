@@ -160,6 +160,62 @@ describe('DynamicFullScreenLoader', () => {
     expect(hide).toHaveBeenCalledTimes(1);
   });
 
+  it('restores the remaining active loader message when a concurrent loader finishes', () => {
+    const first = render(
+      <DynamicFullScreenLoader isLoading={true} message="First">
+        <div>first</div>
+      </DynamicFullScreenLoader>,
+    );
+    const second = render(
+      <DynamicFullScreenLoader isLoading={true} message="Second">
+        <div>second</div>
+      </DynamicFullScreenLoader>,
+    );
+
+    hide.mockClear();
+    setMessage.mockClear();
+    resetMessage.mockClear();
+
+    second.unmount();
+    expect(hide).not.toHaveBeenCalled();
+    expect(setMessage).toHaveBeenCalledWith('First');
+
+    first.unmount();
+    expect(resetMessage).toHaveBeenCalledTimes(1);
+    expect(hide).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases the previous loader and tracks the new loader if window.Loader is replaced while loading', () => {
+    const { rerender, unmount } = render(
+      <DynamicFullScreenLoader isLoading={true} message="Step 1">
+        <div>nope</div>
+      </DynamicFullScreenLoader>,
+    );
+
+    const nextLoader = {
+      show: vi.fn(),
+      hide: vi.fn(),
+      setMessage: vi.fn(),
+      resetMessage: vi.fn(),
+    };
+    window.Loader = nextLoader;
+
+    rerender(
+      <DynamicFullScreenLoader isLoading={true} message="Step 2">
+        <div>nope</div>
+      </DynamicFullScreenLoader>,
+    );
+
+    expect(resetMessage).toHaveBeenCalledTimes(1);
+    expect(hide).toHaveBeenCalledTimes(1);
+    expect(nextLoader.show).toHaveBeenCalledTimes(1);
+    expect(nextLoader.setMessage).toHaveBeenCalledWith('Step 2');
+
+    unmount();
+    expect(nextLoader.resetMessage).toHaveBeenCalledTimes(1);
+    expect(nextLoader.hide).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps loader visible when one of two concurrent loaders finishes, and hides when the second finishes', () => {
     const first = render(
       <DynamicFullScreenLoader isLoading={true} message="First">
