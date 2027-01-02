@@ -28,9 +28,9 @@ The images fall into two groups. Images deployed directly by the Helm charts can
 | `alpine/k8s:1.35.6` | Operator CRD update job | Runs on install and upgrade when `meshery-operator.crds.updateJob.enabled` is `true` (the default). Easy to miss; a missing copy fails the job, not the operator pod. |
 | `meshery/meshery-istio:stable-latest` | Meshery Istio adapter | Only when the adapter is enabled. The adapter charts carry the tag inside their image reference; pin the release tag you mirrored. |
 | `meshery/meshery-linkerd:stable-latest` | Meshery Linkerd adapter | Only when enabled. |
-| `meshery/meshery-consul:stable-latest` | Meshery Consul adapter | Only when enabled. |
+| `meshery/meshery-consul:edge-latest` | Meshery Consul adapter | Only when enabled. |
 | `meshery/meshery-kuma:stable-latest` | Meshery Kuma adapter | Only when enabled. |
-| `meshery/meshery-nsm:stable-latest` | Meshery NSM adapter | Only when enabled. |
+| `meshery/meshery-nsm:edge-latest` | Meshery NSM adapter | Only when enabled. |
 | `meshery/meshery-traefik-mesh:stable-latest` | Meshery Traefik Mesh adapter | Only when enabled. |
 | `meshery/meshery-cilium:stable-latest` | Meshery Cilium adapter | Only when enabled. |
 
@@ -106,7 +106,7 @@ Transfer the resulting `meshery-<chart-version>.tgz` into the air-gapped environ
 
 ## Point values.yaml at Your Registry
 
-Create `air-gapped-values.yaml`. Two defaults must change for every component: the image reference must name your registry, and the pull policy must be `IfNotPresent`. The chart defaults for Meshery Server and the adapters use the moving `stable-latest` tag with pull policy `Always`, which an offline cluster can neither resolve nor rely on.
+Create `air-gapped-values.yaml`. Two defaults must change for every component: the image reference must name your registry, and the pull policy must be `IfNotPresent`. The chart defaults for Meshery Server and the adapters use moving tags (`stable-latest`, or `edge-latest` for `meshery-consul` and `meshery-nsm`) with pull policy `Always`, which an offline cluster can neither resolve nor rely on.
 
 ```yaml
 image:

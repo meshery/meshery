@@ -35,6 +35,7 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
 	pkgconstants "github.com/meshery/meshery/mesheryctl/pkg/constants"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshery/server/models"
 
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/spf13/cobra"
@@ -365,8 +366,9 @@ func buildAllowedDockerServices(currCtx *config.Context, mesheryImageVersion, ca
 		}
 		service := utils.Services[component]
 
+		channel := models.AdapterImageChannel(component, currCtx.GetChannel())
 		repo := imageRepository(service.Image)
-		service.Image = fmt.Sprintf("%s:%s-%s", repo, currCtx.GetChannel(), "latest")
+		service.Image = fmt.Sprintf("%s:%s-%s", repo, channel, "latest")
 		utils.Services[component] = service
 		allowedServices[component] = utils.Services[component]
 

@@ -5,7 +5,7 @@
 replicaCount: 1
 
 image:
-  repository: meshery/meshery-nsm:stable-latest
+  repository: meshery/meshery-nsm:edge-latest
   pullPolicy: Always
 
 ports:

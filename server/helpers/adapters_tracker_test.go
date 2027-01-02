@@ -684,6 +684,77 @@ func TestDeployAdapterDockerNetworks(t *testing.T) {
 	}
 }
 
+func TestDeployAdapterDockerImageTag(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		adapter   models.Adapter
+		wantImage string
+		wantTag   string
+	}{
+		{"consul", models.Consul, "meshery/meshery-consul", "edge-latest"},
+		{"nsm", models.NSM, "meshery/meshery-nsm", "edge-latest"},
+		{"istio", models.Istio, "meshery/meshery-istio", "stable-latest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var pulledFromImage, pulledTag, createdImage string
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var writeErr error
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/_ping":
+					w.Header().Set("API-Version", "1.47")
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					_, writeErr = fmt.Fprint(w, `[{"Image":"meshery/meshery:stable","NetworkSettings":{"Networks":{"mesh":{}}}}]`)
+				case strings.HasSuffix(r.URL.Path, "/images/create"):
+					pulledFromImage = r.URL.Query().Get("fromImage")
+					pulledTag = r.URL.Query().Get("tag")
+					_, writeErr = fmt.Fprint(w, "{}")
+				case strings.HasSuffix(r.URL.Path, "/networks"):
+					_, writeErr = fmt.Fprint(w, `[{"Name":"mesh","Id":"network-id"}]`)
+				case strings.HasSuffix(r.URL.Path, "/containers/create"):
+					var cfg struct {
+						Image string `json:"Image"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+						t.Errorf("decoding container create body: %v", err)
+					}
+					createdImage = cfg.Image
+					w.WriteHeader(http.StatusCreated)
+					_, writeErr = fmt.Fprint(w, `{"Id":"adapter-id"}`)
+				case strings.HasSuffix(r.URL.Path, "/networks/network-id/connect"):
+					_, writeErr = fmt.Fprint(w, "{}")
+				case strings.HasSuffix(r.URL.Path, "/containers/adapter-id/start"):
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					t.Errorf("unexpected Docker request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+				if writeErr != nil {
+					t.Errorf("writing Docker response for %s: %v", r.URL.Path, writeErr)
+				}
+			}))
+			defer daemon.Close()
+			t.Setenv("DOCKER_HOST", "tcp://"+daemon.Listener.Addr().String())
+			t.Setenv("DOCKER_TLS_VERIFY", "")
+			t.Setenv("DOCKER_CERT_PATH", "")
+			t.Setenv("DOCKER_API_VERSION", "1.47")
+
+			tracker := NewAdaptersTracker(nil)
+			if err := tracker.deployAdapter(context.Background(), tc.adapter, "docker"); err != nil {
+				t.Fatalf("deployAdapter(%s) error = %v", tc.adapter.Name, err)
+			}
+			wantFromImage := "docker.io/" + tc.wantImage
+			wantRef := tc.wantImage + ":" + tc.wantTag
+			if pulledFromImage != wantFromImage || pulledTag != tc.wantTag {
+				t.Errorf("pulled image = %q tag = %q, want %q tag %q", pulledFromImage, pulledTag, wantFromImage, tc.wantTag)
+			}
+			if createdImage != wantRef {
+				t.Errorf("created container image = %q, want %q", createdImage, wantRef)
+			}
+		})
+	}
+}
+
 const (
 	installedChart = "v1.0.1"
 	newerChart     = "v1.0.2"
