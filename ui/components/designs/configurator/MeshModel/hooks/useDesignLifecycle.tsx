@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as jsYaml from 'js-yaml';
 import { useNotification } from '../../../../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../../../lib/event-types';
-import { formatApiError } from '@/utils/helpers/meshkitError';
+import { formatApiError, formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 import { useGuardedDesignSave } from '@/utils/hooks/useGuardedDesignSave';
 import {
   useUpdatePatternFileMutation,
@@ -143,9 +143,8 @@ export default function useDesignLifecycle() {
       })
       .catch((err) => {
         notify({
-          message: `failed to save design file`,
+          message: formatApiErrorWithContext(err, 'failed to save design file'),
           event_type: EVENT_TYPES.ERROR,
-          details: err.toString(),
         });
       });
   }
@@ -191,9 +190,8 @@ export default function useDesignLifecycle() {
       });
     } catch (err) {
       return notify({
-        message: `failed to delete design file`,
+        message: formatApiErrorWithContext(err, 'failed to delete design file'),
         event_type: EVENT_TYPES.ERROR,
-        details: err.toString(),
       });
     }
   }
@@ -211,9 +209,8 @@ export default function useDesignLifecycle() {
       setDesignJson(jsYaml.load(data.patternFile));
     } catch (err) {
       notify({
-        message: `failed to load design file`,
+        message: formatApiErrorWithContext(err, 'failed to load design file'),
         event_type: EVENT_TYPES.ERROR,
-        details: err.toString(),
       });
     }
   };
