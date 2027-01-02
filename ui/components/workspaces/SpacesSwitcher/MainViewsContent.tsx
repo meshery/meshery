@@ -237,11 +237,17 @@ const MainViewsContent = ({
                   }}
                   canChangeVisibility={canChangeVisibility}
                   onVisibilityChange={async (value, selectedItem) => {
-                    await handleUpdateViewVisibility({
+                    const { error } = await handleUpdateViewVisibility({
                       value: value,
                       selectedResource: selectedItem,
                       updateView: updateView,
                     });
+                    if (error) {
+                      notify({
+                        message: `Error while updating the visibility of "${selectedItem.name || 'this view'}": ${error}`,
+                        event_type: EVENT_TYPES.ERROR,
+                      });
+                    }
                     refetch();
                   }}
                   MenuComponent={
