@@ -225,33 +225,23 @@ export function useMeshModelComponents({ groupVersions = true } = {}) {
       if (!meshmodelComponents[modelName]) {
         const modelData = await getComponentFromModelApi(modelName);
 
-        setMeshModelComponents(
-          Object.assign(
-            { ...meshmodelComponents },
-            {
-              [modelName]: getProcessedComponentsData(modelData.components),
-            },
-          ),
-        );
+        setMeshModelComponents((previous) => ({
+          ...previous,
+          [modelName]: getProcessedComponentsData(modelData.components),
+        }));
       }
       return;
     }
 
     if (
       !meshmodelComponents[modelName] ||
-      !convertToArray(meshmodelComponents[modelName])?.find(
-        (model) => model.model.version === version,
-      )
+      !convertToArray(meshmodelComponents[modelName])?.find((model) => model.version === version)
     ) {
       const modelData = await getVersionedComponentFromModel(modelName, version);
-      setMeshModelComponents(
-        Object.assign(
-          { ...meshmodelComponents },
-          {
-            [modelName]: getProcessedComponentsData(modelData.components),
-          },
-        ),
-      );
+      setMeshModelComponents((previous) => ({
+        ...previous,
+        [modelName]: getProcessedComponentsData(modelData.components),
+      }));
     }
   }
 
