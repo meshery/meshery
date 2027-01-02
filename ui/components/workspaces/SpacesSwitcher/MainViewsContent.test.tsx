@@ -69,14 +69,14 @@ import MainViewsContent from './MainViewsContent';
 describe('MainViewsContent visibility change', () => {
   const refetch = vi.fn();
 
-  const makePrivate = async () => {
+  const makePrivate = async (name: string | undefined = 'Production') => {
     render(
       <MainViewsContent
         page={0}
         setPage={vi.fn()}
         isLoading={false}
         isFetching={false}
-        views={[{ id: 'v1', name: 'Production', userId: 'user-1', visibility: 'public' }]}
+        views={[{ id: 'v1', name, userId: 'user-1', visibility: 'public' }]}
         hasMore={false}
         totalCount={1}
         workspace={undefined}
@@ -99,6 +99,16 @@ describe('MainViewsContent visibility change', () => {
       message: 'Error while updating the visibility of "Production": not allowed',
       event_type: expect.objectContaining({ type: 'error' }),
     });
+  });
+
+  it('names no view in the error when the view has no name', async () => {
+    updateView.mockResolvedValue({ error: { status: 403, data: { error: 'not allowed' } } });
+    await makePrivate('');
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Error while updating the visibility of "this view": not allowed',
+      }),
+    );
   });
 
   it('shows no error when the change succeeds', async () => {

@@ -244,7 +244,7 @@ const MainViewsContent = ({
                     });
                     if (error) {
                       notify({
-                        message: `Error while updating the visibility of "${selectedItem.name}": ${error}`,
+                        message: `Error while updating the visibility of "${selectedItem.name || 'this view'}": ${error}`,
                         event_type: EVENT_TYPES.ERROR,
                       });
                     }

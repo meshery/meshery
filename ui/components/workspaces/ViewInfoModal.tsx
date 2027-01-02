@@ -280,7 +280,7 @@ const ViewVisibilityMenu: FC<{ view: ViewLike; onUpdated?: () => void }> = ({
         });
         if (error) {
           notify({
-            message: `Error while updating the visibility of "${view?.name}": ${error}`,
+            message: `Error while updating the visibility of "${view?.name || 'this view'}": ${error}`,
             event_type: EVENT_TYPES.ERROR,
           });
         }

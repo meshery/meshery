@@ -321,6 +321,22 @@ describe('ViewInfoModal_', () => {
     });
   });
 
+  it('names no view in the visibility error when the view has no name', async () => {
+    const user = userEvent.setup();
+    mockViewQuery = { ...mockViewQuery, data: { ...mockViewQuery.data, name: undefined } };
+    mockUpdateView.mockResolvedValueOnce({
+      error: { status: 403, data: { error: 'not allowed' } },
+    });
+
+    render(<ViewInfoModal_ {...baseProps} />);
+    await user.click(screen.getByTestId('visibility-menu'));
+
+    expect(notify).toHaveBeenCalledWith({
+      message: 'Error while updating the visibility of "this view": not allowed',
+      event_type: 'error',
+    });
+  });
+
   it('disables copy link when view does not exist', () => {
     mockViewQuery = { ...mockViewQuery, data: undefined };
     render(<ViewInfoModal_ {...baseProps} />);
