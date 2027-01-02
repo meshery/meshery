@@ -1042,3 +1042,125 @@ users:
 		}
 	})
 }
+
+func TestReadK8sConfigFromBody_BoundedUpload(t *testing.T) {
+	multipartOverhead := func(t *testing.T) int {
+		t.Helper()
+		var probe bytes.Buffer
+		w := multipart.NewWriter(&probe)
+		part, err := w.CreateFormFile("k8sfile", "kubeconfig")
+		if err != nil {
+			t.Fatalf("create form file: %v", err)
+		}
+		_, _ = part.Write(nil)
+		_ = w.Close()
+		return probe.Len()
+	}
+
+	t.Run("accepts upload at exact body limit", func(t *testing.T) {
+		overhead := multipartOverhead(t)
+		payload := bytes.Repeat([]byte("a"), maxK8sConfigPayloadSize-overhead)
+		req := uploadKubeconfigRequest(t, "/api/system/kubernetes", payload)
+		if req.ContentLength != maxK8sConfigPayloadSize {
+			t.Fatalf("content length = %d, want %d", req.ContentLength, maxK8sConfigPayloadSize)
+		}
+		rec := httptest.NewRecorder()
+		got, status, err := readK8sConfigFromBody(rec, req)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, want %d", status, http.StatusOK)
+		}
+		if !bytes.Equal(*got, payload) {
+			t.Fatalf("payload mismatch: got %d bytes, want %d bytes", len(*got), len(payload))
+		}
+	})
+
+	t.Run("rejects upload exceeding body limit with 413", func(t *testing.T) {
+		overhead := multipartOverhead(t)
+		payload := bytes.Repeat([]byte("a"), maxK8sConfigPayloadSize-overhead+1)
+		req := uploadKubeconfigRequest(t, "/api/system/kubernetes", payload)
+		rec := httptest.NewRecorder()
+		_, status, err := readK8sConfigFromBody(rec, req)
+		if err == nil {
+			t.Fatal("expected error for oversized upload, got nil")
+		}
+		if status != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want %d", status, http.StatusRequestEntityTooLarge)
+		}
+		if meshkiterrors.GetCode(err) != ErrReadConfigCode {
+			t.Fatalf("error code = %s, want %s", meshkiterrors.GetCode(err), ErrReadConfigCode)
+		}
+	})
+
+	t.Run("rejects non-multipart request with 400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/system/kubernetes", strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		_, status, err := readK8sConfigFromBody(rec, req)
+		if err == nil {
+			t.Fatal("expected error for non-multipart request, got nil")
+		}
+		if status != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d", status, http.StatusBadRequest)
+		}
+		if meshkiterrors.GetCode(err) != ErrFormFileCode {
+			t.Fatalf("error code = %s, want %s", meshkiterrors.GetCode(err), ErrFormFileCode)
+		}
+	})
+}
+
+func TestK8sConfigUploadHandlers_BoundedRequestBody(t *testing.T) {
+	endpoints := map[string]func(h *Handler, rec *httptest.ResponseRecorder, req *http.Request, u *models.User, p models.Provider){
+		"/api/system/kubernetes": func(h *Handler, rec *httptest.ResponseRecorder, req *http.Request, u *models.User, p models.Provider) {
+			h.K8SConfigHandler(rec, req, nil, u, p)
+		},
+		"/api/system/kubernetes/contexts": func(h *Handler, rec *httptest.ResponseRecorder, req *http.Request, u *models.User, p models.Provider) {
+			h.GetContextsFromK8SConfig(rec, req, nil, u, p)
+		},
+		"/api/system/kubernetes/register": func(h *Handler, rec *httptest.ResponseRecorder, req *http.Request, u *models.User, p models.Provider) {
+			h.K8sRegistrationHandler(rec, req, nil, u, p)
+		},
+	}
+
+	oversized := bytes.Repeat([]byte("a"), maxK8sConfigPayloadSize+1)
+	for target, call := range endpoints {
+		t.Run(target+" oversized returns 413", func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+			provider := &mockK8sConfigProvider{}
+			req := uploadKubeconfigRequest(t, target, oversized)
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "token"))
+			rec := httptest.NewRecorder()
+
+			call(h, rec, req, authUser, provider)
+
+			if rec.Code != http.StatusRequestEntityTooLarge {
+				t.Fatalf("status = %d, want 413; body: %s", rec.Code, rec.Body.String())
+			}
+			if decodeErrorBody(t, rec.Body.Bytes()).Code != ErrReadConfigCode {
+				t.Fatalf("unexpected error code in %s", rec.Body.String())
+			}
+		})
+
+		t.Run(target+" non-multipart returns 400", func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
+			provider := &mockK8sConfigProvider{}
+			req := httptest.NewRequest(http.MethodPost, target, strings.NewReader("{}"))
+			req.Header.Set("Content-Type", "application/json")
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "token"))
+			rec := httptest.NewRecorder()
+
+			call(h, rec, req, authUser, provider)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400; body: %s", rec.Code, rec.Body.String())
+			}
+			if decodeErrorBody(t, rec.Body.Bytes()).Code != ErrFormFileCode {
+				t.Fatalf("unexpected error code in %s", rec.Body.String())
+			}
+		})
+	}
+}
