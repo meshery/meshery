@@ -1,6 +1,6 @@
-# Checks internal links only. Run it from docs/ with: make check-links
+# Checks internal links and their #anchors only. Run it from docs/ with: make check-links
 CheckExternal: false
-CheckInternalHash: false
+CheckInternalHash: true
 CheckMailto: false
 CheckTel: false
 CheckDoctype: false
