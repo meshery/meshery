@@ -32,7 +32,7 @@ Meshery learns about Connections two ways. **Managed** Connections (for example,
 1. Open the **Connections** page in Meshery (**Lifecycle → Connections**).
 2. Click **Create Connection**.
 
-The wizard opens as a modal. The set of Connection kinds you can create is driven by the [connection definitions]({{< ref "project/contributing/models/connections" >}}) registered in your Meshery Server's [Registry]({{< ref "concepts/logical/registry.md" >}}). Out of the box this includes **Kubernetes**, **Grafana**, **Prometheus**, **Artifact Hub**, and **GitHub**; your deployment may offer more. Because the list is registry-driven, the wizard surfaces each kind - its name, description, icon, and its Configure and Credential fields - straight from the definition, so no kind is hard-coded into the UI. If a kind you need is missing, a contributor can add it - see [Contributing a Connection]({{< ref "project/contributing/models/connections" >}}).
+The wizard opens as a modal. The set of Connection kinds you can create is driven by the [connection definitions]({{< ref "project/contributing/models/connections" >}}) registered in your Meshery Server's [Registry]({{< ref "concepts/logical/registry.md" >}}). Out of the box this includes **Kubernetes**, **Grafana**, **Prometheus**, **Artifact Hub**, **GitHub**, and **Helm Repository**; your deployment may offer more. Because the list is registry-driven, the wizard surfaces each kind - its name, description, icon, and its Configure and Credential fields - straight from the definition, so no kind is hard-coded into the UI. If a kind you need is missing, a contributor can add it - see [Contributing a Connection]({{< ref "project/contributing/models/connections" >}}).
 
 ## Creating a Connection
 
@@ -108,7 +108,16 @@ Register a [GitHub](https://github.com) repository to generate models and compon
 - **Configure Connection.** Supply the **Repository URL** Meshery reads from (for example `https://github.com/meshery/meshery`); GitHub Enterprise Server URLs are accepted. Optionally set a **Branch** or tag (leave empty for the repository's default branch) and a friendly **Connection Name**.
 - **Associate Credential.** Provide an **Access Token** (a personal access token or GitHub App installation token). It is required for private repositories; for public repositories it is optional and raises the API rate limit.
 
-Meshery does not probe either kind when it connects, so a source moves to **Connected** whether or not you skip credential verification. Once connected, a source's packages or manifests become available for [model and component generation]({{< ref "guides/configuration-management/importing-models/index.md" >}}).
+### Helm Repository
+
+Register a [Helm](https://helm.sh) chart repository to verify that Meshery can reach it and discover the charts it publishes.
+
+- **Configure Connection.** Supply the repository's base **URL** (for example, `https://charts.example.com`) and an optional **Connection Name**. Meshery requests the repository's `index.yaml`; the URL must use HTTP or HTTPS.
+- **Associate Credential.** Leave the credential empty for a public repository. For an authenticated repository, provide `username:password` for Basic authentication or a bearer token.
+
+When a Helm Repository connection is checked, Meshery parses `index.yaml`, discovers its sorted chart names, and moves the connection to **Connected** when the check succeeds. An unreachable repository, an unsuccessful HTTP response, an invalid index, or an index without an `entries` field leaves the connection unconnected. The index is limited to 16 MiB.
+
+Artifact Hub and GitHub connections do not probe their source when they connect, so those sources move to **Connected** whether or not you skip credential verification. Once connected, their packages or manifests become available for [model and component generation]({{< ref "guides/configuration-management/importing-models/index.md" >}}).
 
 ## Updating a Connection
 

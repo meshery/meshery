@@ -64,6 +64,11 @@ type GrafanaCred struct {
 	APIKeyOrBasicAuth string `json:"secret,omitempty"`
 }
 
+type HelmConn struct {
+	URL  string `json:"url,omitempty"`
+	Name string `json:"name,omitempty"`
+}
+
 type Connection = schemasConnection.Connection
 
 var validConnectionStatusToManage = []ConnectionStatus{

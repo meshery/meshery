@@ -85,7 +85,7 @@ func TestGetMachineCoversEveryDefinitionKind(t *testing.T) {
 		t.Fatalf("logger.New() error = %v", err)
 	}
 
-	for _, kind := range []string{"kubernetes", "grafana", "prometheus", "github", "artifacthub", "some-future-kind"} {
+	for _, kind := range []string{"kubernetes", "grafana", "helm", "prometheus", "github", "artifacthub", "some-future-kind"} {
 		t.Run(kind, func(t *testing.T) {
 			mch, err := getMachine(machines.DISCOVERED, kind, connID, userID, log, nil)
 			if err != nil {
