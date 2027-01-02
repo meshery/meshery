@@ -55,6 +55,7 @@ func TestCommandsRejectUnsupportedPlatform(t *testing.T) {
 		"stop":   stopCmd,
 		"status": statusCmd,
 		"logs":   logsCmd,
+		"update": updateCmd,
 	} {
 		t.Run(name, func(t *testing.T) {
 			buf := utils.SetupMeshkitLoggerTesting(t, false)
@@ -68,6 +69,30 @@ func TestCommandsRejectUnsupportedPlatform(t *testing.T) {
 			assert.NotContains(t, buf.String(), "not running")
 		})
 	}
+}
+
+// system update checks the platform before it asks to replace a pinned version.
+//
+// This test changes the global viper instance and package-level flags, so it
+// must not run in parallel with other tests.
+func TestUpdateRejectsUnsupportedPlatformBeforePinnedVersion(t *testing.T) {
+	oldCurrentContext, oldContexts := viper.Get("current-context"), viper.Get("contexts")
+	oldTemp, oldSilent, oldLogger := tempContext, utils.SilentFlag, utils.Log
+	t.Cleanup(func() {
+		viper.Set("current-context", oldCurrentContext)
+		viper.Set("contexts", oldContexts)
+		tempContext, utils.SilentFlag, utils.Log = oldTemp, oldSilent, oldLogger
+	})
+	viper.Set("current-context", "test")
+	viper.Set("contexts", map[string]any{"test": map[string]string{"platform": "podman", "version": "v1.0.0"}})
+	tempContext, utils.SilentFlag = "", true
+
+	buf := utils.SetupMeshkitLoggerTesting(t, false)
+	err := updateCmd.RunE(&cobra.Command{}, nil)
+	require.Error(t, err)
+	assert.Equal(t, ErrUnsupportedPlatformCode, meshkiterrors.GetCode(err))
+	assert.NotContains(t, buf.String(), "pinned version")
+	assert.NotContains(t, buf.String(), "up-to-date")
 }
 
 // system stop --reset and --force are not a way out of an unsupported platform:

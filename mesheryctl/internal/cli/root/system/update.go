@@ -90,6 +90,10 @@ mesheryctl system update --skip-reset
 		if err != nil {
 			return err
 		}
+		// An unsupported platform would otherwise be reported as up-to-date.
+		if err = validatePlatform(currCtx.GetPlatform()); err != nil {
+			return err
+		}
 		err = currCtx.ValidateVersion()
 		if err != nil {
 			return err
