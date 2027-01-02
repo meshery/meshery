@@ -6,15 +6,33 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 let isMobile = false;
 
 vi.mock('@sistent/sistent', () => {
-  const styled = (_Component: any) => (_factory?: any) => {
-    const Styled = ({ children, ...props }: any) => <div {...props}>{children}</div>;
+  const styled = (Component: any) => (_factory?: any) => {
+    const Styled = ({ children, ...props }: any) =>
+      typeof Component === 'string' ? (
+        React.createElement(Component, props, children)
+      ) : (
+        <Component {...props}>{children}</Component>
+      );
     Styled.displayName = 'StyledMock';
     return Styled;
   };
   return {
     DARK_BLUE_GRAY: '#243a44',
-    IconButton: ({ children, onClick, disabled }: any) => (
-      <button onClick={onClick} disabled={disabled}>
+    IconButton: ({
+      children,
+      onClick,
+      disabled,
+      'aria-label': ariaLabel,
+      'aria-expanded': ariaExpanded,
+      'aria-haspopup': ariaHaspopup,
+    }: any) => (
+      <button
+        onClick={onClick}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-expanded={ariaExpanded}
+        aria-haspopup={ariaHaspopup}
+      >
         {children}
       </button>
     ),
@@ -24,8 +42,14 @@ vi.mock('@sistent/sistent', () => {
     ),
     styled,
     Menu: ({ children, open }: any) => (open ? <div data-testid="menu">{children}</div> : null),
-    MenuItem: ({ children, onClick, disabled }: any) => (
-      <button onClick={onClick} disabled={disabled} data-testid="menu-item">
+    MenuItem: ({ children, onClick, disabled, 'aria-label': ariaLabel }: any) => (
+      <button
+        role="menuitem"
+        onClick={onClick}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        data-testid="menu-item"
+      >
         {children}
       </button>
     ),
@@ -68,24 +92,79 @@ describe('MenuComponent', () => {
     expect(screen.queryByTestId('more-vert')).not.toBeInTheDocument();
   });
 
-  it('invokes the handler when a direct icon is clicked', async () => {
+  it('renders accessible labels on direct icon buttons in desktop mode', () => {
+    isMobile = false;
+    render(<MenuComponent options={baseOptions} />);
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+  });
+
+  it('invokes the handler and stops propagation when a direct icon is clicked', async () => {
     isMobile = false;
     const editHandler = vi.fn();
+    const parentClick = vi.fn();
     const options = [{ title: 'Edit', icon: <svg />, handler: editHandler }];
-    render(<MenuComponent options={options} />);
+    render(
+      <div onClick={parentClick}>
+        <MenuComponent options={options} />
+      </div>,
+    );
 
-    await userEvent.setup().click(screen.getByRole('button'));
-    expect(editHandler).toHaveBeenCalled();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Edit' }));
+    expect(editHandler).toHaveBeenCalledTimes(1);
+    expect(parentClick).not.toHaveBeenCalled();
   });
 
   it('disables a direct icon button when option.disabled is true', () => {
     isMobile = false;
     render(<MenuComponent options={baseOptions} />);
 
-    const buttons = screen.getAllByRole('button');
-    // Edit is enabled, Delete is disabled
-    expect(buttons[0]).not.toBeDisabled();
-    expect(buttons[1]).toBeDisabled();
+    // Edit is enabled, Delete is disabled, both discoverable by accessible name
+    expect(screen.getByRole('button', { name: 'Edit' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+  });
+
+  it('renders an accessible, keyboard-activatable overflow trigger on mobile viewports', async () => {
+    isMobile = true;
+    const user = userEvent.setup();
+    const parentClick = vi.fn();
+    render(
+      <div onClick={parentClick}>
+        <MenuComponent options={baseOptions} />
+      </div>,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Quick Actions' });
+    expect(trigger.tagName).toBe('BUTTON');
+    expect(trigger.tabIndex).toBe(0);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
+    expect(screen.queryByTestId('menu')).not.toBeInTheDocument();
+
+    trigger.focus();
+    await user.keyboard('{Enter}');
+
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('menu')).toBeInTheDocument();
+    expect(parentClick).not.toHaveBeenCalled();
+    expect(screen.getByRole('menuitem', { name: 'Edit' })).toBeEnabled();
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeDisabled();
+  });
+
+  it('opens the mobile overflow menu with Space key', async () => {
+    isMobile = true;
+    const user = userEvent.setup();
+    const editHandler = vi.fn();
+    const options = [{ title: 'Edit', icon: <svg />, handler: editHandler }];
+    render(<MenuComponent options={options} />);
+
+    const trigger = screen.getByRole('button', { name: 'Quick Actions' });
+    trigger.focus();
+    await user.keyboard(' ');
+
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('menu')).toBeInTheDocument();
+    expect(editHandler).not.toHaveBeenCalled();
   });
 
   it('renders a more-vert dropdown on mobile viewports', async () => {
