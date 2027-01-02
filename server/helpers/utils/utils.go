@@ -450,7 +450,22 @@ func ConvertToJSONCompatible(data interface{}) interface{} {
 	case map[interface{}]interface{}:
 		m := make(map[string]interface{})
 		for key, value := range v {
-			if s, ok := key.(string); ok { m[s] = ConvertToJSONCompatible(value) } else if k := fmt.Sprint(key); true { if _, exists := m[k]; !exists { m[k] = ConvertToJSONCompatible(value) } }
+			// String keys win collisions with non-string keys that stringify to the
+			// same name, regardless of map iteration order.
+			if s, ok := key.(string); ok {
+				m[s] = ConvertToJSONCompatible(value)
+			} else {
+				k := fmt.Sprint(key)
+				if _, exists := m[k]; !exists {
+					m[k] = ConvertToJSONCompatible(value)
+				}
+			}
+		}
+		return m
+	case map[string]interface{}:
+		m := make(map[string]interface{}, len(v))
+		for key, value := range v {
+			m[key] = ConvertToJSONCompatible(value)
 		}
 		return m
 	case []interface{}:
