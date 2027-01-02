@@ -70,6 +70,8 @@ Expand a component to see the API version Meshery uses for its schema and saves 
 
 Expand a component's form and fill in its fields. Each form is generated from the component's schema, so it marks required fields and shows nested properties you can expand. As you fill in a form, the configurator adds the component to the design and updates the YAML.
 
+To remove a component you just added, click the **Delete component** icon in the **Settings** bar before you close its form. The configurator removes the component from the YAML and closes the form. If you have already closed the form, or the component was in the design when you opened it, remove it in the YAML editor instead.
+
 Use these values to build the same workload as the downloaded manifest in the **mesheryctl** tab:
 
 | Component | Fields to set |

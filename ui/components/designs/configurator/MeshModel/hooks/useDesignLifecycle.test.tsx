@@ -87,3 +87,48 @@ it('saves only the resolved API version from a registry comparison in JSON and Y
     expect(output).not.toMatch(/v1alpha3|versionsFor|stability|availableVersions/);
   }
 });
+
+describe('useDesignLifecycle onDelete', () => {
+  function designWithTwoComponents() {
+    const { result } = renderHook(() => useDesignLifecycle());
+    for (const id of ['ref-1', 'ref-2']) {
+      act(() => {
+        result.current.onSettingsChange(definition(), { current: { referKey: id } })({ name: id });
+      });
+    }
+    return result;
+  }
+
+  it('removes only the matching component from the design and its YAML', () => {
+    const result = designWithTwoComponents();
+
+    act(() => result.current.onDelete('ref-1'));
+
+    expect(result.current.designJson.components.map(({ id }) => id)).toEqual(['ref-2']);
+    expect(result.current.designYaml).not.toContain('ref-1');
+    expect(result.current.designYaml).toContain('ref-2');
+  });
+
+  it('leaves the design untouched when no component matches', () => {
+    const result = designWithTwoComponents();
+    const before = result.current.designJson;
+
+    act(() => result.current.onDelete('unknown'));
+
+    expect(result.current.designJson).toBe(before);
+  });
+
+  it.each(['name: web', 'components: web', 'components: [null]'])(
+    'leaves a design typed as "%s" untouched',
+    (yamlData) => {
+      const { result } = renderHook(() => useDesignLifecycle());
+      act(() => result.current.updateDesignData({ yamlData }));
+      const before = result.current.designJson;
+
+      act(() => result.current.onDelete('ref-1'));
+
+      expect(result.current.designJson).toBe(before);
+      expect(result.current.designYaml).toBe(yamlData);
+    },
+  );
+});
