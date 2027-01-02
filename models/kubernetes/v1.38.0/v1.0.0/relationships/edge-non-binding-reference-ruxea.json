@@ -50,6 +50,11 @@
                   "configuration",
                   "involvedObject",
                   "name"
+                ],
+                [
+                  "configuration",
+                  "involvedObject",
+                  "kind"
                 ]
               ],
               "patchStrategy": "replace"
@@ -79,6 +84,10 @@
                   "configuration",
                   "metadata",
                   "name"
+                ],
+                [
+                  "component",
+                  "kind"
                 ]
               ],
               "patchStrategy": "replace"
