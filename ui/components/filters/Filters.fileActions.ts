@@ -215,6 +215,10 @@ export function createHandleImportFilter({
     let requestBody: any = null;
     switch (uploadType) {
       case 'File Upload':
+        if (!filterFile) {
+          handleError(ACTION_TYPES.UPLOAD_FILTERS)(new Error('No filter file selected'));
+          return;
+        }
         // The server reads the binary from `filterData.filterFile`. It still
         // accepts the legacy `filter_data` wrapper, but not an inner
         // `filter_file`, which is silently dropped (filter saved empty).

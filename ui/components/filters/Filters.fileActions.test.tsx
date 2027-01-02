@@ -441,6 +441,23 @@ describe('createHandleImportFilter', () => {
     expect(handleError).toHaveBeenCalledWith(expect.objectContaining({ name: 'UPLOAD_FILTERS' }));
     expect(errorHandler).toHaveBeenCalledWith(expect.objectContaining({ message: 'boom' }));
   });
+
+  it('reports an error and clears progress when a File Upload has no file', () => {
+    const updateFilterFile = vi.fn(() => wrap());
+    const notify = vi.fn();
+    const handler = createHandleImportFilter({
+      notify,
+      handleError: createErrorHandler({ notify }),
+      updateFilterFile,
+      getFilters: vi.fn(),
+    });
+
+    handler({ uploadType: 'File Upload', name: 'n' });
+
+    expect(updateFilterFile).not.toHaveBeenCalled();
+    expect(updateProgress).toHaveBeenLastCalledWith({ showProgress: false });
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'ERROR' }));
+  });
 });
 
 describe('createHandleUnpublishModal', () => {
