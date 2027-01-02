@@ -11,7 +11,6 @@ import {
   useTheme,
 } from '@sistent/sistent';
 import { withRouter } from 'next/router';
-import { debounce } from 'lodash';
 import { CreateButtonWrapper, BulkActionWrapper } from './styles';
 import { ToolWrapper } from '@/assets/styles/general/tool.styles';
 import AddIconCircleBorder from '../../assets/icons/AddIconCircleBorder';
@@ -79,7 +78,8 @@ const Environments = () => {
   const [actionType, setActionType] = useState('');
   const [initialData, setInitialData] = useState({});
   const [editEnvId, setEditEnvId] = useState('');
-  const [page, setPage] = useState(0);
+  const [pagination, setPagination] = useState({ page: 0, organizationId: organization?.id });
+  const page = pagination.organizationId === organization?.id ? pagination.page : 0;
   const [search, setSearch] = useState('');
   const [selectedEnvironments, setSelectedEnvironments] = useState([]);
   const [assignConnectionModal, setAssignConnectionModal] = useState(false);
@@ -273,7 +273,7 @@ const Environments = () => {
     if (previousOrganizationIdRef.current === organization?.id) return;
     previousOrganizationIdRef.current = organization?.id;
 
-    setPage(0);
+    setPagination({ page: 0, organizationId: organization?.id });
     setSelectedEnvironments([]);
     setAssignConnectionModal(false);
     setConnectionAssignEnv({});
@@ -638,7 +638,7 @@ const Environments = () => {
             <SearchBar
               onSearch={(value) => {
                 setSearch(value);
-                setPage(0);
+                setPagination({ page: 0, organizationId: organization?.id });
               }}
               placeholder="Search Environments..."
               expanded={isSearchExpanded}
@@ -692,7 +692,9 @@ const Environments = () => {
                 <Pagination
                   count={Math.ceil(environmentsData?.totalCount / pageSize)}
                   page={page + 1}
-                  onChange={debounce((_, page) => setPage(page - 1), 150)}
+                  onChange={(_, nextPage) =>
+                    setPagination({ page: nextPage - 1, organizationId: organization?.id })
+                  }
                   boundaryCount={3}
                   renderItem={(item) => (
                     <PaginationItem
