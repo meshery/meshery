@@ -205,6 +205,12 @@ func (h *Handler) SaveWorkspaceHandler(w http.ResponseWriter, req *http.Request,
 		writeMeshkitError(w, invalid, http.StatusBadRequest)
 		return
 	}
+	if workspace.OrganizationID == uuid.Nil {
+		invalid := ErrInvalidRequestObject("workspace organizationId is required")
+		h.workspaceLogError(invalid)
+		writeMeshkitError(w, invalid, http.StatusBadRequest)
+		return
+	}
 	bf, err := provider.SaveWorkspace(req, &workspace, "", false)
 	if err != nil {
 		handlerErr := ErrSaveWorkspace(err)

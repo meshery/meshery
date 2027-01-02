@@ -181,6 +181,12 @@ func (h *Handler) SaveEnvironment(w http.ResponseWriter, req *http.Request, _ *m
 		writeMeshkitError(w, invalid, http.StatusBadRequest)
 		return
 	}
+	if environment.OrgID == uuid.Nil {
+		invalid := ErrInvalidRequestObject("environment organizationId is required")
+		h.logErr(invalid)
+		writeMeshkitError(w, invalid, http.StatusBadRequest)
+		return
+	}
 	resp, err := provider.SaveEnvironment(req, &environment, "", false)
 	if err != nil {
 		handlerErr := ErrSaveEnvironment(err)

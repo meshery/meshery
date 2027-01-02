@@ -92,3 +92,62 @@ func TestEnvironmentAndWorkspaceNames(t *testing.T) {
 		}
 	}
 }
+
+// An organization ID that is not a UUID fails to decode, so the message is not
+// the missing-field one, but the provider must not be reached either.
+func TestCreateEnvironmentAndWorkspaceRejectMalformedOrganization(t *testing.T) {
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	for resource, create := range map[string]func(http.ResponseWriter, *http.Request, *models.Preference, *models.User, models.Provider){
+		"environments": h.SaveEnvironment,
+		"workspaces":   h.SaveWorkspaceHandler,
+	} {
+		spy := &nameSpyProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+		req := httptest.NewRequest(http.MethodPost, "/api/"+resource, strings.NewReader(`{"name":"prod","organizationId":"not-a-uuid"}`))
+		rec := httptest.NewRecorder()
+		create(rec, req, nil, &models.User{}, spy)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("POST %s: got %d %s, want 400", resource, rec.Code, rec.Body.String())
+		}
+		if len(spy.names) != 0 {
+			t.Errorf("POST %s reached the provider", resource)
+		}
+	}
+}
+
+// Creating an environment or a workspace without an organization must be
+// refused before it reaches the provider: the record would not show in any
+// organization's list. Every spelling the server reads is accepted.
+func TestCreateEnvironmentAndWorkspaceRequireOrganization(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	cases := []struct {
+		body    string
+		refused bool
+	}{
+		{`{"name":"prod"}`, true},
+		{`{"name":"prod","organizationId":"00000000-0000-0000-0000-000000000000"}`, true},
+		{`{"name":"prod","organizationId":"` + id + `"}`, false},
+		{`{"name":"prod","organization_id":"` + id + `"}`, false},
+	}
+	for _, resource := range []string{"environments", "workspaces"} {
+		for _, tc := range cases {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			spy := &nameSpyProvider{DefaultLocalProvider: &models.DefaultLocalProvider{}}
+			req := httptest.NewRequest(http.MethodPost, "/api/"+resource, strings.NewReader(tc.body))
+			rec := httptest.NewRecorder()
+			if resource == "environments" {
+				h.SaveEnvironment(rec, req, nil, &models.User{}, spy)
+			} else {
+				h.SaveWorkspaceHandler(rec, req, nil, &models.User{}, spy)
+			}
+
+			refused := rec.Code == http.StatusBadRequest && strings.Contains(rec.Body.String(), "organizationId is required")
+			if refused != tc.refused {
+				t.Errorf("POST %s %s: refused = %v, want %v (%d %s)", resource, tc.body, refused, tc.refused, rec.Code, rec.Body.String())
+			}
+			if reached := len(spy.names) != 0; reached == tc.refused {
+				t.Errorf("POST %s %s: reached the provider = %v", resource, tc.body, reached)
+			}
+		}
+	}
+}

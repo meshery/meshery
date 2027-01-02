@@ -9,6 +9,8 @@ import (
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/schemas/models/v1beta2/organization"
+	"github.com/meshery/schemas/models/v1beta3/environment"
+	"github.com/meshery/schemas/models/v1beta3/workspace"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -33,6 +35,58 @@ func newTestLocalProviderWithKeysDB(t *testing.T) *DefaultLocalProvider {
 		GenericPersister:      dbHandler,
 		OrganizationPersister: &OrganizationPersister{DB: dbHandler},
 		KeyPersister:          &KeyPersister{DB: dbHandler},
+	}
+}
+
+// seedOrganization stores an organization for tests that create records in one.
+func seedOrganization(t *testing.T, db *database.Handler) uuid.UUID {
+	t.Helper()
+	if err := db.AutoMigrate(&organization.Organization{}); err != nil {
+		t.Fatalf("failed to auto-migrate organizations: %v", err)
+	}
+	id := uuid.Must(uuid.NewV4())
+	if _, err := (&OrganizationPersister{DB: db}).SaveOrganization(&organization.Organization{ID: id, Name: "Test Org"}); err != nil {
+		t.Fatalf("SaveOrganization failed: %v", err)
+	}
+	return id
+}
+
+// Creating an environment or a workspace in an organization that does not exist
+// must fail with the 404-tagged error and store nothing: the record would not
+// show in any organization's list.
+func TestDefaultLocalProvider_CreateInUnknownOrgIsNotFound(t *testing.T) {
+	provider := newTestLocalProviderWithKeysDB(t)
+	db := provider.GenericPersister
+	provider.EnvironmentPersister = &EnvironmentPersister{DB: db}
+	provider.WorkspacePersister = &WorkspacePersister{DB: db}
+	known, unknown := seedOrganization(t, db), uuid.Must(uuid.NewV4())
+
+	for name, tc := range map[string]struct {
+		create func(orgID uuid.UUID) error
+		model  any
+	}{
+		"environment": {func(orgID uuid.UUID) error {
+			_, err := provider.SaveEnvironment(nil, &environment.EnvironmentPayload{Name: "prod", OrgID: orgID}, "", false)
+			return err
+		}, &environment.Environment{}},
+		"workspace": {func(orgID uuid.UUID) error {
+			_, err := provider.SaveWorkspace(nil, &workspace.WorkspacePayload{Name: "prod", OrganizationID: orgID}, "", false)
+			return err
+		}, &workspace.Workspace{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := tc.create(unknown)
+			if status := httputil.StatusForProviderError(err, http.StatusBadGateway); err == nil || status != http.StatusNotFound {
+				t.Errorf("unknown organization: status = %d, want %d (err=%v)", status, http.StatusNotFound, err)
+			}
+			if err := tc.create(known); err != nil {
+				t.Errorf("known organization: %v", err)
+			}
+			var stored int64
+			if err := db.Model(tc.model).Count(&stored).Error; err != nil || stored != 1 {
+				t.Errorf("stored records = %d, want 1 (err=%v)", stored, err)
+			}
+		})
 	}
 }
 

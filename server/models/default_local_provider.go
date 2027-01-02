@@ -631,6 +631,9 @@ func (l *DefaultLocalProvider) DeleteEnvironment(_ *http.Request, environmentID 
 
 func (l *DefaultLocalProvider) SaveEnvironment(_ *http.Request, environmentPayload *environment.EnvironmentPayload, _ string, _ bool) ([]byte, error) {
 	orgId := core.Uuid(environmentPayload.OrgID)
+	if err := l.requireOrganization(orgId); err != nil {
+		return nil, err
+	}
 	environment := &environment.Environment{
 		CreatedAt:      time.Now(),
 		Description:    environmentPayload.Description,
@@ -2265,6 +2268,15 @@ func (l *DefaultLocalProvider) GetOrganizations(_, page, pageSize, search, order
 	return l.OrganizationPersister.GetOrganizations(search, order, pg, pgs, all, updatedAfter)
 }
 
+// requireOrganization returns a 404-tagged error when no organization with the given ID is stored.
+func (l *DefaultLocalProvider) requireOrganization(id core.Uuid) error {
+	_, err := l.OrganizationPersister.GetOrganzation(id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrResultNotFound(fmt.Errorf("organization with ID %s not found", id))
+	}
+	return err
+}
+
 // GetUsersKeys returns the list of keys for one organization. The local
 // provider serves a single-user deployment, so there is no per-caller
 // membership to enforce here; but the organization scope is still
@@ -2284,10 +2296,7 @@ func (l *DefaultLocalProvider) GetUsersKeys(_, _, _, search, order, updatedAfter
 		}
 		return nil, ErrInvalidUUID(fmt.Errorf("invalid organization ID %q: must not be the nil UUID", orgID))
 	}
-	if _, err := l.OrganizationPersister.GetOrganzation(orgUUID); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrResultNotFound(fmt.Errorf("organization with ID %s not found", orgID))
-		}
+	if err := l.requireOrganization(orgUUID); err != nil {
 		return nil, err
 	}
 
@@ -2325,6 +2334,9 @@ func (l *DefaultLocalProvider) DeleteWorkspace(_ *http.Request, workspaceID stri
 
 func (l *DefaultLocalProvider) SaveWorkspace(_ *http.Request, workspacePayload *workspace.WorkspacePayload, _ string, _ bool) ([]byte, error) {
 	orgID := core.Uuid(workspacePayload.OrganizationID)
+	if err := l.requireOrganization(orgID); err != nil {
+		return nil, err
+	}
 	ws := &workspace.Workspace{
 		CreatedAt:      time.Now(),
 		Description:    workspacePayload.Description,

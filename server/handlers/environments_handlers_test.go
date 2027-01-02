@@ -808,7 +808,7 @@ func TestEnvironmentHandlers_NilLogger_Safe(t *testing.T) {
 	})
 
 	t.Run("SaveEnvironment provider error", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader(`{"name":"prod"}`))
+		req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader(`{"name":"prod","organizationId":"11111111-1111-1111-1111-111111111111"}`))
 		rec := httptest.NewRecorder()
 		h.SaveEnvironment(rec, req, nil, nil, failingProvider)
 		if rec.Code != http.StatusBadGateway {
