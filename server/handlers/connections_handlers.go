@@ -1146,14 +1146,13 @@ func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID c
 		go func(inst *machines.StateMachine, status connections.ConnectionStatus) {
 			defer cancel()
 			event, err := inst.SendEvent(detachedCtx, machines.EventType(helpers.StatusToEvent(status)), nil)
+			if status == connections.DELETED {
+				smInstanceTracker.CompareAndDelete(connectionID, inst)
+			}
 			if err != nil {
 				h.log.Error(err)
 				h.reportMachineOutcome(provider, token, userID, event, err)
 				return
-			}
-
-			if status == connections.DELETED {
-				smInstanceTracker.CompareAndDelete(inst.ID, inst)
 			}
 
 			h.reportMachineOutcome(provider, token, userID, event, nil)
@@ -1231,6 +1230,11 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 	// then refused the row delete, is invisible to the user otherwise.
 	var retired bool
 	var teardownErr error
+	var preDeleteTracked *machines.StateMachine
+
+	if !isKubernetes && h.ConnectionToStateMachineInstanceTracker != nil {
+		preDeleteTracked, _ = h.ConnectionToStateMachineInstanceTracker.Get(connectionID)
+	}
 
 	if isKubernetes && h.ConnectionToStateMachineInstanceTracker != nil {
 		if tracked, ok := h.ConnectionToStateMachineInstanceTracker.Get(connectionID); ok && tracked != nil && helpers.HasMachineContext(tracked) {
@@ -1401,8 +1405,13 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, req *http.Request, _ *
 	if h.ConnectionToStateMachineInstanceTracker != nil {
 		if inst != nil {
 			h.ConnectionToStateMachineInstanceTracker.CompareAndDelete(connectionID, inst)
-		} else if !isKubernetes {
-			h.ConnectionToStateMachineInstanceTracker.Remove(connectionID)
+		} else if preDeleteTracked != nil {
+			// Known narrow tradeoff: if nothing was tracked at the pre-delete snapshot
+			// and a machine registers concurrently while provider.DeleteConnection runs,
+			// it is intentionally left tracked rather than risking evicting a concurrent
+			// re-import. Distinguishing a late registration for the deleted row from a
+			// re-import belongs in a dedicated generation-tracking follow-up.
+			h.ConnectionToStateMachineInstanceTracker.CompareAndDelete(connectionID, preDeleteTracked)
 		}
 	}
 

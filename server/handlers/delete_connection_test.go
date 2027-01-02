@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1157,4 +1158,165 @@ func TestDeleteConnection_ProviderDeleteFails_AllowsRetry(t *testing.T) {
 
 	// Connection must now be deleted.
 	assertConnectionSoftDeleted(t, provider, saved.ID)
+}
+
+type failingDeleteAction struct{}
+
+func (a *failingDeleteAction) ExecuteOnEntry(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
+	return machines.NoOp, nil, nil
+}
+
+func (a *failingDeleteAction) Execute(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
+	return machines.NoOp, nil, errors.New("simulated delete transition failure")
+}
+
+func (a *failingDeleteAction) ExecuteOnExit(context.Context, interface{}, interface{}) (machines.EventType, *events.Event, error) {
+	return machines.NoOp, nil, nil
+}
+
+type blockingReimportProvider struct {
+	models.Provider
+	onDeleteStarted chan struct{}
+	startedOnce     sync.Once
+	releaseDelete   chan struct{}
+}
+
+func (p *blockingReimportProvider) DeleteConnection(req *http.Request, connectionID uuid.UUID) (*connections.Connection, error) {
+	if p.onDeleteStarted != nil {
+		p.startedOnce.Do(func() {
+			close(p.onDeleteStarted)
+		})
+	}
+	if p.releaseDelete != nil {
+		<-p.releaseDelete
+	}
+	return p.Provider.DeleteConnection(req, connectionID)
+}
+
+// TestDeleteConnection_LookupFails_DoesNotEvictConcurrentlyReimportedMachine
+// verifies that when GetConnectionByID fails (forcing !isKubernetes), DeleteConnection
+// uses compare-and-delete against the pre-delete tracked instance instead of
+// unconditional Remove, so a concurrently registered machine is never evicted.
+func TestDeleteConnection_LookupFails_DoesNotEvictConcurrentlyReimportedMachine(t *testing.T) {
+	h, provider := newDeleteConnectionFixture(t)
+
+	saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+		Name:           "raced-conn",
+		Kind:           "kubernetes",
+		ConnectionType: "platform",
+		Status:         connections.CONNECTED,
+	})
+	if err != nil {
+		t.Fatalf("save connection: %v", err)
+	}
+
+	oldMachine := &machines.StateMachine{ID: saved.ID, CurrentState: machines.CONNECTED}
+	newMachine := &machines.StateMachine{ID: saved.ID, CurrentState: machines.DISCOVERED}
+	h.ConnectionToStateMachineInstanceTracker.Add(saved.ID, oldMachine)
+
+	deleteStarted := make(chan struct{})
+	releaseDelete := make(chan struct{})
+	racedProvider := &blockingReimportProvider{
+		Provider:        &lookupFailingProvider{Provider: provider},
+		onDeleteStarted: deleteStarted,
+		releaseDelete:   releaseDelete,
+	}
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- deleteConnection(t, h, racedProvider, saved.ID)
+	}()
+
+	<-deleteStarted
+	// Simulate concurrent re-import registering a fresh machine before DeleteConnection finishes.
+	h.ConnectionToStateMachineInstanceTracker.Add(saved.ID, newMachine)
+	close(releaseDelete)
+
+	rec := <-done
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d. body: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+
+	got, ok := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID)
+	if !ok || got != newMachine {
+		t.Fatalf("expected concurrently re-imported machine to stay tracked, got ok=%v same=%v", ok, got == newMachine)
+	}
+}
+
+// TestNotifySmOfConnectionStatusChange_EvictsOnFailedDeleteTransition
+// verifies that NotifySmOfConnectionStatusChange evicts the machine from the tracker
+// via CompareAndDelete even when the DELETED transition fails.
+func TestNotifySmOfConnectionStatusChange_EvictsOnFailedDeleteTransition(t *testing.T) {
+	t.Run("evicts broken machine even when SendEvent fails on DELETED", func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+		saved, err := provider.ConnectionPersister.SaveConnection(&connections.Connection{
+			Name:           "k8s-fail-delete",
+			Kind:           "kubernetes",
+			ConnectionType: "platform",
+			Status:         connections.DELETED,
+		})
+		if err != nil {
+			t.Fatalf("save connection: %v", err)
+		}
+
+		ctxRecord := models.K8sContext{
+			ID:                saved.ID.String(),
+			Name:              "k8s-fail-delete",
+			ConnectionID:      saved.ID.String(),
+			MesheryInstanceID: h.SystemID,
+		}
+		if err := provider.MesheryK8sContextPersister.DB.Create(&ctxRecord).Error; err != nil {
+			t.Fatalf("save k8s context: %v", err)
+		}
+
+		brokenMachine := &machines.StateMachine{
+			ID:           saved.ID,
+			Name:         "kubernetes",
+			InitialState: machines.InitialState,
+			CurrentState: machines.CONNECTED,
+			Log:          h.log,
+			Provider:     provider,
+			Context: &kubernetes.MachineCtx{
+				K8sContext:         ctxRecord,
+				MesheryCtrlsHelper: &models.MesheryControllersHelper{},
+			},
+			States: machines.States{
+				machines.CONNECTED: machines.State{Events: machines.Events{machines.Delete: machines.DELETED}},
+				machines.DELETED:   machines.State{Action: &failingDeleteAction{}},
+			},
+		}
+		h.ConnectionToStateMachineInstanceTracker.Add(saved.ID, brokenMachine)
+
+		payload := &connections.ConnectionPayload{ID: saved.ID, Status: connections.DELETED}
+		_, notifyErr := h.NotifySmOfConnectionStatusChange(context.Background(), user.ID, provider, "", payload, "kubernetes")
+		if notifyErr != nil {
+			t.Fatalf("NotifySmOfConnectionStatusChange: %v", notifyErr)
+		}
+
+		deadline := time.Now().Add(2 * time.Second)
+		var evicted bool
+		var eventCount int64
+		for time.Now().Before(deadline) {
+			_, stillTracked := h.ConnectionToStateMachineInstanceTracker.Get(saved.ID)
+			evicted = !stillTracked
+			if err := provider.EventsPersister.DB.Model(&events.Event{}).
+				Where("acted_upon = ?", saved.ID).
+				Count(&eventCount).Error; err != nil {
+				t.Fatalf("count outcome events: %v", err)
+			}
+			if evicted && eventCount > 0 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !evicted {
+			t.Fatal("expected broken machine to be evicted from tracker after failed Delete transition")
+		}
+		if eventCount == 0 {
+			t.Fatal("expected persisted outcome event after failed Delete transition")
+		}
+	})
+
 }
