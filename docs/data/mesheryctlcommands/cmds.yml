@@ -32,6 +32,12 @@ global:
       name: version
       description: Displays the version of the Meshery Client (mesheryctl) and the SHA of the release binary.
       usage: mesheryctl version
+      flags:
+        output-format:
+          name: --output-format, -o
+          description: (optional) output format, one of table, json or yaml (default table).
+          usage: mesheryctl version --output-format [table|json|yaml]
+          example: mesheryctl version --output-format json
 
     completion:
       name: completion
@@ -933,6 +939,11 @@ design:
           description: (optional) format to display in [table|json|yaml] (default "table")
           usage: mesheryctl design analyze --file [path to design file] --output-format [table|json|yaml]
           example: mesheryctl design analyze -f ./my-design.yaml --output-format json
+        evaluate:
+          name: --evaluate
+          description: (optional) evaluate relationships through Meshery Server, in memory, before the analysis. The file is not changed.
+          usage: mesheryctl design analyze --file [path to design file] --evaluate
+          example: mesheryctl design analyze -f ./my-design.yaml --evaluate
     apply:
       name: apply
       description: apply design file will trigger deploy of the design file
