@@ -112,7 +112,7 @@ func TestAddMetadataForPatterns_BoundsConcurrency(t *testing.T) {
 	items := make([]map[string]interface{}, totalPatterns)
 	for i := range items {
 		items[i] = map[string]interface{}{
-			"name":         "pattern",
+			"name":        "pattern",
 			"patternFile": minimalValidPatternYAML,
 		}
 	}
