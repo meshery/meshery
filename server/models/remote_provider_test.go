@@ -905,5 +905,3 @@ func TestGetUserDetailsMalformedURL(t *testing.T) {
 		t.Fatalf("expected nil user on malformed provider URL error, got %+v", user)
 	}
 }
-
-

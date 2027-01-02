@@ -1306,19 +1306,19 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 		l.Log.Warn(ErrOperationNotAvailable)
 		return &User{}, ErrInvalidCapability("UserProfile", l.Name())
 	}
-		remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parsing remote provider URL %q: %w", l.RemoteProviderURL+ep, err)
 	}
 	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodGet, remoteProviderURL.String(), nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("creating remote provider request for %q: %w", remoteProviderURL.String(), err)
 	}
-		token, err := l.GetToken(req)
+
+	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
-
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
