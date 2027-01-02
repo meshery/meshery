@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ResponsiveDataTable, useHasPermission } from '@sistent/sistent';
 import { Keys } from '@meshery/schemas/permissions';
 import LoadingScreen from '../shared/LoadingState/LoadingComponent';
@@ -128,9 +128,8 @@ const ConnectionTable = ({
   const statusFilter = tableState.filters.status || null;
   const kindFilter = tableState.filters.kind || null;
 
-  const [rowData, setRowData] = useState<RowData | null>(null);
   // The connection whose menu is open, taken when it opens: the rows can change
-  // while the menu is open, and then the stored row index names another one.
+  // while the menu is open, and then its row index would name another one.
   const [menuConnectionId, setMenuConnectionId] = useState<string | null>(null);
   const [rowsExpanded, setRowsExpanded] = useState<number[]>([]);
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
@@ -439,38 +438,28 @@ const ConnectionTable = ({
   );
   const handleActionMenuClose = useCallback(() => {
     setAnchorEl(null);
-    setRowData(null);
     setMenuConnectionId(null);
   }, []);
 
-  const getConnectionAtRowIndex = useCallback(
-    (rowIndex?: number | null) => {
-      if (rowIndex == null) {
-        return null;
-      }
-
-      return filteredConnections[rowIndex] ?? null;
-    },
-    [filteredConnections],
-  );
+  const menuConnection = menuConnectionId
+    ? filteredConnections.find((conn) => conn.id === menuConnectionId)
+    : undefined;
 
   const handleConfigureConnection = useCallback(() => {
-    const connection = getConnectionAtRowIndex(rowData?.rowIndex);
     handleActionMenuClose();
-    if (connection) {
-      setConfigureConnection(connection as ConfigurableConnection);
+    if (menuConnection) {
+      setConfigureConnection(menuConnection as ConfigurableConnection);
     }
-  }, [getConnectionAtRowIndex, handleActionMenuClose, rowData?.rowIndex]);
+  }, [menuConnection, handleActionMenuClose]);
 
   const handleConfigureControllers = useCallback(() => {
-    const connection = getConnectionAtRowIndex(rowData?.rowIndex);
     handleActionMenuClose();
     // Operator / MeshSync / Broker configuration applies to Kubernetes
     // connections only.
-    if (connection && (connection as ConfigurableConnection).kind === 'kubernetes') {
-      setControllersConfigConnection(connection as ConfigurableConnection);
+    if (menuConnection?.kind === 'kubernetes') {
+      setControllersConfigConnection(menuConnection as ConfigurableConnection);
     }
-  }, [getConnectionAtRowIndex, handleActionMenuClose, rowData?.rowIndex]);
+  }, [menuConnection, handleActionMenuClose]);
 
   const handleEnvironmentSelect = useCallback(
     async (
@@ -558,7 +547,9 @@ const ConnectionTable = ({
   );
 
   const filteredConnectionsRef = useRef(filteredConnections);
-  filteredConnectionsRef.current = filteredConnections;
+  useLayoutEffect(() => {
+    filteredConnectionsRef.current = filteredConnections;
+  }, [filteredConnections]);
 
   // The Name cell keeps this callback from the tableCols snapshot below, so it reads the
   // current page's connections through the ref rather than the list it was built with.
@@ -573,7 +564,6 @@ const ConnectionTable = ({
   const handleActionMenuOpen = useCallback((event, tableMeta: RowData) => {
     event.stopPropagation();
     setAnchorEl(event.currentTarget);
-    setRowData(tableMeta);
     setMenuConnectionId(filteredConnectionsRef.current[tableMeta.rowIndex]?.id ?? null);
   }, []);
 
@@ -753,11 +743,7 @@ const ConnectionTable = ({
         onClose={handleActionMenuClose}
         onConfigure={handleConfigureConnection}
         onConfigureControllers={
-          rowData?.rowIndex != null &&
-          (getConnectionAtRowIndex(rowData.rowIndex) as ConfigurableConnection | null)?.kind ===
-            'kubernetes'
-            ? handleConfigureControllers
-            : undefined
+          menuConnection?.kind === 'kubernetes' ? handleConfigureControllers : undefined
         }
         onCopyLink={
           menuConnectionId ? (container) => copyRowDeepLink(menuConnectionId, container) : undefined

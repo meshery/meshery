@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Keys } from '@meshery/schemas/permissions';
@@ -243,6 +243,15 @@ vi.mock('./ConnectionStateTransitionModal', () => ({
     }));
     return <div data-testid="connection-transition-modal" />;
   }),
+}));
+
+// The real modals need providers and sistent exports this suite does not mock.
+vi.mock('./ConnectionConfigureModal', () => ({
+  default: ({ connection }) => <div data-testid="configure-modal">{connection.id}</div>,
+}));
+
+vi.mock('./ConnectionControllersConfigModal', () => ({
+  default: ({ connectionId }) => <div data-testid="controllers-modal">{connectionId}</div>,
 }));
 
 // Mutable container so individual tests can flip `connectionMetadataState`
@@ -904,6 +913,126 @@ describe('ConnectionTable', () => {
       if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
       else delete (navigator as { clipboard?: unknown }).clipboard;
     }
+  });
+
+  it.each([
+    ['Configure', 'configure-modal'],
+    ['Configure Controllers', 'controllers-modal'],
+  ])(
+    '%s opens the modal of the connection whose menu was opened, even if the rows change',
+    async (action, modalTestId) => {
+      const { rerender } = render(<ConnectionTable />);
+      await waitFor(() => expect(dataTableProps).toBeDefined());
+
+      const actionsColumn = dataTableProps.tableCols.find((col) => col.name === 'Actions');
+      const rowData = dataTableProps.tableCols.map((col) =>
+        col.name === 'kind' ? 'kubernetes' : undefined,
+      );
+      const cell = render(
+        <>{actionsColumn.options.customBodyRender(undefined, { rowIndex: 1, rowData })}</>,
+      );
+      fireEvent.click(cell.getByLabelText('more'));
+      cell.unmount();
+
+      // Keep connection-2 in the data so it can still be found by id.
+      // Place two other Kubernetes connections before it so the opened row
+      // ends at an index that is neither 0 nor the original 1.
+      getConnectionsQuery.mockReturnValue({
+        data: {
+          connections: [
+            makeConnection({ id: 'connection-3', name: 'cluster-c' }),
+            makeConnection({ id: 'connection-4', name: 'cluster-d' }),
+            makeConnection({ id: 'connection-2', name: 'cluster-b' }),
+          ],
+          totalCount: 3,
+        },
+        isError: false,
+        error: undefined,
+        refetch: refetchConnections,
+        isLoading: false,
+      });
+      rerender(<ConnectionTable />);
+
+      fireEvent.click(await screen.findByText(action));
+      expect(await screen.findByTestId(modalTestId)).toHaveTextContent('connection-2');
+    },
+  );
+
+  it('opens neither modal when the connection whose menu was opened is removed', async () => {
+    const { rerender } = render(<ConnectionTable />);
+    await waitFor(() => expect(dataTableProps).toBeDefined());
+
+    const actionsColumn = dataTableProps.tableCols.find((col) => col.name === 'Actions');
+    const rowData = dataTableProps.tableCols.map((col) =>
+      col.name === 'kind' ? 'kubernetes' : undefined,
+    );
+    const cell = render(
+      <>{actionsColumn.options.customBodyRender(undefined, { rowIndex: 1, rowData })}</>,
+    );
+    fireEvent.click(cell.getByLabelText('more'));
+    cell.unmount();
+    expect(await screen.findByText('Configure Controllers')).toBeInTheDocument();
+
+    // Drop connection-2 and put another kubernetes connection at its old index.
+    getConnectionsQuery.mockReturnValue({
+      data: {
+        connections: [makeConnection(), makeConnection({ id: 'connection-3', name: 'cluster-c' })],
+        totalCount: 2,
+      },
+      isError: false,
+      error: undefined,
+      refetch: refetchConnections,
+      isLoading: false,
+    });
+    rerender(<ConnectionTable />);
+
+    expect(screen.queryByText('Configure Controllers')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Configure'));
+    // The configure modal is loaded with next/dynamic, so wait until that load
+    // can finish before asserting that neither modal opened.
+    await act(async () => {
+      await Promise.all([
+        import('./ConnectionConfigureModal'),
+        import('./ConnectionControllersConfigModal'),
+      ]);
+    });
+    expect(screen.queryByTestId('configure-modal')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('controllers-modal')).not.toBeInTheDocument();
+  });
+
+  it('keeps Configure Controllers shown for the kubernetes connection whose menu was opened, even if the rows change', async () => {
+    const github = makeConnection({ id: 'connection-gh', name: 'repo-a', kind: 'github' });
+    const kubernetes = makeConnection();
+    const query = {
+      data: { connections: [github, kubernetes], totalCount: 2 },
+      isError: false,
+      error: undefined,
+      refetch: refetchConnections,
+      isLoading: false,
+    };
+    getConnectionsQuery.mockReturnValue(query);
+
+    const { rerender } = render(<ConnectionTable />);
+    await waitFor(() => expect(dataTableProps).toBeDefined());
+
+    const actionsColumn = dataTableProps.tableCols.find((col) => col.name === 'Actions');
+    const rowData = dataTableProps.tableCols.map((col) =>
+      col.name === 'kind' ? 'kubernetes' : undefined,
+    );
+    const cell = render(
+      <>{actionsColumn.options.customBodyRender(undefined, { rowIndex: 1, rowData })}</>,
+    );
+    fireEvent.click(cell.getByLabelText('more'));
+    cell.unmount();
+    expect(await screen.findByText('Configure Controllers')).toBeInTheDocument();
+
+    getConnectionsQuery.mockReturnValue({
+      ...query,
+      data: { connections: [kubernetes, github], totalCount: 2 },
+    });
+    rerender(<ConnectionTable />);
+
+    expect(screen.getByText('Configure Controllers')).toBeInTheDocument();
   });
 
   it('keeps the ResponsiveDataTable options referentially stable across rerenders', () => {
