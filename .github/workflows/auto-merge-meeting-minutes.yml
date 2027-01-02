@@ -574,9 +574,14 @@ jobs:
                 core.info(`Using legacy Validated-Head ownership record for PR #${prNumber}.`);
               }
 
+              const eventBaseRef = `${context.payload.pull_request?.base?.ref || ''}`;
               const eventHeadSha = `${context.payload.pull_request?.head?.sha || ''}`.toLowerCase();
               const currentHeadSha = `${pullRequest.headRefOid || ''}`.toLowerCase();
               const requestHeadSha = ownershipRecord ? ownershipRecord.headSha : legacyRecord.headSha;
+              if (eventBaseRef && eventBaseRef !== 'master' && pullRequest.baseRefName === 'master') {
+                core.info(`Skipping cleanup for stale base-change run on PR #${prNumber}: event base ${safeLog(eventBaseRef)} is outdated because PR now targets master.`);
+                return;
+              }
               const isStaleRun = eventHeadSha && currentHeadSha !== eventHeadSha;
               if (isStaleRun && requestHeadSha !== eventHeadSha) {
                 core.info(`Skipping cleanup for stale run on PR #${prNumber}: auto-merge request is not owned by validated commit ${safeLog(eventHeadSha)}.`);
