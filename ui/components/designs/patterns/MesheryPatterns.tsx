@@ -143,15 +143,26 @@ function MesheryPatterns({
   const {
     data: patternsData,
     isLoading: ispatternsLoading,
-    refetch: getPatterns,
-  } = useGetPatternsQuery({
-    page: page,
-    pagesize: pageSize,
-    search: search,
-    order: sortOrder,
-    visibility: visibilityFilter ? JSON.stringify([visibilityFilter]) : '',
-    populate: 'pattern_file',
-  });
+    refetch: refetchPatterns,
+  } = useGetPatternsQuery(
+    {
+      page: page,
+      pagesize: pageSize,
+      search: search,
+      order: sortOrder,
+      visibility: visibilityFilter ? JSON.stringify([visibilityFilter]) : '',
+      populate: 'pattern_file',
+    },
+    // A denied viewer sees DefaultError; don't fetch the designs it hides.
+    { skip: !canViewPage },
+  );
+  // Refetching a skipped query throws, so an action that finishes after the view
+  // permission is lost must not refetch. The ref gives it the current permission.
+  const canViewPageRef = useRef(canViewPage);
+  canViewPageRef.current = canViewPage;
+  const getPatterns = useCallback(() => {
+    if (canViewPageRef.current) refetchPatterns();
+  }, [refetchPatterns]);
   const [clonePattern] = useClonePatternMutation();
   const [publishCatalog] = usePublishPatternMutation();
   const [unpublishCatalog] = useUnpublishPatternMutation();
