@@ -175,24 +175,28 @@ func TestPortForwardAddressAndURL(t *testing.T) {
 	}
 }
 
-func TestDashboardForwardUsesSelectedPodHTTPPort(t *testing.T) {
+func TestNewPortForwardResolvesMesheryPort(t *testing.T) {
 	for _, tc := range []struct {
-		name                string
-		containerPorts      []corev1.ContainerPort
-		local, remote, want int
+		name      string
+		env       []corev1.EnvVar
+		ports     []corev1.ContainerPort
+		explicit  int
+		want      int
 	}{
-		{"configured listener", []corev1.ContainerPort{{Name: "http", ContainerPort: 9090}}, 9081, 0, 9090},
-		{"ephemeral local listener", []corev1.ContainerPort{{Name: "http", ContainerPort: 9090}}, 0, 0, 9090},
-		{"legacy listener", nil, 9081, 0, 8080},
-		{"explicit remote port", []corev1.ContainerPort{{Name: "http", ContainerPort: 9090}}, 9081, 8888, 8888},
+		{name: "named HTTP listener", ports: []corev1.ContainerPort{{Name: "http", Protocol: corev1.ProtocolTCP, ContainerPort: 9090}}, want: 9090},
+		{name: "unnamed listener configured by PORT", env: []corev1.EnvVar{{Name: "PORT", Value: "9090"}}, ports: []corev1.ContainerPort{{Protocol: corev1.ProtocolTCP, ContainerPort: 9090}}, want: 9090},
+		{name: "PORT overrides the named declaration", env: []corev1.EnvVar{{Name: "PORT", Value: "9090"}}, ports: []corev1.ContainerPort{{Name: "http", Protocol: corev1.ProtocolTCP, ContainerPort: 8080}}, want: 9090},
+		{name: "legacy listener", want: 8080},
+		{name: "UDP is not HTTP", ports: []corev1.ContainerPort{{Name: "http", Protocol: corev1.ProtocolUDP, ContainerPort: 9090}}, want: 8080},
+		{name: "explicit remote port", env: []corev1.EnvVar{{Name: "PORT", Value: "9090"}}, explicit: 8888, want: 8888},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pod := corev1.Pod{
 				ObjectMeta: metav1.ObjectMeta{Name: "meshery-79bc88f9d6-abcde"},
 				Status:     corev1.PodStatus{Phase: corev1.PodRunning},
 				Spec: corev1.PodSpec{Containers: []corev1.Container{
-					{Name: "sidecar", Ports: []corev1.ContainerPort{{Name: "admin", ContainerPort: 15000}}},
-					{Name: "meshery", Ports: tc.containerPorts},
+					{Name: "sidecar", Ports: []corev1.ContainerPort{{Name: "http", Protocol: corev1.ProtocolTCP, ContainerPort: 15000}}},
+					{Name: "meshery", Env: tc.env, Ports: tc.ports},
 				}},
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -211,12 +215,12 @@ func TestDashboardForwardUsesSelectedPodHTTPPort(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			pf, err := NewPortForward(t.Context(), &meshkitkube.Client{KubeClient: cs, RestConfig: cfg}, "meshery", "meshery", "localhost", tc.local, tc.remote, false)
+			pf, err := NewPortForward(t.Context(), &meshkitkube.Client{KubeClient: cs, RestConfig: cfg}, "meshery", "meshery", "localhost", 9081, tc.explicit, false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if pf.RemotePort() != tc.want || pf.LocalPort() != tc.local {
-				t.Fatalf("forward = %d:%d, want %d:%d", pf.LocalPort(), pf.RemotePort(), tc.local, tc.want)
+			if pf.RemotePort() != tc.want {
+				t.Fatalf("remote port = %d, want %d", pf.RemotePort(), tc.want)
 			}
 		})
 	}

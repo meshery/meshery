@@ -47,7 +47,7 @@ mesheryctl system dashboard --port-forward
 </div>
 </pre> 
 
-Listen on port 9081 locally and forward to the Meshery container’s named http port (8080 when the port is undeclared)
+Listen on port 9081 locally and forward to the Meshery container’s listener (PORT, then the named TCP http port, then 8080)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

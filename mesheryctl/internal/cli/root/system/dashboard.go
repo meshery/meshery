@@ -65,7 +65,7 @@ mesheryctl system dashboard
 // Open Meshery UI in browser and use port-forwarding (if default port is taken already)
 mesheryctl system dashboard --port-forward
 
-// Listen on port 9081 locally and forward to the Meshery container’s named http port (8080 when the port is undeclared)
+// Listen on port 9081 locally and forward to the Meshery container’s listener (PORT, then the named TCP http port, then 8080)
 mesheryctl system dashboard --port-forward -p 9081
 
 // (optional) skip opening of MesheryUI in browser.
@@ -128,12 +128,11 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 
 			// Run port forwarding for accessing Meshery UI
 			if dashboardCmdFlags.PortForward {
-				signals := make(chan os.Signal, 1)
-				signal.Notify(signals, os.Interrupt)
-				defer signal.Stop(signals)
+				ctx, stop := signal.NotifyContext(commandContext(cmd), os.Interrupt)
+				defer stop()
 
 				portforward, err := utils.NewPortForward(
-					commandContext(cmd),
+					ctx,
 					client,
 					utils.MesheryNamespace,
 					"meshery",
@@ -154,7 +153,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 					utils.Log.Warnf("Default port %d is already in use. Falling back to an available port...", requestedPort)
 					utils.Log.Debugf("Port-forward listener error: %v", err)
 					portforward, err = utils.NewPortForward(
-						commandContext(cmd), client, utils.MesheryNamespace, "meshery",
+						ctx, client, utils.MesheryNamespace, "meshery",
 						utils.MesheryDefaultHost, 0, 0, false,
 					)
 					if err != nil {
@@ -174,7 +173,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 				go func() {
 					for {
 						select {
-						case <-signals:
+						case <-ctx.Done():
 							portforward.Stop()
 							ticker.Stop()
 							return
