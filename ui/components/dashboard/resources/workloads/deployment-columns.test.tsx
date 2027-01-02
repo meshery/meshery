@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { render } from '@testing-library/react';
 
 vi.mock('../../../../utils/k8s-utils', () => ({ timeAgo: (v: string) => `AGO:${v}` }));
 vi.mock('../../../../utils/multi-ctx', () => ({
@@ -38,5 +39,42 @@ describe('buildDeploymentColumns', () => {
     });
     expect(cfg.name).toBe('Deployment');
     expect(cfg.columns.length).toBeGreaterThan(0);
+  });
+
+  const renderColumn = (label: string, val: unknown) => {
+    const cfg = buildDeploymentColumns({
+      switchView: () => {},
+      meshSyncResources: [],
+      k8sConfig: {},
+      connectionMetadataState: {},
+      workloadType: 'Deployment',
+      ping: () => {},
+    });
+    const col = cfg.columns.find((c) => c.label === label);
+    const { container } = render(<>{col?.options.customBodyRender?.(val)}</>);
+    return container;
+  };
+
+  it('shows 0 / 0 Pods and 0 Replicas for an observed scaled-down Deployment', () => {
+    expect(renderColumn('Pods', JSON.stringify({ observedGeneration: 2 })).textContent).toBe(
+      '0 / 0',
+    );
+    expect(renderColumn('Replicas', JSON.stringify({ observedGeneration: 2 })).textContent).toBe(
+      '0',
+    );
+  });
+
+  it('shows available / total Pods and Replicas when counts are present', () => {
+    expect(
+      renderColumn('Pods', JSON.stringify({ replicas: 3, availableReplicas: 2 })).textContent,
+    ).toBe('2 / 3');
+    expect(
+      renderColumn('Replicas', JSON.stringify({ replicas: 3, availableReplicas: 2 })).textContent,
+    ).toBe('3');
+  });
+
+  it('keeps missing Deployment status distinct and blank', () => {
+    expect(renderColumn('Pods', '{}').textContent).toBe('');
+    expect(renderColumn('Replicas', null).textContent).toBe('');
   });
 });
