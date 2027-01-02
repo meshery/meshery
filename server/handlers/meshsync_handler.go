@@ -519,7 +519,14 @@ func isValidMeshSyncResourceID(id string) bool {
 	if decoded != "" {
 		parts := strings.Split(decoded, ".")
 		if len(parts) >= 5 {
-			return true
+			clusterID := strings.TrimSpace(parts[0])
+			kind := strings.TrimSpace(parts[1])
+			apiVersion := strings.TrimSpace(parts[2])
+			// parts[3] is namespace, which may be empty for cluster-scoped resources.
+			name := strings.Trim(strings.Join(parts[4:], "."), ". ")
+			if clusterID != "" && kind != "" && apiVersion != "" && name != "" {
+				return true
+			}
 		}
 	}
 	return false
