@@ -77,8 +77,8 @@ func TestRemoveMesh(t *testing.T) {
 			ExpectError:      false,
 		},
 		{
-			Name: "Test Remove Cilium ",
-			Args: []string{"remove", "cilium", "service", "mesh"},
+			Name: "Test Remove Cilium",
+			Args: []string{"remove", "cilium service mesh"},
 			URLs: []utils.MockURL{
 				{
 					Method:       "GET",

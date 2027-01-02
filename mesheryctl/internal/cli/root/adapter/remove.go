@@ -24,6 +24,9 @@ import (
 	"github.com/spf13/viper"
 )
 
+var removeUsageMsg = `Usage: mesheryctl adapter remove [mesh-name] [flags]
+Run 'mesheryctl adapter remove --help' to see detailed help message`
+
 var (
 	removeCmd = &cobra.Command{
 		Use:   "remove",
@@ -36,6 +39,7 @@ mesheryctl adapter remove linkerd
 // Remove a Linkerd control plane found under a specific namespace (linkerd-ns)
 mesheryctl adapter remove linkerd --namespace linkerd-ns
 		`,
+		Args: validateAdapterArgs(removeUsageMsg),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			utils.Log.Info("Verifying prerequisites...")
 			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
