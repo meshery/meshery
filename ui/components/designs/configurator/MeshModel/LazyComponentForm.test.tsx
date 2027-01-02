@@ -249,3 +249,128 @@ it('keeps a selection from another registrant out of the local version list', as
   expect(details.reason).toMatch(/registry data/);
   expect(screen.getByText(details.reason)).toBeVisible();
 });
+
+describe('LazyComponentForm schema fetch error notifications', () => {
+  beforeEach(() => {
+    getMeshModelComponent.mockReset();
+    notify.mockReset();
+  });
+
+  it('surfaces a string rejection instead of "error getting schema: undefined"', async () => {
+    getMeshModelComponent.mockRejectedValue('Server Error');
+
+    render(<LazyComponentForm component={virtualService()} />);
+    await expand();
+
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith({
+        message: 'error getting schema: Server Error',
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+  });
+
+  it.each([
+    [
+      'MeshKit error',
+      {
+        error: 'could not get meshmodel entities',
+        code: 'meshery-server-1106',
+        severity: 'ALERT',
+        probableCause: ['The registry datastore could not be read'],
+        suggestedRemediation: ['Check that the Meshery datastore is reachable and not locked'],
+        longDescription: ['database is locked'],
+      },
+      'error getting schema: **could not get meshmodel entities**\n\n*Try:*\n- Check that the Meshery datastore is reachable and not locked\n\n`meshery-server-1106`',
+    ],
+    [
+      'error without MeshKit metadata',
+      { error: 'database is locked' },
+      'error getting schema: database is locked',
+    ],
+  ])('decodes the serialized server body of a %s', async (_label, body, message) => {
+    getMeshModelComponent.mockRejectedValue(`${JSON.stringify(body)}\n`);
+
+    render(<LazyComponentForm component={virtualService()} />);
+    await expand();
+
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith({
+        message,
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+  });
+
+  it('surfaces a plain API error object reason without [object Object] details', async () => {
+    getMeshModelComponent.mockRejectedValue({
+      status: 500,
+      data: { message: 'database unavailable' },
+    });
+
+    render(<LazyComponentForm component={virtualService()} />);
+    await expand();
+
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith({
+        message: 'error getting schema: database unavailable',
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+  });
+
+  it('surfaces a standard Error message', async () => {
+    getMeshModelComponent.mockResolvedValue({ components: [] });
+
+    render(<LazyComponentForm component={virtualService()} />);
+    await expand();
+
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith({
+        message: 'error getting schema: found null in component definition',
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+  });
+
+  it.each([
+    ['null', null],
+    ['undefined', undefined],
+    ['empty object', {}],
+    ['exact context match', 'error getting schema'],
+  ])('falls back safely without duplicate prefix for %s', async (_label, rejected) => {
+    getMeshModelComponent.mockRejectedValue(rejected);
+
+    render(<LazyComponentForm component={virtualService()} />);
+    await expand();
+
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith({
+        message: 'error getting schema',
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+  });
+
+  it('preserves MeshKit error markdown with context', async () => {
+    getMeshModelComponent.mockRejectedValue({
+      status: 500,
+      meshkit: {
+        message: 'Unable to fetch schema',
+        code: 'meshery-server-1002',
+        suggestedRemediation: ['Retry the request'],
+      },
+    });
+
+    render(<LazyComponentForm component={virtualService()} />);
+    await expand();
+
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith({
+        message:
+          'error getting schema: **Unable to fetch schema**\n\n*Try:*\n- Retry the request\n\n`meshery-server-1002`',
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+  });
+});
