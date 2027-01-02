@@ -80,6 +80,22 @@ describe('findNestedObject', () => {
   it('returns the input itself if condition matches a non-object', () => {
     expect(findNestedObject('hello', (val) => val === 'hello')).toBe('hello');
   });
+
+  it('returns null when the condition is missing or not a function', () => {
+    const tree = { a: 1, b: { kind: 'target' } };
+    expect(findNestedObject(tree)).toBeNull();
+    expect(findNestedObject(tree, undefined)).toBeNull();
+    expect(findNestedObject(tree, null)).toBeNull();
+    expect(findNestedObject(tree, 'kind')).toBeNull();
+    expect(findNestedObject(tree, 42)).toBeNull();
+    expect(findNestedObject(tree, { kind: 'target' })).toBeNull();
+  });
+
+  it('handles a top-level string or array input without throwing', () => {
+    expect(findNestedObject('hello', (val) => val === 'missing')).toBeNull();
+    expect(findNestedObject(['a', 'b'], (val) => val === 'b')).toBe('b');
+    expect(findNestedObject([], (val) => val === 'b')).toBeNull();
+  });
 });
 
 describe('filterEmptyFields', () => {
@@ -88,6 +104,14 @@ describe('filterEmptyFields', () => {
     expect(filterEmptyFields(undefined)).toEqual({});
     expect(filterEmptyFields(0)).toEqual({});
     expect(filterEmptyFields(false)).toEqual({});
+    expect(filterEmptyFields('')).toEqual({});
+  });
+
+  it('returns an empty object for truthy non-object input', () => {
+    expect(filterEmptyFields('hello')).toEqual({});
+    expect(filterEmptyFields(123)).toEqual({});
+    expect(filterEmptyFields(true)).toEqual({});
+    expect(filterEmptyFields(['a', ''])).toEqual({});
   });
 
   it('removes empty string and undefined properties', () => {
