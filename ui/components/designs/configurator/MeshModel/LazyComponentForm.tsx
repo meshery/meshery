@@ -20,6 +20,17 @@ import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 
 const noVersions: readonly string[] = [];
 
+function normalizeSchemaError(error: unknown): unknown {
+  if (typeof error !== 'string') return error;
+  try {
+    const data = JSON.parse(error);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return error;
+    return data.code ? { meshkit: { ...data, message: data.error ?? data.message } } : { data };
+  } catch {
+    return error;
+  }
+}
+
 export const AccordionRoot = styled('div')({
   width: '100%',
   marginBottom: 8,
@@ -114,7 +125,7 @@ function ComponentForm({ component, apiVersion, disabled, versions, wildcard, ot
       }
     } catch (error) {
       notify({
-        message: formatApiErrorWithContext(error, 'error getting schema'),
+        message: formatApiErrorWithContext(normalizeSchemaError(error), 'error getting schema'),
         event_type: EVENT_TYPES.ERROR,
       });
     }

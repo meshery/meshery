@@ -270,6 +270,38 @@ describe('LazyComponentForm schema fetch error notifications', () => {
     );
   });
 
+  it.each([
+    [
+      'MeshKit error',
+      {
+        error: 'could not get meshmodel entities',
+        code: 'meshery-server-1106',
+        severity: 'ALERT',
+        probableCause: ['The registry datastore could not be read'],
+        suggestedRemediation: ['Check that the Meshery datastore is reachable and not locked'],
+        longDescription: ['database is locked'],
+      },
+      'error getting schema: **could not get meshmodel entities**\n\n*Try:*\n- Check that the Meshery datastore is reachable and not locked\n\n`meshery-server-1106`',
+    ],
+    [
+      'error without MeshKit metadata',
+      { error: 'database is locked' },
+      'error getting schema: database is locked',
+    ],
+  ])('decodes the serialized server body of a %s', async (_label, body, message) => {
+    getMeshModelComponent.mockRejectedValue(`${JSON.stringify(body)}\n`);
+
+    render(<LazyComponentForm component={virtualService()} />);
+    await expand();
+
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith({
+        message,
+        event_type: expect.objectContaining({ type: 'error' }),
+      }),
+    );
+  });
+
   it('surfaces a plain API error object reason without [object Object] details', async () => {
     getMeshModelComponent.mockRejectedValue({
       status: 500,
