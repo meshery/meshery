@@ -45,28 +45,6 @@ type cmdDashboardFlags struct {
 
 var dashboardCmdFlags cmdDashboardFlags
 
-// dashboardOptions holds values for command line flags that apply to the dashboard
-// command.
-type dashboardOptions struct {
-	host    string // Host on which server is running inside the pod
-	port    int    // The default port on which Meshery service is listening
-	podPort int    // Port on which server is running inside the pod
-}
-
-// newDashboardOptions initializes dashboard options with default
-// values for host, port, and which dashboard to show. Also, set
-// max wait time duration for 300 seconds for the dashboard to
-// become available
-//
-// These options may be overridden on the CLI at run-time
-func newDashboardOptions() *dashboardOptions {
-	return &dashboardOptions{
-		host:    utils.MesheryDefaultHost,
-		port:    utils.MesheryDefaultPort,
-		podPort: 8080,
-	}
-}
-
 var dashboardUsageMsg = "Usage: mesheryctl system dashboard [flags]\nRun 'mesheryctl system dashboard --help' to see detailed help message"
 
 var dashboardCmd = &cobra.Command{
@@ -87,7 +65,7 @@ mesheryctl system dashboard
 // Open Meshery UI in browser and use port-forwarding (if default port is taken already)
 mesheryctl system dashboard --port-forward
 
-// Open Meshery UI in browser and use port-forwarding, listen on port 9081 locally, forwarding traffic to meshery server in the pod
+// Listen on port 9081 locally and forward to the Meshery container’s named http port (8080 when the port is undeclared)
 mesheryctl system dashboard --port-forward -p 9081
 
 // (optional) skip opening of MesheryUI in browser.
@@ -150,8 +128,6 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 
 			// Run port forwarding for accessing Meshery UI
 			if dashboardCmdFlags.PortForward {
-				options := newDashboardOptions()
-
 				signals := make(chan os.Signal, 1)
 				signal.Notify(signals, os.Interrupt)
 				defer signal.Stop(signals)
@@ -161,9 +137,9 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 					client,
 					utils.MesheryNamespace,
 					"meshery",
-					options.host,
+					utils.MesheryDefaultHost,
 					dashboardCmdFlags.Port,
-					options.podPort,
+					0,
 					false,
 				)
 				if err != nil {
@@ -179,7 +155,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 					utils.Log.Debugf("Port-forward listener error: %v", err)
 					portforward, err = utils.NewPortForward(
 						commandContext(cmd), client, utils.MesheryNamespace, "meshery",
-						options.host, 0, options.podPort, false,
+						utils.MesheryDefaultHost, 0, 0, false,
 					)
 					if err != nil {
 						return ErrInitPortForward(err)
@@ -207,7 +183,7 @@ Note: Meshery's web-based user interface is embedded in Meshery Server and is av
 						}
 					}
 				}()
-				utils.Log.Infof("Forwarding port %v -> %v", options.podPort, portforward.LocalPort())
+				utils.Log.Infof("Forwarding port %v -> %v", portforward.LocalPort(), portforward.RemotePort())
 				openMesheryUI(mesheryURL, "")
 
 				<-portforward.GetStop()

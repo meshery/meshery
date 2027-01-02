@@ -1,15 +1,22 @@
 package utils
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
 
+	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/httpstream"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 )
 
 type stubDialer struct{}
@@ -163,6 +170,53 @@ func TestPortForwardAddressAndURL(t *testing.T) {
 			}
 			if parsed.Host != gotAddr {
 				t.Fatalf("parsed URL host = %q, want %q", parsed.Host, gotAddr)
+			}
+		})
+	}
+}
+
+func TestDashboardForwardUsesSelectedPodHTTPPort(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		containerPorts      []corev1.ContainerPort
+		local, remote, want int
+	}{
+		{"configured listener", []corev1.ContainerPort{{Name: "http", ContainerPort: 9090}}, 9081, 0, 9090},
+		{"ephemeral local listener", []corev1.ContainerPort{{Name: "http", ContainerPort: 9090}}, 0, 0, 9090},
+		{"legacy listener", nil, 9081, 0, 8080},
+		{"explicit remote port", []corev1.ContainerPort{{Name: "http", ContainerPort: 9090}}, 9081, 8888, 8888},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "meshery-test-abcde"},
+				Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+				Spec: corev1.PodSpec{Containers: []corev1.Container{
+					{Name: "sidecar", Ports: []corev1.ContainerPort{{Name: "admin", ContainerPort: 15000}}},
+					{Name: "meshery", Ports: tc.containerPorts},
+				}},
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/namespaces/meshery/pods" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if err := json.NewEncoder(w).Encode(corev1.PodList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"}, Items: []corev1.Pod{pod}}); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			cfg := rest.Config{Host: server.URL}
+			cs, err := kubernetes.NewForConfig(&cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pf, err := NewPortForward(t.Context(), &meshkitkube.Client{KubeClient: cs, RestConfig: cfg}, "meshery", "meshery", "localhost", tc.local, tc.remote, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pf.RemotePort() != tc.want || pf.LocalPort() != tc.local {
+				t.Fatalf("forward = %d:%d, want %d:%d", pf.LocalPort(), pf.RemotePort(), tc.local, tc.want)
 			}
 		})
 	}

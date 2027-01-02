@@ -47,7 +47,7 @@ mesheryctl system dashboard --port-forward
 </div>
 </pre> 
 
-Open Meshery UI in browser and use port-forwarding, listen on port 9081 locally, forwarding traffic to meshery server in the pod
+Listen on port 9081 locally and forward to the Meshery container’s named http port (8080 when the port is undeclared)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

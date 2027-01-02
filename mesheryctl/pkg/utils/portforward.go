@@ -46,14 +46,15 @@ type PortForward struct {
 // NewPortForward returns an instance of the PortForward struct that can be used
 // to establish a port-forward connection to a pod in the deployment that's
 // specified by namespace and deployName. If localPort is 0, it will use a
-// random ephemeral port.
+// random ephemeral port. A zero remotePort selects the Meshery container’s
+// named HTTP port, falling back to 8080 for older pod manifests.
 // Note that the connection remains open for the life of the process, as this
 // function is typically called by the CLI.
 func NewPortForward(
 	ctx context.Context,
 	client *meshkitkube.Client,
 	namespace, deployName string,
-	host string, localPort, remotePort int, // I think "remotePort" should be idenitified dynamically based on the retrieved Pod configuration, instead of assuming 8080, or asking from user?
+	host string, localPort, remotePort int,
 	emitLogs bool,
 ) (*PortForward, error) {
 	timeoutSeconds := int64(30)
@@ -67,6 +68,9 @@ func NewPortForward(
 		if pod.Status.Phase == corev1.PodRunning {
 			if deployName == GetCleanPodName(pod.Name) {
 				podName = pod.Name
+				if remotePort == 0 {
+					remotePort = mesheryHTTPPort(pod.Spec.Containers)
+				}
 				break
 			}
 		}
@@ -77,6 +81,20 @@ func NewPortForward(
 	}
 
 	return newPortForward(client, namespace, podName, host, localPort, remotePort, emitLogs)
+}
+
+func mesheryHTTPPort(containers []corev1.Container) int {
+	for _, container := range containers {
+		if container.Name != "meshery" {
+			continue
+		}
+		for _, port := range container.Ports {
+			if port.Name == "http" && (port.Protocol == "" || port.Protocol == corev1.ProtocolTCP) {
+				return int(port.ContainerPort)
+			}
+		}
+	}
+	return 8080
 }
 
 func newPortForward(
@@ -211,6 +229,11 @@ func (pf *PortForward) URLFor(path string) string {
 // LocalPort returns the local port the port-forward connection listens on.
 func (pf *PortForward) LocalPort() int {
 	return pf.localPort
+}
+
+// RemotePort returns the target port in the selected pod.
+func (pf *PortForward) RemotePort() int {
+	return pf.remotePort
 }
 
 // IsPortBusyError reports whether err indicates the requested local port is
