@@ -18,7 +18,7 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 	if obj.Spec == nil || obj.Status == nil || obj.KubernetesResourceMeta == nil {
 		return nil, nil, false, nil
 	}
-	hasIstioProxy := containsIstioProxyIdentity(obj.Spec.Attribute) && containsIstioProxyIdentity(obj.Status.Attribute)
+	hasIstioProxy := containsIstioProxyIdentity(obj.Spec.Attribute) || containsIstioProxyIdentity(obj.Status.Attribute)
 
 	objspec := corev1.PodSpec{}
 	objstatus := corev1.PodStatus{}
@@ -35,7 +35,15 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 
 	var proxies, istioInitProxies []*Container
 	podName := obj.KubernetesResourceMeta.Name
-	proxies = appendProxyContainers(proxies, podName, objspec.Containers, objstatus.ContainerStatuses)
+	if len(objspec.Containers) == len(objstatus.ContainerStatuses) {
+		proxies = appendProxyContainers(proxies, podName, objspec.Containers, objstatus.ContainerStatuses)
+	} else {
+		for _, container := range objspec.Containers {
+			if hasIstioProxyContainer([]corev1.Container{container}, objstatus.ContainerStatuses) {
+				proxies = appendProxyContainers(proxies, podName, []corev1.Container{container}, objstatus.ContainerStatuses)
+			}
+		}
+	}
 	for _, container := range objspec.InitContainers {
 		if container.RestartPolicy == nil || *container.RestartPolicy != corev1.ContainerRestartPolicyAlways {
 			continue
@@ -256,10 +264,13 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 			continue
 		}
 		podProxies, istioInitProxies, hasIstioProxy, err := extractProxyContainers(obj)
-		if err != nil {
-			return nil, err
-		}
 		affectedSelectors := meshSelectorsForPod(obj.KubernetesResourceMeta.Namespace, nsToMeshTypes, selectors, hasIstioProxy && includeIstioWorkloads)
+		if err != nil {
+			if len(affectedSelectors) > 0 {
+				return nil, err
+			}
+			continue
+		}
 		if len(affectedSelectors) == 0 {
 			continue
 		}

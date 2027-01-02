@@ -704,3 +704,21 @@ func TestIstioWorkloadImageTransition(t *testing.T) {
 		})
 	}
 }
+
+func TestLinkerdPartialStatusPreservesExistingBehavior(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+	spec := corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "nginx"}, {Name: "linkerd-proxy", Image: "linkerd/proxy"}}}
+	status := corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "linkerd-proxy", Image: "linkerd/proxy"}}}
+	seedDataPlanePod(t, db, "partial-linkerd", "cluster-1", "partial", "linkerd-system", spec, status)
+	provider := &mockPersister{dbHandler: db}
+	selectors := []model.MeshType{model.MeshTypeLinkerd}
+	direct, err := model.GetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	batch, err := model.BatchGetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	require.Len(t, direct, 1)
+	require.Len(t, batch["cluster-1"], 1)
+	assert.Empty(t, direct[0].Proxies)
+	assert.Empty(t, batch["cluster-1"][0].Proxies)
+}
