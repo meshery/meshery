@@ -1014,7 +1014,9 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		h.persistAndPublish(provider, token, userID, event)
 
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		// Write _err, which names the failed save, but take the status and
+		// the Retry-After from the provider's own err, which carries them.
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(_err, err), providerStatusOrInternal(err))
 		return
 	}
 

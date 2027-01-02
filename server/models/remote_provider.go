@@ -5872,7 +5872,7 @@ func (l *RemoteProvider) putConnection(token string, change *connections.Connect
 		if resp == nil {
 			return nil, http.StatusInternalServerError, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, resp.StatusCode, ErrFetch(err, "Update Connection", resp.StatusCode)
+		return nil, resp.StatusCode, withRemoteResponseMetadata(ErrFetch(err, "Update Connection", resp.StatusCode), resp)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -5882,10 +5882,10 @@ func (l *RemoteProvider) putConnection(token string, change *connections.Connect
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, http.StatusInternalServerError, ErrDataRead(err, "Update Connection")
+		return nil, http.StatusInternalServerError, withRemoteResponseMetadata(ErrDataRead(err, "Update Connection"), resp)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, resp.StatusCode, ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
+		return nil, resp.StatusCode, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode), resp)
 	}
 
 	var conn connections.Connection
