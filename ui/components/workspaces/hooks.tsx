@@ -2,6 +2,7 @@ import { useDeletePatternMutation } from '@/rtk-query/design';
 import { usePublishFilterMutation } from '@/rtk-query/filter';
 import { useUnassignDesignFromWorkspaceMutation } from '@/rtk-query/workspace';
 import { useNotification, useNotificationHandlers } from '@/utils/hooks/useNotification';
+import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 import { EVENT_TYPES } from 'lib/event-types';
 import _ from 'lodash';
 import { useRouter } from 'next/router';
@@ -9,7 +10,6 @@ import { useRouter } from 'next/router';
 export const useDeletePattern = () => {
   const [deletePatternById] = useDeletePatternMutation();
   const { notify } = useNotification();
-  const { notifyApiError } = useNotificationHandlers();
   const [unassignDesignFromWorkspace] = useUnassignDesignFromWorkspaceMutation();
   const router = useRouter();
 
@@ -25,7 +25,12 @@ export const useDeletePattern = () => {
         });
         router.push({ pathname: '/catalog/my-designs' });
       })
-      .catch((error) => notifyApiError(error, 'Error deleting design'));
+      .catch((error) =>
+        notify({
+          message: formatApiErrorWithContext(error, 'Error deleting design'),
+          event_type: EVENT_TYPES.ERROR,
+        }),
+      );
   };
 
   const handleDeleteModal = (pattern, modalRef) => {
@@ -54,7 +59,12 @@ export const useDeletePattern = () => {
           event_type: EVENT_TYPES.SUCCESS,
         });
       })
-      .catch((error) => notifyApiError(error, 'Error removing design from workspace'));
+      .catch((error) =>
+        notify({
+          message: formatApiErrorWithContext(error, 'Error removing design from workspace'),
+          event_type: EVENT_TYPES.ERROR,
+        }),
+      );
   };
 
   const handleBulkDeleteModal = async (patterns, modalRef) => {
