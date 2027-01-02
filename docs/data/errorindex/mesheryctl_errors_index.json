@@ -1082,7 +1082,7 @@
         "The platform is not supported for the deployment of Meshery"
       ],
       "suggestedRemediation": [
-        "Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`"
+        "Use `docker` or `kubernetes` as the platform. If you passed `--platform`, correct its value. Otherwise, set `platform` in your meshconfig for the context you are using. To see its current value, run `mesheryctl system context view`"
       ]
     },
     {
@@ -4987,6 +4987,81 @@
       ],
       "suggestedRemediation": [
         "Use an https:// endpoint that does not redirect to http://; check the current context with `mesheryctl system context view`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1313",
+      "moniker": "ErrReadModelVersionsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1313",
+      "severity": "alert",
+      "shortDescription": "Unable to list model versions",
+      "probableCause": [
+        "The directory is not readable",
+        "The models directory was modified while the command was running"
+      ],
+      "suggestedRemediation": [
+        "Ensure the directory and everything in it is readable",
+        "Remove the version directories created by the failed run, if any, then rerun the command"
+      ]
+    },
+    {
+      "code": "mesheryctl-1314",
+      "moniker": "ErrReadModelFilesCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1314",
+      "severity": "alert",
+      "shortDescription": "Unable to read a model definition",
+      "probableCause": [
+        "The file or directory is not readable",
+        "The file is not a valid component or relationship definition"
+      ],
+      "suggestedRemediation": [
+        "Ensure the file or directory is readable",
+        "Correct the definition, or remove it if it is not needed"
+      ]
+    },
+    {
+      "code": "mesheryctl-1315",
+      "moniker": "ErrWriteRelationshipsCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1315",
+      "severity": "alert",
+      "shortDescription": "Unable to write inherited relationships",
+      "probableCause": [
+        "Insufficient filesystem permissions",
+        "There is not enough free disk space",
+        "A file or directory with the same name already exists"
+      ],
+      "suggestedRemediation": [
+        "Ensure the models directory is writable and has free disk space",
+        "Remove any file or directory that is in the way"
+      ]
+    },
+    {
+      "code": "mesheryctl-1316",
+      "moniker": "ErrIncompleteVersionCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1316",
+      "severity": "alert",
+      "shortDescription": "Model version is missing relationships",
+      "probableCause": [
+        "Relationships could not be carried forward to this version, or to an older one generated in the same run"
+      ],
+      "suggestedRemediation": [
+        "Resolve the errors reported before this one, starting with the oldest version, then remove the incomplete version directory and rerun the command"
       ]
     }
   ],

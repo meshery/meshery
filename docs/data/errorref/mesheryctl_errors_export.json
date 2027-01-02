@@ -568,7 +568,7 @@
         "long_description": "The provided platform is not supported.",
         "short_description": "Unsupported platform",
         "probable_cause": "The platform is not supported for the deployment of Meshery",
-        "suggested_remediation": "Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`"
+        "suggested_remediation": "Use `docker` or `kubernetes` as the platform. If you passed `--platform`, correct its value. Otherwise, set `platform` in your meshconfig for the context you are using. To see its current value, run `mesheryctl system context view`"
       },
       "1068": {
         "name": "ErrRetrievingCurrentContextCode",
@@ -2612,6 +2612,42 @@
         "short_description": "Refused redirect downgrade from HTTPS to HTTP",
         "probable_cause": "The Meshery Server endpoint in the current mesheryctl context redirects from https:// to http://",
         "suggested_remediation": "Use an https:// endpoint that does not redirect to http://; check the current context with `mesheryctl system context view`"
+      },
+      "1313": {
+        "name": "ErrReadModelVersionsCode",
+        "code": "1313",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to list model versions",
+        "probable_cause": "The directory is not readable\nThe models directory was modified while the command was running",
+        "suggested_remediation": "Ensure the directory and everything in it is readable\nRemove the version directories created by the failed run, if any, then rerun the command"
+      },
+      "1314": {
+        "name": "ErrReadModelFilesCode",
+        "code": "1314",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to read a model definition",
+        "probable_cause": "The file or directory is not readable\nThe file is not a valid component or relationship definition",
+        "suggested_remediation": "Ensure the file or directory is readable\nCorrect the definition, or remove it if it is not needed"
+      },
+      "1315": {
+        "name": "ErrWriteRelationshipsCode",
+        "code": "1315",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to write inherited relationships",
+        "probable_cause": "Insufficient filesystem permissions\nThere is not enough free disk space\nA file or directory with the same name already exists",
+        "suggested_remediation": "Ensure the models directory is writable and has free disk space\nRemove any file or directory that is in the way"
+      },
+      "1316": {
+        "name": "ErrIncompleteVersionCode",
+        "code": "1316",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Model version is missing relationships",
+        "probable_cause": "Relationships could not be carried forward to this version, or to an older one generated in the same run",
+        "suggested_remediation": "Resolve the errors reported before this one, starting with the oldest version, then remove the incomplete version directory and rerun the command"
       }
     }
   }

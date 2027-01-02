@@ -16,6 +16,8 @@ package registry
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
 func TestCarryForwardRelationshipsToNewModelVersion(t *testing.T) {
@@ -745,6 +748,23 @@ func TestCarryForwardBrandNewModelSkipRelationships(t *testing.T) {
 		}
 	})
 
+	t.Run("reports a relationships directory that cannot be read", func(t *testing.T) {
+		modelsPath := t.TempDir()
+		// A file with the directory's name is in the way.
+		versionPath := filepath.Join(modelsPath, "brand-new-model", "v1.0.0", defVersion)
+		if err := os.MkdirAll(versionPath, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(versionPath, "relationships"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		err := carryForwardRelationshipsWithOptions(modelsPath, modelVersions{}, true)
+		if code := meshkiterrors.GetCode(err); code != ErrReadModelFilesCode {
+			t.Errorf("code = %q, want %q: %v", code, ErrReadModelFilesCode, err)
+		}
+	})
+
 	t.Run("existing model gaining a new version carries forward without brand-new warning", func(t *testing.T) {
 		previousLog := utils.Log
 		t.Cleanup(func() { utils.Log = previousLog })
@@ -773,4 +793,203 @@ func TestCarryForwardBrandNewModelSkipRelationships(t *testing.T) {
 			t.Errorf("unexpected brand-new model warning for existing model: %s", logs.String())
 		}
 	})
+}
+
+// leafErrors returns the errors joined in err, at any depth.
+func leafErrors(err error) []error {
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return []error{err}
+	}
+	var leaves []error
+	for _, inner := range joined.Unwrap() {
+		leaves = append(leaves, leafErrors(inner)...)
+	}
+	return leaves
+}
+
+func TestCarryForwardRelationshipsReportsMeshKitErrors(t *testing.T) {
+	type wantError struct {
+		code     string
+		mentions []string
+		cause    error
+	}
+	write := func(t *testing.T, data string, path ...string) {
+		t.Helper()
+		file := filepath.Join(path...)
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(data), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const component = `{"component":{"kind":"Pod"}}`
+
+	// Every case starts from v1.2.0 with one valid relationship and creates
+	// newer versions in arrange, which runs after the snapshot.
+	tests := []struct {
+		name string
+		// source, if set, is a second relationship of v1.2.0, broken.json.
+		source  string
+		arrange func(t *testing.T, modelPath string)
+		want    []wantError
+	}{
+		{
+			name:   "malformed relationship",
+			source: `{"model":`,
+			arrange: func(t *testing.T, modelPath string) {
+				write(t, component, modelPath, "v1.3.0", defVersion, "components", "Pod.json")
+			},
+			want: []wantError{
+				{code: ErrReadModelFilesCode, mentions: []string{"broken.json"}},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.3.0 is incomplete"}},
+			},
+		},
+		{
+			name:   "relationship without a model version",
+			source: `{"model":{"name":"sample-model"}}`,
+			arrange: func(t *testing.T, modelPath string) {
+				write(t, component, modelPath, "v1.3.0", defVersion, "components", "Pod.json")
+			},
+			want: []wantError{
+				{code: ErrReadModelFilesCode, mentions: []string{"broken.json", "no embedded model version"}},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.3.0 is incomplete"}},
+			},
+		},
+		{
+			name: "relationship that cannot be written",
+			arrange: func(t *testing.T, modelPath string) {
+				// A directory with the relationship's name is in the way.
+				if err := os.MkdirAll(filepath.Join(modelPath, "v1.3.0", defVersion, "relationships", "edge.json"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: []wantError{
+				{code: ErrWriteRelationshipsCode, mentions: []string{"edge.json"}, cause: os.ErrExist},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.3.0 is incomplete"}},
+			},
+		},
+		{
+			name: "older version from the same run failed",
+			arrange: func(t *testing.T, modelPath string) {
+				write(t, `{"component":`, modelPath, "v1.3.0", defVersion, "components", "Broken.json")
+				write(t, component, modelPath, "v1.4.0", defVersion, "components", "Pod.json")
+			},
+			want: []wantError{
+				{code: ErrReadModelFilesCode, mentions: []string{"Broken.json"}},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.3.0 is incomplete"}},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.4.0 is incomplete", "did not inherit from v1.3.0"}},
+			},
+		},
+		{
+			name:   "both the carry-forward and the older version failed",
+			source: `{"model":`,
+			arrange: func(t *testing.T, modelPath string) {
+				write(t, component, modelPath, "v1.3.0", defVersion, "components", "Pod.json")
+				write(t, component, modelPath, "v1.4.0", defVersion, "components", "Pod.json")
+			},
+			want: []wantError{
+				{code: ErrReadModelFilesCode, mentions: []string{"broken.json"}},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.3.0 is incomplete"}},
+				{code: ErrReadModelFilesCode, mentions: []string{"broken.json"}},
+				{code: ErrIncompleteVersionCode, mentions: []string{"sample-model v1.4.0 is incomplete", "did not inherit from v1.3.0"}},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			modelsPath := t.TempDir()
+			modelPath := filepath.Join(modelsPath, "sample-model")
+			writeRelationships(t, modelPath, "v1.2.0", "edge.json")
+			if tt.source != "" {
+				write(t, tt.source, modelPath, "v1.2.0", defVersion, "relationships", "broken.json")
+			}
+			before, err := snapshotModelVersions(modelsPath)
+			if err != nil {
+				t.Fatalf("snapshot model versions: %v", err)
+			}
+			tt.arrange(t, modelPath)
+
+			err = carryForwardRelationships(modelsPath, before)
+			if err == nil {
+				t.Fatal("carry forward relationships succeeded, want an error")
+			}
+			if got := meshkiterrors.GetCode(err); got != tt.want[0].code {
+				t.Errorf("code of the returned error = %q, want %q", got, tt.want[0].code)
+			}
+			got := leafErrors(err)
+			if len(got) != len(tt.want) {
+				t.Fatalf("got %d errors, want %d: %v", len(got), len(tt.want), err)
+			}
+			// Each incomplete version is named once, and the retry guidance is
+			// given once for each of them.
+			incomplete := 0
+			for _, version := range []string{"v1.3.0", "v1.4.0"} {
+				named := fmt.Sprintf("is incomplete (%q)", filepath.Join(modelPath, version))
+				want := 0
+				if _, err := os.Stat(filepath.Join(modelPath, version)); err == nil {
+					want = 1
+				}
+				if n := strings.Count(err.Error(), named); n != want {
+					t.Errorf("%s is named as incomplete %d times, want %d: %v", version, n, want, err)
+				}
+				incomplete += want
+			}
+			if n := strings.Count(err.Error(), "remove the incomplete version directory and rerun"); n != incomplete {
+				t.Errorf("retry guidance is given %d times, want %d: %v", n, incomplete, err)
+			}
+			for i, want := range tt.want {
+				if code := meshkiterrors.GetCode(got[i]); code != want.code {
+					t.Errorf("error %d has code %q, want %q", i, code, want.code)
+				}
+				for _, text := range want.mentions {
+					if !strings.Contains(meshkiterrors.GetLDescription(got[i]), text) {
+						t.Errorf("error %d does not mention %q: %v", i, text, got[i])
+					}
+				}
+				if want.cause != nil && !errors.Is(got[i], want.cause) {
+					t.Errorf("error %d does not keep its cause %v: %v", i, want.cause, got[i])
+				}
+				// A MeshKit error inside another repeats its cause and remediation.
+				if n := strings.Count(got[i].Error(), "Suggested Remediation"); n != 1 {
+					t.Errorf("error %d has %d remediations, want 1: %v", i, n, got[i])
+				}
+			}
+		})
+	}
+}
+
+func TestSnapshotModelVersionsReportsUnreadableDirectory(t *testing.T) {
+	modelsPath := filepath.Join(t.TempDir(), "models")
+	versions, err := snapshotModelVersions(modelsPath)
+	if err != nil || len(versions) != 0 {
+		t.Fatalf("missing models directory: got %v, %v, want no versions and no error", versions, err)
+	}
+
+	if err := os.WriteFile(modelsPath, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = snapshotModelVersions(modelsPath)
+	if code := meshkiterrors.GetCode(err); code != ErrReadModelVersionsCode {
+		t.Errorf("code = %q, want %q: %v", code, ErrReadModelVersionsCode, err)
+	}
+}
+
+func TestCarryForwardRelationshipsWithoutRelationships(t *testing.T) {
+	modelsPath := t.TempDir()
+	modelPath := filepath.Join(modelsPath, "sample-model")
+	if err := os.MkdirAll(filepath.Join(modelPath, "v1.2.0", defVersion), 0755); err != nil {
+		t.Fatal(err)
+	}
+	before, err := snapshotModelVersions(modelsPath)
+	if err != nil {
+		t.Fatalf("snapshot model versions: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(modelPath, "v1.3.0", defVersion), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := carryForwardRelationships(modelsPath, before); err != nil {
+		t.Errorf("missing relationships directory: got %v, want no error", err)
+	}
 }
