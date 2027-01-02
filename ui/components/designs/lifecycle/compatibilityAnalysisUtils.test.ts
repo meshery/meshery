@@ -204,6 +204,31 @@ describe('compatibilityAnalysisUtils', () => {
       expect(fix).toContain('immutable field change was attempted');
       expect(fix).not.toContain('target namespace may be missing');
     });
+
+    it.each([
+      [
+        'nodePort on a ClusterIP Service',
+        "Field 'spec.ports[0].nodePort': Forbidden: may not be used when `type` is 'ClusterIP'",
+      ],
+      [
+        'rollingUpdate on a Recreate Deployment',
+        "Field 'spec.strategy.rollingUpdate': Forbidden: may not be specified when strategy `type` is 'Recreate'",
+      ],
+      ['forbidden namespace', "Field 'metadata.namespace': Forbidden: not allowed on this type"],
+    ])('advises correcting the rejected field for a %s', (_, message) => {
+      expect(generatePossibleFix(message, 'Resource', 'prod-cluster')).toBe(
+        "Kubernetes does not allow this field with the resource's current settings. Remove the field or change the setting it conflicts with.",
+      );
+    });
+
+    it.each([
+      "Field 'spec': Forbidden: updates to statefulset spec for fields other than 'replicas', 'ordinals', 'template' and 'updateStrategy' are forbidden",
+      "Field 'spec': Forbidden: pod updates may not change fields other than `spec.containers[*].image`",
+    ])('gives immutable field guidance for "%s"', (message) => {
+      expect(generatePossibleFix(message, 'Resource', 'prod-cluster')).toContain(
+        'immutable field change was attempted',
+      );
+    });
   });
 
   describe('buildCompatibilityAnalysis', () => {

@@ -108,8 +108,13 @@ function generateGeneralPossibleFix(lowerMsg: string, kind: string, clusterName:
     return `The specified apiVersion is unavailable or deprecated on Kubernetes ${clusterName}. Verify the cluster Kubernetes version and update the apiVersion in your design.`;
   }
 
-  if (lowerMsg.includes('immutable')) {
+  if (lowerMsg.includes('immutable') || lowerMsg.includes('fields other than')) {
     return `An immutable field change was attempted. Recreate the resource or retain the original immutable field values.`;
+  }
+
+  // A field error reads "Field '<path>': Forbidden: ...". A permission error reads "<resource> is forbidden: ...".
+  if (lowerMsg.includes("': forbidden: ")) {
+    return `Kubernetes does not allow this field with the resource's current settings. Remove the field or change the setting it conflicts with.`;
   }
 
   if (
