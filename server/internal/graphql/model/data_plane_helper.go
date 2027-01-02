@@ -36,11 +36,15 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 	var proxies, istioInitProxies []*Container
 	podName := obj.KubernetesResourceMeta.Name
 	if len(objspec.Containers) == len(objstatus.ContainerStatuses) {
-		proxies = appendProxyContainers(proxies, podName, objspec.Containers, objstatus.ContainerStatuses)
-	} else {
-		for _, container := range objspec.Containers {
-			if hasIstioProxyContainer([]corev1.Container{container}, objstatus.ContainerStatuses) {
-				proxies = appendProxyContainers(proxies, podName, []corev1.Container{container}, objstatus.ContainerStatuses)
+		proxies = appendProxyContainers(proxies, podName, objspec.Containers, objstatus.ContainerStatuses, false)
+	}
+	for _, container := range objspec.Containers {
+		if !hasIstioProxyContainer([]corev1.Container{container}, objstatus.ContainerStatuses) {
+			continue
+		}
+		for _, status := range objstatus.ContainerStatuses {
+			if status.Name == container.Name && (len(objspec.Containers) != len(objstatus.ContainerStatuses) || (!strings.Contains(status.Name, "proxy") && !strings.Contains(status.Image, "proxy"))) {
+				istioInitProxies = appendProxyContainers(istioInitProxies, podName, []corev1.Container{container}, []corev1.ContainerStatus{status}, true)
 			}
 		}
 	}
@@ -49,9 +53,9 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 			continue
 		}
 		if container.Name == "linkerd-proxy" {
-			proxies = appendProxyContainers(proxies, podName, []corev1.Container{container}, objstatus.InitContainerStatuses)
+			proxies = appendProxyContainers(proxies, podName, []corev1.Container{container}, objstatus.InitContainerStatuses, false)
 		} else if hasIstioProxyContainer([]corev1.Container{container}, objstatus.InitContainerStatuses) {
-			istioInitProxies = appendProxyContainers(istioInitProxies, podName, []corev1.Container{container}, objstatus.InitContainerStatuses)
+			istioInitProxies = appendProxyContainers(istioInitProxies, podName, []corev1.Container{container}, objstatus.InitContainerStatuses, true)
 		}
 	}
 	hasIstioProxy = hasIstioProxyContainer(objspec.Containers, objstatus.ContainerStatuses) || len(istioInitProxies) > 0
@@ -85,7 +89,7 @@ func hasIstioProxyContainer(containers []corev1.Container, statuses []corev1.Con
 	return false
 }
 
-func appendProxyContainers(proxies []*Container, podName string, containers []corev1.Container, statuses []corev1.ContainerStatus) []*Container {
+func appendProxyContainers(proxies []*Container, podName string, containers []corev1.Container, statuses []corev1.ContainerStatus, istio bool) []*Container {
 	for i := range statuses {
 		var container corev1.Container
 		status := statuses[i]
@@ -99,7 +103,7 @@ func appendProxyContainers(proxies []*Container, podName string, containers []co
 				break
 			}
 		}
-		if !found || (!strings.Contains(status.Name, "proxy") && !strings.Contains(status.Image, "proxy") && !strings.Contains(container.Image, "proxy")) {
+		if !found || (!strings.Contains(status.Name, "proxy") && !strings.Contains(status.Image, "proxy") && !(istio && isIstioProxyContainer(container.Name, container.Image))) {
 			continue
 		}
 		// Started is nil until the kubelet reports startup-probe status; treat unknown as not started.
