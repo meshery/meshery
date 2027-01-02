@@ -19,6 +19,7 @@ Print existing Meshery logs. Use --follow to continue streaming new log entries.
 Pass a component name to print only that component's logs.
 If a component name matches multiple Kubernetes pods, use the full pod name.
 
+On Kubernetes, a container whose logs cannot be opened, such as one that is still waiting to start, does not hide the logs of the others.
 With --follow on Kubernetes, healthy streams continue after another stream fails to open or read.
 When active streams end, the command reports all read errors with their pod/container names.
 Open errors are reported as they occur. If only opens failed, the command exits with a summary.

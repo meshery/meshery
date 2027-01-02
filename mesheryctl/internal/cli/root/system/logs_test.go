@@ -15,18 +15,25 @@
 package system
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/logger"
+	"github.com/sirupsen/logrus"
 	apiCorev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -76,11 +83,17 @@ func TestFormatLogSource(t *testing.T) {
 }
 
 // newLogsTestClient returns a clientset whose requests are served by handler.
-func newLogsTestClient(t *testing.T, handler http.HandlerFunc) kubernetes.Interface {
+// The onClose functions run whenever a response body is closed.
+func newLogsTestClient(t *testing.T, handler http.HandlerFunc, onClose ...func()) kubernetes.Interface {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
+	client, err := kubernetes.NewForConfig(&rest.Config{
+		Host: server.URL,
+		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
+			return &closeHookTransport{RoundTripper: rt, onClose: onClose}
+		},
+	})
 	if err != nil {
 		t.Fatalf("failed to create clientset: %v", err)
 	}
@@ -224,6 +237,200 @@ func TestStreamPodLogsCancelPropagates(t *testing.T) {
 	}
 }
 
+// logBuffer is a buffer that the logger's two outputs can write to at the same time.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// captureLogs sends everything that the command logs, errors included, to the returned buffer.
+func captureLogs(t *testing.T) *logBuffer {
+	t.Helper()
+	buf := &logBuffer{}
+	log, err := logger.New("mesheryctl", logger.Options{Format: logger.TerminalLogFormat, LogLevel: int(logrus.InfoLevel), Output: buf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := utils.Log
+	utils.Log = log
+	t.Cleanup(func() { utils.Log = old })
+	return buf
+}
+
+// The --tail and --since limits reach the server for every container.
+func TestPrintPodLogsLimits(t *testing.T) {
+	var got []string
+	client := newLogsTestClient(t, func(_ http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		got = append(got, fmt.Sprintf("%s tail=%s since=%s", q.Get("container"), q.Get("tailLines"), q.Get("sinceSeconds")))
+	})
+	captureLogs(t)
+	pod := apiCorev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "server"},
+		Spec:       apiCorev1.PodSpec{Containers: []apiCorev1.Container{{Name: "first"}, {Name: "second"}}},
+	}
+	flags := cmdSystemLogsFlags{Tail: 5, Since: 10 * time.Minute}
+	if err := printPodLogs(context.Background(), client, []apiCorev1.Pod{pod}, flags); err != nil {
+		t.Fatalf("printPodLogs() error = %v", err)
+	}
+	want := []string{"first tail=5 since=600", "second tail=5 since=600"}
+	if strings.Join(got, ", ") != strings.Join(want, ", ") {
+		t.Errorf("requests = %q, want %q", got, want)
+	}
+}
+
+func TestPrintPodLogs(t *testing.T) {
+	logsPod := func(name string, containers ...string) apiCorev1.Pod {
+		pod := apiCorev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name}}
+		for _, c := range containers {
+			pod.Spec.Containers = append(pod.Spec.Containers, apiCorev1.Container{Name: c})
+		}
+		return pod
+	}
+	// The API server refuses the logs of every container whose name starts with "waiting".
+	client := newLogsTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		container := r.URL.Query().Get("container")
+		if strings.HasPrefix(container, "waiting") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"BadRequest","code":400,"message":"container \"`+container+`\" is waiting to start"}`)
+			return
+		}
+		_, _ = io.WriteString(w, "hello from "+container+"\n")
+	})
+
+	tests := []struct {
+		name    string
+		pods    []apiCorev1.Pod
+		want    []string
+		wantErr string
+	}{
+		{
+			name:    "a waiting pod does not hide the pods after it",
+			pods:    []apiCorev1.Pod{logsPod("broker", "nats"), logsPod("adapter", "waiting-adapter"), logsPod("server", "meshery")},
+			want:    []string{"broker/nats\t|\thello from nats", "server/meshery\t|\thello from meshery", `adapter/waiting-adapter: container "waiting-adapter" is waiting to start`},
+			wantErr: "adapter/waiting-adapter",
+		},
+		{
+			name:    "a waiting container does not hide the others in its pod",
+			pods:    []apiCorev1.Pod{logsPod("server", "waiting-sidecar", "meshery")},
+			want:    []string{"server/meshery\t|\thello from meshery", `server/waiting-sidecar: container "waiting-sidecar" is waiting to start`},
+			wantErr: "server/waiting-sidecar",
+		},
+		{
+			name:    "every container that cannot be read is named",
+			pods:    []apiCorev1.Pod{logsPod("server", "waiting-a", "waiting-b")},
+			want:    []string{`server/waiting-a: container "waiting-a" is waiting to start`, `server/waiting-b: container "waiting-b" is waiting to start`},
+			wantErr: "server/waiting-a",
+		},
+		{name: "all logs can be read", pods: []apiCorev1.Pod{logsPod("server", "meshery")}, want: []string{"server/meshery\t|\thello from meshery"}},
+		{name: "no pods"},
+	}
+	for _, tt := range tests {
+		for _, follow := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, follow=%t", tt.name, follow), func(t *testing.T) {
+				buf := captureLogs(t)
+				err := printPodLogs(context.Background(), client, tt.pods, cmdSystemLogsFlags{Follow: follow, Tail: allLogLines})
+				if (err != nil) != (tt.wantErr != "") {
+					t.Fatalf("printPodLogs() error = %v, want an error about %q", err, tt.wantErr)
+				}
+				if err != nil && (meshkiterrors.GetCode(err) != ErrLogStreamOpenSummaryCode || !strings.Contains(errors.Unwrap(err).Error(), tt.wantErr)) {
+					t.Errorf("error = %v with code %q, want code %q about %q", err, meshkiterrors.GetCode(err), ErrLogStreamOpenSummaryCode, tt.wantErr)
+				}
+				for _, want := range tt.want {
+					if !strings.Contains(buf.String(), want) {
+						t.Errorf("output = %q, want it to contain %q", buf.String(), want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A read error ends the command, but the containers that failed to open before it are still reported.
+func TestPrintPodLogsReadError(t *testing.T) {
+	buf := captureLogs(t)
+	client := newLogsTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("container") == "refused" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		// Promise more than is sent, so that reading the body fails.
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, "hello\n")
+	})
+
+	pod := apiCorev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "server"},
+		Spec:       apiCorev1.PodSpec{Containers: []apiCorev1.Container{{Name: "refused"}, {Name: "broken"}}},
+	}
+	if err := printPodLogs(context.Background(), client, []apiCorev1.Pod{pod}, cmdSystemLogsFlags{Tail: allLogLines}); err == nil {
+		t.Fatal("printPodLogs() error = nil, want a read error")
+	} else if code := meshkiterrors.GetCode(err); code != ErrLogStreamReadCode {
+		t.Errorf("error code = %q, want %q", code, ErrLogStreamReadCode)
+	}
+	if !strings.Contains(buf.String(), "server/refused: ") {
+		t.Errorf("output = %q, want it to report the refused container", buf.String())
+	}
+}
+
+// Cancelling the command while the pods are being opened ends it, even when some
+// logs were already printed; the remaining pods are not reported as failed, and
+// streams that are already followed are closed first.
+func TestPrintPodLogsCancelledContext(t *testing.T) {
+	for _, follow := range []bool{false, true} {
+		t.Run(fmt.Sprintf("follow=%t", follow), func(t *testing.T) {
+			buf := captureLogs(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			// Closing the first stream is slow, so returning without waiting for it shows.
+			var firstClosed atomic.Bool
+			onClose := func() {
+				time.Sleep(100 * time.Millisecond)
+				firstClosed.Store(true)
+			}
+			client := newLogsTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("container") == "second" {
+					cancel()
+					<-r.Context().Done()
+					return
+				}
+				_, _ = io.WriteString(w, "hello\n")
+				if follow {
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+				}
+			}, onClose)
+
+			pod := apiCorev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "server"},
+				Spec:       apiCorev1.PodSpec{Containers: []apiCorev1.Container{{Name: "first"}, {Name: "second"}}},
+			}
+			if err := printPodLogs(ctx, client, []apiCorev1.Pod{pod}, cmdSystemLogsFlags{Follow: follow, Tail: allLogLines}); err != nil {
+				t.Fatalf("printPodLogs() error = %v, want nil for a cancelled command", err)
+			}
+			if !firstClosed.Load() {
+				t.Error("printPodLogs() returned before the first container's stream was closed")
+			}
+			if strings.Contains(buf.String(), "server/second") {
+				t.Errorf("a cancelled command reported a container: %q", buf.String())
+			}
+		})
+	}
+}
+
 // notifyingReader calls onData once, after the first read that returns data.
 type notifyingReader struct {
 	r      io.Reader
@@ -238,4 +445,30 @@ func (n *notifyingReader) Read(p []byte) (int, error) {
 		n.onData()
 	}
 	return num, err
+}
+
+// closeHookTransport runs onClose whenever a response body is closed.
+type closeHookTransport struct {
+	http.RoundTripper
+	onClose []func()
+}
+
+func (c *closeHookTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := c.RoundTripper.RoundTrip(req)
+	if err == nil {
+		resp.Body = &closeHookBody{ReadCloser: resp.Body, onClose: c.onClose}
+	}
+	return resp, err
+}
+
+type closeHookBody struct {
+	io.ReadCloser
+	onClose []func()
+}
+
+func (b *closeHookBody) Close() error {
+	for _, f := range b.onClose {
+		f()
+	}
+	return b.ReadCloser.Close()
 }
