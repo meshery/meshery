@@ -67,7 +67,7 @@ On Docker, `stop`, `delete` and `uninstall` keep the `meshery-config` volume, wh
 
 ### update
 
-`mesheryctl system update` pulls new Meshery container images and, on Kubernetes, upgrades Meshery to the latest Helm chart for your channel. It updates Meshery Server and its components, not `mesheryctl` itself. Add `--skip-reset` to keep your current manifests and skip the chart upgrade.
+`mesheryctl system update` pulls new Meshery container images and, on Kubernetes, upgrades Meshery to the latest Helm chart for your channel. It updates Meshery Server and its components, not `mesheryctl` itself. The `--skip-reset` option is supported on Docker only. See the [upgrade guide]({{< ref "installation/upgrades/index.md" >}}) for platform-specific update behavior.
 
 <a href="images/system update.png"><img class="content-image" alt="mesheryctl system update" src="images/system update.png" /></a>
 
