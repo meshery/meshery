@@ -834,6 +834,17 @@ func (wp *WorkspacePersister) DeleteViewFromWorkspace(workspaceID, viewID core.U
 	return wsJSON, nil
 }
 
+// isResourceTableAbsent reports whether the database has a workspace mapping
+// table but not the table of the resources it maps. AutoMigrateSystemTables
+// creates no meshery_views or teams table, so on a local install there is
+// nothing to list, which is not a failed read. The mapping table is checked as
+// well because HasTable also reports false when its own query fails: a lost
+// connection or an unmigrated database must still surface as an error.
+func (wp *WorkspacePersister) isResourceTableAbsent(resourceTable, mappingTable string) bool {
+	migrator := wp.DB.Migrator()
+	return !migrator.HasTable(resourceTable) && migrator.HasTable(mappingTable)
+}
+
 func (wp *WorkspacePersister) GetWorkspaceViews(workspaceID core.Uuid, search, order, page, pageSize, filter string) ([]byte, error) {
 	if wp == nil || wp.DB == nil {
 		return nil, ErrDBConnection
@@ -875,9 +886,6 @@ func (wp *WorkspacePersister) GetWorkspaceViews(workspaceID core.Uuid, search, o
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
 	query = query.Order(order)
 
-	count := int64(0)
-	query.Count(&count)
-
 	if page == "" {
 		page = "0"
 	}
@@ -891,14 +899,27 @@ func (wp *WorkspacePersister) GetWorkspaceViews(workspaceID core.Uuid, search, o
 		return nil, ErrPageNumber(err)
 	}
 
-	if pageSize == "all" {
-		query.Find(&viewsFetched)
-	} else {
-		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
+	var pageSizeUint uint64
+	if pageSize != "all" {
+		pageSizeUint, err = strconv.ParseUint(pageSize, 10, 32)
 		if err != nil {
 			return nil, ErrPageSize(err)
 		}
-		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&viewsFetched)
+	}
+
+	count := int64(0)
+	if !wp.isResourceTableAbsent("meshery_views", "workspaces_views_mappings") {
+		if err := query.Count(&count).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
+
+		pageQuery := query
+		if pageSize != "all" {
+			pageQuery = Paginate(uint(pageUint), uint(pageSizeUint))(query)
+		}
+		if err := pageQuery.Find(&viewsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	}
 
 	viewsPage := &viewv1beta2.MesheryViewPage{
@@ -1004,9 +1025,6 @@ func (wp *WorkspacePersister) GetWorkspaceTeams(workspaceID core.Uuid, search, o
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
 	query = query.Order(order)
 
-	count := int64(0)
-	query.Count(&count)
-
 	if page == "" {
 		page = "0"
 	}
@@ -1028,14 +1046,27 @@ func (wp *WorkspacePersister) GetWorkspaceTeams(workspaceID core.Uuid, search, o
 		return nil, ErrPageNumber(err)
 	}
 
-	if pageSize == "all" {
-		query.Find(&teamsFetched)
-	} else {
-		pageSizeUint, err := strconv.ParseUint(pageSize, 10, 32)
+	var pageSizeUint uint64
+	if pageSize != "all" {
+		pageSizeUint, err = strconv.ParseUint(pageSize, 10, 32)
 		if err != nil {
 			return nil, ErrPageSize(err)
 		}
-		Paginate(uint(pageUint), uint(pageSizeUint))(query).Find(&teamsFetched)
+	}
+
+	count := int64(0)
+	if !wp.isResourceTableAbsent("teams", "workspaces_teams_mappings") {
+		if err := query.Count(&count).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
+
+		pageQuery := query
+		if pageSize != "all" {
+			pageQuery = Paginate(uint(pageUint), uint(pageSizeUint))(query)
+		}
+		if err := pageQuery.Find(&teamsFetched).Error; err != nil {
+			return nil, ErrDBRead(err)
+		}
 	}
 
 	type TeamPage struct {

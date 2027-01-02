@@ -9,6 +9,8 @@ import (
 	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/core"
+	teamv1beta2 "github.com/meshery/schemas/models/v1beta2/team"
+	viewv1beta2 "github.com/meshery/schemas/models/v1beta2/view"
 )
 
 // These tests cover the list functions of the environment, workspace and
@@ -259,6 +261,158 @@ func TestListPersisters_PropagatesFindError(t *testing.T) {
 				c.seed(t, db, workspaceID, invalidJSONColumn)
 
 				resp, err := c.list(db, workspaceID, pageSize)
+				requireListDBReadError(t, resp, err)
+			})
+		}
+	}
+}
+
+// optionalTableCase is a workspace list whose resource table
+// AutoMigrateSystemTables does not create. On a local install the table is
+// normally missing, which means there is nothing to list; any other failure
+// must still be reported (meshery/meshery#24604).
+type optionalTableCase struct {
+	name         string
+	itemsKey     string
+	model        interface{}
+	mappingTable string
+	// seed stores one resource assigned to workspaceID. resourceID is written
+	// as is: COUNT never decodes it, so a malformed one makes only the Find fail.
+	seed func(t *testing.T, db *database.Handler, workspaceID uuid.UUID, resourceID string)
+	list func(db *database.Handler, workspaceID uuid.UUID, page, pageSize string) ([]byte, error)
+}
+
+func optionalTableCases() []optionalTableCase {
+	return []optionalTableCase{
+		{
+			name:         "GetWorkspaceViews",
+			itemsKey:     "views",
+			model:        &viewv1beta2.MesheryView{},
+			mappingTable: "workspaces_views_mappings",
+			seed: func(t *testing.T, db *database.Handler, workspaceID uuid.UUID, resourceID string) {
+				t.Helper()
+				now := time.Now().UTC()
+				seedListRow(t, db,
+					`INSERT INTO meshery_views (id, name, visibility, filters, metadata, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+					resourceID, "view", Private, validJSONColumn, validJSONColumn, now, now)
+				seedListRow(t, db,
+					`INSERT INTO workspaces_views_mappings (id, workspace_id, view_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+					uuid.Must(uuid.NewV4()).String(), workspaceID.String(), resourceID, now, now)
+			},
+			list: func(db *database.Handler, workspaceID uuid.UUID, page, pageSize string) ([]byte, error) {
+				return (&WorkspacePersister{DB: db}).GetWorkspaceViews(core.Uuid(workspaceID), "", "", page, pageSize, "")
+			},
+		},
+		{
+			name:         "GetWorkspaceTeams",
+			itemsKey:     "teams",
+			model:        &teamv1beta2.Team{},
+			mappingTable: "workspaces_teams_mappings",
+			seed: func(t *testing.T, db *database.Handler, workspaceID uuid.UUID, resourceID string) {
+				t.Helper()
+				now := time.Now().UTC()
+				seedListRow(t, db,
+					`INSERT INTO teams (id, name, metadata, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+					resourceID, "team", validJSONColumn, now, now)
+				seedListRow(t, db,
+					`INSERT INTO workspaces_teams_mappings (id, workspace_id, team_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+					uuid.Must(uuid.NewV4()).String(), workspaceID.String(), resourceID, now, now)
+			},
+			list: func(db *database.Handler, workspaceID uuid.UUID, page, pageSize string) ([]byte, error) {
+				return (&WorkspacePersister{DB: db}).GetWorkspaceTeams(core.Uuid(workspaceID), "", "", page, pageSize, "")
+			},
+		},
+	}
+}
+
+// newOptionalTableDB is a migrated database that also has c's resource table.
+func newOptionalTableDB(t *testing.T, c optionalTableCase) *database.Handler {
+	t.Helper()
+	db := newMigratedDB(t)
+	if err := db.AutoMigrate(c.model); err != nil {
+		t.Fatalf("create resource table: %v", err)
+	}
+	return db
+}
+
+// A local install has the mapping tables but not the resource tables. Both
+// endpoints must keep answering with an empty page there.
+func TestWorkspaceOptionalLists_MissingResourceTableIsEmptyPage(t *testing.T) {
+	for _, c := range optionalTableCases() {
+		for _, pageSize := range []string{"10", "all"} {
+			t.Run(c.name+"/pagesize="+pageSize, func(t *testing.T) {
+				resp, err := c.list(newMigratedDB(t), uuid.Must(uuid.NewV4()), "2", pageSize)
+				if err != nil {
+					t.Fatalf("%s: %v", c.name, err)
+				}
+				if total, items := listPage(t, resp, c.itemsKey); total != 0 || items != 0 {
+					t.Errorf("totalCount = %d, %d items; want an empty page", total, items)
+				}
+			})
+		}
+	}
+}
+
+func TestWorkspaceOptionalLists_ReturnsAssignedRow(t *testing.T) {
+	for _, c := range optionalTableCases() {
+		for _, pageSize := range []string{"10", "all"} {
+			t.Run(c.name+"/pagesize="+pageSize, func(t *testing.T) {
+				db := newOptionalTableDB(t, c)
+				workspaceID := uuid.Must(uuid.NewV4())
+				c.seed(t, db, workspaceID, uuid.Must(uuid.NewV4()).String())
+
+				resp, err := c.list(db, workspaceID, "0", pageSize)
+				if err != nil {
+					t.Fatalf("%s: %v", c.name, err)
+				}
+				if total, items := listPage(t, resp, c.itemsKey); total != 1 || items != 1 {
+					t.Errorf("totalCount = %d, %d items; want 1 and 1", total, items)
+				}
+			})
+		}
+	}
+}
+
+func TestWorkspaceOptionalLists_PropagatesCountError(t *testing.T) {
+	for _, c := range optionalTableCases() {
+		t.Run(c.name+"/unmigrated database", func(t *testing.T) {
+			resp, err := c.list(newWorkspaceTestDB(t), uuid.Must(uuid.NewV4()), "0", "10")
+			requireListDBReadError(t, resp, err)
+		})
+		t.Run(c.name+"/mapping table missing", func(t *testing.T) {
+			db := newOptionalTableDB(t, c)
+			if err := db.Migrator().DropTable(c.mappingTable); err != nil {
+				t.Fatalf("drop mapping table: %v", err)
+			}
+			resp, err := c.list(db, uuid.Must(uuid.NewV4()), "0", "10")
+			requireListDBReadError(t, resp, err)
+		})
+		// HasTable reports false when its own query fails, so a lost
+		// connection must not be mistaken for a missing table.
+		t.Run(c.name+"/closed database", func(t *testing.T) {
+			db := newMigratedDB(t)
+			sqlDB, err := db.DB.DB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := sqlDB.Close(); err != nil {
+				t.Fatal(err)
+			}
+			resp, err := c.list(db, uuid.Must(uuid.NewV4()), "0", "10")
+			requireListDBReadError(t, resp, err)
+		})
+	}
+}
+
+func TestWorkspaceOptionalLists_PropagatesFindError(t *testing.T) {
+	for _, c := range optionalTableCases() {
+		for _, pageSize := range []string{"10", "all"} {
+			t.Run(c.name+"/pagesize="+pageSize, func(t *testing.T) {
+				db := newOptionalTableDB(t, c)
+				workspaceID := uuid.Must(uuid.NewV4())
+				c.seed(t, db, workspaceID, "not-a-uuid")
+
+				resp, err := c.list(db, workspaceID, "0", pageSize)
 				requireListDBReadError(t, resp, err)
 			})
 		}
