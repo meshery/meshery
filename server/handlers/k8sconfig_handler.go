@@ -38,6 +38,7 @@ import (
 
 const MeshsyncDeploymentModeFormKey = "meshsync_deployment_mode"
 const ContextsFormKey = "contexts"
+const maxK8sConfigPayloadSize = 4 << 20 // 4 MiB
 const SelectedContextsFormKey = "selectedContexts"
 
 // DiscoveryDetailFormKey opts the discovery response into the object form
@@ -122,10 +123,10 @@ func (h *Handler) addK8SConfig(user *models.User, _ *models.Preference, w http.R
 		return
 	}
 
-	k8sConfigBytes, err := readK8sConfigFromBody(req)
+	k8sConfigBytes, status, err := readK8sConfigFromBody(w, req)
 	if err != nil {
 		log.Error(err)
-		writeMeshkitError(w, err, http.StatusBadRequest)
+		writeMeshkitError(w, err, status)
 		return
 	}
 
@@ -577,10 +578,10 @@ func (h *Handler) GetContextsFromK8SConfig(w http.ResponseWriter, req *http.Requ
 		return
 	}
 
-	k8sConfigBytes, err := readK8sConfigFromBody(req)
+	k8sConfigBytes, status, err := readK8sConfigFromBody(w, req)
 	if err != nil {
 		log.Error(err)
-		writeMeshkitError(w, err, http.StatusBadRequest)
+		writeMeshkitError(w, err, status)
 		return
 	}
 	userUUID := user.ID
@@ -705,10 +706,10 @@ func (h *Handler) K8sRegistrationHandler(w http.ResponseWriter, req *http.Reques
 		writeMeshkitError(w, ErrNilProvider(), http.StatusInternalServerError)
 		return
 	}
-	k8sConfigBytes, err := readK8sConfigFromBody(req)
+	k8sConfigBytes, status, err := readK8sConfigFromBody(w, req)
 	if err != nil {
 		log.Error(err)
-		writeMeshkitError(w, err, http.StatusBadRequest)
+		writeMeshkitError(w, err, status)
 		return
 	}
 
@@ -823,20 +824,38 @@ func (h *Handler) DiscoverK8SContextFromKubeConfig(userID string, token string, 
 	return contexts, nil
 }
 
-func readK8sConfigFromBody(req *http.Request) (*[]byte, error) {
-	_ = req.ParseMultipartForm(1 << 20)
+func readK8sConfigFromBody(w http.ResponseWriter, req *http.Request) (*[]byte, int, error) {
+	if req.Body != nil {
+		req.Body = http.MaxBytesReader(w, req.Body, maxK8sConfigPayloadSize)
+	}
+	if err := req.ParseMultipartForm(1 << 20); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if stderrors.As(err, &maxBytesErr) {
+			return nil, http.StatusRequestEntityTooLarge, ErrReadConfig(err)
+		}
+		return nil, http.StatusBadRequest, ErrFormFile(err)
+	}
+	if req.MultipartForm != nil {
+		defer func() {
+			_ = req.MultipartForm.RemoveAll()
+		}()
+	}
 
 	k8sfile, _, err := req.FormFile("k8sfile")
 	if err != nil {
-		return nil, ErrFormFile(err)
+		return nil, http.StatusBadRequest, ErrFormFile(err)
 	}
 	defer func() {
 		_ = k8sfile.Close()
 	}()
 
-	k8sConfigBytes, err := io.ReadAll(k8sfile)
+	// Defense-in-depth: MaxBytesReader already caps the full multipart request body.
+	k8sConfigBytes, err := io.ReadAll(io.LimitReader(k8sfile, maxK8sConfigPayloadSize+1))
 	if err != nil {
-		return nil, ErrReadConfig(err)
+		return nil, http.StatusBadRequest, ErrReadConfig(err)
 	}
-	return &k8sConfigBytes, nil
+	if int64(len(k8sConfigBytes)) > maxK8sConfigPayloadSize {
+		return nil, http.StatusRequestEntityTooLarge, ErrReadConfig(&http.MaxBytesError{Limit: maxK8sConfigPayloadSize})
+	}
+	return &k8sConfigBytes, http.StatusOK, nil
 }

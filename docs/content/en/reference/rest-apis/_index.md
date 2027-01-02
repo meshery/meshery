@@ -105,3 +105,5 @@ Model import request bodies for `POST /api/registry/register` (and the deprecate
 Performance load-test request bodies for `POST /api/perf/profile` and `GET /api/user/performance/profiles/{id}/run`, including SMP-compatible configurations, are limited to 4 MiB. Larger bodies are rejected with `413 Request Entity Too Large`; other request-body read errors return `400 Bad Request`.
 
 Design clone, publish, and unpublish request bodies for `POST /api/pattern/clone/{id}`, `POST /api/pattern/catalog/publish`, and `DELETE /api/pattern/catalog/unpublish` are limited to 4 MiB. Larger bodies are rejected with `413 Request Entity Too Large`; malformed JSON or other request-body read errors return `400 Bad Request`.
+
+Multipart kubeconfig upload request bodies for `POST /api/system/kubernetes`, `POST /api/system/kubernetes/contexts`, and `POST /api/system/kubernetes/register` are limited to 4 MiB (including multipart overhead). Larger bodies are rejected with `413 Request Entity Too Large`; malformed multipart data, a missing `k8sfile` part, or other request-body read errors return `400 Bad Request`.
