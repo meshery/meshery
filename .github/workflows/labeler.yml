@@ -16,7 +16,7 @@ jobs:
       group: pr-labeler-${{ github.event.pull_request.number }}
       cancel-in-progress: false
     steps:
-    - uses: actions/labeler@v6
+    - uses: actions/labeler@v7
       id: labeler
       with:
         repo-token: "${{ secrets.GITHUB_TOKEN }}"
