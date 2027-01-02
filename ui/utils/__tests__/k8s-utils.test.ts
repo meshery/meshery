@@ -141,6 +141,39 @@ describe('compareUnits', () => {
   it('returns false when numeric prefixes differ', () => {
     expect(compareUnits('100Mi', '200Mi')).toBe(false);
   });
+
+  it('returns false when unit suffixes differ', () => {
+    expect(compareUnits('100Mi', '100Gi')).toBe(false);
+    expect(compareUnits('500m', '500')).toBe(false);
+    expect(compareUnits('1M', '1m')).toBe(false);
+    expect(compareUnits('1m', '1M')).toBe(false);
+  });
+
+  it('compares fractional quantities accurately', () => {
+    expect(compareUnits('1.5Gi', '1Gi')).toBe(false);
+    expect(compareUnits('1.50Gi', '1.5Gi')).toBe(true);
+    expect(compareUnits('1e2', '100')).toBe(true);
+    expect(compareUnits('1.25e-2Gi', '0.01250Gi')).toBe(true);
+  });
+
+  it('compares quantities beyond JavaScript number precision', () => {
+    expect(compareUnits('9007199254740992', '9007199254740993')).toBe(false);
+    expect(compareUnits('9007199254740992', '9007199254740992')).toBe(true);
+  });
+
+  it('does not overflow large scientific quantities', () => {
+    expect(compareUnits('1e400', '1e400')).toBe(true);
+    expect(compareUnits('1e400', '1e401')).toBe(false);
+    expect(compareUnits('1e400', '10e399')).toBe(true);
+  });
+
+  it('returns false for non-numeric inputs and unknown suffixes', () => {
+    expect(compareUnits('invalid', 'invalid')).toBe(false);
+    expect(compareUnits('100Mi', 'invalid')).toBe(false);
+    expect(compareUnits('1foo', '1foo')).toBe(false);
+    expect(compareUnits('1b', '1b')).toBe(false);
+    expect(compareUnits('1g', '1g')).toBe(false);
+  });
 });
 
 describe('normalizeUnit', () => {

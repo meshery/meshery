@@ -79,14 +79,90 @@ export function getTotalReplicas(item) {
   return item.spec.replicas || item.status.currentNumberScheduled || 0;
 }
 
-// compareUnits compares two units and returns true if they are equal
-export function compareUnits(quantity1, quantity2) {
-  // strip whitespace and convert to lowercase
-  const qty1 = quantity1.replace(/\s/g, '').toLowerCase();
-  const qty2 = quantity2.replace(/\s/g, '').toLowerCase();
+// compareUnits compares two units and returns true if their numeric value and unit suffix match
+const VALID_UNIT_SUFFIXES = new Set([
+  '',
+  'n',
+  'u',
+  'm',
+  'k',
+  'M',
+  'G',
+  'T',
+  'P',
+  'E',
+  'ki',
+  'mi',
+  'gi',
+  'ti',
+  'pi',
+  'ei',
+]);
+const BINARY_UNIT_SUFFIXES = ['ki', 'mi', 'gi', 'ti', 'pi', 'ei'];
 
-  // compare numbers
-  return parseInt(qty1) === parseInt(qty2);
+export function compareUnits(quantity1, quantity2) {
+  const parseUnit = (raw) => {
+    if (typeof raw !== 'string') {
+      return null;
+    }
+
+    const compact = raw.replace(/\s/g, '');
+    const match = compact.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(.*)$/);
+    if (!match) {
+      return null;
+    }
+
+    const suffix = match[2];
+    const unit = VALID_UNIT_SUFFIXES.has(suffix)
+      ? suffix
+      : BINARY_UNIT_SUFFIXES.find((candidate) => candidate.toLowerCase() === suffix.toLowerCase());
+    if (unit === undefined) {
+      return null;
+    }
+
+    const decimalMatch = match[1].match(
+      /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/,
+    );
+    if (!decimalMatch) {
+      return null;
+    }
+
+    const [, sign, whole, decimal, decimalOnly, exponentText] = decimalMatch;
+    const integer = whole ?? '0';
+    const fraction = decimal ?? decimalOnly ?? '';
+    let digits = `${integer}${fraction}`.replace(/^0+/, '');
+    let scale = (exponentText ? BigInt(exponentText) : 0n) - BigInt(fraction.length);
+
+    if (!digits) {
+      return { sign: '', digits: '0', scale: 0n, unit };
+    }
+
+    const trailingZeros = digits.match(/0+$/)?.[0].length ?? 0;
+    if (trailingZeros) {
+      digits = digits.slice(0, -trailingZeros);
+      scale += BigInt(trailingZeros);
+    }
+
+    return {
+      sign: sign === '-' ? '-' : '',
+      digits,
+      scale,
+      unit,
+    };
+  };
+
+  const qty1 = parseUnit(quantity1);
+  const qty2 = parseUnit(quantity2);
+  if (!qty1 || !qty2) {
+    return false;
+  }
+
+  return (
+    qty1.sign === qty2.sign &&
+    qty1.digits === qty2.digits &&
+    qty1.scale === qty2.scale &&
+    qty1.unit === qty2.unit
+  );
 }
 
 export function normalizeUnit(resourceType, quantity) {
