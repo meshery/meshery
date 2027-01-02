@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meshery/meshkit/logger"
 	meshkube "github.com/meshery/meshkit/utils/kubernetes"
 	kubeerror "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -23,7 +24,7 @@ const DefaultWaitTimeout = 5 * time.Minute
 
 const defaultWaitPollInterval = 2 * time.Second
 
-// DeployOptions carries the opt-in wait-for-ready behaviour. The zero value
+// DeployOptions carries the opt-in wait-for-ready behaviour and a logger. The zero value
 // preserves the previous behaviour exactly: apply and return.
 type DeployOptions struct {
 	// WaitForReady polls the applied object until it is ready (deploy) or
@@ -34,6 +35,9 @@ type DeployOptions struct {
 	// WaitPollInterval is how often the object is re-read. Zero means a
 	// default interval; tests set it small.
 	WaitPollInterval time.Duration
+	// Log receives the stack of a panic contained while applying a component.
+	// Nil means it is not logged.
+	Log logger.Handler
 }
 
 func (o DeployOptions) timeout() time.Duration {

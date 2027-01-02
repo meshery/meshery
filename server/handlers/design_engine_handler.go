@@ -834,7 +834,7 @@ func (sap *serviceActionProvider) Provision(ccp stages.CompConfigPair) ([]patter
 				host,
 				sap.skipCrdAndOperator,
 				sap.upgradeExistingRelease,
-				k8s.DeployOptions{WaitForReady: sap.waitForReady, WaitTimeout: sap.waitTimeout},
+				k8s.DeployOptions{WaitForReady: sap.waitForReady, WaitTimeout: sap.waitTimeout, Log: sap.log},
 			)
 			if ccp.ContextID != "" {
 				for i := range resp {
