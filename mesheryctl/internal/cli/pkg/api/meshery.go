@@ -123,10 +123,11 @@ func makeRequestWithContext(ctx context.Context, urlPath string, httpMethod stri
 
 	resp, err := utils.MakeRequest(req)
 	if err != nil {
-		if stderrors.Is(ctx.Err(), context.DeadlineExceeded) || stderrors.Is(err, context.DeadlineExceeded) {
+		code := errors.GetCode(err)
+		if (code == utils.ErrFailRequestCode || code == utils.ErrReadResponseBodyCode) && stderrors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, utils.ErrFailRequest(fmt.Errorf("request to Meshery server at %s timed out: %w", baseUrl, context.DeadlineExceeded))
 		}
-		if errors.GetCode(err) == utils.ErrFailRequestCode {
+		if code == utils.ErrFailRequestCode && !stderrors.Is(ctx.Err(), context.Canceled) {
 			currentContext := mctlCfg.Contexts[mctlCfg.CurrentContext]
 			endpoint := currentContext.GetEndpoint()
 			errCtx := fmt.Sprintf("Unable to connect to Meshery server at %s (current context).", endpoint)

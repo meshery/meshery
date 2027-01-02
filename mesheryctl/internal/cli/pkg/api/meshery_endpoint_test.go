@@ -16,6 +16,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 )
 
 // TestDeleteWithTrailingSlashEndpointReachesDeleteHandler guards issue #23389 end to end. With an
@@ -141,5 +142,109 @@ func TestAddWithContext_TimeoutOnStalledServer(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(err.Error()), "timed out") {
 		t.Fatalf("expected timeout error message, got: %v", err)
+	}
+}
+
+func TestAddWithContext_TimeoutOnStalledErrorResponseBody(t *testing.T) {
+	unblock := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("partial error"))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		select {
+		case <-unblock:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() {
+		close(unblock)
+		server.Close()
+	})
+
+	useTrailingSlashEndpoint(t, server.URL)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	resp, err := AddWithContext(ctx, "api/registry/relationships/evaluate", bytes.NewBufferString(`{}`), nil)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+
+	if err == nil {
+		t.Fatal("expected timeout error on stalled error body, got nil")
+	}
+	if got := meshkiterrors.GetCode(err); got != utils.ErrFailRequestCode {
+		t.Fatalf("error code = %q, want %q (err: %v)", got, utils.ErrFailRequestCode, err)
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "timed out") {
+		t.Fatalf("expected timeout error message, got: %v", err)
+	}
+}
+
+func TestAddWithContext_PreservesHTTPErrorWhenDeadlineExpires(t *testing.T) {
+	const baseURL = "http://meshery.local"
+	useTrailingSlashEndpoint(t, baseURL)
+
+	httpmock.Activate()
+	t.Cleanup(httpmock.Deactivate)
+
+	httpmock.RegisterResponder(http.MethodPost, baseURL+"/api/registry/relationships/evaluate",
+		func(req *http.Request) (*http.Response, error) {
+			<-req.Context().Done()
+			return httpmock.NewStringResponse(http.StatusNotFound, "design not found"), nil
+		})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	resp, err := AddWithContext(ctx, "api/registry/relationships/evaluate", bytes.NewBufferString(`{}`), nil)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+
+	if err == nil {
+		t.Fatal("expected 404 error, got nil")
+	}
+	if got := meshkiterrors.GetCode(err); got != utils.ErrNotFoundCode {
+		t.Fatalf("error code = %q, want %q (err: %v)", got, utils.ErrNotFoundCode, err)
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "timed out") {
+		t.Fatalf("expected HTTP 404 error to be preserved, got timeout: %v", err)
+	}
+}
+
+func TestAddWithContext_CanceledContextNotRewrittenAsConnectionError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+
+	useTrailingSlashEndpoint(t, server.URL)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	resp, err := AddWithContext(ctx, "api/registry/relationships/evaluate", bytes.NewBufferString(`{}`), nil)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+
+	if err == nil {
+		t.Fatal("expected cancellation error, got nil")
+	}
+	if got := meshkiterrors.GetCode(err); got != utils.ErrFailRequestCode {
+		t.Fatalf("error code = %q, want %q (err: %v)", got, utils.ErrFailRequestCode, err)
+	}
+	if strings.Contains(err.Error(), "Unable to connect to Meshery server") {
+		t.Fatalf("canceled context should not be rewritten as connection error, got: %v", err)
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "timed out") {
+		t.Fatalf("canceled context should not be reported as timeout, got: %v", err)
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "context canceled") {
+		t.Fatalf("expected context canceled error, got: %v", err)
 	}
 }

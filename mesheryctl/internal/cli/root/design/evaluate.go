@@ -162,10 +162,6 @@ const defaultEvaluateTimeout = 60 * time.Second
 
 var evaluateRequestTimeout = defaultEvaluateTimeout
 
-func sendEvaluationRequest(designPayload pattern.PatternFile, explain bool) (*pattern.EvaluationResponse, error) {
-	return sendEvaluationRequestWithContext(context.Background(), designPayload, explain)
-}
-
 func sendEvaluationRequestWithContext(parentCtx context.Context, designPayload pattern.PatternFile, explain bool) (*pattern.EvaluationResponse, error) {
 	if parentCtx == nil {
 		parentCtx = context.Background()
