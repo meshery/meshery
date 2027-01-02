@@ -4988,6 +4988,23 @@
       "suggestedRemediation": [
         "Use an https:// endpoint that does not redirect to http://; check the current context with `mesheryctl system context view`"
       ]
+    },
+    {
+      "code": "mesheryctl-1317",
+      "moniker": "ErrIstioVetFailedCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1317",
+      "severity": "fatal",
+      "shortDescription": "Istio vet reported an error",
+      "probableCause": [
+        "A vetter found a problem in the Istio configuration, or could not run against the cluster"
+      ],
+      "suggestedRemediation": [
+        "Fix the reported problem and run the validation again. Check the Istio adapter logs for details."
+      ]
     }
   ],
   "schemaVersion": 2

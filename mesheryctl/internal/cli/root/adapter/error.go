@@ -41,7 +41,7 @@ const (
 	ErrSendOperationCode                     = "mesheryctl-1034"
 	ErrValidMeshNameCode                     = "mesheryctl-1035"
 	ErrWaitValidateResponseCode              = "mesheryctl-1036"
-	ErrIstioVetFailedCode                    = "mesheryctl-1312"
+	ErrIstioVetFailedCode                    = "mesheryctl-1317"
 )
 
 var (
