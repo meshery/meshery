@@ -388,6 +388,8 @@ export const GenericConnectionDetailsStep = ({
             formData={formData}
             formRef={formRef}
             liveValidate={false}
+            // Save each change right away: a delayed one is lost if Next is clicked first (#27674).
+            debounceChanges={false}
             hideTitle
             onChange={onChange}
           />
@@ -493,6 +495,8 @@ export const CredentialAssociationStep = ({
               formData={credentialFormData}
               formRef={formRef}
               liveValidate={false}
+              // Save each change right away: a delayed one is lost if Next is clicked first (#27674).
+              debounceChanges={false}
               hideTitle
               onChange={onCredentialFormChange}
             />
