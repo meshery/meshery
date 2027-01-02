@@ -459,7 +459,10 @@ func identifyBindingRelationships(relDef *relationship.RelationshipDefinition, d
 						for _, tm := range validToDecls[bindingDecl.ID] {
 							toDecl, toSel := tm.decl, tm.sel
 
-							if !bindingComponentModelFeasible(bindingDecl, fromSel, toSel) {
+if fromDecl.ID != uuid.Nil && fromDecl.ID == toDecl.ID {
+			continue
+		}
+	if !bindingComponentModelFeasible(bindingDecl, fromSel, toSel) {
 								continue
 							}
 
