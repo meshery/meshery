@@ -15,7 +15,7 @@ const TAGS = {
   PANELS: 'PrometheusPanels' as const,
 };
 
-const base = (connectionID: string) => `telemetry/prometheus/${connectionID}`;
+const base = (connectionID: string) => `telemetry/prometheus/${encodeURIComponent(connectionID)}`;
 // Mirrors maxPrometheusBatchQueries in server/handlers/telemetry_prometheus_handler.go.
 const MAX_BATCH_QUERIES = 200;
 const PANEL_LOAD_ERROR = 'Failed to load panel data';
