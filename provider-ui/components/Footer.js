@@ -9,11 +9,17 @@ const Item = styled(Paper)(({ theme }) => ({
   border: "0",
 }));
 
-const ClickableSpan = styled("span")(({ theme }) => ({
+const CommunityLink = styled("a")(({ theme }) => ({
   cursor: "pointer",
   display: "inline",
   verticalAlign: "middle",
   color: theme.palette.text.disabled,
+  textDecoration: "none",
+  "&:focus-visible": {
+    outline: "2px solid currentColor",
+    outlineOffset: "2px",
+    borderRadius: "2px",
+  },
 }));
 
 const StyledFavoriteIcon = styled(FavoriteIcon)(({ theme }) => ({
@@ -23,13 +29,6 @@ const StyledFavoriteIcon = styled(FavoriteIcon)(({ theme }) => ({
 }));
 
 export default function Footer() {
-  const handleMesheryCommunityClick = () => {
-    if (typeof window !== "undefined") {
-      const w = window.open("https://meshery.io", "_blank");
-      w.focus();
-    }
-  };
-
   return (
     <Fragment>
       <NoSsr>
@@ -40,9 +39,13 @@ export default function Footer() {
             color="textSecondary"
             component="p"
           >
-            <ClickableSpan onClick={handleMesheryCommunityClick}>
+            <CommunityLink
+              href="https://meshery.io"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               Built with <StyledFavoriteIcon sx={{ color: "blue" }} /> by the Meshery Community
-            </ClickableSpan>
+            </CommunityLink>
           </Typography>
         </Item>
       </NoSsr>
