@@ -13,6 +13,7 @@ import {
   AuthorCell,
   Box,
   CustomTooltip,
+  FormattedTime,
   Grid2,
   IconButton,
   ResponsiveDataTable,
@@ -32,6 +33,7 @@ import { iconSmall } from 'css/icons.styles';
 import WorkSpaceContentDataTable from './WorkSpaceContentDataTable';
 import WorkspaceActionList from './WorkspaceActionList';
 import { useGetSelectedOrganization } from '@/rtk-query/user';
+import { useTableColumnsForRows } from '@/utils/hooks/useTableColumnsForRows';
 
 const WorkspaceDataTable = ({
   handleWorkspaceModalOpen,
@@ -264,6 +266,7 @@ const WorkspaceDataTable = ({
         filter: false,
         sort: true,
         searchable: true,
+        customBodyRender: (value) => (value ? <FormattedTime date={value} /> : null),
       },
     },
     {
@@ -273,6 +276,7 @@ const WorkspaceDataTable = ({
         filter: false,
         sort: true,
         searchable: true,
+        customBodyRender: (value) => (value ? <FormattedTime date={value} /> : null),
       },
     },
     {
@@ -384,7 +388,7 @@ const WorkspaceDataTable = ({
     }),
   };
 
-  const [tableCols, updateCols] = useState(columns);
+  const [tableCols, updateCols] = useTableColumnsForRows(columns, columnVisibility, workspacesData);
 
   return (
     <ErrorBoundary>
