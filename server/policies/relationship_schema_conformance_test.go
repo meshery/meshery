@@ -538,3 +538,67 @@ func assertPathsInOrder(t *testing.T, version, side string, got, want [][]string
 		}
 	}
 }
+
+// TestEndpointSliceToServiceWalletUsesServiceAsSource pins meshery/meshery#26006
+// in the shipped relationship JSONs: Service must hold mutatorRef and
+// EndpointSlice must hold mutatedRef in every kubernetes version directory so
+// Service.metadata.name stays the source of truth and any nightly generator
+// run that reverts the direction fails CI immediately.
+func TestEndpointSliceToServiceWalletUsesServiceAsSource(t *testing.T) {
+	root := repoRoot(t)
+
+	wantMutated := [][]string{
+		{"configuration", "metadata", "labels", "kubernetes.io/service-name"},
+	}
+	wantMutator := [][]string{
+		{"configuration", "metadata", "name"},
+	}
+
+	versionDirs, err := modelVersionDirs(root, "kubernetes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(versionDirs) == 0 {
+		t.Fatal("kubernetes ships no version directories")
+	}
+
+	covered := 0
+	for _, modelDir := range versionDirs {
+		file := filepath.Join(modelDir, "relationships", "hierarchical-parent-wallet-qimdk.json")
+		if _, err := os.Stat(file); os.IsNotExist(err) {
+			continue
+		}
+		covered++
+
+		definition, err := loadRelationshipDefinition(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		endpointSliceMutated := [][]string{}
+		endpointSliceMutator := [][]string{}
+		serviceMutator := [][]string{}
+		serviceMutated := [][]string{}
+		for _, item := range selectorItems(definition) {
+			switch {
+			case item.Kind == nil:
+			case *item.Kind == "EndpointSlice":
+				endpointSliceMutated = append(endpointSliceMutated, mutatedPaths(item)...)
+				endpointSliceMutator = append(endpointSliceMutator, mutatorPaths(item)...)
+			case *item.Kind == "Service":
+				serviceMutator = append(serviceMutator, mutatorPaths(item)...)
+				serviceMutated = append(serviceMutated, mutatedPaths(item)...)
+			}
+		}
+
+		version := filepath.Base(filepath.Dir(modelDir))
+		assertPathsInOrder(t, version, "EndpointSlice mutatedRef", endpointSliceMutated, wantMutated)
+		assertPathsInOrder(t, version, "Service mutatorRef", serviceMutator, wantMutator)
+		assertPathsInOrder(t, version, "EndpointSlice mutatorRef", endpointSliceMutator, nil)
+		assertPathsInOrder(t, version, "Service mutatedRef", serviceMutated, nil)
+	}
+
+	if covered == 0 {
+		t.Fatal("no kubernetes version directory contained hierarchical-parent-wallet-qimdk.json")
+	}
+}

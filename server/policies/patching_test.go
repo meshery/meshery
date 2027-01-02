@@ -2519,3 +2519,223 @@ func TestApplyConfigRemoves_DedupKeyUnambiguous(t *testing.T) {
 		t.Errorf("Expected 'keep' to remain untouched, got %v", result["keep"])
 	}
 }
+
+// TestEndpointSliceWalletUsesServiceName verifies regression for #26006:
+// the Service name is the source of truth for the EndpointSlice
+// kubernetes.io/service-name label.
+func TestEndpointSliceWalletUsesServiceName(t *testing.T) {
+	epID, _ := uuid.FromString("00000000-0000-0000-0000-000000000001")
+	svcID, _ := uuid.FromString("00000000-0000-0000-0000-000000000002")
+
+	ep := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "EndpointSlice"},
+		DisplayName:    "web-1",
+		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"labels": map[string]interface{}{
+					"kubernetes.io/service-name": "other",
+				},
+			},
+		},
+	}
+	ep.ID = epID
+
+	svc := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Service"},
+		DisplayName:    "web",
+		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"name": "web",
+			},
+		},
+	}
+	svc.ID = svcID
+
+	mutatedRef := relationship.MutatedRef{{"configuration", "metadata", "labels", "kubernetes.io/service-name"}}
+	mutatorRef := relationship.MutatorRef{{"configuration", "metadata", "name"}}
+	relStatus := relationship.RelationshipDefinitionStatus("approved")
+	relID, _ := uuid.FromString("00000000-0000-0000-0000-000000000010")
+	selectorSet := relationship.SelectorSet{
+		relationship.SelectorSetItem{
+			Allow: relationship.Selector{
+				From: []relationship.SelectorItem{
+					{
+						ID:   &svcID,
+						Kind: strPtr("Service"),
+						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+							MutatorRef: &mutatorRef,
+						},
+					},
+				},
+				To: []relationship.SelectorItem{
+					{
+						ID:   &epID,
+						Kind: strPtr("EndpointSlice"),
+						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+							MutatedRef: &mutatedRef,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	rel := &relationship.RelationshipDefinition{
+		Kind:             relationship.Hierarchical,
+		RelationshipType: "parent",
+		SubType:          "wallet",
+		Status:           &relStatus,
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors:        &selectorSet,
+	}
+	rel.ID = relID
+
+	design := makePatternFile(
+		[]*component.ComponentDefinition{ep, svc},
+		[]*relationship.RelationshipDefinition{rel},
+	)
+
+	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), *design, nil)
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+
+	foundService := false
+	foundEndpointSlice := false
+	for _, comp := range resp.Design.Components {
+		if comp.Component.Kind == "Service" {
+			foundService = true
+			meta, _ := comp.Configuration["metadata"].(map[string]interface{})
+			if meta["name"] != "web" {
+				t.Errorf("Expected Service metadata.name to remain 'web', got %v", meta["name"])
+			}
+		}
+		if comp.Component.Kind == "EndpointSlice" {
+			foundEndpointSlice = true
+			meta, _ := comp.Configuration["metadata"].(map[string]interface{})
+			labels, _ := meta["labels"].(map[string]interface{})
+			if labels["kubernetes.io/service-name"] != "web" {
+				t.Errorf("Expected EndpointSlice service-name label to be 'web', got %v", labels["kubernetes.io/service-name"])
+			}
+		}
+	}
+	if !foundService {
+		t.Fatal("Service not found in evaluation response")
+	}
+	if !foundEndpointSlice {
+		t.Fatal("EndpointSlice not found in evaluation response")
+	}
+}
+
+// TestEndpointSliceWalletDeleteClearsServiceLabel verifies the deletion path
+// for #26006: deleting the approved parent/wallet relationship clears the
+// EndpointSlice kubernetes.io/service-name label without stripping Service.metadata.name.
+func TestEndpointSliceWalletDeleteClearsServiceLabel(t *testing.T) {
+	epID, _ := uuid.FromString("00000000-0000-0000-0000-000000000001")
+	svcID, _ := uuid.FromString("00000000-0000-0000-0000-000000000002")
+
+	ep := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "EndpointSlice"},
+		DisplayName:    "web-1",
+		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"labels": map[string]interface{}{
+					"kubernetes.io/service-name": "web",
+				},
+			},
+		},
+	}
+	ep.ID = epID
+
+	svc := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Service"},
+		DisplayName:    "web",
+		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+		Configuration: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"name": "web",
+			},
+		},
+	}
+	svc.ID = svcID
+
+	mutatedRef := relationship.MutatedRef{{"configuration", "metadata", "labels", "kubernetes.io/service-name"}}
+	mutatorRef := relationship.MutatorRef{{"configuration", "metadata", "name"}}
+	relStatus := relationship.RelationshipDefinitionStatus("deleted")
+	relID, _ := uuid.FromString("00000000-0000-0000-0000-000000000010")
+	selectorSet := relationship.SelectorSet{
+		relationship.SelectorSetItem{
+			Allow: relationship.Selector{
+				From: []relationship.SelectorItem{
+					{
+						ID:   &svcID,
+						Kind: strPtr("Service"),
+						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+							MutatorRef: &mutatorRef,
+						},
+					},
+				},
+				To: []relationship.SelectorItem{
+					{
+						ID:   &epID,
+						Kind: strPtr("EndpointSlice"),
+						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+							MutatedRef: &mutatedRef,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	rel := &relationship.RelationshipDefinition{
+		Kind:             relationship.Hierarchical,
+		RelationshipType: "parent",
+		SubType:          "wallet",
+		Status:           &relStatus,
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors:        &selectorSet,
+	}
+	rel.ID = relID
+
+	design := makePatternFile(
+		[]*component.ComponentDefinition{ep, svc},
+		[]*relationship.RelationshipDefinition{rel},
+	)
+
+	log, _ := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+	resp, err := NewGoEngine(log).EvaluateDesign(context.Background(), *design, nil)
+	if err != nil {
+		t.Fatalf("EvaluateDesign failed: %v", err)
+	}
+
+	foundService := false
+	foundEndpointSlice := false
+	for _, comp := range resp.Design.Components {
+		if comp.Component.Kind == "Service" {
+			foundService = true
+			meta, _ := comp.Configuration["metadata"].(map[string]interface{})
+			if meta["name"] != "web" {
+				t.Errorf("Expected Service metadata.name to remain 'web', got %v", meta["name"])
+			}
+		}
+		if comp.Component.Kind == "EndpointSlice" {
+			foundEndpointSlice = true
+			meta, _ := comp.Configuration["metadata"].(map[string]interface{})
+			labels, _ := meta["labels"].(map[string]interface{})
+			if val, exists := labels["kubernetes.io/service-name"]; exists && val != nil && val != "" {
+				t.Errorf("Expected EndpointSlice service-name label to be cleared on delete, got %v", val)
+			}
+		}
+	}
+	if !foundService {
+		t.Fatal("Service not found in evaluation response")
+	}
+	if !foundEndpointSlice {
+		t.Fatal("EndpointSlice not found in evaluation response")
+	}
+}
