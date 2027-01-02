@@ -65,7 +65,7 @@ mesheryctl system dashboard
 // Open Meshery UI through port forwarding. If local port 9081 is busy, use an available local port.
 mesheryctl system dashboard --port-forward
 
-// Require local port 9081. For either invocation, the target in the selected Meshery container is its literal numeric PORT value (1–65535), its TCP port named http if no valid literal PORT is set, or 8080 if neither is available. The last PORT entry takes precedence. If it uses valueFrom, the CLI warns and prints the fallback target.
+// Require local port 9081. For either invocation, the last PORT entry in the selected Meshery container takes precedence. A literal uses Meshery Server's integer syntax (for example, 9090 is decimal, 0x1000 is hexadecimal, and 010000 is octal) and must resolve to 1–65535. The fallback is the TCP port named http, then 8080. If the last PORT uses valueFrom, the CLI warns and prints the fallback target.
 mesheryctl system dashboard --port-forward -p 9081
 
 // (optional) skip opening of MesheryUI in browser.

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -194,6 +195,7 @@ func TestNewPortForwardResolvesMesheryPort(t *testing.T) {
 		{name: "named HTTP listener", ports: []corev1.ContainerPort{{Name: "http", Protocol: corev1.ProtocolTCP, ContainerPort: 9090}}, want: 9090},
 		{name: "unnamed listener configured by PORT", env: []corev1.EnvVar{{Name: "PORT", Value: "9090"}}, ports: []corev1.ContainerPort{{Protocol: corev1.ProtocolTCP, ContainerPort: 9090}}, want: 9090},
 		{name: "PORT overrides the named declaration", env: []corev1.EnvVar{{Name: "PORT", Value: "9090"}}, ports: []corev1.ContainerPort{{Name: "http", Protocol: corev1.ProtocolTCP, ContainerPort: 8080}}, want: 9090},
+		{name: "leading zero PORT follows server octal parsing", env: []corev1.EnvVar{{Name: "PORT", Value: "010000"}}, ports: named, want: 4096},
 		{name: "last PORT wins", env: []corev1.EnvVar{earlier, {Name: "PORT", Value: "8080"}}, ports: named, want: 8080},
 		{name: "invalid final PORT", env: []corev1.EnvVar{earlier, {Name: "PORT", Value: "invalid"}}, ports: named, want: 7070},
 		{name: "final ConfigMap reference", env: []corev1.EnvVar{earlier, configPort}, ports: named, want: 7070, warn: true},
@@ -213,11 +215,14 @@ func TestNewPortForwardResolvesMesheryPort(t *testing.T) {
 					{Name: "meshery", Env: tc.env, Ports: tc.ports},
 				}},
 			}
+			var podLists atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/api/v1/namespaces/meshery/pods" {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/namespaces/meshery/pods" {
+					t.Errorf("unexpected Kubernetes request %s %s", r.Method, r.URL.Path)
 					http.NotFound(w, r)
 					return
 				}
+				podLists.Add(1)
 				w.Header().Set("Content-Type", "application/json")
 				if err := json.NewEncoder(w).Encode(corev1.PodList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"}, Items: []corev1.Pod{pod}}); err != nil {
 					t.Error(err)
@@ -236,6 +241,9 @@ func TestNewPortForwardResolvesMesheryPort(t *testing.T) {
 			pf, err := NewPortForward(t.Context(), &meshkitkube.Client{KubeClient: cs, RestConfig: cfg}, "meshery", "meshery", "localhost", 9081, tc.explicit, false)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if got := podLists.Load(); got != 1 {
+				t.Fatalf("Pod list requests = %d, want 1", got)
 			}
 			if warned := strings.Contains(diagnostic.String(), "PORT is set via valueFrom"); warned != tc.warn || (tc.warn && !strings.Contains(diagnostic.String(), fmt.Sprintf("Forwarding to %d as a fallback", tc.want))) {
 				t.Fatalf("unexpected diagnostic: %q", diagnostic.String())

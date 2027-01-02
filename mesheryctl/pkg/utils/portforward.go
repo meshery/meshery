@@ -16,6 +16,7 @@ import (
 
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	log "github.com/sirupsen/logrus"
+	"github.com/spf13/cast"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/httpstream"
@@ -97,7 +98,7 @@ func mesheryHTTPPort(containers []corev1.Container) (port int, fromReference boo
 		for _, env := range slices.Backward(container.Env) {
 			if env.Name == "PORT" {
 				fromReference = env.ValueFrom != nil
-				if port, err := strconv.Atoi(env.Value); !fromReference && err == nil && port > 0 && port <= 65535 {
+				if port, err := cast.ToIntE(env.Value); !fromReference && err == nil && port > 0 && port <= 65535 {
 					return port, false
 				}
 				break
