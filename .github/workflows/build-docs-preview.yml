@@ -154,6 +154,8 @@ jobs:
             echo '```'
             grep -e ' --- ' -e ' errors\? in ' links.log | head -n 200 || true
             echo '```'
+            echo
+            echo 'To check them locally, build the site and run `make check-links` in `docs/`.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Stage preview artifact
