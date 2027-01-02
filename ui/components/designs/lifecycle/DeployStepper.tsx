@@ -460,6 +460,7 @@ export const UpdateDeploymentStepper = ({
               deployment_type={deployment_type}
               includeDependencies={includeDependencies}
               setIncludeDependencies={setIncludeDependencies}
+              bypassDryRun={bypassDryRun}
               setBypassDryRun={setBypassDryRun}
               dryRunErrors={dryRunErrors}
             />
