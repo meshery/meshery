@@ -2,7 +2,7 @@ apiVersion: meshery.io/v1alpha1
 kind: MeshSync
 metadata:
   name: {{ .Values.name }}
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
 spec:
   size: {{ .Values.replica }}
   broker:

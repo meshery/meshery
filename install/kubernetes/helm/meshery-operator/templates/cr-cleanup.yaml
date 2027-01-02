@@ -21,7 +21,7 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ $fullname }}-cr-cleanup
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "meshery-operator.labels" . | nindent 4 }}
   annotations:
@@ -33,7 +33,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ $fullname }}-cr-cleanup
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "meshery-operator.labels" . | nindent 4 }}
   annotations:
@@ -57,7 +57,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ $fullname }}-cr-cleanup
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "meshery-operator.labels" . | nindent 4 }}
   annotations:
@@ -71,13 +71,13 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: {{ $fullname }}-cr-cleanup
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
 ---
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ include "meshery-operator.hookJobName" (dict "fullname" $fullname "hook" "cr-cleanup") }}
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "meshery-operator.labels" . | nindent 4 }}
   annotations:
