@@ -314,8 +314,9 @@ release. The cluster-scoped rules live in `server/models/operator_cluster_lifecy
   `UndeployDeployedOperators` no longer exists; do not reintroduce an implicit
   `Undeploy`.
 - **Context refresh releases claims on prior clusters.** When
-  `RefreshK8sContext` or `DiscoverAction.Execute` updates a connection's
-  context, `ReleaseOperatorClaimOnRefresh` drops the connection's claim on
+  `RefreshK8sContext`, `DiscoverAction.Execute`, or `ProbeReachability` updates
+  a connection's context, `ReleaseOperatorClaimOnRefresh` drops the connection's
+  claim on
   cluster keys the refreshed context no longer reaches (retaining a
   `kubernetes-server-id:` claim across a same-URL refresh without an ID until a
   URL/ID change, explicit uninstall via `releaseOperatorClaim`, or detach) and
@@ -674,7 +675,8 @@ Live application and deployment-mode reconciliation
 use `MachineCtx.WithConnectedK8sContext` and attach `MachineCtx.LifecycleContext()`
 via `models.WithLifecycleContext` for lifecycle-sensitive handler attachment,
 embedded MeshSync restart, and mode reconciliation. When a connection is
-disconnected or disconnecting, `reconcileMeshsyncDeploymentMode` reports the
+disconnected or disconnecting, or when no state machine tracks it yet (as after
+a server restart), `reconcileMeshsyncDeploymentMode` reports the
 reconciliation as skipped (`reconciled = false`, `err = nil`) rather than
 successful, and `applyControllersConfigToConnection` returns early without
 emitting an apply-completed event; in embedded mode, it also suppresses the

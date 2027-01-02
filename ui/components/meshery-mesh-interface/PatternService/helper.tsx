@@ -355,13 +355,13 @@ export const buildCredentialFormSchema = (
  * @returns
  */
 export const calculateGrid = (element) => {
-  let type = element.type;
-  let __additional_property = element.__additional_property;
-  if (!type) {
+  let type = element?.type;
+  const __additional_property = element?.__additional_property;
+  const schema = element?.content?.props?.schema;
+  if (!type && schema) {
     // handle anyOf, oneOf, allOf
-    const schema = element?.content?.props?.schema;
     userPromptKeys.forEach((key) => {
-      if (schema[key]) {
+      if (schema[key]?.[0]?.type) {
         type = schema[key][0].type;
       }
     });
@@ -377,7 +377,15 @@ export const calculateGrid = (element) => {
   }
 
   // if fields have custom annotations to grid them differently
-  grid.lg = element.content.props.schema['x-rjsf-grid-area'] || grid.lg;
+  const gridArea = schema?.['x-rjsf-grid-area'];
+  if (
+    typeof gridArea === 'number' &&
+    Number.isInteger(gridArea) &&
+    gridArea >= 1 &&
+    gridArea <= 12
+  ) {
+    grid.lg = gridArea;
+  }
 
   return grid;
 };

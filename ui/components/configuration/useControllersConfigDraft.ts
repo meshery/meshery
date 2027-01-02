@@ -68,6 +68,13 @@ export const useControllersConfigDraft = ({
   const [draft, setDraft] = useState<ControllersConfigDoc>({});
   const [dirty, setDirty] = useState(false);
 
+  // `dirty` as of the latest edit, readable from the seeding effect and from a
+  // save that resolves after newer edits; state alone would be a render behind.
+  const dirtyRef = useRef(false);
+  // Bumped on every edit, so a save can tell whether the draft changed while
+  // its request was pending.
+  const editCount = useRef(0);
+
   // Seed the draft from the persisted document when that document arrives or
   // changes - never merely because `dirty` went false.
   //
@@ -77,13 +84,18 @@ export const useControllersConfigDraft = ({
   // values for that window, immediately after telling the user the save had
   // succeeded. Keying on the source reference alone means a save updates the
   // draft only when the refreshed document actually arrives.
+  //
+  // The form is editable again as soon as the save resolves, before that
+  // refetch lands. An edit made in between is newer than the refetched
+  // document, so a dirty draft is kept rather than overwritten; Discard still
+  // resets it to the latest persisted document.
   const seededFrom = useRef<VersionedControllersConfigDoc | null | undefined>(undefined);
   useEffect(() => {
     if (!isLoaded) return;
     if (seededFrom.current === source) return;
     seededFrom.current = source;
+    if (dirtyRef.current) return;
     setDraft(stripSchemaVersion(source));
-    setDirty(false);
   }, [isLoaded, source]);
 
   // Notify once per load failure rather than on every render.
@@ -103,17 +115,25 @@ export const useControllersConfigDraft = ({
     draft,
     dirty,
     onChange: (next) => {
+      editCount.current += 1;
+      dirtyRef.current = true;
       setDraft(next);
       setDirty(true);
     },
     discard: () => {
+      dirtyRef.current = false;
       setDraft(stripSchemaVersion(source));
       setDirty(false);
     },
     save: async () => {
+      const editsAtSave = editCount.current;
       try {
         await save(draft);
-        setDirty(false);
+        // Edits made while the request was pending were not saved.
+        if (editCount.current === editsAtSave) {
+          dirtyRef.current = false;
+          setDirty(false);
+        }
         notify({ message: messages.saveSuccess, event_type: EVENT_TYPES.SUCCESS });
         onSaved?.();
       } catch (err) {

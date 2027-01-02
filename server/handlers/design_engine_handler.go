@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,7 +20,6 @@ import (
 	"github.com/meshery/meshery/server/models"
 	patterncore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshery/server/models/pattern/patterns"
-	"github.com/spf13/viper"
 
 	"github.com/meshery/meshery/server/models/pattern/patterns/k8s"
 	"github.com/meshery/meshery/server/models/pattern/planner"
@@ -45,7 +45,12 @@ import (
 	patternHelpers "github.com/meshery/meshkit/models/patterns"
 )
 
-// PatternFileHandler handles the requested related to pattern files
+const maxDesignEnginePayloadSize = 4 << 20 // 4 MiB
+
+// PatternFileHandler handles deploy and undeploy requests for pattern files.
+// Request bodies are limited to maxDesignEnginePayloadSize (4 MiB): oversized
+// bodies return HTTP 413, and other read errors return HTTP 400 (both with
+// ErrRequestBodyCode).
 func (h *Handler) PatternFileHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -64,10 +69,16 @@ func (h *Handler) PatternFileHandler(
 	var payload models.MesheryPatternFileDeployPayload
 	var patternFileByte []byte
 
-	// Read the PatternFile
-	body, err := io.ReadAll(r.Body)
+	// Read the PatternFile, bounded so an oversized body cannot
+	// exhaust server memory.
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxDesignEnginePayloadSize))
 	if err != nil {
 		h.log.Error(ErrRequestBody(err))
+		var maxBytesErr *http.MaxBytesError
+		if stderrors.As(err, &maxBytesErr) {
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
@@ -187,7 +198,6 @@ func (h *Handler) PatternFileHandler(
 		WaitForReady:           waitForReady,
 		WaitTimeout:            waitTimeout,
 		PerContextDependencies: perContextDependencies,
-		SkipPrintLogs:          viper.GetBool("DEBUG"),
 		Registry:               h.registryManager,
 		EventBroadcaster:       h.config.EventBroadcaster,
 		Log:                    h.log,
@@ -302,7 +312,7 @@ func _processPattern(opts *patterncore.ProcessPatternOptions) (map[string]interf
 			// Add(stages.Import(sip, sap)).
 			Add(stages.Format()).
 			// Add(stages.ServiceIdentifierAndMutator(sip, sap)).
-			Add(stages.FillerFor(sip, opts.SkipPrintLogs)).
+			Add(stages.FillerFor(sip)).
 			// Calling this stage `The Validation stage` is a bit deceiving considering
 			// that the validation stage also formats the `data` (chain function parameter) that the
 			// subsequent stages depend on.
@@ -417,8 +427,11 @@ func (sap *serviceActionProvider) Log(msg string) {
 		sap.log.Info(msg)
 	}
 }
+
+// Terminate records the error that aborted the chain and logs it, unless the
+// caller asked for a quiet run.
 func (sap *serviceActionProvider) Terminate(err error) {
-	if !sap.skipPrintLogs {
+	if !sap.skipPrintLogs && sap.log != nil {
 		sap.log.Error(err)
 	}
 	sap.err = err
@@ -471,7 +484,7 @@ func (sap *serviceActionProvider) DryRun(comps []*component.ComponentDefinition)
 	// 2. Initialize meshkube.Client and DiscoveryRESTMapper ONCE per target cluster before looping over components
 	type clusterContext struct {
 		client *meshkube.Client
-		mapper meta.RESTMapper
+		opts   k8s.DryRunOptions
 	}
 	clusters := make(map[string]clusterContext, len(sap.ctxTokubeconfig))
 	for ctxID, kc := range sap.ctxTokubeconfig {
@@ -489,17 +502,18 @@ func (sap *serviceActionProvider) DryRun(comps []*component.ComponentDefinition)
 				sap.log.Warn(fmt.Errorf("discovery RESTMapper failed on context %s, falling back to default mapping: %w", ctxID, err))
 			}
 		}
-		clusters[ctxID] = clusterContext{client: cl, mapper: mapper}
+		clusters[ctxID] = clusterContext{client: cl, opts: k8s.DryRunOptions{
+			RESTMapper:          mapper,
+			DeclaredNamespaces:  declaredNamespaces,
+			DeclaredKinds:       declaredKinds,
+			CreatableNamespaces: make(map[string]bool),
+		}}
 	}
 
 	// 3. Loop over components and dry-run them across initialized clusters
 	for _, cmp := range comps {
 		for ctxID, cluster := range clusters {
-			dResp, err := dryRunComponent(cluster.client, cmp, sap.opIsDelete, k8s.DryRunOptions{
-				RESTMapper:         cluster.mapper,
-				DeclaredNamespaces: declaredNamespaces,
-				DeclaredKinds:      declaredKinds,
-			})
+			dResp, err := dryRunComponent(cluster.client, cmp, sap.opIsDelete, cluster.opts)
 			if err != nil {
 				return resp, err
 			}

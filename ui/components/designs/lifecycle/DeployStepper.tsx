@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useState, useEffect, useContext, useCallback, useRef } from 'react';
 import { ValidateDesign } from './ValidateDesign';
 import { DryRunDesign, getTotalCountOfDeploymentErrors } from './DryRun';
 import {
@@ -9,6 +9,7 @@ import {
   ModalButtonPrimary,
   ModalButtonSecondary,
   Box,
+  Button,
   Typography,
   BasicMarkdown,
 } from '@sistent/sistent';
@@ -23,13 +24,13 @@ import {
   useDryRunValidationResults,
   useIsValidatingDryRun,
 } from 'machines/validator/designValidator';
-import { useSelector } from 'react-redux';
+import { useSelector, useDispatch } from 'react-redux';
 import { styled } from '@sistent/sistent';
 import { useTheme } from '@sistent/sistent';
 import { EnvironmentIcon } from '@sistent/sistent';
-import { useContext } from 'react';
 import { NotificationCenterContext } from '../../layout/NotificationCenter';
-import { useEffect } from 'react';
+import { openNotificationCenter } from '@/store/slices/events';
+import { getLoginRedirectUrl } from '../../../lib/data-fetch';
 import { OPERATION_CENTER_EVENTS } from 'machines/operationsCenter';
 import { capitalize } from 'lodash';
 import FinishFlagIcon from '@/assets/icons/FinishFlagIcon';
@@ -38,21 +39,37 @@ import { SEVERITY } from '../../layout/NotificationCenter/constants';
 import { getDesignEventIdentity } from '../../layout/NotificationCenter/formatters/design_event_metadata';
 import EnvironmentModal from '../../environments/EnvironmentFormModal';
 import { openViewScopedToDesignInOperator } from '@/utils/utils';
-import { formatApiError } from '@/utils/helpers/meshkitError';
+import { formatApiError, hasMeshkitError } from '@/utils/helpers/meshkitError';
 import { useRouter } from 'next/router';
 import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
+
+export const DEPLOYMENT_EVENT_TIMEOUT_MS = 90000;
+
+// An event's createdAt is stamped by the server's clock while an attempt's
+// start time comes from the browser's, so an event is treated as stale only
+// when it predates the attempt by more than this allowance for clock skew.
+export const EVENT_CLOCK_SKEW_TOLERANCE_MS = 2000;
+
+// isStaleDeploymentEvent reports whether a server event was created before the
+// deployment attempt that started at attemptStartedAt, such as the late event
+// of an earlier attempt that arrives after Retry. An event without a parseable
+// createdAt is never treated as stale.
+export const isStaleDeploymentEvent = (event: any, attemptStartedAt: number) => {
+  const createdAt = Date.parse(event?.createdAt);
+  return Number.isFinite(createdAt) && createdAt < attemptStartedAt - EVENT_CLOCK_SKEW_TOLERANCE_MS;
+};
 
 export const ValidateContent = {
   btnText: 'Next',
   cancel: true,
 };
 
-const StepWrapper = styled(Box)({
+export const StepWrapper = styled(Box)({
   padding: 0,
   overflowY: 'auto',
 });
 
-const StepContent = styled('div', {
+export const StepContent = styled('div', {
   // shouldForwardProp: (prop) => prop !== 'backgroundColor',
 })(({ theme, backgroundColor }) => ({
   paddingInline: theme.spacing(4),
@@ -67,103 +84,231 @@ export const FinishDeploymentStep = ({
   autoOpenView,
 }) => {
   const { operationsCenterActorRef } = useContext(NotificationCenterContext);
-
-  const [isDeploying, setIsDeploying] = useState(false);
-  const [deployEvent, setDeployEvent] = useState();
-  const [deployError, setDeployError] = useState(null);
+  const dispatch = useDispatch();
   const router = useRouter();
-  const hasStartedDeploymentRef = useRef(false);
+
+  const [isDeploying, setIsDeploying] = useState(true);
+  const [deployEvent, setDeployEvent] = useState<any>(null);
+  const [deployError, setDeployError] = useState<any>(null);
+  const [isTimedOut, setIsTimedOut] = useState(false);
+
+  const isMountedRef = useRef(true);
+  const sentRef = useRef(false);
+  // pendingRef is true while the request has succeeded and the step waits for
+  // the server event. Only that wait is timed: a request may legitimately take
+  // longer than DEPLOYMENT_EVENT_TIMEOUT_MS, and its outcome is still reported.
+  const pendingRef = useRef(false);
+  const eventReceivedRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const performRef = useRef(perform_deployment);
+  // When the current attempt started; events created before it belong to an
+  // earlier attempt and are ignored. It stays 0 on the first attempt, which has
+  // no earlier attempt to confuse, so a server clock running behind the
+  // browser's cannot make the step drop its own event.
+  const attemptStartedAtRef = useRef(0);
+  const hasAttemptedRef = useRef(false);
+  // Once the current attempt's request has failed, only an Error event may
+  // replace the request error; any other event would hide Retry.
   const hasDeployErrorRef = useRef(false);
-  const latestEventContextRef = useRef({
-    deployment_type,
-    designId: design?.id,
-    autoOpenView,
-    router,
-  });
 
-  useEffect(() => {
-    latestEventContextRef.current = {
-      deployment_type,
-      designId: design?.id,
-      autoOpenView,
-      router,
-    };
-  }, [deployment_type, design?.id, autoOpenView, router]);
-
-  useEffect(() => {
-    if (hasStartedDeploymentRef.current) {
-      return;
-    }
-    hasStartedDeploymentRef.current = true;
-    setIsDeploying(true);
-    const startDeployment = async () => {
-      try {
-        await perform_deployment();
-      } catch (error) {
-        hasDeployErrorRef.current = true;
-        setDeployError(error);
+  const startTimer = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      pendingRef.current = false;
+      if (isMountedRef.current) {
+        setIsTimedOut(true);
         setIsDeploying(false);
       }
-    };
-    void startDeployment();
+    }, DEPLOYMENT_EVENT_TIMEOUT_MS);
+  }, []);
+
+  const sendDeploymentRequest = useCallback(async () => {
+    attemptStartedAtRef.current = hasAttemptedRef.current ? Date.now() : 0;
+    hasAttemptedRef.current = true;
+    setIsDeploying(true);
+    setDeployError(null);
+    setDeployEvent(null);
+    setIsTimedOut(false);
+    hasDeployErrorRef.current = false;
+    pendingRef.current = false;
+    eventReceivedRef.current = false;
+    if (timerRef.current) clearTimeout(timerRef.current);
+
+    try {
+      await performRef.current();
+    } catch (err: any) {
+      if (!isMountedRef.current) return;
+      hasDeployErrorRef.current = true;
+      setIsDeploying(false);
+      setIsTimedOut(false);
+      const d = err?.data;
+      const msg =
+        typeof err === 'string'
+          ? err
+          : typeof err?.status === 'string'
+            ? ''
+            : typeof d?.message === 'string'
+              ? d.message
+              : typeof d?.error === 'string'
+                ? d.error
+                : typeof d === 'string'
+                  ? d
+                  : typeof err?.message === 'string'
+                    ? err.message
+                    : '';
+      const s = err?.originalStatus ?? err?.status;
+      const status = typeof s === 'number' ? s : undefined;
+      // Only a 401 means the session expired. A 403 is a signed-in user who
+      // lacks permission, so it is reported like any other HTTP error.
+      setDeployError({
+        status,
+        isAuthError: status === 401,
+        message: msg,
+        // A MeshKit error carries its own title, remediation and code.
+        meshkitError: hasMeshkitError(err) ? err : undefined,
+      });
+      return;
+    }
+
+    // The event can arrive before the response; then there is nothing to wait for.
+    if (eventReceivedRef.current) return;
+    pendingRef.current = true;
+    if (isMountedRef.current) startTimer();
+  }, [startTimer]);
+
+  useEffect(() => {
+    performRef.current = perform_deployment;
   }, [perform_deployment]);
 
   useEffect(() => {
+    isMountedRef.current = true;
+    if (!sentRef.current) {
+      sentRef.current = true;
+      sendDeploymentRequest();
+    } else if (pendingRef.current) {
+      startTimer();
+    }
+
+    return () => {
+      isMountedRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, [sendDeploymentRequest, startTimer]);
+
+  useEffect(() => {
+    if (!operationsCenterActorRef?.on) return;
+
     const subscription = operationsCenterActorRef.on(
       OPERATION_CENTER_EVENTS.EVENT_RECEIVED_FROM_SERVER,
-      (event) => {
-        const serverEvent = event.data.event;
-        const {
-          deployment_type: currentDeploymentType,
-          designId: currentDesignId,
-          autoOpenView: currentAutoOpenView,
-          router: currentRouter,
-        } = latestEventContextRef.current;
+      (event: any) => {
+        if (!isMountedRef.current) return;
+        const serverEvent = event?.data?.event;
+        if (!serverEvent) return;
+
         const { designId: eventDesignId, designName } = getDesignEventIdentity(
-          serverEvent?.metadata,
+          serverEvent.metadata,
         );
-        const matchesAction = serverEvent?.action === currentDeploymentType;
-        const matchesDesign = !currentDesignId || eventDesignId === currentDesignId;
+        // Without a design id no event can be attributed to this deployment.
+        const matchesDesign =
+          Boolean(design?.id) &&
+          (serverEvent.actedUpon === design.id || eventDesignId === design.id);
         const matchesSeverity =
-          !hasDeployErrorRef.current || serverEvent?.severity === SEVERITY.ERROR;
-        if (matchesAction && matchesDesign && matchesSeverity) {
+          !hasDeployErrorRef.current || serverEvent.severity === SEVERITY.ERROR;
+
+        if (
+          matchesDesign &&
+          matchesSeverity &&
+          serverEvent.action === deployment_type &&
+          !isStaleDeploymentEvent(serverEvent, attemptStartedAtRef.current)
+        ) {
+          eventReceivedRef.current = true;
+          pendingRef.current = false;
+          if (timerRef.current) clearTimeout(timerRef.current);
           setIsDeploying(false);
+          setIsTimedOut(false);
           setDeployEvent(serverEvent);
 
-          if (currentAutoOpenView && serverEvent.severity == SEVERITY.SUCCESS) {
-            openViewScopedToDesignInOperator(designName, eventDesignId, currentRouter);
+          // A fully successful deploy is reported as Informational.
+          if (
+            autoOpenView &&
+            deployment_type === DEPLOYMENT_TYPE.DEPLOY &&
+            (serverEvent.severity === SEVERITY.INFO || serverEvent.severity === SEVERITY.SUCCESS)
+          ) {
+            openViewScopedToDesignInOperator(
+              designName ?? design.name,
+              eventDesignId ?? design.id,
+              router,
+            );
           }
         }
       },
     );
 
-    return () => subscription.unsubscribe();
-  }, [operationsCenterActorRef]);
+    return () => subscription?.unsubscribe?.();
+  }, [operationsCenterActorRef, design?.id, deployment_type, autoOpenView, router]);
 
   const progressMessage = `${capitalize(deployment_type)}ing  design`;
+
+  if (deployEvent && (!deployError || deployEvent.severity === SEVERITY.ERROR)) {
+    // A failed request's Error event explains the failure; Retry stays available.
+    if (deployError && !deployError.isAuthError) {
+      return (
+        <Box display="flex" flexDirection="column" gap={2} alignItems="flex-start">
+          <DeploymentSummaryFormatter event={deployEvent} />
+          <Button variant="contained" color="primary" onClick={sendDeploymentRequest}>
+            Retry
+          </Button>
+        </Box>
+      );
+    }
+    return <DeploymentSummaryFormatter event={deployEvent} />;
+  }
 
   if (isDeploying) {
     return <Loading message={progressMessage} />;
   }
 
-  if (deployEvent && (!deployError || deployEvent.severity === SEVERITY.ERROR)) {
-    return <DeploymentSummaryFormatter event={deployEvent} />;
-  }
-
-  if (deployError) {
-    const fallback = `Failed to ${deployment_type} design`;
-    let message;
-    try {
-      ({ message } = formatApiError(deployError, fallback));
-    } catch {
-      message = fallback;
+  if (deployError || isTimedOut) {
+    let errorText = isTimedOut
+      ? 'Deployment status unknown. Check the notification center or cluster for details.'
+      : deployError?.isAuthError
+        ? 'Your session has expired. Please log in again.'
+        : typeof deployError?.status === 'number'
+          ? `Error ${deployError.status}: ${deployError.message || 'An unexpected error occurred.'}`
+          : deployError?.message ||
+            'A network error occurred. Please check your connection and try again.';
+    if (!isTimedOut && !deployError?.isAuthError && deployError?.meshkitError) {
+      const fallback = `Failed to ${deployment_type} design`;
+      try {
+        ({ message: errorText } = formatApiError(deployError.meshkitError, fallback));
+      } catch {
+        errorText = fallback;
+      }
     }
+
+    const handleAction = isTimedOut
+      ? () => dispatch(openNotificationCenter({}))
+      : deployError?.isAuthError
+        ? () => {
+            window.location.href = getLoginRedirectUrl();
+          }
+        : sendDeploymentRequest;
+
     return (
-      <Box color="error.main">
-        <Typography variant="h5" color="error">
-          Error {deployment_type}ing design
-        </Typography>
-        <BasicMarkdown content={message} />
+      <Box display="flex" flexDirection="column" gap={2} alignItems="flex-start">
+        {isTimedOut ? (
+          <Typography variant="h6">{errorText}</Typography>
+        ) : (
+          <Box color="error.main">
+            <Typography variant="h6" color="error">
+              Error {deployment_type}ing design
+            </Typography>
+            <BasicMarkdown content={errorText} />
+          </Box>
+        )}
+        <Button variant="contained" color="primary" onClick={handleAction}>
+          {isTimedOut ? 'Open Notification Center' : deployError?.isAuthError ? 'Log In' : 'Retry'}
+        </Button>
       </Box>
     );
   }
@@ -171,7 +316,7 @@ export const FinishDeploymentStep = ({
   return null;
 };
 
-const SelectTargetStep = () => {
+export const SelectTargetStep = () => {
   const { organization } = useSelector((state) => state.ui);
   const { connectionMetadataState } = useSelector((state) => state.ui);
   const { controllerState: meshsyncControllerState } = useSelector((state) => state.ui);
@@ -190,7 +335,7 @@ const SelectTargetStep = () => {
   );
 };
 
-const DryRunStep = ({
+export const DryRunStep = ({
   handleClose,
   bypassDryRun,
   setBypassDryRun,
@@ -219,7 +364,7 @@ const DryRunStep = ({
         deployment_type={deployment_type}
       />
 
-      {getTotalCountOfDeploymentErrors(dryRunErrors) > 0 && (
+      {setBypassDryRun && getTotalCountOfDeploymentErrors(dryRunErrors) > 0 && (
         <CheckBoxField
           label="Bypass errors and initiate deployment"
           checked={bypassValidation}
@@ -228,13 +373,15 @@ const DryRunStep = ({
         />
       )}
 
-      <CheckBoxField
-        label="Include Dependencies"
-        checked={includeDependencies}
-        helpText="Deploys Custom Resource Definitions (CRDs) and operators based on the source from which a particular component was registered, [learn more](https://docs.meshery.io/guides/infrastructure-management/overview#auto-deployment-of-crds-and-operators) about auto deployment of dependencies"
-        onChange={toggleIncludeDependencies}
-        data-testid="include-dependencies"
-      />
+      {setIncludeDependencies && (
+        <CheckBoxField
+          label="Include Dependencies"
+          checked={includeDependencies}
+          helpText="Deploys Custom Resource Definitions (CRDs) and operators based on the source from which a particular component was registered, [learn more](https://docs.meshery.io/guides/infrastructure-management/overview#auto-deployment-of-crds-and-operators) about auto deployment of dependencies"
+          onChange={toggleIncludeDependencies}
+          data-testid="include-dependencies"
+        />
+      )}
     </Box>
   );
 };

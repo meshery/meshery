@@ -128,8 +128,8 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 			}
 			version := "unknown"
 			if len(objspec.Containers) > 0 {
-				if tag := extractImageVersion(objspec.Containers[0].Image); tag != "" {
-					version = tag
+				if v := extractImageVersion(objspec.Containers[0].Image); v != "" {
+					version = v
 				}
 			}
 			component := strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0]

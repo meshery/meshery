@@ -79,6 +79,14 @@ func TestWorkspaceRemoveDeletesStoredDuplicates(t *testing.T) {
 			wp := &WorkspacePersister{DB: db}
 			workspaceID, memberID := mustUUID(t), mustUUID(t)
 
+			// Drop the partial unique index to simulate duplicate rows stored before migration.
+			for _, spec := range mappingActiveUniqueIndexes {
+				if spec.table == kind.table {
+					if err := db.Exec("DROP INDEX IF EXISTS " + spec.index).Error; err != nil {
+						t.Fatalf("drop active unique index %s: %v", spec.index, err)
+					}
+				}
+			}
 			insert := fmt.Sprintf("INSERT INTO %s (id, workspace_id, %s, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", kind.table, kind.column)
 			for i := 1; i <= 2; i++ {
 				if err := db.Exec(insert, mustUUID(t), workspaceID, memberID, time.Now(), time.Now()).Error; err != nil {

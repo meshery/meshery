@@ -1,6 +1,7 @@
 import { useGetLoggedInUserQuery } from '@/rtk-query/user';
 import { Box, Grid2, PromptComponent, useTheme } from '@sistent/sistent';
-import React, { useCallback, useRef, useState } from 'react';
+import _ from 'lodash';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFetchViewsQuery } from '@/rtk-query/view';
 import { RESOURCE_TYPE, VISIBILITY } from '@/utils/Enum';
 import MainViewsContent from './MainViewsContent';
@@ -58,24 +59,27 @@ const MyViewsContent = () => {
     }));
   }, []);
 
-  const {
-    data: viewsData,
-    isLoading,
-    isFetching,
-    refetch: refetchViews,
-  } = useFetchViewsQuery(
-    {
+  const queryArgs = useMemo(
+    () => ({
       page: filters.page,
       pagesize: 10,
       order: filters.sortBy,
       visibility: filters.visibility,
       search: filters.searchQuery,
       userId: currentUser?.id,
-    },
-    {
-      skip: !currentUser?.id,
-    },
+    }),
+    [filters, currentUser?.id],
   );
+
+  const {
+    data: viewsData,
+    isLoading,
+    isFetching,
+    originalArgs: requestedArgs,
+    refetch: refetchViews,
+  } = useFetchViewsQuery(queryArgs, {
+    skip: !currentUser?.id,
+  });
 
   const views = viewsData?.views || [];
   const hasMore = viewsData?.totalCount > viewsData?.pageSize * (viewsData?.page + 1);
@@ -85,13 +89,25 @@ const MyViewsContent = () => {
   const { handleDelete } = useContentDelete(modalRef);
   const { handleViewDownload } = useContentDownload();
 
-  // Refetch function to reset the page to 0 and refetch the views
-  const refetch = useCallback(() => {
-    if (filters.page > 0) {
+  const [reloadDue, setReloadDue] = useState(false);
+  const refetch = useCallback(() => setReloadDue(true), []);
+
+  // All fetchViews requests share one cache entry, and RTK Query drops a request made while that
+  // entry is loading. So wait until nothing is loading, then reload from the first page if a reload
+  // is due, or send the current request again if it was dropped. If a page or filter change has just
+  // started that request itself, `refetchViews` is the one that is dropped, so nothing loads twice.
+  useEffect(() => {
+    if (isFetching || !requestedArgs) return;
+    if (reloadDue && filters.page > 0) {
       setPage(0);
+    } else if (reloadDue) {
+      setReloadDue(false);
+      refetchViews();
+    } else if (!_.isEqual(requestedArgs, queryArgs)) {
+      // Leaves `reloadDue` alone: a change may have set it since this render.
+      refetchViews();
     }
-    refetchViews();
-  }, [filters.page, refetchViews, setPage]);
+  }, [reloadDue, isFetching, requestedArgs, queryArgs, filters.page, refetchViews, setPage]);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -140,7 +156,8 @@ const MyViewsContent = () => {
         key={'my-views'}
         page={filters.page}
         hasMore={hasMore}
-        isFetching={isFetching}
+        // Also while a reload is due, so that scrolling does not ask for another page first.
+        isFetching={isFetching || reloadDue}
         isLoading={isLoading}
         setPage={setPage}
         views={views}

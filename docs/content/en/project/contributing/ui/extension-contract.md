@@ -228,7 +228,7 @@ unrelated store update.
 | Group | Keys |
 | --- | --- |
 | Contract | `contractVersion` |
-| Components | `PatternServiceFormCore`, `InfoModal`, `ViewInfoModal`, `ExportModal`, `GenericRJSFModal`, `RJSForm`, `TypingFilter`, `CreateModelModal`, `ImportModelModal`, `ValidateDesign`, `DryRunDesign`, `DeployStepper`, `UnDeployStepper`, `MesheryPerformanceComponent`, `StructuredDataFormatter`, `RelationshipEvaluationResponseFormatter`, `ThemeTogglerCore`, `_PromptComponent` |
+| Components | `PatternServiceFormCore`, `InfoModal`, `ViewInfoModal`, `ExportModal`, `GenericRJSFModal`, `RJSForm`, `TypingFilter`, `CreateModelModal`, `ImportModelModal`, `ValidateDesign`, `DryRunDesign`, `DryRunStepper`, `DeployStepper`, `UnDeployStepper`, `MesheryPerformanceComponent`, `StructuredDataFormatter`, `RelationshipEvaluationResponseFormatter`, `ThemeTogglerCore`, `_PromptComponent` |
 | Hooks | `hooks.CAN`, `hooks.useHasPermission`, `hooks.useFilterK8sContexts`, `hooks.useDynamicComponent`, and `useNotificationHook` at top level |
 | State | `providerCapabilities`, `selectedK8sContexts`, `currentOrganization`, `mesheryStore` |
 | Callbacks | `openWorkspaceModal`, `openRegistryModal`, `SetCurrentLoadedResourceInOrgWorkspaceSession` |
@@ -260,8 +260,8 @@ the extension constructs it with the raw `/api/provider/capabilities` payload
 which in a restricted (playground) environment walk `restrictedAccess.allowedComponents` to
 decide whether a given piece of UI may render at all.
 
-**`ValidateDesign`, `DryRunDesign`, `DeployStepper` and `UnDeployStepper` deep-link each
-error by default.** Their `canNavigateToErrors` prop defaults to `true`: each listed error
+**`ValidateDesign`, `DryRunDesign`, `DryRunStepper`, `DeployStepper` and `UnDeployStepper`
+deep-link each error by default.** Their `canNavigateToErrors` prop defaults to `true`: each listed error
 is a link (a keyboard-operable `role="button"`) that sends `TAP_ON_ERROR` to the
 `validationMachine` it was given, and the machine emits it to the embedding designer.
 Kanvas Designer listens for that event on the injected `designValidationMachine` and opens
@@ -271,6 +271,10 @@ designer to navigate into, so they pass `canNavigateToErrors={false}` and render
 plain text (`ui/components/designs/patterns/design-lifecycle-handlers.tsx`). The
 presentational `ValidationResults` and `FormatDryRunResponse`, which the notification center
 renders for stored events, default to `false`.
+
+Dry run results open in the **Compatibility Matrix** view when the server returns a dry run
+response, and errors there are not links. To navigate from a component error, switch to
+**List View**.
 
 Never infer navigability from the validator's state. It was once derived from the schema
 validator's `returnAddress`, which names who receives validation *replies*, not who handles

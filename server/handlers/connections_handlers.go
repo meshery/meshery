@@ -6,6 +6,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -23,6 +24,7 @@ import (
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
@@ -162,6 +164,14 @@ func (h *Handler) ProcessConnectionRegistration(w http.ResponseWriter, req *http
 						}
 						// Already linked to the same connection_id - idempotent, proceed.
 					}
+				} else if k8scontext.ConnectionID != connectionRegisterPayload.ID.String() {
+					// Refuse registration when the context is already owned by a
+					// different connection, preventing a second state machine from
+					// running against another connection's Kubernetes context.
+					_err := ErrUpdateConnection(fmt.Errorf("k8s context %s is already linked to connection %s; refusing to overwrite with %s", k8scontext.ID, k8scontext.ConnectionID, connectionRegisterPayload.ID))
+					h.log.Error(_err)
+					writeMeshkitError(w, _err, http.StatusConflict)
+					return
 				}
 
 				var operatorTracker *models.OperatorTracker
@@ -341,6 +351,7 @@ func (h *Handler) handleRegistrationInitEvent(w http.ResponseWriter, event *conn
 		bootstrap.Credential = credentialDefinition
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	err = json.NewEncoder(w).Encode(&bootstrap)
 	if err != nil {
 		h.log.Error(ErrWriteResponse(err))
@@ -406,6 +417,17 @@ func (h *Handler) decodeConnectionJSON(w http.ResponseWriter, req *http.Request,
 	return false
 }
 
+// isValidConnectionStatus reports whether status is empty (left unchanged or
+// defaulted) or one of the schema's ConnectionStatus values.
+func isValidConnectionStatus(status connections.ConnectionStatus) bool {
+	switch status {
+	case "", connections.DISCOVERED, connections.REGISTERED, connections.CONNECTED, connections.IGNORED,
+		connections.MAINTENANCE, connections.DISCONNECTED, connections.DELETED, connections.NOTFOUND:
+		return true
+	}
+	return false
+}
+
 func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {
 	if user == nil {
 		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
@@ -445,6 +467,16 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		return
 	}
 
+	connection.Kind = strings.TrimSpace(connection.Kind)
+	if connection.Kind == "" || !isValidConnectionStatus(connection.Status) {
+		invalidErr := ErrInvalidRequestObject("kind is required and status, when set, must be a known connection status")
+		if h.log != nil {
+			h.log.Error(invalidErr)
+		}
+		writeMeshkitError(w, invalidErr, http.StatusBadRequest)
+		return
+	}
+
 	systemID := uuid.Nil
 	if h.SystemID != nil {
 		systemID = *h.SystemID
@@ -468,7 +500,7 @@ func (h *Handler) SaveConnection(w http.ResponseWriter, req *http.Request, _ *mo
 		h.persistAndPublish(provider, token, userID, event)
 
 		h.log.Error(_err)
-		writeMeshkitError(w, _err, http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(_err, err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -557,10 +589,11 @@ func (h *Handler) GetConnections(w http.ResponseWriter, req *http.Request, prefO
 			h.log.Error(err)
 			h.log.Error(ErrQueryGet(obj))
 		}
-		writeMeshkitError(w, ErrQueryGet(obj), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrQueryGet(obj), err), providerStatusOrInternal(err))
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(connectionsPage); err != nil {
 		if h.log != nil {
 			h.log.Error(models.ErrEncoding(err, obj))
@@ -643,7 +676,7 @@ func getAllConnections(req *http.Request, provider models.Provider, userID, sear
 // order parameter, falling back to its updated_at desc default and breaking
 // ties on id.
 func sortConnections(conns []*connections.Connection, order string) {
-	order = models.SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	order = models.SanitizeOrderInput(order, models.ConnectionSortColumns)
 	if order == "" {
 		order = "updated_at desc"
 	}
@@ -661,6 +694,26 @@ func sortConnections(conns []*connections.Connection, order string) {
 		case "created_at":
 			if !a.CreatedAt.Equal(b.CreatedAt) {
 				return a.CreatedAt.Before(b.CreatedAt)
+			}
+		case "kind":
+			if a.Kind != b.Kind {
+				return a.Kind < b.Kind
+			}
+		case "type":
+			if a.ConnectionType != b.ConnectionType {
+				return a.ConnectionType < b.ConnectionType
+			}
+		case "sub_type":
+			if a.SubType != b.SubType {
+				return a.SubType < b.SubType
+			}
+		case "status":
+			if a.Status != b.Status {
+				return a.Status < b.Status
+			}
+		case "id":
+			if a.ID.String() != b.ID.String() {
+				return a.ID.String() < b.ID.String()
 			}
 		default:
 			if !a.UpdatedAt.Equal(b.UpdatedAt) {
@@ -722,7 +775,7 @@ func (h *Handler) GetConnectionsByKind(w http.ResponseWriter, req *http.Request,
 		// metadata.
 		wrappedErr := ErrGetConnections(err)
 		h.log.Error(wrappedErr)
-		writeMeshkitError(w, wrappedErr, http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(wrappedErr, err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -764,6 +817,7 @@ func (h *Handler) GetConnectionByID(w http.ResponseWriter, req *http.Request, _ 
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(connection); err != nil {
 		if h.log != nil {
 			h.log.Error(models.ErrEncoding(err, obj))
@@ -836,6 +890,37 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 		return
 	}
 
+	if !isValidConnectionStatus(connection.Status) {
+		invalidErr := ErrInvalidRequestObject("status is not a known connection status")
+		if h.log != nil {
+			h.log.Error(invalidErr)
+		}
+		writeMeshkitError(w, invalidErr, http.StatusBadRequest)
+		return
+	}
+
+	// An omitted or empty name keeps the stored one (a partial update). A name
+	// made only of whitespace is refused, and surrounding whitespace is trimmed.
+	// The same holds for metadata.name, where a Kubernetes connection keeps the
+	// name it is shown and renamed by.
+	blankName := false
+	if connection.Name != "" {
+		connection.Name = strings.TrimSpace(connection.Name)
+		blankName = connection.Name == ""
+	}
+	if metaName, ok := connection.MetaData["name"].(string); ok && metaName != "" {
+		connection.MetaData["name"] = strings.TrimSpace(metaName)
+		blankName = blankName || connection.MetaData["name"] == ""
+	}
+	if blankName {
+		invalid := ErrInvalidRequestObject("connection name cannot be blank")
+		if h.log != nil {
+			h.log.Error(invalid)
+		}
+		writeMeshkitError(w, invalid, http.StatusBadRequest)
+		return
+	}
+
 	// MeshSync deployment-mode changes are handled by the dedicated
 	// POST /api/integrations/connections/{connectionId}/actions endpoint
 	// (PerformConnectionAction), which owns the metadata merge and cluster-side
@@ -886,8 +971,12 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	// The status the connection had before this update: the machine reads
 	// the saved status, already the new one, so it is told the old one to
 	// resolve the unreachable condition of a connection leaving NOTFOUND.
+	// The provider backfills an omitted status into this payload too, so note now
+	// whether the request asked for one: a rename or other update without a status
+	// must not run the connection's state machine.
+	statusRequested := connection.Status != ""
 	statusCtx := req.Context()
-	if connection.Status != "" && existing != nil {
+	if statusRequested && existing != nil {
 		statusCtx = machines.WithPriorStatus(statusCtx, existing.Status)
 	}
 
@@ -896,6 +985,18 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	// create one under it). Both providers only fall back to the URL id when
 	// the payload id is nil, so pin it here for both of them.
 	connection.ID = connectionID
+
+	// A Kubernetes connection is shown by metadata.name. A rename that sends only
+	// name (as the Connections table does) updates it on the stored metadata, so
+	// every other stored field, such as the MeshSync mode, is kept rather than
+	// replaced by a client's possibly older copy.
+	if connection.Name != "" && connection.MetaData == nil && existing != nil && strings.EqualFold(existing.Kind, "kubernetes") {
+		connection.MetaData = maps.Clone(map[string]interface{}(existing.Metadata))
+		if connection.MetaData == nil {
+			connection.MetaData = map[string]interface{}{}
+		}
+		connection.MetaData["name"] = connection.Name
+	}
 
 	updatedConnection, err := provider.UpdateConnectionById(token, connection, mux.Vars(req)["connectionId"])
 	if err != nil {
@@ -921,7 +1022,7 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	description := fmt.Sprintf("Connection %s updated.", updatedConnection.Name)
 	eventBuilder = eventBuilder.WithDescription(description)
 
-	if connection.Status != "" {
+	if statusRequested {
 		kind := updatedConnection.Kind
 		if kind == "" && existing != nil {
 			kind = existing.Kind
@@ -938,7 +1039,11 @@ func (h *Handler) UpdateConnectionById(w http.ResponseWriter, req *http.Request,
 	event := eventBuilder.WithSeverity(events.Informational).Build()
 	h.persistAndPublish(provider, token, userID, event)
 	h.log.Info(description)
-	w.WriteHeader(http.StatusOK)
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(updatedConnection); err != nil {
+		h.log.Error(models.ErrEncoding(err, obj))
+	}
 }
 
 func (h *Handler) NotifySmOfConnectionStatusChange(ctx context.Context, userID core.Uuid, provider models.Provider, token string, connection *connections.ConnectionPayload, kind string) (events.Event, error) {

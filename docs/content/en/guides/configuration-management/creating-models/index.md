@@ -70,10 +70,15 @@ Meshery UI | fa fa-desktop
   </li>
   <li>
     <strong>ArtifactHub Package:</strong><br>
-    Enter a URL in this format:  
-    <code>https://artifacthub.io/packages/search?ts_query_web={model-name}</code>
+    Enter a search URL or a package page URL, in one of these formats:
+    <code>https://artifacthub.io/packages/search?ts_query_web=[model-name]</code><br>
+    <code>https://artifacthub.io/packages/[kind]/[repository]/[package]</code><br>
+    Example:
+    <code>https://artifacthub.io/packages/search?ts_query_web=cert-manager</code><br>
+    For either format, Meshery searches Artifact Hub for the <strong>Model Name</strong> you entered earlier and uses the best-ranked result. The URL does not select a specific package or version.
   </li>
 </ul>
+<p>The wizard checks the URL against the source you select, and checks it again if you switch sources. <strong>Next</strong> stays disabled until the URL matches that source's format.</p>
 <p>Meshery Server accepts <code>http://</code> and <code>https://</code> source URLs, plus <code>git://</code> URLs on <code>github.com</code> only. It rejects URLs that name <code>localhost</code>, a cloud metadata host, or a private or otherwise reserved IP address. It also rejects a model name that contains <code>/</code> or <code>\</code>, or that begins or ends with a space.</p>
 
 {{% alert color="light" title="Need a Source URL?" %}}

@@ -32,6 +32,7 @@ import { EVENT_TYPES } from 'lib/event-types';
 import { handleUpdateViewVisibility, viewPath } from './SpacesSwitcher/hooks';
 import rehypeSanitize from 'rehype-sanitize';
 import { Lock, Public } from '@/assets/icons';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import { VIEW_VISIBILITY } from '@/utils/Enum';
 import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
 
@@ -326,9 +327,9 @@ const CopyLinkButton: FC<{ link: string; disabled?: boolean; onClick?: () => voi
 }) => {
   const { notify } = useNotification();
 
-  const handleClick = async () => {
+  const handleClick = async (event: React.MouseEvent<HTMLElement>) => {
     try {
-      await navigator.clipboard.writeText(link);
+      await copyTextToClipboard(link, event.currentTarget.parentElement ?? undefined);
       notify({
         message: 'Link copied to clipboard',
         event_type: EVENT_TYPES.INFO,

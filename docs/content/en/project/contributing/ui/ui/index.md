@@ -29,6 +29,14 @@ The Catalog Content switch appears on both the User Preferences page and the Ext
 
 Catalog-only saves use the shared `CATALOG_CONTENT_PREFERENCE_KEY` mutation cache key. The application shell syncs changed saved catalog values through `useSyncCatalogContentPreference`, separately from asynchronous bootstrap work. It skips values received during an active save, and ending a save does not replay an older cached value over the page's optimistic choice or explicit rollback. Keep this coordination when changing either preference controls or shell initialization.
 
+### Design card edits
+
+Cards on the Designs page are unmounted by search, paging and the table view, so a card cannot hold its own unsaved edit. The page holds the edits by design ID (`useDesignEdits`), together with the design copy each edit started from. A card that is shown again goes back to that copy with `resume` from `useGuardedDesignSave`, so its save still sends the original `expectedUpdatedAt` and waits for a save that is still running on the same copy. Keep new card state that has to outlive the card in the page too.
+
+### Performance result details
+
+The details above a performance chart, such as **Number Of Connections**, come from `getMetadata` in `ui/lib/chartjs-formatter.ts` and are rendered by `ui/components/MesheryChart.tsx`. An entry appears only if its `display.value` is a string or a number and `display.hide` is not set. Other types, such as arrays, are skipped without an error.
+
 ## Schema-Driven UI Development
 
 Meshery UI uses a schema-driven approach where components and forms are generated from JSON schemas. This enables dynamic UI adaptation, consistent validation, and type-safety across the application.
@@ -234,7 +242,7 @@ meshery
 
 Images and icons used in Meshery UI need to be sourced from the [public directory of images](https://github.com/meshery/meshery/tree/master/ui/public/static/img). The files written inside this directory should only end with the extensions like `.svg`, `.png`, `.jpg` or `.jpeg`. Always use vector-based graphics (`.svg`), unless your have extenuating circumstances.
 
-##### Conventions for SVG files
+#### Conventions for SVG files
 
 1. SVGs should be optimized and compressed.
    1. Use an online, SVG optimizer, like https://www.svgviewer.dev, to compress the file(s) to smaller size.

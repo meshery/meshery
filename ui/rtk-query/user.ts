@@ -11,6 +11,7 @@ import { isPreferenceSavedLocallyError } from './preferenceSyncError';
 import { resolveSelectedOrganization } from './organizationSelection';
 
 export { isPreferenceSavedLocallyError };
+export { useGetSystemVersionQuery } from '@meshery/schemas/mesheryApi';
 
 const Tags = {
   USER_PREF: 'userPref',
@@ -203,10 +204,6 @@ export const userApi = api
         // Make sure we have proper tag
         providesTags: [Tags.PROVIDER_CAP],
       }),
-      getSystemVersion: builder.query({
-        query: () => '/api/system/version',
-        method: 'GET',
-      }),
       installProviderExtension: builder.mutation({
         query: (queryArg) => ({
           url: '/api/provider/extension/install',
@@ -335,7 +332,6 @@ export const {
   useHandleFeedbackFormSubmissionMutation,
   useGetAllUsersQuery,
   useRemoveUserFromTeamMutation,
-  useGetSystemVersionQuery,
   useInstallProviderExtensionMutation,
   useRemoveProviderExtensionMutation,
   useGetUserProfileSummaryByIdQuery,
@@ -422,7 +418,7 @@ export const getUserProfile = async () => {
 };
 
 export const getSystemVersion = async () => {
-  const res = await initiateQuery(userApi.endpoints.getSystemVersion);
+  const res = await initiateQuery(api.endpoints.getSystemVersion);
   return res;
 };
 
