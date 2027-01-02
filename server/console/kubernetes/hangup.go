@@ -98,6 +98,10 @@ func (s *shellOutput) outlive(ctx context.Context) (context.Context, context.Can
 	return streamCtx, cancel
 }
 
+// shellInput passes the client's input to a shell, but holds back the end of it
+// until the stream is over. client-go closes the remote stdin at EOF, and
+// containerd and Docker then stop forwarding a terminal's output, which would
+// lose the announcement of a shell that is still starting.
 type shellInput struct {
 	streamCtx context.Context
 	client    io.Reader
