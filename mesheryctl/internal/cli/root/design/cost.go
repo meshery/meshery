@@ -322,6 +322,7 @@ func estimateCost(pf *designv1beta3.PatternFile, prices costPrices, nodes int) (
 		skip := func(reason string) {
 			report.Skipped = append(report.Skipped, costNote{Kind: kind, Name: name, Reason: reason})
 		}
+		// Checked before the rules for each kind, because they only matter for components that are deployed.
 		if c.Status != nil && *c.Status == component.Ignored {
 			skip("is ignored, so Meshery does not deploy it")
 			continue

@@ -238,13 +238,26 @@ func TestDesignCostSkipsIgnoredComponents(t *testing.T) {
 	db := costTestComponent(1, "StatefulSet", "apps/v1", "db", costDBSpec)
 	for status, want := range map[string]float64{"ignored": 34.5, "enabled": 62.5} {
 		t.Run(status, func(t *testing.T) {
-			report := runCostJSON(t, costTestDesign(web, db+"    status: "+status+"\n"))
+			design := costTestDesign(web, db+"    status: "+status+"\n")
+			report := runCostJSON(t, design)
 			require.Equal(t, want, report.TotalMonthly)
+			_, err := runCost(t, design, costTestPrices, "--max-monthly", "50")
 			if status == "ignored" {
+				require.NoError(t, err)
 				require.Equal(t, []costNote{{Kind: "StatefulSet", Name: "db", Reason: "is ignored, so Meshery does not deploy it"}}, report.Skipped)
 				return
 			}
+			require.ErrorIs(t, err, errOverBudget)
 			require.Empty(t, report.Skipped)
+		})
+	}
+}
+
+func TestDesignCostIgnoredReasonComesFirst(t *testing.T) {
+	for kind, apiVersion := range map[string]string{"Job": "batch/v1", "CronJob": "batch/v1", "DaemonSet": "apps/v1"} {
+		t.Run(kind, func(t *testing.T) {
+			report := runCostJSON(t, costTestDesign(costTestComponent(0, kind, apiVersion, "a", `{}`)+"    status: ignored\n"))
+			require.Equal(t, []costNote{{Kind: kind, Name: "a", Reason: "is ignored, so Meshery does not deploy it"}}, report.Skipped)
 		})
 	}
 }
