@@ -16,9 +16,11 @@ package system
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -30,6 +32,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 )
 
 var linkDocUpdate = map[string]string{
@@ -142,16 +147,6 @@ mesheryctl system update --skip-reset
 			if err != nil {
 				return err
 			}
-			mesheryImageVersion := currCtx.GetVersion()
-			// If the user skips reset, then just restart the pods else fetch updated manifest files and apply them
-			if !utils.SkipResetFlag {
-
-				// Apply the latest helm chart along with the default image tag specified in the charts "stable-latest"
-				if err = upgradeMesheryHelmCharts(kubeClient, currCtx, mesheryImageVersion); err != nil {
-					return errors.Wrap(err, "cannot update Meshery")
-				}
-			}
-
 			// run k8s checks to make sure if k8s cluster is running
 			hcOptions := &HealthCheckOptions{
 				PrintLogs:           false,
@@ -168,20 +163,7 @@ mesheryctl system update --skip-reset
 				return ErrHealthCheckFailed(err)
 			}
 
-			running, err := utils.AreMesheryComponentsRunning(currCtx.GetPlatform())
-			if err != nil {
-				return err
-			}
-			if !running {
-				// Meshery is not running, run the start command
-				if err := start(); err != nil {
-					return ErrRestartMeshery(err)
-				}
-			}
-
-			currCtx.SetVersion("latest")
-			err = config.UpdateContextInConfig(currCtx, mctlCfg.GetCurrentContextName())
-			if err != nil {
+			if err := updateKubernetesDeployment(kubeClient, currCtx, mctlCfg.GetCurrentContextName()); err != nil {
 				return err
 			}
 
@@ -207,6 +189,123 @@ func upgradeMesheryHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Co
 	callbackURL := viper.GetString(c.CallbackURLENV)
 	providerURL := viper.GetString(c.ProviderURLsENV)
 	return applyHelmChartsFn(kubeClient, currCtx, mesheryImageVersion, false, meshkitkube.UPGRADE, callbackURL, providerURL)
+}
+
+// Tests replace these to run without a cluster.
+var (
+	startFn                  = start
+	componentsRunningFn      = utils.AreMesheryComponentsRunning
+	helmReleasesUpgradableFn = func(kubeClient *meshkitkube.Client) (bool, error) {
+		return helmReleasesUpgradable(kubeClient.KubeClient)
+	}
+)
+
+// updateKubernetesDeployment upgrades the Helm releases of Meshery, or starts
+// Meshery when it is not installed, because Helm cannot upgrade a release that
+// is not installed. It then saves the version in currCtx to the meshconfig.
+func updateKubernetesDeployment(kubeClient *meshkitkube.Client, currCtx *config.Context, contextName string) error {
+	running, err := componentsRunningFn(currCtx.GetPlatform())
+	if err != nil {
+		return err
+	}
+	installed := running
+	if !running {
+		// The releases can still be installed when their deployments were
+		// deleted. Helm refuses to install them again, but an upgrade brings
+		// the deployments back.
+		installed, err = helmReleasesUpgradableFn(kubeClient)
+		if err != nil {
+			return err
+		}
+	}
+	if !installed {
+		return startNewVersion(contextName, currCtx.GetVersion())
+	}
+
+	if !running || !utils.SkipResetFlag {
+		// The charts are downloaded to this folder. It does not exist when
+		// Meshery was not started by mesheryctl on this machine.
+		if err := utils.CreateManifestsFolder(); err != nil {
+			return utils.ErrCreateManifestsFolder(err)
+		}
+		if err := upgradeMesheryHelmCharts(kubeClient, currCtx, currCtx.GetVersion()); err != nil {
+			return errors.Wrap(err, "cannot update Meshery")
+		}
+	}
+	_, err = saveContextVersion(contextName, currCtx.GetVersion())
+	return err
+}
+
+// startNewVersion starts Meshery with the given version. start reads the version
+// from the meshconfig, which can still hold the pinned one that the user agreed
+// to supersede, so the new version is saved first. When start fails, the update
+// did not complete and the previous version is put back. The charts can be
+// installed by then, and the next update only upgrades them, so the user is told
+// how to save the endpoint that start did not get to.
+func startNewVersion(contextName, version string) error {
+	previous, err := saveContextVersion(contextName, version)
+	if err != nil {
+		return err
+	}
+	if err := startFn(); err != nil {
+		if _, restoreErr := saveContextVersion(contextName, previous); restoreErr != nil {
+			utils.Log.Warnf("Could not set the version of context %q back to %q: %v", contextName, previous, restoreErr)
+		}
+		utils.Log.Warnf("Meshery may be installed without its endpoint in the meshconfig. When it is running, `mesheryctl system dashboard` saves the endpoint.")
+		return ErrRestartMeshery(err)
+	}
+	return nil
+}
+
+// saveContextVersion saves the version of a context to the meshconfig and
+// returns the one it replaces. The other settings are kept as they are now,
+// because start saves the endpoint that it finds for Meshery Server.
+func saveContextVersion(contextName, version string) (string, error) {
+	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+	if err != nil {
+		return "", err
+	}
+	ctx, err := mctlCfg.CheckIfGivenContextIsValid(contextName)
+	if err != nil {
+		return "", err
+	}
+	previous := ctx.GetVersion()
+	ctx.SetVersion(version)
+	return previous, config.UpdateContextInConfig(ctx, contextName)
+}
+
+// helmReleasesUpgradable reports whether Helm can upgrade both Meshery releases.
+// Helm keeps each revision in a secret with these labels.
+func helmReleasesUpgradable(client kubernetes.Interface) (bool, error) {
+	for _, release := range []string{"meshery", "meshery-operator"} {
+		secrets, err := client.CoreV1().Secrets(utils.MesheryNamespace).List(context.TODO(), metav1.ListOptions{
+			LabelSelector: "owner=helm,name=" + release,
+		})
+		if err != nil {
+			return false, ErrK8SQuery(err)
+		}
+		if !revisionsUpgradable(secrets.Items) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// revisionsUpgradable follows the rule of helm upgrade: it needs a deployed
+// revision, or a latest revision that failed or was superseded. Installing is no
+// way out of a failed release, because Helm refuses a name that is still in use.
+func revisionsUpgradable(revisions []corev1.Secret) bool {
+	latest, latestStatus := 0, ""
+	for _, revision := range revisions {
+		status := revision.Labels["status"]
+		if status == "deployed" {
+			return true
+		}
+		if version, err := strconv.Atoi(revision.Labels["version"]); err == nil && version > latest {
+			latest, latestStatus = version, status
+		}
+	}
+	return latestStatus == "failed" || latestStatus == "superseded"
 }
 
 // updateDockerComposeFile prepares the compose file for the context's version.
