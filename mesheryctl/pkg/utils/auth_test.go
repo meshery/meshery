@@ -906,6 +906,47 @@ func TestNewRequestWithEmptyTokenFileReturnsUnauthenticatedError(t *testing.T) {
 		t.Fatalf("expected error code %s, got %s", ErrUnauthenticatedCode, got)
 	}
 }
+func TestNewRequestWithMissingTokenFileReturnsUnauthenticatedError(t *testing.T) {
+	tokenPath := filepath.Join(t.TempDir(), "auth.json")
+
+	originalTokenFlag := TokenFlag
+	TokenFlag = tokenPath
+	t.Cleanup(func() {
+		TokenFlag = originalTokenFlag
+	})
+
+	_, err := NewRequest(http.MethodGet, "http://localhost", nil)
+	if err == nil {
+		t.Fatal("expected authentication error for missing token file")
+	}
+
+	if got := errors.GetCode(err); got != ErrUnauthenticatedCode {
+		t.Fatalf("expected error code %s, got %s", ErrUnauthenticatedCode, got)
+	}
+}
+func TestNewRequestWithInvalidTokenPathReturnsAttachAuthTokenError(t *testing.T) {
+	parentPath := filepath.Join(t.TempDir(), "not-a-directory")
+
+	if err := os.WriteFile(parentPath, nil, 0o600); err != nil {
+		t.Fatalf("failed to create test file: %v", err)
+	}
+
+	originalTokenFlag := TokenFlag
+	TokenFlag = filepath.Join(parentPath, "auth.json")
+	t.Cleanup(func() {
+		TokenFlag = originalTokenFlag
+	})
+
+	_, err := NewRequest(http.MethodGet, "http://localhost", nil)
+	if err == nil {
+		t.Fatal("expected error for invalid token path")
+	}
+
+	if got := errors.GetCode(err); got != ErrAttachAuthTokenCode {
+		t.Fatalf("expected error code %s, got %s",
+			ErrAttachAuthTokenCode, got)
+	}
+}
 
 func TestReadTokenEmptyAndWhitespaceFilesReturnUnauthenticated(t *testing.T) {
 	for _, test := range []struct {
