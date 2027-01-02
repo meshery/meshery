@@ -1940,6 +1940,8 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 
 	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxPatternDeletePayloadSize))
 	if err != nil {
+		h.log.Error(models.ErrDataRead(err, "Request Body"))
+		writeMeshkitError(rw, models.ErrDataRead(err, "Request Body"), http.StatusInternalServerError)
 		var maxBytesErr *http.MaxBytesError
 		if stderrors.As(err, &maxBytesErr) {
 			if h != nil && h.log != nil {
@@ -1968,6 +1970,8 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 	var patterns models.MesheryPatternDeleteRequestBody
 	err = json.Unmarshal(body, &patterns)
 	if err != nil {
+		h.log.Error(models.ErrUnmarshal(err, "pattern"))
+		writeMeshkitError(rw, models.ErrUnmarshal(err, "pattern"), http.StatusBadRequest)
 		if h != nil && h.log != nil {
 			h.log.Error(ErrDecoding(err, "pattern delete request"))
 		}
