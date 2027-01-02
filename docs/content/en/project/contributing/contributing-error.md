@@ -146,29 +146,29 @@ There already exists an [interface for logger](https://github.com/meshery/meshki
 To enforce the use of meshkit errors, the meshkit logger reads its structured fields - code, severity, probable cause, suggested remediation - straight off a meshkit error. A plain Go error still logs, but every one of those fields renders as `None`, leaving the operator a bare message with no code to look up and no remediation to follow. Wrap an error in a meshkit error before logging it. See: [meshkit#119](https://github.com/meshery/meshkit/pull/119) for more insight.
 {{% /alert %}}
 
-#### Defining a Logger
+### Defining a Logger
 
 {{< code code=`type Logger struct {
 	log   logger.Handler
 }` >}}
 
-#### Debug
+### Debug
 
-##### Old
+#### Old
 
 {{< code code=`logrus.Debugf("meshLocationURL: %s", meshLocationURL)` >}}
 
-##### New
+#### New
 
 {{< code code=`l.log.Debug("meshLocationURL: ", meshLocationURL)` >}}
 
-#### Error
+### Error
 
-##### Old
+#### Old
 
 {{< code code=`logrus.Errorf("error marshaling data: %v.", err)` >}}
 
-##### New
+#### New
 
 {{< code code=`l.log.Error(ErrMarshal(err, obj))` >}}
 
