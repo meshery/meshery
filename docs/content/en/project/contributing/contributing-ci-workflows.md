@@ -124,7 +124,7 @@ govulncheck ./...                                  # e.g. the root module
 make check-links
 ```
 
-External links are checked once a week by the `Docs External Links` workflow, which lists broken ones in its job summary and never fails. Maintainers can also start it from the Actions tab.
+External links are checked once a week by the `Docs External Links` workflow, which never fails. It keeps one open `area/docs` issue, "Broken external links on docs.meshery.io", with the latest list, and closes it when none are left, so broken links are triaged like any other docs issue. Maintainers can also start it from the Actions tab.
 
 **Docs site** (the docs build and preview workflows).
 
