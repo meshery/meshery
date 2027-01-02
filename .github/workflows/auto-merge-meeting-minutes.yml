@@ -626,6 +626,7 @@ jobs:
 
       # Post rejection comment when a meeting-minutes PR is out of scope or auto-merge was disabled
       - name: 📢 Post Rejection Comment
+        id: post_rejection_comment
         if: "!cancelled() && (steps.validate.outputs.rejection_reason != '' || steps.disable_auto_merge.outputs.disabled == 'true')"
         env:
           PR_NUMBER: ${{ steps.validate.outputs.pr_number }}
@@ -638,11 +639,29 @@ jobs:
         with:
           github-token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
           script: |
-            const path = require('path');
-            const {
-              REJECTION_MARKER,
-              findRejectionComment,
-            } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'validate-meeting-minutes.js'));
+            const REJECTION_MARKER = '<!-- meeting-minutes-auto-merge-rejection -->';
+            const normalizeLogin = (login) => typeof login === 'string' ? login.trim().toLowerCase() : '';
+            const isTrustedAutomationComment = (comment, automationLogin) => {
+              const expectedLogin = normalizeLogin(automationLogin);
+              const commentLogin = normalizeLogin(comment && comment.user && comment.user.login);
+              return Boolean(expectedLogin && commentLogin && commentLogin === expectedLogin);
+            };
+            const findRejectionComment = (comments, automationLogin) => {
+              if (!Array.isArray(comments)) {
+                return null;
+              }
+              let rejectionComment = null;
+              for (const comment of comments) {
+                if (
+                  isTrustedAutomationComment(comment, automationLogin) &&
+                  typeof comment.body === 'string' &&
+                  comment.body.includes(REJECTION_MARKER)
+                ) {
+                  rejectionComment = comment;
+                }
+              }
+              return rejectionComment;
+            };
 
             const { owner, repo } = context.repo;
             const rawPrNumber = process.env.PR_NUMBER || String(context.payload.pull_request?.number || '');

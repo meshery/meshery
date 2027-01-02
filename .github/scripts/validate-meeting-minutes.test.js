@@ -606,3 +606,40 @@ test('enable step does not enable auto-merge when the ownership comment cannot b
   assert.equal(core.failed.length, 1);
   assert.match(core.failed[0], /Failed to record auto-merge ownership/);
 });
+
+test('rejection comment posts without checkout script when cleanup disabled auto-merge', async () => {
+  const core = makeCore();
+  const createdComments = [];
+  const github = {
+    rest: {
+      users: {
+        getAuthenticated: async () => ({ data: { login: 'meshery-ci' } }),
+      },
+      issues: {
+        listComments: Symbol('listComments'),
+        createComment: async ({ body }) => {
+          createdComments.push(body);
+          return { data: { id: 88 } };
+        },
+        updateComment: async () => ({ data: {} }),
+      },
+    },
+    paginate: async () => [],
+  };
+
+  await runWorkflowScript('post_rejection_comment', {
+    env: {
+      DISABLE_REASON: 'validated head SHA is missing',
+      GITHUB_WORKSPACE: path.join(__dirname, 'checkout-did-not-run'),
+    },
+    github,
+    context: cleanupContext,
+    core,
+  });
+
+  assert.deepEqual(core.failed, []);
+  assert.deepEqual(core.warnings, []);
+  assert.equal(createdComments.length, 1);
+  assert.match(createdComments[0], /Auto-merge was disabled for this pull request \(validated head SHA is missing\)/);
+  assert.ok(createdComments[0].includes(REJECTION_MARKER));
+});
