@@ -1,14 +1,18 @@
 package design
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -358,5 +362,89 @@ func TestReadDesignFromFileRejectsAFileWithNoDesign(t *testing.T) {
 		pf, err := readDesignFromFile(path)
 		require.NoError(t, err)
 		require.Equal(t, "blank design", pf.Name)
+	})
+}
+
+func setupEvaluateEndpoint(t *testing.T, baseURL string) {
+	t.Helper()
+	httpmock.Deactivate()
+
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	cfg := fmt.Sprintf(`contexts:
+  local:
+    endpoint: %s
+    token: default
+    platform: docker
+current-context: local
+tokens:
+- name: default
+  location: auth.json
+`, baseURL)
+	require.NoError(t, os.WriteFile(configPath, []byte(cfg), 0o600))
+	utils.SetupCustomContextEnv(t, configPath)
+	utils.TokenFlag = utils.GetToken(t)
+	t.Cleanup(func() { utils.TokenFlag = "Not Set" })
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+}
+
+func TestEvaluateDesign_TimeoutOnStalledServer(t *testing.T) {
+	require.Equal(t, 60*time.Second, evaluateRequestTimeout, "default evaluation timeout should be 60s")
+
+	origTimeout := evaluateRequestTimeout
+	evaluateRequestTimeout = 120 * time.Millisecond
+	t.Cleanup(func() { evaluateRequestTimeout = origTimeout })
+
+	t.Run("stalled before response headers", func(t *testing.T) {
+		unblock := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-unblock:
+			case <-r.Context().Done():
+			}
+		}))
+		t.Cleanup(func() {
+			close(unblock)
+			server.Close()
+		})
+
+		setupEvaluateEndpoint(t, server.URL)
+
+		start := time.Now()
+		_, err := sendEvaluationRequestWithContext(context.Background(), pattern.PatternFile{Name: "timeout-test"}, false)
+		elapsed := time.Since(start)
+
+		require.Error(t, err)
+		require.Less(t, elapsed, 3*time.Second, "expected evaluation to time out promptly")
+		require.Contains(t, strings.ToLower(err.Error()), "timed out")
+	})
+
+	t.Run("stalled while streaming response body", func(t *testing.T) {
+		unblock := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"design":`))
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			select {
+			case <-unblock:
+			case <-r.Context().Done():
+			}
+		}))
+		t.Cleanup(func() {
+			close(unblock)
+			server.Close()
+		})
+
+		setupEvaluateEndpoint(t, server.URL)
+
+		start := time.Now()
+		_, err := sendEvaluationRequestWithContext(context.Background(), pattern.PatternFile{Name: "body-timeout-test"}, false)
+		elapsed := time.Since(start)
+
+		require.Error(t, err)
+		require.Less(t, elapsed, 3*time.Second, "expected evaluation body read to time out promptly")
+		require.Contains(t, strings.ToLower(err.Error()), "timed out")
 	})
 }

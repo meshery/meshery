@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/jarcoal/httpmock"
@@ -103,4 +106,40 @@ tokens:
 	utils.TokenFlag = utils.GetToken(t)
 	t.Cleanup(func() { utils.TokenFlag = "Not Set" })
 	_ = utils.SetupMeshkitLoggerTesting(t, false)
+}
+
+func TestAddWithContext_TimeoutOnStalledServer(t *testing.T) {
+	unblock := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-unblock:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() {
+		close(unblock)
+		server.Close()
+	})
+
+	useTrailingSlashEndpoint(t, server.URL)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	resp, err := AddWithContext(ctx, "api/registry/relationships/evaluate", bytes.NewBufferString(`{}`), nil)
+	elapsed := time.Since(start)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+
+	if err == nil {
+		t.Fatal("expected timeout error from stalled server, got nil")
+	}
+	if elapsed > 3*time.Second {
+		t.Fatalf("AddWithContext took %v, expected prompt timeout", elapsed)
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "timed out") {
+		t.Fatalf("expected timeout error message, got: %v", err)
+	}
 }
