@@ -318,8 +318,9 @@ func (s *testMeshServiceServer) ApplyOperation(_ context.Context, req *meshes.Ap
 	return &meshes.ApplyRuleResponse{OperationId: req.GetOperationId()}, nil
 }
 
-func (s *testMeshServiceServer) StreamEvents(*meshes.EventsRequest, grpc.ServerStreamingServer[meshes.EventsResponse]) error {
-	return nil
+func (s *testMeshServiceServer) StreamEvents(_ *meshes.EventsRequest, stream grpc.ServerStreamingServer[meshes.EventsResponse]) error {
+	<-stream.Context().Done()
+	return stream.Context().Err()
 }
 
 func startTestMeshAdapterServer(t *testing.T, name, version, gitSha string) string {
