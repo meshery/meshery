@@ -21,7 +21,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -119,11 +118,8 @@ mesheryctl design undeploy -f [file | URL]
 				}
 				payload.PatternFile = string(content)
 			} else {
-				content, err := os.ReadFile(file)
+				content, err := readDesignFile(file)
 				if err != nil {
-					return utils.ErrFileRead(err)
-				}
-				if err := ensureSingleDesignContent(content); err != nil {
 					return err
 				}
 				payload.PatternFile = string(content)
