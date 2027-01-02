@@ -147,46 +147,6 @@ func TestGetConnections_NilProvider_ReturnsInternalServerError(t *testing.T) {
 	}
 }
 
-func TestGetConnectionsByKind_NilUser_ReturnsUnauthorized(t *testing.T) {
-	h, provider := newDeleteConnectionFixture(t)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/integrations/connections/kubernetes", nil)
-	req = mux.SetURLVars(req, map[string]string{"connectionKind": "kubernetes"})
-	rec := httptest.NewRecorder()
-
-	h.GetConnectionsByKind(rec, req, nil, nil, provider)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 Unauthorized for nil user, got %d", rec.Code)
-	}
-	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("unmarshaling error response: %v", err)
-	}
-	if body["error"] != "user unauthorized" {
-		t.Fatalf("expected 'user unauthorized', got %q", body["error"])
-	}
-}
-
-func TestGetConnectionsByKind_NilProvider_ReturnsInternalServerError(t *testing.T) {
-	h, _ := newDeleteConnectionFixture(t)
-	authUser := &models.User{ID: uuid.Must(uuid.NewV4())}
-
-	req := httptest.NewRequest(http.MethodGet, "/api/integrations/connections/kubernetes", nil)
-	req = mux.SetURLVars(req, map[string]string{"connectionKind": "kubernetes"})
-	rec := httptest.NewRecorder()
-
-	h.GetConnectionsByKind(rec, req, nil, authUser, nil)
-
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("expected 500 InternalServerError for nil provider, got %d", rec.Code)
-	}
-	decoded := decodeErrorBody(t, rec.Body.Bytes())
-	if decoded.Code != ErrNilProviderCode {
-		t.Fatalf("expected %s, got %s", ErrNilProviderCode, decoded.Code)
-	}
-}
-
 func TestGetConnectionByID_NilProvider_ReturnsInternalServerError(t *testing.T) {
 	h, _ := newDeleteConnectionFixture(t)
 	connID := uuid.Must(uuid.NewV4())

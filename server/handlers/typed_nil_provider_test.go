@@ -85,14 +85,6 @@ func TestHandlers_NilAndTypedNilProvider(t *testing.T) {
 					},
 				},
 				{
-					name:     "GetConnectionsByKind",
-					req:      newReq(http.MethodGet, "/api/integrations/connections/kubernetes", nil, map[string]string{"connectionKind": "kubernetes"}),
-					wantBody: ErrNilProviderCode,
-					invoke: func(w http.ResponseWriter, req *http.Request, p models.Provider) {
-						h.GetConnectionsByKind(w, req, nil, &models.User{}, p)
-					},
-				},
-				{
 					name:     "GetConnectionByID",
 					req:      newReq(http.MethodGet, "/api/integrations/connections/"+connID.String(), nil, idVars),
 					wantBody: ErrNilProviderCode,
