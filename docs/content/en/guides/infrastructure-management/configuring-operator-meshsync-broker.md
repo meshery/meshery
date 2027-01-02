@@ -128,7 +128,7 @@ kubectl -n meshery edit meshsync meshery-meshsync
 spec:
   watch-list:
     data:
-      blacklist: '["events.v1.","replicasets.v1.apps"]'
+      blacklist: '["events.v1.events.k8s.io","replicasets.v1.apps"]'
 ```
 
 To watch only a specific set of types (and only specific events per type), use a whitelist instead:
@@ -191,7 +191,7 @@ Here, ConfigMaps and Secrets are discovered as metadata only, and Deployments ar
 
 - **Include `mode`.** `whitelist-blacklist` leaves the rest of discovery as it is. Without `mode`, MeshSync uses `tiered`, which also changes how it discovers the custom resources of known infrastructure, such as Istio.
 - **Each value is `full` or `shallow`.** Types you don't list stay `full`.
-- **Only these types can be `shallow`:** `apiservices`, `clusterroles`, `configmaps`, `cronjobs`, `daemonsets`, `deployments`, `endpoints`, `endpointslices`, `ingresses`, `namespaces`, `nodes`, `persistentvolumeclaims`, `persistentvolumes`, `replicasets`, `replicationcontrollers`, `secrets`, `statefulsets`, `storageclasses`, and `volumeattachments`. Write each one in full, such as `deployments.v1.apps`. Setting any other type to `shallow` is an error, and one error makes MeshSync ignore the whole `tier-config` at startup.
+- **Most standard Kubernetes types can be `shallow`.** Pods, Services, CustomResourceDefinitions, and custom resources can't; they always stay `full`. Write each type exactly as it appears in MeshSync's [default watch list](https://github.com/meshery/meshsync/blob/master/internal/config/default_config.go), including the version and group. For example, use `events.v1.events.k8s.io`, not `events.v1.`. Setting any other type to `shallow` is an error, and one error makes MeshSync ignore the whole `tier-config` at startup.
 - **`shallow` applies only to types in the whitelist,** or in the built-in list if you leave out both the whitelist and the blacklist. For any other type, or with a blacklist, MeshSync logs a warning and ignores the entry.
 - **Other annotations still reach Meshery.** Before you make a type `shallow`, check what your tools store in its annotations.
 - **Data that Meshery already stored is not removed** when you change a type from `full` to `shallow`.
@@ -436,7 +436,7 @@ The `kubectl` mechanisms in this guide still work, but Meshery writes the settin
 
 On large or busy clusters, tune in this order:
 
-1. **Narrow the watch-list.** This is the biggest lever: it reduces informer count, API server watch load, MeshSync memory, Broker traffic, and database size all at once. Blacklist high-churn types you do not need (`events.v1.` is a common first cut), or invert to a whitelist of exactly what you care about. For types whose metadata is enough, set their [discovery depth](#choosing-discovery-depth) to `shallow`.
+1. **Narrow the watch-list.** This is the biggest lever: it reduces informer count, API server watch load, MeshSync memory, Broker traffic, and database size all at once. Blacklist high-churn types you do not need (`events.v1.events.k8s.io` is a common first cut), or invert to a whitelist of exactly what you care about. For types whose metadata is enough, set their [discovery depth](#choosing-discovery-depth) to `shallow`.
 2. **Mind CRD churn.** MeshSync rebuilds its discovery pipeline when a CRD is added or removed - not on every CRD modification - so ordinary controllers that update CRD metadata (for example, cert-manager's CA injector refreshing `caBundle`) do not trigger re-discovery. Installing or uninstalling many CRDs at once, however, causes repeated rebuilds; schedule bulk CRD changes accordingly.
 3. **Use the output flags where the watch-list is not available.** `--outputResources` skips informer registration for excluded types entirely, making it a watch-side lever like a whitelist; `--outputNamespaces` trims publish volume (Broker traffic, database size) for namespaced objects while informers keep watching cluster-wide. Both shine in snapshot and standalone runs.
 4. **Enable content deduplication** (`MESHSYNC_BROKER_CONTENT_DEDUP=true`) on clusters where controllers rewrite objects without content changes, once you have weighed the [resync trade-off](#deduplicating-broker-traffic).
