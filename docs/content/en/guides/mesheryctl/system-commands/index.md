@@ -105,6 +105,8 @@ On Docker, `stop`, `delete` and `uninstall` keep the `meshery-config` volume, wh
 
 See the [dashboard command reference]({{< ref "reference/mesheryctl/system/dashboard.md" >}}) for port selection.
 
+If the effective `PORT` entry uses `valueFrom`, `mesheryctl` selects the fallback using only the Pod lookup. This requires no permissions to read Secrets or ConfigMaps.
+
 ### check
 
 `mesheryctl system check` runs health checks on your environment and your Meshery deployment. See [Running system checks]({{< ref "guides/mesheryctl/running-system-checks-using-mesheryctl.md" >}}) for what each check covers.
