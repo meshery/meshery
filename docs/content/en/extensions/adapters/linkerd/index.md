@@ -40,6 +40,8 @@ The Meshery Adapter for Linkerd includes the ability to deploy a variety of samp
 - HTTPbin
   - A simple HTTP Request & Response Service.
 
+## Performance testing
+
 Identify overhead involved in running Linkerd, various Linkerd configurations while running different workloads and on different infrastructure. The adapter facilitates data plane and control plane performance testing.
 
 1. Prometheus integration
