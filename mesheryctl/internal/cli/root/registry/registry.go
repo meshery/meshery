@@ -25,7 +25,7 @@ import (
 )
 
 var (
-	availableSubcommands = []*cobra.Command{generateCmd, publishCmd, updateCmd, purgeCmd, initCmd}
+	availableSubcommands = []*cobra.Command{generateCmd, publishCmd, updateCmd, purgeCmd, initCmd, auditCmd}
 
 	spreadsheeetID          string
 	spreadsheeetCred        string
@@ -54,6 +54,9 @@ mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [model
 
 // Update models from spreadsheets or website
 mesheryctl registry update --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [base64-encoded-google-service-account-credential]
+
+// Audit local models against spreadsheet/CSV source definitions
+mesheryctl registry audit --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [base64-encoded-google-service-account-credential]
 
 // Dry run purging models directory, keeping only the latest version of each model
 // Run from the root of a meshery/meshery fork; purge operates on ./models

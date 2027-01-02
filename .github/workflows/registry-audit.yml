@@ -1,0 +1,44 @@
+﻿name: Registry Audit
+on:
+  pull_request:
+    paths:
+      - "models/**"
+      - "mesheryctl/internal/cli/root/registry/**"
+      - ".github/workflows/registry-audit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit registry definitions
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Build mesheryctl
+        run: |
+          cd mesheryctl
+          make
+
+      - name: Audit models against registry spreadsheet
+        env:
+          CRED: ${{ secrets.INTEGRATION_SPREADSHEET_CRED }}
+        run: |
+          cd mesheryctl
+          ./mesheryctl registry audit \
+            --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" \
+            --spreadsheet-cred "$CRED" \
+            -i ../models
