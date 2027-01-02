@@ -21,11 +21,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          ref: master
           token: ${{ secrets.MESHERY_CI }}
-      # Sync before generating so master's latest data is what the feeds are
-      # compared against; with no local changes yet, nothing needs stashing.
-      - name: Pull changes from remote
-        run: git pull --rebase origin master
 
       - name: Fetch and validate discussion tag feeds
         shell: bash
@@ -49,33 +46,25 @@ jobs:
             mv "$tmp" "$dest"
           done
 
-      - name: Commit changes
-        id: commit
-        uses: stefanzweifel/git-auto-commit-action@v7
+      - name: Open or update the generated discussions pull request
+        uses: peter-evans/create-pull-request@v8
         with:
-          file_pattern: docs/data/discuss/*.json
-          commit_user_name: Discussions bot
-          commit_user_email: discussions@meshery.io
-          commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>
-          commit_options: "--signoff"
-          commit_message: "latest discussion data files added"
-          branch: master
-          skip_push: true
+          token: ${{ secrets.MESHERY_CI }}
+          base: master
+          branch: automation/discussions
+          delete-branch: true
+          author: Discussions bot <discussions@meshery.io>
+          committer: Discussions bot <discussions@meshery.io>
+          signoff: true
+          add-paths: |
+            docs/data/discuss/meshery.json
+            docs/data/discuss/mesheryctl.json
+          commit-message: "[Docs] Refresh discussion feeds"
+          title: "[Docs] Refresh discussion feeds"
+          labels: area/docs
+          body: |
+            [Docs] Refresh discussion feeds from the latest successful generation on master.
 
-      - name: Push discussions data files
-        if: steps.commit.outputs.changes_detected == 'true'
-        run: |
-          set -euo pipefail
-          for attempt in 1 2 3; do
-            if git push origin HEAD:master; then
-              exit 0
-            fi
-            echo "::warning::push rejected; rebasing on origin/master (attempt ${attempt}/3)"
-            git -c user.name="Discussions bot" -c user.email="discussions@meshery.io" pull --rebase origin master || {
-              git rebase --abort >/dev/null 2>&1 || true
-              echo "::error::rebase on origin/master failed; aborting push retry"
-              exit 1
-            }
-          done
-          echo "::error::could not push updated discussions data files after 3 attempts"
-          exit 1
+            Daily scheduled runs refresh `automation/discussions` until this PR is merged; discussion feeds stay stale on `master` in the meantime.
+
+            Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
