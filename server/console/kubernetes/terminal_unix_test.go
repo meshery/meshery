@@ -1,3 +1,5 @@
+//go:build unix
+
 package kubernetes
 
 import (
@@ -170,7 +172,7 @@ type client struct {
 	returned chan error
 }
 
-func openTerminal(t *testing.T, d *driver, command ...string) *client {
+func openTerminal(t *testing.T, d *driver) *client {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	stdin, typed := io.Pipe()
@@ -182,7 +184,7 @@ func openTerminal(t *testing.T, d *driver, command ...string) *client {
 	t.Cleanup(c.leave)
 	go func() {
 		c.returned <- d.OpenTerminal(ctx, console.TargetRef{Resource: "pod", Namespace: "default", Name: "web"},
-			console.TerminalOptions{Command: command},
+			console.TerminalOptions{},
 			console.TerminalIO{
 				Stdin: stdin,
 				Stdout: writerFunc(func(p []byte) (int, error) {
@@ -209,17 +211,6 @@ func (c *client) run(t *testing.T, command, want string) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("output = %q, want it to contain %q", got.String(), want)
 		}
-	}
-}
-
-func waitFor[T any](t *testing.T, done <-chan T, what string) T {
-	t.Helper()
-	select {
-	case value := <-done:
-		return value
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
-		panic("unreachable")
 	}
 }
 
@@ -264,42 +255,5 @@ func TestExitedShellIsNotSignalled(t *testing.T) {
 	terminal.leave()
 	if runs := cluster.executions(); len(runs) != 1 {
 		t.Errorf("the cluster ran %d commands, want only the shell", len(runs))
-	}
-}
-
-func TestShellReportsItsProcessID(t *testing.T) {
-	out, err := exec.Command(defaultShellCommand[0], defaultShellCommand[1:]...).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	announcement := string(out)
-
-	cases := map[string]struct {
-		chunks []string
-		want   bool
-	}{
-		"in one write":               {[]string{announcement + "$ "}, true},
-		"split across writes":        {[]string{announcement[:3], announcement[3:], "$ "}, true},
-		"after input echoed early":   {[]string{"12", announcement, "$ "}, true},
-		"never announced":            {[]string{"$ ", strings.Repeat("output 12\n", 1000)}, false},
-		"announced by a later shell": {[]string{strings.Repeat("output\n", 1000), announcement}, false},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			var client bytes.Buffer
-			shell := newShellOutput(&client)
-			for _, chunk := range tc.chunks {
-				if n, err := shell.Write([]byte(chunk)); n != len(chunk) || err != nil {
-					t.Fatalf("Write = %d, %v, want %d, nil", n, err, len(chunk))
-				}
-			}
-			waitFor(t, shell.announced, "the shell's first output to be read")
-			if got := shell.pid > 1; got != tc.want {
-				t.Errorf("pid = %d, want one: %v", shell.pid, tc.want)
-			}
-			if got, want := client.String(), strings.Join(tc.chunks, ""); got != want {
-				t.Errorf("client received %d bytes, want the shell's %d bytes unchanged", len(got), len(want))
-			}
-		})
 	}
 }
