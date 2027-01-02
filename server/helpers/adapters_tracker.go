@@ -229,12 +229,7 @@ func (a *AdaptersTracker) deployAdapter(ctx context.Context, adapter models.Adap
 		if err != nil {
 			return ErrDeployingAdapterInDocker(err)
 		}
-		var mesheryNetworkSettings *container.NetworkSettingsSummary
-		for _, container := range containers {
-			if strings.Contains(container.Image, "meshery/meshery") {
-				mesheryNetworkSettings = container.NetworkSettings
-			}
-		}
+		mesheryNetworkSettings := mesheryServerNetworkSettings(containers)
 
 		adapterImage := "meshery/" + adapter.Name + ":stable-latest"
 
@@ -257,57 +252,65 @@ func (a *AdaptersTracker) deployAdapter(ctx context.Context, adapter models.Adap
 			return ErrDeployingAdapterInDocker(fmt.Errorf("meshery network not found"))
 		}
 
-		deployed := false
-		for netName := range mesheryNetworkSettings.Networks {
-			nets, err := cli.NetworkList(ctx, network.ListOptions{})
-			if err != nil {
-				return ErrDeployingAdapterInDocker(err)
-			}
-			for _, net := range nets {
-				if net.Name == netName {
-					// Create and start the container
-					port := nat.Port(portNum + "/tcp")
-					adapterContainerCreatedBody, err := cli.ContainerCreate(ctx, &container.Config{
-						Image: adapterImage,
-						ExposedPorts: nat.PortSet{
-							port: struct{}{},
-						},
-						Labels: map[string]string{"com.centurylinklabs.watchtower.enable": "true"},
-					}, &container.HostConfig{
-						NetworkMode: container.NetworkMode(netName),
-						PortBindings: nat.PortMap{
-							port: []nat.PortBinding{
-								{
-									HostIP:   "",
-									HostPort: portNum,
-								},
-							},
-						},
-					}, &network.NetworkingConfig{
-						EndpointsConfig: map[string]*network.EndpointSettings{
-							netName: {
-								Aliases: []string{adapter.Name},
-							},
-						},
-					}, nil, adapter.Name+"-"+fmt.Sprint(time.Now().Unix()))
-					if err != nil {
-						return ErrDeployingAdapterInDocker(err)
-					}
-					err = cli.NetworkConnect(ctx, net.ID, adapterContainerCreatedBody.ID, &network.EndpointSettings{
-						Aliases: []string{adapter.Name},
-					})
-					if err != nil {
-						return ErrDeployingAdapterInDocker(err)
-					}
-					if err := cli.ContainerStart(ctx, adapterContainerCreatedBody.ID, container.StartOptions{}); err != nil {
-						return ErrDeployingAdapterInDocker(err)
-					}
-					deployed = true
-				}
+		nets, err := cli.NetworkList(ctx, network.ListOptions{})
+		if err != nil {
+			return ErrDeployingAdapterInDocker(err)
+		}
+		var targets []network.Summary
+		for _, net := range nets {
+			if _, ok := mesheryNetworkSettings.Networks[net.Name]; ok {
+				targets = append(targets, net)
 			}
 		}
-		if !deployed {
+		if len(targets) == 0 {
 			return ErrDeployingAdapterInDocker(fmt.Errorf("no matching network found for adapter %q", adapter.Location))
+		}
+
+		// Create one container on the first matching network, attach it to
+		// the others, and start it once.
+		primary := targets[0].Name
+		port := nat.Port(portNum + "/tcp")
+		adapterContainerCreatedBody, err := cli.ContainerCreate(ctx, &container.Config{
+			Image: adapterImage,
+			ExposedPorts: nat.PortSet{
+				port: struct{}{},
+			},
+			Labels: map[string]string{"com.centurylinklabs.watchtower.enable": "true"},
+		}, &container.HostConfig{
+			NetworkMode: container.NetworkMode(primary),
+			PortBindings: nat.PortMap{
+				port: []nat.PortBinding{
+					{
+						HostIP:   "",
+						HostPort: portNum,
+					},
+				},
+			},
+		}, &network.NetworkingConfig{
+			EndpointsConfig: map[string]*network.EndpointSettings{
+				primary: {
+					Aliases: []string{adapter.Name},
+				},
+			},
+		}, nil, adapter.Name+"-"+fmt.Sprint(time.Now().Unix()))
+		if err != nil {
+			return ErrDeployingAdapterInDocker(err)
+		}
+		removeCreated := func(cause error) error {
+			if rmErr := cli.ContainerRemove(ctx, adapterContainerCreatedBody.ID, container.RemoveOptions{Force: true}); rmErr != nil {
+				return ErrDeployingAdapterInDocker(fmt.Errorf("%w (removing container %s also failed: %v)", cause, adapterContainerCreatedBody.ID, rmErr))
+			}
+			return ErrDeployingAdapterInDocker(cause)
+		}
+		for _, net := range targets[1:] {
+			if err := cli.NetworkConnect(ctx, net.ID, adapterContainerCreatedBody.ID, &network.EndpointSettings{
+				Aliases: []string{adapter.Name},
+			}); err != nil {
+				return removeCreated(err)
+			}
+		}
+		if err := cli.ContainerStart(ctx, adapterContainerCreatedBody.ID, container.StartOptions{}); err != nil {
+			return removeCreated(err)
 		}
 
 	case "kubernetes":
@@ -324,6 +327,35 @@ func (a *AdaptersTracker) deployAdapter(ctx context.Context, adapter models.Adap
 
 	a.AddAdapter(ctx, adapter)
 	return nil
+}
+
+// mesheryServerNetworkSettings returns the network settings of the Meshery
+// Server container. Adapter images such as meshery/meshery-istio are not
+// matched, and a running container is preferred over a stopped one.
+func mesheryServerNetworkSettings(containers []container.Summary) *container.NetworkSettingsSummary {
+	var stopped *container.NetworkSettingsSummary
+	for _, c := range containers {
+		if !isMesheryServerImage(c.Image) {
+			continue
+		}
+		if c.State == container.StateRunning {
+			return c.NetworkSettings
+		}
+		if stopped == nil {
+			stopped = c.NetworkSettings
+		}
+	}
+	return stopped
+}
+
+func isMesheryServerImage(img string) bool {
+	if i := strings.Index(img, "@"); i >= 0 {
+		img = img[:i]
+	}
+	if i := strings.LastIndex(img, ":"); i > strings.LastIndex(img, "/") {
+		img = img[:i]
+	}
+	return img == "meshery/meshery" || strings.HasSuffix(img, "/meshery/meshery")
 }
 
 func hasTCPPublicPort(c container.Summary, portNum string) bool {

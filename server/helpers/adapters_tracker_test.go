@@ -653,6 +653,9 @@ func TestDeployAdapterDockerNetworks(t *testing.T) {
 				case strings.HasSuffix(r.URL.Path, "/containers/adapter-id/start") && tc.startStatus != 0:
 					started.Store(true)
 					w.WriteHeader(tc.startStatus)
+				case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/adapter-id"):
+					// a failed start removes the container it created
+					w.WriteHeader(http.StatusNoContent)
 				default:
 					t.Errorf("unexpected Docker request %s %s", r.Method, r.URL.Path)
 					http.NotFound(w, r)
@@ -680,6 +683,147 @@ func TestDeployAdapterDockerNetworks(t *testing.T) {
 				want[0] = models.Adapter{Name: models.Istio.Name, Location: "meshery-istio:10000"}
 			}
 			assertAdaptersEqual(t, tracker.GetAdapters(ctx), want)
+		})
+	}
+}
+
+// fakeDockerDaemon answers the Docker API calls made by deployAdapter and
+// records which containers were created, connected, started and removed.
+type fakeDockerDaemon struct {
+	t          *testing.T
+	containers string
+	networks   string
+	startCode  int
+
+	mu        sync.Mutex
+	created   []string
+	connected []string
+	started   []string
+	removed   []string
+}
+
+func (d *fakeDockerDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var writeErr error
+	w.Header().Set("Content-Type", "application/json")
+	p := r.URL.Path
+	switch {
+	case p == "/_ping":
+		w.Header().Set("API-Version", "1.47")
+	case strings.HasSuffix(p, "/containers/json"):
+		_, writeErr = fmt.Fprint(w, d.containers)
+	case strings.HasSuffix(p, "/images/create"):
+		_, writeErr = fmt.Fprint(w, "{}")
+	case strings.HasSuffix(p, "/networks") && r.Method == http.MethodGet:
+		_, writeErr = fmt.Fprint(w, d.networks)
+	case strings.HasSuffix(p, "/containers/create"):
+		var body struct {
+			HostConfig struct {
+				NetworkMode string
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			d.t.Errorf("decoding create body: %v", err)
+		}
+		id := fmt.Sprintf("adapter-%d", len(d.created))
+		d.created = append(d.created, body.HostConfig.NetworkMode)
+		w.WriteHeader(http.StatusCreated)
+		_, writeErr = fmt.Fprintf(w, `{"Id":%q}`, id)
+	case strings.HasSuffix(p, "/connect"):
+		var body struct{ Container string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			d.t.Errorf("decoding connect body: %v", err)
+		}
+		netID := strings.TrimSuffix(p[strings.Index(p, "/networks/")+len("/networks/"):], "/connect")
+		d.connected = append(d.connected, body.Container+"@"+netID)
+	case strings.HasSuffix(p, "/start"):
+		d.started = append(d.started, path.Base(path.Dir(p)))
+		w.WriteHeader(d.startCode)
+	case r.Method == http.MethodDelete && strings.Contains(p, "/containers/"):
+		d.removed = append(d.removed, path.Base(p))
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		d.t.Errorf("unexpected Docker request %s %s", r.Method, p)
+		http.NotFound(w, r)
+	}
+	if writeErr != nil {
+		d.t.Errorf("writing Docker response for %s: %v", p, writeErr)
+	}
+}
+
+func TestDeployAdapterDockerMultipleNetworks(t *testing.T) {
+	const twoNetworks = `[{"Name":"bridge","Id":"bridge-id"},{"Name":"mesh","Id":"mesh-id"}]`
+	for _, tc := range []struct {
+		name          string
+		containers    string
+		startCode     int
+		wantSuccess   bool
+		wantCreated   []string
+		wantConnected []string
+		wantStarted   []string
+		wantRemoved   []string
+	}{
+		{
+			name:          "one container on every meshery network",
+			containers:    `[{"Image":"meshery/meshery:stable-latest","State":"running","NetworkSettings":{"Networks":{"mesh":{},"bridge":{}}}}]`,
+			startCode:     http.StatusNoContent,
+			wantSuccess:   true,
+			wantCreated:   []string{"bridge"},
+			wantConnected: []string{"adapter-0@mesh-id"},
+			wantStarted:   []string{"adapter-0"},
+		},
+		{
+			name:          "failed start removes the container",
+			containers:    `[{"Image":"meshery/meshery:stable-latest","State":"running","NetworkSettings":{"Networks":{"mesh":{},"bridge":{}}}}]`,
+			startCode:     http.StatusInternalServerError,
+			wantCreated:   []string{"bridge"},
+			wantConnected: []string{"adapter-0@mesh-id"},
+			wantStarted:   []string{"adapter-0"},
+			wantRemoved:   []string{"adapter-0"},
+		},
+		{
+			name: "adapter and stopped containers are not taken for the server",
+			containers: `[{"Image":"meshery/meshery:stable-latest","State":"running","NetworkSettings":{"Networks":{"mesh":{}}}},` +
+				`{"Image":"meshery/meshery:edge-latest","State":"exited","NetworkSettings":{"Networks":{"bridge":{}}}},` +
+				`{"Image":"meshery/meshery-istio:stable-latest","State":"running","NetworkSettings":{"Networks":{"bridge":{}}}}]`,
+			startCode:   http.StatusNoContent,
+			wantSuccess: true,
+			wantCreated: []string{"mesh"},
+			wantStarted: []string{"adapter-0"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &fakeDockerDaemon{t: t, containers: tc.containers, networks: twoNetworks, startCode: tc.startCode}
+			daemon := httptest.NewServer(d)
+			defer daemon.Close()
+			t.Setenv("DOCKER_HOST", "tcp://"+daemon.Listener.Addr().String())
+			t.Setenv("DOCKER_TLS_VERIFY", "")
+			t.Setenv("DOCKER_CERT_PATH", "")
+			t.Setenv("DOCKER_API_VERSION", "1.47")
+
+			tracker := NewAdaptersTracker(nil)
+			adapter := models.Adapter{Name: models.Istio.Name, Location: "meshery-istio:10000"}
+			err := tracker.deployAdapter(context.Background(), adapter, "docker")
+			if (err == nil) != tc.wantSuccess {
+				t.Fatalf("deploy error = %v, want success = %t", err, tc.wantSuccess)
+			}
+
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			for _, c := range []struct {
+				what      string
+				got, want []string
+			}{
+				{"created on networks", d.created, tc.wantCreated},
+				{"connected", d.connected, tc.wantConnected},
+				{"started", d.started, tc.wantStarted},
+				{"removed", d.removed, tc.wantRemoved},
+			} {
+				if !slices.Equal(c.got, c.want) {
+					t.Errorf("%s = %q, want %q", c.what, c.got, c.want)
+				}
+			}
 		})
 	}
 }
