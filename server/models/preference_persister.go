@@ -94,9 +94,12 @@ func (s *SessionPreferencePersister) writePreferences(userID string, data *Prefe
 
 			updateBytes := insertBytes
 			if stampUpdatedAt {
-				data.UpdatedAt = time.Now()
+				// Stamp a shallow copy so the caller's Preference stays unchanged
+				// and cannot diverge from insertBytes on a retry-after-delete.
+				updated := *data
+				updated.UpdatedAt = time.Now()
 				var marshalErr error
-				updateBytes, marshalErr = json.Marshal(data)
+				updateBytes, marshalErr = json.Marshal(&updated)
 				if marshalErr != nil {
 					return ErrMarshal(marshalErr, "User Config Data")
 				}
@@ -109,6 +112,18 @@ func (s *SessionPreferencePersister) writePreferences(userID string, data *Prefe
 				return ErrDBPut(updateRes.Error)
 			}
 			if updateRes.RowsAffected > 0 {
+				return nil
+			}
+
+			// SQLite and PostgreSQL report matched rows for UPDATE, so RowsAffected == 0
+			// means the row was deleted concurrently. On drivers without found-rows
+			// semantics (e.g. MySQL), writing identical bytes can also report 0, so
+			// check existence before retrying.
+			var exists int64
+			if err := tx.Model(&UserPreference{}).Where("id = ?", userID).Limit(1).Count(&exists).Error; err != nil {
+				return ErrDBRead(err)
+			}
+			if exists > 0 {
 				return nil
 			}
 		}

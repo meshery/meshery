@@ -290,6 +290,9 @@ func TestSessionPreferencePersisterUpdatedAtSemantics(t *testing.T) {
 	if !got.UpdatedAt.After(beforeUpdate) {
 		t.Fatalf("update WriteToPersister UpdatedAt = %v, expected after %v", got.UpdatedAt, beforeUpdate)
 	}
+	if !prefUpdate.UpdatedAt.Equal(initial) {
+		t.Fatalf("WriteToPersister mutated caller UpdatedAt = %v, want %v", prefUpdate.UpdatedAt, initial)
+	}
 
 	// writePreservingUpdatedAt (update) must preserve UpdatedAt as given.
 	remoteTS := time.Date(2024, 6, 7, 8, 9, 10, 0, time.UTC)
@@ -353,9 +356,13 @@ func TestSessionPreferencePersisterRetriesOnConcurrentDelete(t *testing.T) {
 	if got.SelectedOrganizationID != "org-retried" {
 		t.Fatalf("SelectedOrganizationID = %q, want %q", got.SelectedOrganizationID, "org-retried")
 	}
-	// Retry takes the insert path, which preserves the original UpdatedAt.
+	// Retry takes the insert path, which preserves the original UpdatedAt,
+	// and the caller's Preference must remain unmutated.
 	if !got.UpdatedAt.Equal(initialTS) {
 		t.Fatalf("retried insert UpdatedAt = %v, want %v", got.UpdatedAt, initialTS)
+	}
+	if !want.UpdatedAt.Equal(initialTS) {
+		t.Fatalf("WriteToPersister mutated caller UpdatedAt = %v, want %v", want.UpdatedAt, initialTS)
 	}
 }
 
@@ -412,5 +419,33 @@ func TestSessionPreferencePersisterReturnsErrorOnRepeatedConcurrentDelete(t *tes
 	}
 	if updateCount != 2 {
 		t.Fatalf("update attempts = %d, want 2", updateCount)
+	}
+}
+
+func TestSessionPreferencePersisterWritePreservingIdenticalBytes(t *testing.T) {
+	persister := newTestWALSessionPreferencePersister(t)
+	const userID = "identical-bytes-user"
+
+	fixedTS := time.Date(2025, 5, 6, 7, 8, 9, 0, time.UTC)
+	pref := NewDefaultPreference()
+	pref.SelectedOrganizationID = "org-same"
+	pref.UpdatedAt = fixedTS
+
+	if err := persister.writePreservingUpdatedAt(userID, pref); err != nil {
+		t.Fatalf("first writePreservingUpdatedAt failed: %v", err)
+	}
+	if err := persister.writePreservingUpdatedAt(userID, pref); err != nil {
+		t.Fatalf("second identical writePreservingUpdatedAt failed: %v", err)
+	}
+
+	got, err := persister.ReadFromPersister(userID)
+	if err != nil {
+		t.Fatalf("read after identical preserving writes failed: %v", err)
+	}
+	if got.SelectedOrganizationID != "org-same" {
+		t.Fatalf("SelectedOrganizationID = %q, want %q", got.SelectedOrganizationID, "org-same")
+	}
+	if !got.UpdatedAt.Equal(fixedTS) {
+		t.Fatalf("UpdatedAt = %v, want %v", got.UpdatedAt, fixedTS)
 	}
 }
