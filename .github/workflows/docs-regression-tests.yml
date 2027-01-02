@@ -155,6 +155,7 @@ jobs:
       - name: Check out docs sources and tests
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           fetch-depth: 1
           # Cone mode also checks out the files directly inside each parent folder,
           # which brings in docs/data/versions.yml.
