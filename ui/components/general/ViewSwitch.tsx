@@ -16,7 +16,7 @@ function ViewSwitch({ view, changeView }: ViewSwitchProps) {
       onClick={() => {
         changeView(view === 'grid' ? 'table' : 'grid');
       }}
-      aria-label="Switch View"
+      aria-label={view === 'grid' ? 'Switch to table view' : 'Switch to grid view'}
     >
       {view === 'grid' ? (
         <CustomTooltip title="Grid View">
