@@ -11,8 +11,13 @@ import (
 	"github.com/spf13/viper"
 )
 
-var dynamicUIEndpoints = map[string]string{
-	"/extension": "/extension/[...component].html",
+type dynamicUIEndpoint struct {
+	prefix  string
+	mapping string
+}
+
+var dynamicUIEndpoints = []dynamicUIEndpoint{
+	{prefix: "/extension", mapping: "/extension/[...component].html"},
 }
 
 // immutableAssetPrefixes are the URL prefixes (evaluated against the
@@ -84,23 +89,50 @@ func isDynamicUIEndpoint(reqURL string) bool {
 		return false
 	}
 
-	for extension := range dynamicUIEndpoints {
-		if strings.HasPrefix(reqURL, extension) {
-			return true
-		}
-	}
-
-	return false
+	return getDynamicUIEndpoint(reqURL) != ""
 }
 
 func getDynamicUIEndpoint(reqURL string) string {
-	for prefix, mapping := range dynamicUIEndpoints {
-		if strings.HasPrefix(reqURL, prefix) {
-			return mapping
+	for _, endpoint := range dynamicUIEndpoints {
+		if strings.HasPrefix(reqURL, endpoint.prefix) {
+			return endpoint.mapping
 		}
 	}
 
 	return ""
+}
+
+// resolveUIPath joins reqPath under baseFolderPath and rejects any path
+// traversal segment or resolved path that escapes baseFolderPath.
+func resolveUIPath(baseFolderPath, reqPath string) (string, bool) {
+	if strings.Contains(reqPath, "\x00") {
+		return "", false
+	}
+	normalized := strings.ReplaceAll(reqPath, "\\", "/")
+	for _, segment := range strings.Split(normalized, "/") {
+		if segment == ".." {
+			return "", false
+		}
+	}
+
+	absBase, err := filepath.Abs(baseFolderPath)
+	if err != nil {
+		return "", false
+	}
+	relCandidate := filepath.FromSlash(strings.TrimLeft(normalized, "/"))
+	absTarget, err := filepath.Abs(filepath.Join(absBase, relCandidate))
+	if err != nil {
+		return "", false
+	}
+
+	rel, err := filepath.Rel(absBase, absTarget)
+	if err != nil {
+		return "", false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return absTarget, true
 }
 
 // ServeUI - helps serve static files for both meshery ui and provider ui
@@ -109,8 +141,7 @@ func (h *Handler) ServeUI(w http.ResponseWriter, r *http.Request, reqBasePath, b
 	// 	http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
 	// 	return
 	// }
-	reqURL := r.URL.Path
-	reqURL = strings.Replace(reqURL, reqBasePath, "", 1)
+	reqURL := strings.TrimPrefix(r.URL.Path, reqBasePath)
 	var filePath strings.Builder
 
 	provider, ok := h.config.Providers[h.Provider]
@@ -135,7 +166,11 @@ func (h *Handler) ServeUI(w http.ResponseWriter, r *http.Request, reqBasePath, b
 	} else if filepath.Ext(reqURL) == "" {
 		filePath.WriteString(".html")
 	}
-	finalPath := filepath.Join(baseFolderPath, filePath.String())
+	finalPath, ok := resolveUIPath(baseFolderPath, filePath.String())
+	if !ok {
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
 
 	// Apply release-scoped caching headers BEFORE http.ServeFile, but ONLY when
 	// the target is an existing regular file. If it is missing, http.ServeFile

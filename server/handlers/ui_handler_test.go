@@ -381,3 +381,85 @@ func TestUICacheHeaders_ETagTracksFileIdentity(t *testing.T) {
 		t.Errorf("same mtime, new size: ETag stayed %q", resized)
 	}
 }
+
+func TestResolveUIPath(t *testing.T) {
+	base := newUITestDir(t)
+
+	tests := []struct {
+		name    string
+		reqPath string
+		wantOK  bool
+		wantRel string
+	}{
+		{name: "index", reqPath: "/index.html", wantOK: true, wantRel: "index.html"},
+		{name: "nested chunk", reqPath: "/_next/static/chunks/x.js", wantOK: true, wantRel: filepath.Join("_next", "static", "chunks", "x.js")},
+		{name: "parent traversal", reqPath: "/../secret.txt", wantOK: false},
+		{name: "nested traversal", reqPath: "/_next/../../secret.txt", wantOK: false},
+		{name: "backslash traversal", reqPath: `/..\secret.txt`, wantOK: false},
+		{name: "null byte", reqPath: "/index.html\x00.txt", wantOK: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := resolveUIPath(base, tc.reqPath)
+			if ok != tc.wantOK {
+				t.Fatalf("resolveUIPath(%q): got ok=%v, want %v (path=%q)", tc.reqPath, ok, tc.wantOK, got)
+			}
+			if tc.wantOK {
+				want := filepath.Join(base, tc.wantRel)
+				if got != want {
+					t.Fatalf("resolveUIPath(%q): got %q, want %q", tc.reqPath, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestServeUI_RejectsPathTraversal(t *testing.T) {
+	parent := t.TempDir()
+	uiDir := filepath.Join(parent, "out")
+	if err := os.MkdirAll(uiDir, 0o750); err != nil {
+		t.Fatalf("failed to create ui dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "secret.txt"), []byte("top-secret"), 0o600); err != nil {
+		t.Fatalf("failed to write secret file: %v", err)
+	}
+
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	for _, path := range []string{"/../secret.txt", "/nested/../../secret.txt"} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.URL.Path = path
+		rec := httptest.NewRecorder()
+		h.ServeUI(rec, req, "", uiDir)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("ServeUI(%q): expected 400, got %d (body=%q)", path, rec.Code, rec.Body.String())
+		}
+		if rec.Body.String() == "top-secret" {
+			t.Errorf("ServeUI(%q): leaked file outside base directory", path)
+		}
+	}
+}
+
+func TestServeUI_TrimPrefixDoesNotStripMidPathBasePath(t *testing.T) {
+	dir := newUITestDir(t)
+	nestedDir := filepath.Join(dir, "docs", "provider")
+	if err := os.MkdirAll(nestedDir, 0o750); err != nil {
+		t.Fatalf("failed to create nested dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedDir, "page.html"), []byte("nested-provider-page"), 0o600); err != nil {
+		t.Fatalf("failed to write nested page: %v", err)
+	}
+
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	req := httptest.NewRequest(http.MethodGet, "/docs/provider/page.html", nil)
+	rec := httptest.NewRecorder()
+	h.ServeUI(rec, req, "/provider", dir)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for mid-path /provider, got %d", rec.Code)
+	}
+	if rec.Body.String() != "nested-provider-page" {
+		t.Fatalf("unexpected body: %q", rec.Body.String())
+	}
+}
