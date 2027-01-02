@@ -531,7 +531,7 @@ test-ui:
 
 test-e2e-ci:
 	 touch .env
-	 @set -a; source .env; cd ui; set +a; npm run test:e2e:ci ; cd ..
+	 @set -a; source .env; set +a; cd ui && npm run test:e2e:ci:full
 
 #-----------------------------------------------------------------------------
 # Relationship Policies
