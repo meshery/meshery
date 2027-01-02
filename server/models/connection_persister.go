@@ -44,13 +44,13 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 	query := cp.DB.Model(&connections.Connection{}).Where("deleted_at IS NULL")
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("lower(name) like ?", like)
+		like := containsLikePattern(search)
+		query = query.Where(`lower(name) like ? escape '\'`, like)
 	}
 
 	if name != "" {
-		like := "%" + strings.ToLower(name) + "%"
-		query = query.Where("lower(name) like ?", like)
+		like := containsLikePattern(name)
+		query = query.Where(`lower(name) like ? escape '\'`, like)
 	}
 
 	if len(status) != 0 {

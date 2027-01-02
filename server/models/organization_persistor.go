@@ -2,7 +2,6 @@ package models
 
 import (
 	"encoding/json"
-	"strings"
 
 	"github.com/meshery/schemas/models/core"
 
@@ -33,8 +32,8 @@ func (op *OrganizationPersister) GetOrganizations(search, order string, page, pa
 	query := op.DB.Where("updated_at > ?", updatedAfter).Order(order)
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("(lower(organizations.name) like ?)", like)
+		like := containsLikePattern(search)
+		query = query.Where(`(lower(organizations.name) like ? escape '\')`, like)
 	}
 
 	query.Table("organizations").Count(&count)

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/schemas/models/core"
@@ -64,8 +63,8 @@ func (ppp *PerformanceProfilePersister) GetPerformanceProfiles(_, search, order 
 		Order(order)
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("(lower(performance_profiles.name) like ?)", like)
+		like := containsLikePattern(search)
+		query = query.Where(`(lower(performance_profiles.name) like ? escape '\')`, like)
 	}
 
 	if err := query.Table("performance_profiles").Count(&count).Error; err != nil {

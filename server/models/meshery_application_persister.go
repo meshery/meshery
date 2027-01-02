@@ -2,7 +2,6 @@ package models
 
 import (
 	"encoding/json"
-	"strings"
 
 	"github.com/meshery/schemas/models/core"
 
@@ -38,8 +37,8 @@ func (maap *MesheryApplicationPersister) GetMesheryApplications(search, order st
 	query := maap.DB.Where("updated_at > ?", updatedAfter).Order(order)
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("(lower(meshery_applications.name) like ?)", like)
+		like := containsLikePattern(search)
+		query = query.Where(`(lower(meshery_applications.name) like ? escape '\')`, like)
 	}
 
 	query.Table("meshery_applications").Count(&count)

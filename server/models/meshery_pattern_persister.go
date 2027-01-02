@@ -7,7 +7,6 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -121,8 +120,7 @@ func (mpp *MesheryPatternPersister) GetMesheryPatterns(search, order string, pag
 	query = designsUpdatedAfter(query, updatedAfter).Order(order)
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("(lower(meshery_patterns.name) like ?)", like)
+		query = query.Where(`(lower(meshery_patterns.name) like ? escape '\')`, containsLikePattern(search))
 	}
 
 	query.Count(&count)
@@ -181,8 +179,7 @@ func (mpp *MesheryPatternPersister) GetMesheryCatalogPatterns(page, pageSize, se
 	query := mpp.DB.Where("visibility = ?", Published).Order(order)
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("(lower(meshery_patterns.name) like ?)", like)
+		query = query.Where(`(lower(meshery_patterns.name) like ? escape '\')`, containsLikePattern(search))
 	}
 
 	var count int64

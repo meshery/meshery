@@ -56,8 +56,8 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContextsWithStatus(search, 
 	query := mkcp.DB.Order(orderCol)
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("(lower(k8s_contexts.name) like ?)", like)
+		like := containsLikePattern(search)
+		query = query.Where(`(lower(k8s_contexts.name) like ? escape '\')`, like)
 	}
 
 	if status != "" && mkcp.DB.Migrator().HasTable(&connections.Connection{}) {

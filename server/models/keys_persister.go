@@ -2,7 +2,6 @@ package models
 
 import (
 	"encoding/json"
-	"strings"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/schemas/models/core"
@@ -27,8 +26,8 @@ func (kp *KeyPersister) GetUsersKeys(search, order, updatedAfter string) ([]byte
 	query := kp.DB.Where("updated_at > ?", updatedAfter).Order(order)
 
 	if search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		query = query.Where("(lower(keys.function) like ? OR lower(keys.category) like ? OR lower(keys.subcategory) like ?)", like, like, like)
+		like := containsLikePattern(search)
+		query = query.Where(`(lower(keys.function) like ? escape '\' OR lower(keys.category) like ? escape '\' OR lower(keys.subcategory) like ? escape '\')`, like, like, like)
 	}
 
 	query.Table("keys").Count(&count).Find(&keys)
