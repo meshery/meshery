@@ -182,3 +182,10 @@ jobs:
           path: docs-preview-artifact
           if-no-files-found: error
           retention-days: 7
+
+      - name: Fail on broken internal links
+        # Runs after the upload, so the build artifact is kept for a look at the broken pages.
+        if: steps.links.outputs.broken == 'true'
+        run: |
+          echo "::error title=Docs links::The docs site has broken internal links. See the job summary."
+          exit 1
