@@ -113,7 +113,7 @@ function FilterCardGridItem({
         }
         setSelectedFilters={() => setSelectedFilters({ filter: filter, show: true })}
         setYaml={setYaml}
-        description={filter.desciption}
+        description={filter.description}
         visibility={filter.visibility}
         handleInfoModal={handleInfoModal}
       />
