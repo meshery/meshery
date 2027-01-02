@@ -187,6 +187,30 @@ func TestDeletedEdgeClearsOnlyItsOwnFields(t *testing.T) {
 			},
 			want: []string{"configuration.roleRef.name"},
 		},
+		{
+			name:   "blank field in the target reference",
+			source: map[string]interface{}{"kind": "ClusterIssuer", "name": "a"},
+			target: map[string]interface{}{"issuerRef": map[string]interface{}{
+				"kind": "ClusterIssuer", "name": "",
+			}},
+			mutatorRef: relationship.MutatorRef{{"configuration", "kind"}, {"configuration", "name"}},
+			mutatedRef: relationship.MutatedRef{
+				{"configuration", "issuerRef", "kind"}, {"configuration", "issuerRef", "name"},
+			},
+			want: []string{"configuration.issuerRef.kind"},
+		},
+		{
+			name:   "blank field in the source",
+			source: map[string]interface{}{"namespace": "", "name": "a"},
+			target: map[string]interface{}{"secretRef": map[string]interface{}{
+				"namespace": "default", "name": "a",
+			}},
+			mutatorRef: relationship.MutatorRef{{"configuration", "namespace"}, {"configuration", "name"}},
+			mutatedRef: relationship.MutatedRef{
+				{"configuration", "secretRef", "namespace"}, {"configuration", "secretRef", "name"},
+			},
+			want: []string{"configuration.secretRef.name"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

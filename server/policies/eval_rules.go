@@ -343,7 +343,7 @@ func repointedReferences(mutatorRefs, mutatedRefs [][]string, mutatorComp, mutat
 	for i, mutatorRef := range mutatorRefs {
 		mutatorPaths := resolveComponentPaths(mutatorRef, mutatorComp, design)
 		hasValue := slices.ContainsFunc(mutatorPaths, func(path []string) bool {
-			return configurationForComponentAtPath(path, mutatorComp, design) != nil
+			return !isBlankValue(configurationForComponentAtPath(path, mutatorComp, design))
 		})
 		if !hasValue {
 			continue
@@ -354,12 +354,16 @@ func repointedReferences(mutatorRefs, mutatedRefs [][]string, mutatorComp, mutat
 				continue
 			}
 			value := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
-			if value != nil && !matchesAnyMutatorValue(value, mutatorPaths, mutatorComp, design) {
+			if !isBlankValue(value) && !matchesAnyMutatorValue(value, mutatorPaths, mutatorComp, design) {
 				repointed[key] = true
 			}
 		}
 	}
 	return repointed
+}
+
+func isBlankValue(value interface{}) bool {
+	return value == nil || value == ""
 }
 
 // resolveComponentPaths resolves wildcards ("_") in a path against a component's effective data.
