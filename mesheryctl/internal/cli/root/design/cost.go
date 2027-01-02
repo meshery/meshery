@@ -30,6 +30,7 @@ import (
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models/pattern/core"
+	"github.com/meshery/schemas/models/v1beta2/component"
 	designv1beta3 "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -169,9 +170,10 @@ node, so they are priced only with --nodes.
 Components with no CPU, memory, or storage requests are listed as skipped and are not
 counted as free. Components with some missing resource requests are listed as
 incomplete, and their estimates omit those resources. Jobs and CronJobs are listed as
-skipped because they have no fixed monthly cost. Other unsupported component kinds are
-reported separately. The estimate does not cover autoscaling, network traffic, managed
-cloud services or discounts.
+skipped because they have no fixed monthly cost, and ignored components because Meshery
+does not deploy them. Other unsupported component kinds are reported separately. The
+estimate does not cover autoscaling, network traffic, managed cloud services or
+discounts.
 
 Missing or negative prices are errors. With --max-monthly, the command prints the
 estimate and exits 1 when the total is above that amount; otherwise it exits 0.`,
@@ -319,6 +321,11 @@ func estimateCost(pf *designv1beta3.PatternFile, prices costPrices, nodes int) (
 		}
 		skip := func(reason string) {
 			report.Skipped = append(report.Skipped, costNote{Kind: kind, Name: name, Reason: reason})
+		}
+		// Checked before the rules for each kind, because they only matter for components that are deployed.
+		if c.Status != nil && *c.Status == component.Ignored {
+			skip("is ignored, so Meshery does not deploy it")
+			continue
 		}
 		if kind == "Job" || kind == "CronJob" {
 			skip("runs to completion, so it has no fixed monthly cost")
