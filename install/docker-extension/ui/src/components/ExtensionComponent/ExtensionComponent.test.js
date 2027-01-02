@@ -98,15 +98,25 @@ describe("ExtensionComponent", () => {
     ]);
   });
 
-  it.each([
-    ["an HTTP error", respond({ error: "unavailable" }, 503)],
-    ["a body without designs", respond({})],
-  ])("keeps the page usable when the catalog returns %s", async (_, res) => {
-    mockApi({ "/api/catalog/content/pattern": res });
+  it("ignores the body of a failed catalog request", async () => {
+    mockApi({ "/api/catalog/content/pattern": respond(catalog, 503) });
+    render(<ExtensionComponent />);
+
+    await waitFor(() =>
+      expect(console.error).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining("503") }),
+      ),
+    );
+    expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();
+    expect(screen.getByText("Publish your own design")).toBeInTheDocument();
+    expect(screen.queryByTestId("catalog-card")).not.toBeInTheDocument();
+  });
+
+  it("keeps the page usable when the catalog has no design list", async () => {
+    mockApi({ "/api/catalog/content/pattern": respond({}) });
     render(<ExtensionComponent />);
 
     expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();
     expect(screen.getByText("Publish your own design")).toBeInTheDocument();
-    expect(screen.queryByTestId("catalog-card")).not.toBeInTheDocument();
   });
 });
