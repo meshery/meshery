@@ -1676,7 +1676,7 @@ func (l *DefaultLocalProvider) SavePerformanceProfile(_ string, performanceProfi
 		performanceProfile.Metadata = core.Map{}
 	}
 
-	if err := l.PerformanceProfilesPersister.SavePerformanceProfile(performanceProfile.ID, performanceProfile); err != nil {
+	if err := l.PerformanceProfilesPersister.SavePerformanceProfilePreservingCACertificate(performanceProfile); err != nil {
 		return nil, err
 	}
 
