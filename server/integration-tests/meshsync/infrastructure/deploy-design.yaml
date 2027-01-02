@@ -1,0 +1,57 @@
+name: integration-test-deploy
+schemaVersion: designs.meshery.io/v1beta3
+version: 0.0.1
+components:
+  - id: 6f1f3f0e-6c43-4d0e-9a57-0d6a1c1b0001
+    schemaVersion: components.meshery.io/v1beta2
+    version: v1.0.0
+    displayName: design-deploy-test
+    component:
+      kind: Namespace
+      version: v1
+    modelReference:
+      name: kubernetes
+    configuration: {}
+  - id: 6f1f3f0e-6c43-4d0e-9a57-0d6a1c1b0002
+    schemaVersion: components.meshery.io/v1beta2
+    version: v1.0.0
+    displayName: settings
+    component:
+      kind: ConfigMap
+      version: v1
+    modelReference:
+      name: kubernetes
+    metadata:
+      dependsOn: [design-deploy-test]
+    configuration:
+      metadata:
+        namespace: design-deploy-test
+      data:
+        greeting: hello
+  - id: 6f1f3f0e-6c43-4d0e-9a57-0d6a1c1b0003
+    schemaVersion: components.meshery.io/v1beta2
+    version: v1.0.0
+    displayName: web
+    component:
+      kind: Deployment
+      version: apps/v1
+    modelReference:
+      name: kubernetes
+    metadata:
+      dependsOn: [design-deploy-test]
+    configuration:
+      metadata:
+        namespace: design-deploy-test
+      spec:
+        replicas: 2
+        selector:
+          matchLabels:
+            app: web
+        template:
+          metadata:
+            labels:
+              app: web
+          spec:
+            containers:
+              - name: web
+                image: nginx:1.14.2
