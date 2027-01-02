@@ -8,7 +8,8 @@ import { KeyValue } from '../../../data-formatter';
  */
 export const humanizeFieldName = (fieldName) => {
   return fieldName
-    .replace(/([A-Z])/g, ' $1') // Add space before capital letters
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2') // connectionID → connection ID
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2') // APIStatus → API Status
     .replace(/^./, (str) => str.toUpperCase()) // Capitalize first letter
     .trim();
 };
