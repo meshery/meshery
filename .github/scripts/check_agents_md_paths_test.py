@@ -51,6 +51,23 @@ class AgentsMdPathCheckTest(unittest.TestCase):
         text = "[ok](./docs/exists.md#anchor)\n[missing](./docs/missing.md#frag)\n"
         self.assertEqual(self._missing(text), [("docs/missing.md", 2, "link")])
 
+    def test_reports_missing_titled_markdown_link(self) -> None:
+        for title in ('"Policy"', "'Policy'", "(Policy)"):
+            with self.subTest(title=title):
+                text = f'[Policy](./MISSING.md {title})\n'
+                self.assertEqual(
+                    self._missing(text),
+                    [("MISSING.md", 1, "link")],
+                )
+
+    def test_accepts_angle_delimited_markdown_link(self) -> None:
+        self._write("SECURITY.md")
+        self.assertEqual(self._missing("[Policy](<./SECURITY.md>)\n"), [])
+        self.assertEqual(
+            self._missing("[Gone](<./GONE.md>)\n"),
+            [("GONE.md", 1, "link")],
+        )
+
     def test_ignores_non_repository_targets(self) -> None:
         self._write("docs/example")
         text = (
@@ -60,13 +77,21 @@ class AgentsMdPathCheckTest(unittest.TestCase):
             "`.github/workflows/<file>`\n"
             "`ui/node_modules/@meshery/schemas/dist/mesheryApi.js` "
             "`ui/tsconfig.tsbuildinfo`\n"
-            "`make golangci` `git commit -s` `docs/example`\n"
+            "`make golangci` `git commit -s` `docs/example` "
+            "`LICENSE` `Makefile`\n"
         )
         self.assertEqual(self._missing(text), [])
 
     def test_resolves_module_references(self) -> None:
         self._write("ui/rtk-query/utils.ts")
         self.assertEqual(self._missing("`ui/rtk-query/utils`"), [])
+
+    def test_markdown_links_require_exact_target(self) -> None:
+        self._write("ui/rtk-query/utils.ts")
+        self.assertEqual(
+            self._missing("[utils](./ui/rtk-query/utils)\n"),
+            [("ui/rtk-query/utils", 1, "link")],
+        )
 
     def test_requires_directories_for_trailing_slash(self) -> None:
         self.assertEqual(

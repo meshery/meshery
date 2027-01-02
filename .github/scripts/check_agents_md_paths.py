@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify that repository paths referenced in AGENTS.md exist.
+"""Verify that repository-relative links and paths cited in AGENTS.md exist.
 
 AGENTS.md points coding agents and contributors at source files and guides
 across the repository. A stale path wastes their time on a missing file, and
@@ -8,9 +8,13 @@ create a new file where the build never reads it.
 
 This check validates:
 
-* relative Markdown links (``[text](./path/to/file.md)``), and
+* relative Markdown links (``[text](./path/to/file.md)``), including titled
+  and angle-delimited destinations, and
 * inline-code repository paths (`` `server/models/providers.go` ``) whose
-  first segment is a repository directory.
+  first segment is one of ``REPO_PATH_PREFIXES``.
+
+Root-level inline references (for example `` `LICENSE` `` or `` `Makefile` ``),
+globs, placeholders, ``node_modules``, and generated files are not checked.
 
 Usage:
     python3 .github/scripts/check_agents_md_paths.py [AGENTS.md]
@@ -67,7 +71,9 @@ IGNORED_PATHS = frozenset(
     )
 )
 
-_MARKDOWN_LINK = re.compile(r"\]\(([^)\s]+)\)")
+_MARKDOWN_LINK = re.compile(
+    r"\]\(\s*(<[^<>\n]+>|[^)\s]+)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)"
+)
 _INLINE_CODE = re.compile(r"`([^`\n]+)`")
 _GLOB_CHARS = frozenset("*?{}[]<>")
 
@@ -96,6 +102,9 @@ def _is_repo_code_path(token: str) -> bool:
 
 
 def _normalize_link(target: str) -> str | None:
+    target = target.strip()
+    if target.startswith("<") and target.endswith(">"):
+        target = target[1:-1].strip()
     if target.startswith(("#", "mailto:", "http://", "https://", "data:")):
         return None
     path = target.split("#", 1)[0].split("?", 1)[0]
@@ -134,6 +143,8 @@ def _exists(root: Path, reference: Reference) -> bool:
         return False
     if candidate.is_file():
         return True
+    if reference.kind != "code":
+        return False
     # Allow TypeScript/JavaScript/Python module specifiers without an extension.
     if not candidate.suffix:
         if any(candidate.with_suffix(ext).is_file() for ext in MODULE_EXTENSIONS):

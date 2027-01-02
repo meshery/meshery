@@ -230,7 +230,7 @@ External: [Meshery Documentation](https://docs.meshery.io) · [Architecture](htt
 
 ## Maintaining this file
 
-Keep this file for knowledge useful to almost every future agent session in this project. Before committing an edit, run `python3 .github/scripts/check_agents_md_paths.py` to verify every repository path this file cites still exists.
+Keep this file for knowledge useful to almost every future agent session in this project. Before committing an edit, run `python3 .github/scripts/check_agents_md_paths.py` to verify the relative Markdown links and directory-prefixed repository paths this file cites still exist.
 
 **This file states rules; the files in Further Reading hold the detail.** A session must be able to learn that a constraint exists without opening anything else, so every MANDATORY rule and prohibition stays here, short and flat. Worked examples, causal history, run IDs, dates, evidence and per-endpoint walkthroughs belong in the linked file that owns the subject, with a pointer from here.
 
