@@ -15,7 +15,48 @@ Connect and use Meshery adapters
 ## Synopsis
 
 Provisioning, configuration, and on-going operational management of cloud and cloud native infrastructure.
-	
+
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl adapter [flags]
+
+</div>
+</div>
+</pre> 
+
+## Examples
+
+Deploy infrastructure using an adapter
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl adapter deploy [mesh-name]
+
+</div>
+</div>
+</pre> 
+
+Validate conformance to predefined standards
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl adapter validate [mesh-name] --adapter [adapter-name] --spec smi
+
+</div>
+</div>
+</pre> 
+
+Remove deployed infrastructure
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl adapter remove [mesh-name]
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
@@ -30,7 +71,7 @@ Provisioning, configuration, and on-going operational management of cloud and cl
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -v, --verbose         verbose output
 
 </div>
@@ -38,4 +79,4 @@ Provisioning, configuration, and on-going operational management of cloud and cl
 
 ## See Also
 
-Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#preserving-manually-added-documentation" >}}) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

@@ -3,15 +3,16 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
 	prometheus "github.com/meshery/meshery/server/models/telemetry/prometheus"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 )
@@ -28,22 +29,37 @@ const defaultMetricNamesLimit = 2000
 
 // prometheusTelemetryClientForConnection resolves a Prometheus connection and its
 // credential into a ready-to-use prometheus.Client. It enforces that the
-// connection is of kind "prometheus" and tolerates connections without a
-// credential (anonymous Prometheus). The returned int is an HTTP status to use
-// when err is non-nil.
+// connection is of kind "prometheus" and in the connected status (returning HTTP
+// 409 Conflict otherwise), and tolerates connections without a credential
+// (anonymous Prometheus). The returned int is an HTTP status to use when err is
+// non-nil.
 func (h *Handler) prometheusTelemetryClientForConnection(token string, connectionID uuid.UUID, p models.Provider) (*prometheus.Client, *connections.Connection, int, error) {
+	if connectionID.IsNil() {
+		return nil, nil, http.StatusBadRequest, models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
+	}
+	if isNilProvider(p) {
+		return nil, nil, http.StatusInternalServerError, ErrNilProvider()
+	}
 	connection, statusCode, err := p.GetConnectionByID(token, connectionID)
 	if err != nil {
 		return nil, nil, statusCode, err
 	}
+	if connection == nil {
+		return nil, nil, http.StatusNotFound, models.ErrResultNotFound(fmt.Errorf("connection not found"))
+	}
 	if connection.Kind != "prometheus" {
 		return nil, connection, http.StatusBadRequest, ErrInvalidConnectionKind(connection.Kind, "prometheus")
+	}
+	if err := telemetryConnectionStatusError(connection); err != nil {
+		return nil, connection, http.StatusConflict, err
 	}
 
 	baseURL, _ := connection.Metadata["url"].(string)
 	secret := ""
-	if connection.CredentialID != nil {
-		cred, sc, cerr := p.GetCredentialByID(token, core.UUIDOrUUIDNil(connection.CredentialID))
+	// DefaultLocalProvider.SaveConnection persists a nil CredentialID as the
+	// zero UUID for compatibility, so treat both nil and uuid.Nil as anonymous.
+	if credID := core.UUIDOrUUIDNil(connection.CredentialID); !credID.IsNil() {
+		cred, sc, cerr := p.GetCredentialByID(token, credID)
 		if cerr != nil {
 			return nil, connection, sc, cerr
 		}
@@ -54,25 +70,46 @@ func (h *Handler) prometheusTelemetryClientForConnection(token string, connectio
 	return prometheus.New(baseURL, secret, h.log), connection, http.StatusOK, nil
 }
 
-// PrometheusTelemetryPingHandler verifies a Prometheus connection is reachable
-// and its credential is accepted, emitting a notification event with the outcome.
+// PrometheusTelemetryPingHandler verifies a connected Prometheus connection is
+// reachable and its credential is accepted, emitting a notification event with
+// the outcome (skipping failure events when rejected for a non-connected
+// status).
 //
 // GET /api/telemetry/prometheus/{connectionID}/ping
 func (h *Handler) PrometheusTelemetryPingHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, p models.Provider) {
+	if user == nil {
+		writeJSONError(w, "user unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !h.requireProvider(w, p) {
+		return
+	}
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	userID := user.ID
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
+	if connectionID.IsNil() {
+		invalidID := models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
+		h.logErr(invalidID)
+		writeMeshkitError(w, invalidID, http.StatusBadRequest)
+		return
+	}
 
+	sysID := uuid.Nil
+	if h != nil && h.SystemID != nil {
+		sysID = *h.SystemID
+	}
 	eventBuilder := events.NewEvent().
 		ActedUpon(connectionID).
 		FromOwner(userID).
-		FromSystem(*h.SystemID).
+		FromSystem(sysID).
 		WithCategory("connection").
 		WithAction("ping")
 
 	client, connection, statusCode, err := h.prometheusTelemetryClientForConnection(token, connectionID, p)
 	if err != nil {
-		h.emitPrometheusPingFailure(p, token, userID, eventBuilder, connectionLabel(connection, connectionID), err)
+		if meshkiterrors.GetCode(err) != ErrTelemetryConnectionNotConnectedCode {
+			h.emitPrometheusPingFailure(p, token, userID, eventBuilder, connectionLabel(connection, connectionID), err)
+		}
 		writeMeshkitError(w, err, statusCode)
 		return
 	}
@@ -96,8 +133,7 @@ func (h *Handler) PrometheusTelemetryPingHandler(w http.ResponseWriter, req *htt
 		metadata["url"] = connURL
 	}
 	event := eventBuilder.WithSeverity(events.Informational).WithDescription(description).WithMetadata(metadata).Build()
-	_ = p.PersistEvent(*event, token)
-	go h.config.EventBroadcaster.Publish(userID, event)
+	h.persistAndPublish(p, token, userID, event)
 
 	h.writeJSON(w, map[string]interface{}{
 		"reachable": true,
@@ -113,9 +149,8 @@ func (h *Handler) emitPrometheusPingFailure(p models.Provider, token string, use
 		WithDescription(fmt.Sprintf("Prometheus connection %q is unreachable.", label)).
 		WithMetadata(map[string]interface{}{"error": err}).
 		Build()
-	_ = p.PersistEvent(*event, token)
-	go h.config.EventBroadcaster.Publish(userID, event)
-	h.log.Error(err)
+	h.persistAndPublish(p, token, userID, event)
+	h.logErr(err)
 }
 
 // PrometheusTelemetryMetricsHandler lists the instance's metric names, optionally
@@ -173,6 +208,13 @@ func (h *Handler) PrometheusTelemetryLabelsHandler(w http.ResponseWriter, req *h
 //
 // GET /api/telemetry/prometheus/{connectionID}/label_values?label=&match=
 func (h *Handler) PrometheusTelemetryLabelValuesHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, p models.Provider) {
+	q := req.URL.Query()
+	label := strings.TrimSpace(q.Get("label"))
+	if label == "" {
+		writeMeshkitError(w, ErrQueryGet("label"), http.StatusBadRequest)
+		return
+	}
+
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
 
@@ -181,8 +223,7 @@ func (h *Handler) PrometheusTelemetryLabelValuesHandler(w http.ResponseWriter, r
 		writeMeshkitError(w, err, statusCode)
 		return
 	}
-	q := req.URL.Query()
-	values, err := client.LabelValues(req.Context(), q.Get("label"), q.Get("match"))
+	values, err := client.LabelValues(req.Context(), label, q.Get("match"))
 	if err != nil {
 		writeMeshkitError(w, ErrTelemetryPrometheus(err, "label value discovery"), http.StatusBadGateway)
 		return
@@ -310,10 +351,16 @@ type prometheusBatchResultItem struct {
 func (h *Handler) PrometheusTelemetryQueryRangeBatchHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, p models.Provider) {
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
+	if connectionID.IsNil() {
+		invalidID := models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
+		h.logErr(invalidID)
+		writeMeshkitError(w, invalidID, http.StatusBadRequest)
+		return
+	}
 
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readTelemetryRequestBody(w, req)
 	if err != nil {
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(w, err, statusCode)
 		return
 	}
 	var request prometheusBatchRequest
@@ -346,7 +393,8 @@ func (h *Handler) PrometheusTelemetryQueryRangeBatchHandler(w http.ResponseWrite
 	for i, r := range results {
 		item := prometheusBatchResultItem{ID: r.ID}
 		if r.Err != nil {
-			item.Error = ErrTelemetryPrometheus(r.Err, "datasource query").Error()
+			_, merr := prometheusQueryError(r.Err)
+			item.Error = merr.Error()
 		} else {
 			item.Response = r.Body
 		}
@@ -362,6 +410,9 @@ func prometheusQueryError(err error) (int, error) {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return http.StatusBadGateway, ErrTelemetryPrometheusAuth(err)
 	}
+	if queryErr := prometheus.QueryError(err); queryErr != nil {
+		return http.StatusBadRequest, ErrTelemetryPrometheusQuery(queryErr)
+	}
 	return http.StatusBadGateway, ErrTelemetryPrometheus(err, "datasource query")
 }
 
@@ -373,14 +424,31 @@ func prometheusQueryError(err error) (int, error) {
 func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, p models.Provider) {
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
+	if connectionID.IsNil() {
+		invalidID := models.ErrInvalidUUID(fmt.Errorf("connectionID must be a valid UUID"))
+		h.logErr(invalidID)
+		writeMeshkitError(w, invalidID, http.StatusBadRequest)
+		return
+	}
+	if !h.requireProvider(w, p) {
+		return
+	}
 
 	connection, statusCode, err := p.GetConnectionByID(token, connectionID)
 	if err != nil {
 		writeMeshkitError(w, err, statusCode)
 		return
 	}
+	if connection == nil {
+		writeMeshkitError(w, models.ErrResultNotFound(fmt.Errorf("connection not found")), http.StatusNotFound)
+		return
+	}
 	if connection.Kind != "prometheus" {
 		writeMeshkitError(w, ErrInvalidConnectionKind(connection.Kind, "prometheus"), http.StatusBadRequest)
+		return
+	}
+	if err := telemetryConnectionStatusError(connection); err != nil {
+		writeMeshkitError(w, err, http.StatusConflict)
 		return
 	}
 
@@ -389,9 +457,9 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 		return
 	}
 
-	body, err := io.ReadAll(req.Body)
+	body, statusCode, err := readTelemetryRequestBody(w, req)
 	if err != nil {
-		writeMeshkitError(w, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(w, err, statusCode)
 		return
 	}
 	panels := []prometheus.MetricPanel{}
@@ -400,30 +468,11 @@ func (h *Handler) PrometheusTelemetryPanelsHandler(w http.ResponseWriter, req *h
 		return
 	}
 
-	if connection.Metadata == nil {
-		connection.Metadata = core.Map{}
-	}
+	var savedPanels any
 	if len(panels) > 0 {
-		connection.Metadata[prometheus.MetadataPanelsKey] = panels
-	} else {
-		delete(connection.Metadata, prometheus.MetadataPanelsKey)
+		savedPanels = panels
 	}
-
-	// Persist via the id-based update (mirrors the connections UI). The
-	// kind-based provider.UpdateConnection puts connection.Kind in the remote
-	// URL where a UUID is expected, which 500s on remote providers.
-	payload := &connections.ConnectionPayload{
-		ID:           connection.ID,
-		Kind:         connection.Kind,
-		SubType:      connection.SubType,
-		Type:         connection.ConnectionType,
-		Name:         connection.Name,
-		Status:       connection.Status,
-		MetaData:     connection.Metadata,
-		CredentialID: connection.CredentialID,
-	}
-	if _, err := p.UpdateConnectionById(token, payload, connectionID.String()); err != nil {
-		writeMeshkitError(w, ErrUpdateConnection(err), http.StatusInternalServerError)
+	if !persistTelemetryConnectionMetadata(w, token, p, connection, connectionID, prometheus.MetadataPanelsKey, savedPanels) {
 		return
 	}
 	h.writeJSON(w, panels)

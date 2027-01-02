@@ -19,6 +19,7 @@ import CustomURLWidget from './RJSFCustomComponents/CustomURLWidget';
 import CustomColorWidget from './RJSFCustomComponents/CustomColorWidget';
 import CustomBaseInput from './RJSFCustomComponents/CustomBaseInput';
 import CustomRadioWidget from './RJSFCustomComponents/CustomRadioWidget';
+import CustomNumberField from './RJSFCustomComponents/CustomNumberField';
 import { ErrorBoundary } from '@sistent/sistent';
 import CustomErrorFallback from '@/components/shared/ErrorBoundary/ErrorBoundary';
 import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
@@ -128,7 +129,7 @@ function RJSFForm_({
             RadioWidget: CustomRadioWidget,
             ...widgets,
           }}
-          fields={customFields}
+          fields={{ NumberField: CustomNumberField, ...customFields }}
           liveValidate={liveValidate}
           showErrorList={false}
           noHtml5Validate

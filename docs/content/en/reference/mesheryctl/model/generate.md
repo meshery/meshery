@@ -14,7 +14,10 @@ Generate models from a file
 
 ## Synopsis
 
-Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name
+Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name.
+
+For CSV input, omit --model to generate all publishable models. To generate one model,
+pass its name with --model or -m. Empty or whitespace-only names are rejected.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -84,7 +87,7 @@ mesheryctl model generate -f [path-to-csv-directory] -m [model-name]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -v, --verbose         verbose output
 
 </div>
@@ -92,4 +95,4 @@ mesheryctl model generate -f [path-to-csv-directory] -m [model-name]
 
 ## See Also
 
-Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#preserving-manually-added-documentation" >}}) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

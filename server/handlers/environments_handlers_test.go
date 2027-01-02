@@ -12,6 +12,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/schemas/models/v1beta3/environment"
+	"gorm.io/gorm"
 )
 
 // TestEnvironmentPayloadWire_UnmarshalJSON exercises the dual-accept body
@@ -59,6 +60,46 @@ func TestEnvironmentPayloadWire_UnmarshalJSON(t *testing.T) {
 			}
 			if wire.Name != "env" {
 				t.Fatalf("Name = %q, want %q", wire.Name, "env")
+			}
+		})
+	}
+}
+
+// TestEnvironmentPayloadWire_RejectsAdministrativePurpose exercises the
+// invariant that Purpose is never client-settable: incoming request bodies
+// carrying "purpose": "administrative" must be refused at decode time.
+func TestEnvironmentPayloadWire_RejectsAdministrativePurpose(t *testing.T) {
+	cases := []struct {
+		name      string
+		body      string
+		wantError bool
+	}{
+		{
+			name:      "administrative purpose rejected",
+			body:      `{"name":"env","organizationId":"11111111-1111-1111-1111-111111111111","purpose":"administrative"}`,
+			wantError: true,
+		},
+		{
+			name:      "user purpose accepted",
+			body:      `{"name":"env","organizationId":"11111111-1111-1111-1111-111111111111","purpose":"user"}`,
+			wantError: false,
+		},
+		{
+			name:      "omitted purpose accepted",
+			body:      `{"name":"env","organizationId":"11111111-1111-1111-1111-111111111111"}`,
+			wantError: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var wire environmentPayloadWire
+			err := json.Unmarshal([]byte(tc.body), &wire)
+			if tc.wantError && err == nil {
+				t.Fatalf("expected error for body %s, got nil", tc.body)
+			}
+			if !tc.wantError && err != nil {
+				t.Fatalf("unexpected error: %v", err)
 			}
 		})
 	}
@@ -149,6 +190,14 @@ func (m *environmentFailingProvider) DeleteEnvironment(_ *http.Request, _ string
 	return nil, m.err
 }
 
+func (m *environmentFailingProvider) UpdateEnvironment(_ *http.Request, _ *environment.EnvironmentPayload, _ string) (*environment.Environment, error) {
+	return nil, m.err
+}
+
+func (m *environmentFailingProvider) GetConnectionsOfEnvironment(_ *http.Request, _, _, _, _, _, _ string) ([]byte, error) {
+	return nil, m.err
+}
+
 // decodeErrorBody parses the JSON error envelope every non-2xx response
 // carries (see docs/content/en/project/contributing/error-contract.md).
 func decodeErrorBody(t *testing.T, body []byte) struct {
@@ -156,6 +205,7 @@ func decodeErrorBody(t *testing.T, body []byte) struct {
 	Code                 string   `json:"code"`
 	ProbableCause        []string `json:"probableCause"`
 	SuggestedRemediation []string `json:"suggestedRemediation"`
+	LongDescription      []string `json:"longDescription"`
 } {
 	t.Helper()
 	var decoded struct {
@@ -163,6 +213,7 @@ func decodeErrorBody(t *testing.T, body []byte) struct {
 		Code                 string   `json:"code"`
 		ProbableCause        []string `json:"probableCause"`
 		SuggestedRemediation []string `json:"suggestedRemediation"`
+		LongDescription      []string `json:"longDescription"`
 	}
 	if err := json.Unmarshal(body, &decoded); err != nil {
 		t.Fatalf("error body did not parse as JSON: %v (body=%q)", err, body)
@@ -336,6 +387,35 @@ func TestGetEnvironmentsHandler_PropagatesProviderStatus(t *testing.T) {
 	}
 }
 
+// TestGetEnvironmentsHandler_InvalidPagination_ReturnsBadRequest asserts that a
+// rejected page or pagesize is answered with 400, not a provider-failure status.
+func TestGetEnvironmentsHandler_InvalidPagination_ReturnsBadRequest(t *testing.T) {
+	cases := []struct {
+		name     string
+		query    string
+		provider error
+	}{
+		{"page", "page=-1", models.ErrPageNumber(errors.New("bad page"))},
+		{"pagesize", "pagesize=abc", models.ErrPageSize(errors.New("bad pagesize"))},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newEnvironmentFailingProvider(tc.provider)
+
+			req := httptest.NewRequest(http.MethodGet, "/api/environments?orgId=11111111-1111-1111-1111-111111111111&"+tc.query, nil)
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rec := httptest.NewRecorder()
+
+			h.GetEnvironments(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+		})
+	}
+}
+
 // TestDeleteEnvironmentHandler_PropagatesProviderStatus covers the delete path.
 func TestDeleteEnvironmentHandler_PropagatesProviderStatus(t *testing.T) {
 	h := newTestHandler(t, map[string]models.Provider{}, "")
@@ -343,8 +423,8 @@ func TestDeleteEnvironmentHandler_PropagatesProviderStatus(t *testing.T) {
 		models.ErrFetch(errors.New("forbidden"), "Environment", http.StatusForbidden),
 	)
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/environments/env-1", nil)
-	req = mux.SetURLVars(req, map[string]string{"id": "env-1"})
+	req := httptest.NewRequest(http.MethodDelete, "/api/environments/11111111-1111-1111-1111-111111111111", nil)
+	req = mux.SetURLVars(req, map[string]string{"id": "11111111-1111-1111-1111-111111111111"})
 	rec := httptest.NewRecorder()
 
 	h.DeleteEnvironmentHandler(rec, req, nil, nil, provider)
@@ -355,4 +435,394 @@ func TestDeleteEnvironmentHandler_PropagatesProviderStatus(t *testing.T) {
 	if decoded := decodeErrorBody(t, rec.Body.Bytes()); decoded.Code != ErrDeleteEnvironmentCode {
 		t.Errorf("code = %q, want %q", decoded.Code, ErrDeleteEnvironmentCode)
 	}
+}
+
+// TestUpdateEnvironmentHandler_NotFound confirms that updating a nonexistent
+// environment (when the provider returns ErrResultNotFound) maps to HTTP 404
+// rather than a 500 or 502, carrying ErrUpdateEnvironmentCode.
+func TestUpdateEnvironmentHandler_NotFound(t *testing.T) {
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	provider := newEnvironmentFailingProvider(
+		models.ErrResultNotFound(gorm.ErrRecordNotFound),
+	)
+
+	body := `{"name":"updated","organizationId":"11111111-1111-1111-1111-111111111111"}`
+	req := httptest.NewRequest(http.MethodPut, "/api/environments/22222222-2222-2222-2222-222222222222", strings.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"id": "22222222-2222-2222-2222-222222222222"})
+	rec := httptest.NewRecorder()
+
+	h.UpdateEnvironmentHandler(rec, req, nil, nil, provider)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusNotFound, rec.Body.String())
+	}
+	decoded := decodeErrorBody(t, rec.Body.Bytes())
+	if decoded.Code != ErrUpdateEnvironmentCode {
+		t.Errorf("code = %q, want %q", decoded.Code, ErrUpdateEnvironmentCode)
+	}
+}
+
+// TestUpdateEnvironmentHandler_RawGormRecordNotFoundMapsTo404 confirms that even if
+// a provider returns raw gorm.ErrRecordNotFound, UpdateEnvironmentHandler still maps
+// it defensively to HTTP 404 rather than 500/502.
+func TestUpdateEnvironmentHandler_RawGormRecordNotFoundMapsTo404(t *testing.T) {
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	provider := newEnvironmentFailingProvider(gorm.ErrRecordNotFound)
+
+	body := `{"name":"updated","organizationId":"11111111-1111-1111-1111-111111111111"}`
+	req := httptest.NewRequest(http.MethodPut, "/api/environments/22222222-2222-2222-2222-222222222222", strings.NewReader(body))
+	req = mux.SetURLVars(req, map[string]string{"id": "22222222-2222-2222-2222-222222222222"})
+	rec := httptest.NewRecorder()
+
+	h.UpdateEnvironmentHandler(rec, req, nil, nil, provider)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusNotFound, rec.Body.String())
+	}
+	decoded := decodeErrorBody(t, rec.Body.Bytes())
+	if decoded.Code != ErrUpdateEnvironmentCode {
+		t.Errorf("code = %q, want %q", decoded.Code, ErrUpdateEnvironmentCode)
+	}
+}
+
+// TestGetConnectionsOfEnvironmentHandler_InvalidPagination_ReturnsBadRequest
+// asserts that a rejected page or pagesize is answered with 400 and the
+// pagination error code, not a provider-failure status.
+func TestGetConnectionsOfEnvironmentHandler_InvalidPagination_ReturnsBadRequest(t *testing.T) {
+	cases := []struct {
+		name     string
+		query    string
+		provider error
+		wantCode string
+	}{
+		{"page", "page=-1", models.ErrPageNumber(errors.New("bad page")), models.ErrPageNumberCode},
+		{"pagesize", "pagesize=abc", models.ErrPageSize(errors.New("bad pagesize")), models.ErrPageSizeCode},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			provider := newEnvironmentFailingProvider(tc.provider)
+
+			req := httptest.NewRequest(http.MethodGet, "/api/environments/22222222-2222-2222-2222-222222222222/connections?"+tc.query, nil)
+			req = mux.SetURLVars(req, map[string]string{"environmentID": "22222222-2222-2222-2222-222222222222"})
+			rec := httptest.NewRecorder()
+
+			h.GetConnectionsOfEnvironmentHandler(rec, req, nil, nil, provider)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tc.wantCode) {
+				t.Errorf("body = %q, want it to contain code %q", rec.Body.String(), tc.wantCode)
+			}
+		})
+	}
+}
+
+// TestIsNotFoundError verifies that isNotFoundError returns true for:
+// - wrapped models.ErrResultNotFound
+// - raw gorm.ErrRecordNotFound
+// - HTTP 404 status from provider
+// and returns false for other errors and statuses.
+func TestIsNotFoundError(t *testing.T) {
+	cases := []struct {
+		name   string
+		err    error
+		status int
+		want   bool
+	}{
+		{
+			name:   "wrapped ErrResultNotFound with 404 status",
+			err:    models.ErrResultNotFound(gorm.ErrRecordNotFound),
+			status: http.StatusNotFound,
+			want:   true,
+		},
+		{
+			name:   "wrapped ErrResultNotFound with fallback status",
+			err:    models.ErrResultNotFound(errors.New("record not found")),
+			status: http.StatusInternalServerError,
+			want:   true,
+		},
+		{
+			name:   "raw gorm.ErrRecordNotFound with fallback status",
+			err:    gorm.ErrRecordNotFound,
+			status: http.StatusInternalServerError,
+			want:   true,
+		},
+		{
+			name:   "generic error with 404 status",
+			err:    errors.New("upstream reported 404"),
+			status: http.StatusNotFound,
+			want:   true,
+		},
+		{
+			name:   "generic error with 500 status",
+			err:    errors.New("database failure"),
+			status: http.StatusInternalServerError,
+			want:   false,
+		},
+		{
+			name:   "generic error with 502 status",
+			err:    errors.New("bad gateway"),
+			status: http.StatusBadGateway,
+			want:   false,
+		},
+		{
+			name:   "nil error with 200 status",
+			err:    nil,
+			status: http.StatusOK,
+			want:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := isNotFoundError(tc.err, tc.status)
+			if got != tc.want {
+				t.Errorf("isNotFoundError(%v, %d) = %v, want %v", tc.err, tc.status, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestEnvironmentHandlers_MalformedBody_ReturnsBadRequest asserts that a
+// request body that is not valid JSON is answered with 400, not 500: the
+// failure is the client's (truncated and empty bodies alike), and the workspace and connection handlers already
+// answer it that way.
+func TestEnvironmentHandlers_MalformedBody_ReturnsBadRequest(t *testing.T) {
+	bodies := map[string]string{
+		"truncated": `{"name": "prod",`,
+		"empty":     "",
+	}
+	const envID = "22222222-2222-2222-2222-222222222222"
+
+	cases := []struct {
+		name string
+		call func(h *Handler, rec *httptest.ResponseRecorder, p models.Provider, body string)
+	}{
+		{"save", func(h *Handler, rec *httptest.ResponseRecorder, p models.Provider, body string) {
+			req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader(body))
+			h.SaveEnvironment(rec, req, nil, nil, p)
+		}},
+		{"update", func(h *Handler, rec *httptest.ResponseRecorder, p models.Provider, body string) {
+			req := httptest.NewRequest(http.MethodPut, "/api/environments/"+envID, strings.NewReader(body))
+			req = mux.SetURLVars(req, map[string]string{"id": envID})
+			h.UpdateEnvironmentHandler(rec, req, nil, nil, p)
+		}},
+	}
+	for _, tc := range cases {
+		for bodyName, body := range bodies {
+			t.Run(tc.name+"/"+bodyName, func(t *testing.T) {
+				h := newTestHandler(t, map[string]models.Provider{}, "")
+				rec := httptest.NewRecorder()
+				tc.call(h, rec, newEnvironmentFailingProvider(errors.New("must not be reached")), body)
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
+				}
+			})
+		}
+	}
+}
+
+func TestEnvironmentHandlers_NilAndTypedNilProvider(t *testing.T) {
+	const testEnvID = "22222222-2222-2222-2222-222222222222"
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+
+	providers := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+	}
+
+	handlers := []struct {
+		name string
+		make func(t *testing.T) *Handler
+	}{
+		{name: "initialized handler", make: func(t *testing.T) *Handler { return newTestHandler(t, map[string]models.Provider{}, "") }},
+		{name: "nil logger", make: func(*testing.T) *Handler { return &Handler{config: &models.HandlerConfig{}} }},
+		{name: "nil handler", make: func(*testing.T) *Handler { return nil }},
+	}
+
+	envCalls := []struct {
+		name   string
+		method string
+		body   string
+		call   func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider)
+	}{
+		{"GetEnvironments", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.GetEnvironments(w, r, nil, nil, p)
+		}},
+		{"GetEnvironmentByID", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.GetEnvironmentByIDHandler(w, r, nil, nil, p)
+		}},
+		{"SaveEnvironment", http.MethodPost, `{"name":"prod"}`, func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.SaveEnvironment(w, r, nil, nil, p)
+		}},
+		{"DeleteEnvironment", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.DeleteEnvironmentHandler(w, r, nil, nil, p)
+		}},
+		{"UpdateEnvironment", http.MethodPut, `{"name":"prod"}`, func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.UpdateEnvironmentHandler(w, r, nil, nil, p)
+		}},
+		{"AddConnectionToEnvironment", http.MethodPost, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.AddConnectionToEnvironmentHandler(w, r, nil, nil, p)
+		}},
+		{"RemoveConnectionFromEnvironment", http.MethodDelete, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.RemoveConnectionFromEnvironmentHandler(w, r, nil, nil, p)
+		}},
+		{"GetConnectionsOfEnvironment", http.MethodGet, "", func(h *Handler, w http.ResponseWriter, r *http.Request, p models.Provider) {
+			h.GetConnectionsOfEnvironmentHandler(w, r, nil, nil, p)
+		}},
+	}
+
+	newEnvReq := func(method, body string) *http.Request {
+		req := httptest.NewRequest(method, "/api/environments/"+testEnvID+"?orgId="+testEnvID, strings.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+		return mux.SetURLVars(req, map[string]string{
+			"id":            testEnvID,
+			"environmentID": testEnvID,
+			"connectionID":  testEnvID,
+		})
+	}
+
+	for _, tc := range envCalls {
+		for _, p := range providers {
+			for _, hc := range handlers {
+				t.Run(tc.name+"/"+p.name+"/"+hc.name, func(t *testing.T) {
+					h := hc.make(t)
+					rec := httptest.NewRecorder()
+					func() {
+						defer func() {
+							if r := recover(); r != nil {
+								t.Fatalf("handler panicked: %v", r)
+							}
+						}()
+						tc.call(h, rec, newEnvReq(tc.method, tc.body), p.provider)
+					}()
+					if rec.Code != http.StatusInternalServerError {
+						t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
+					}
+					decoded := decodeErrorBody(t, rec.Body.Bytes())
+					if decoded.Code != ErrNilProviderCode {
+						t.Fatalf("code = %q, want %q (body=%q)", decoded.Code, ErrNilProviderCode, rec.Body.String())
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestEnvironmentHandlers_TypedNilProviderPrecedence(t *testing.T) {
+	var localNil *models.DefaultLocalProvider
+	var remoteNil *models.RemoteProvider
+
+	providers := []struct {
+		name     string
+		provider models.Provider
+	}{
+		{name: "untyped nil", provider: nil},
+		{name: "typed-nil DefaultLocalProvider", provider: localNil},
+		{name: "typed-nil RemoteProvider", provider: remoteNil},
+	}
+
+	cases := []struct {
+		name string
+		call func(h *Handler, w http.ResponseWriter, p models.Provider)
+	}{
+		{
+			name: "GetEnvironments without token or orgId",
+			call: func(h *Handler, w http.ResponseWriter, p models.Provider) {
+				req := httptest.NewRequest(http.MethodGet, "/api/environments", nil)
+				h.GetEnvironments(w, req, nil, nil, p)
+			},
+		},
+		{
+			name: "GetEnvironmentByID invalid UUID",
+			call: func(h *Handler, w http.ResponseWriter, p models.Provider) {
+				req := httptest.NewRequest(http.MethodGet, "/api/environments/not-a-uuid", nil)
+				req = mux.SetURLVars(req, map[string]string{"id": "not-a-uuid"})
+				h.GetEnvironmentByIDHandler(w, req, nil, nil, p)
+			},
+		},
+		{
+			name: "SaveEnvironment malformed body",
+			call: func(h *Handler, w http.ResponseWriter, p models.Provider) {
+				req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader("{bad"))
+				h.SaveEnvironment(w, req, nil, nil, p)
+			},
+		},
+		{
+			name: "UpdateEnvironment invalid UUID and malformed body",
+			call: func(h *Handler, w http.ResponseWriter, p models.Provider) {
+				req := httptest.NewRequest(http.MethodPut, "/api/environments/not-a-uuid", strings.NewReader("{bad"))
+				req = mux.SetURLVars(req, map[string]string{"id": "not-a-uuid"})
+				h.UpdateEnvironmentHandler(w, req, nil, nil, p)
+			},
+		},
+	}
+
+	for _, p := range providers {
+		for _, tc := range cases {
+			t.Run(tc.name+"/"+p.name, func(t *testing.T) {
+				h := newTestHandler(t, map[string]models.Provider{}, "")
+				rec := httptest.NewRecorder()
+				tc.call(h, rec, p.provider)
+				if rec.Code != http.StatusInternalServerError {
+					t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
+				}
+				decoded := decodeErrorBody(t, rec.Body.Bytes())
+				if decoded.Code != ErrNilProviderCode {
+					t.Fatalf("code = %q, want %q (body=%q)", decoded.Code, ErrNilProviderCode, rec.Body.String())
+				}
+			})
+		}
+	}
+}
+
+func TestEnvironmentHandlers_NilLogger_Safe(t *testing.T) {
+	const testEnvID = "22222222-2222-2222-2222-222222222222"
+	h := &Handler{config: &models.HandlerConfig{}}
+	failingProvider := newEnvironmentFailingProvider(errors.New("provider failure"))
+
+	t.Run("GetEnvironments missing orgId", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/environments", nil)
+		req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+		rec := httptest.NewRecorder()
+		h.GetEnvironments(rec, req, nil, nil, failingProvider)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("SaveEnvironment invalid JSON", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader("{bad"))
+		rec := httptest.NewRecorder()
+		h.SaveEnvironment(rec, req, nil, nil, failingProvider)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("SaveEnvironment provider error", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/environments", strings.NewReader(`{"name":"prod"}`))
+		rec := httptest.NewRecorder()
+		h.SaveEnvironment(rec, req, nil, nil, failingProvider)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadGateway, rec.Body.String())
+		}
+	})
+
+	t.Run("UpdateEnvironment provider error", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPut, "/api/environments/"+testEnvID, strings.NewReader(`{"name":"prod"}`))
+		req = mux.SetURLVars(req, map[string]string{"id": testEnvID})
+		rec := httptest.NewRecorder()
+		h.UpdateEnvironmentHandler(rec, req, nil, nil, failingProvider)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusBadGateway, rec.Body.String())
+		}
+	})
 }

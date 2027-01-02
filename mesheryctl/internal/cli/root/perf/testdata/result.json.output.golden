@@ -11,6 +11,9 @@
       "ActualDuration": 30103028366,
       "RequestedDuration": "30s",
       "ActualQPS": 0.9965774750384793,
+      "RetCodes": {
+        "200": 30
+      },
       "StartTime": "2021-08-27T19:12:58.29533163Z",
       "DurationHistogram": {
         "Avg": 0.11372242603333335,
@@ -55,6 +58,9 @@
       "ActualDuration": 30000705481,
       "RequestedDuration": "30s",
       "ActualQPS": 0.9999764845196575,
+      "RetCodes": {
+        "400": 30
+      },
       "StartTime": "2021-08-27T02:27:41.155597538+05:30",
       "DurationHistogram": {
         "Avg": 0.0012601301666666667,
@@ -99,6 +105,9 @@
       "ActualDuration": 30024017320,
       "RequestedDuration": "30s",
       "ActualQPS": 3136.2558513205654,
+      "RetCodes": {
+        "400": 94163
+      },
       "StartTime": "2021-08-27T01:39:59.145839989+05:30",
       "DurationHistogram": {
         "Avg": 0.0003178820478744284,
@@ -142,6 +151,9 @@
       "ActualDuration": 30000149089,
       "RequestedDuration": "30s",
       "ActualQPS": 3437.5495833056725,
+      "RetCodes": {
+        "400": 103127
+      },
       "StartTime": "2021-08-26T19:26:25.959846751+05:30",
       "DurationHistogram": {
         "Avg": 0.00029026955613951856,
@@ -185,6 +197,9 @@
       "ActualDuration": 30019891521,
       "RequestedDuration": "30s",
       "ActualQPS": 3206.107521496929,
+      "RetCodes": {
+        "400": 96247
+      },
       "StartTime": "2021-08-26T19:25:25.124595216+05:30",
       "DurationHistogram": {
         "Avg": 0.00031102345584797624,
@@ -228,6 +243,9 @@
       "ActualDuration": 15379418200,
       "RequestedDuration": "15s",
       "ActualQPS": 2.2107468278611475,
+      "RetCodes": {
+        "200": 34
+      },
       "StartTime": "2021-08-25T15:25:51.3993485Z",
       "DurationHistogram": {
         "Avg": 0.45233249117647056,
@@ -319,6 +337,10 @@
       "ActualDuration": 30221856700,
       "RequestedDuration": "30s",
       "ActualQPS": 1.919140858079709,
+      "RetCodes": {
+        "200": 56,
+        "204": 2
+      },
       "StartTime": "2021-08-25T14:59:33.5330002Z",
       "DurationHistogram": {
         "Avg": 0.5210636965517239,
@@ -362,6 +384,9 @@
       "ActualDuration": 10445208300,
       "RequestedDuration": "10s",
       "ActualQPS": 2.2019666185115714,
+      "RetCodes": {
+        "200": 23
+      },
       "StartTime": "2021-08-25T14:58:56.1920145Z",
       "DurationHistogram": {
         "Avg": 0.4541247130434781,
@@ -405,6 +430,9 @@
       "ActualDuration": 30004869700,
       "RequestedDuration": "30s",
       "ActualQPS": 35.72753392093551,
+      "RetCodes": {
+        "200": 1072
+      },
       "StartTime": "2021-08-25T14:58:01.3911481Z",
       "DurationHistogram": {
         "Avg": 0.0279887620335821,
@@ -448,6 +476,9 @@
       "ActualDuration": 30013893200,
       "RequestedDuration": "30s",
       "ActualQPS": 35.017116673154554,
+      "RetCodes": {
+        "200": 1051
+      },
       "StartTime": "2021-08-25T14:50:25.4023349Z",
       "DurationHistogram": {
         "Avg": 0.02855668763082776,
@@ -491,6 +522,10 @@
       "ActualDuration": 30017936600,
       "RequestedDuration": "30s",
       "ActualQPS": 29.48237288235195,
+      "RetCodes": {
+        "200": 76,
+        "429": 809
+      },
       "StartTime": "2021-08-25T14:48:45.0420998Z",
       "DurationHistogram": {
         "Avg": 0.03391772960451975,
@@ -533,6 +568,9 @@
       "ActualDuration": 5087239700,
       "RequestedDuration": "5s",
       "ActualQPS": 0.9828512700119085,
+      "RetCodes": {
+        "200": 5
+      },
       "StartTime": "2021-08-24T21:43:05.6705234+08:00",
       "DurationHistogram": {
         "Avg": 0.09341104,
@@ -575,6 +613,9 @@
       "ActualDuration": 6397944100,
       "RequestedDuration": "5s",
       "ActualQPS": 0.7815010449997524,
+      "RetCodes": {
+        "200": 5
+      },
       "StartTime": "2021-08-24T21:42:40.7894433+08:00",
       "DurationHistogram": {
         "Avg": 0.40133114000000003,
@@ -617,6 +658,9 @@
       "ActualDuration": 6369133863,
       "RequestedDuration": "5s",
       "ActualQPS": 0.4710216592287063,
+      "RetCodes": {
+        "200": 3
+      },
       "StartTime": "2021-08-24T11:40:32.122358282+05:30",
       "DurationHistogram": {
         "Avg": 2.1229967646666665,
@@ -659,6 +703,9 @@
       "ActualDuration": 5301191500,
       "RequestedDuration": "5s",
       "ActualQPS": 0.9431841879320904,
+      "RetCodes": {
+        "200": 5
+      },
       "StartTime": "2021-08-23T14:15:48.2392788+08:00",
       "DurationHistogram": {
         "Avg": 0.3602133,
@@ -701,6 +748,9 @@
       "ActualDuration": 5510294100,
       "RequestedDuration": "5s",
       "ActualQPS": 0.9073925836372326,
+      "RetCodes": {
+        "200": 5
+      },
       "StartTime": "2021-08-23T14:15:35.7451479+08:00",
       "DurationHistogram": {
         "Avg": 0.31566330000000004,
@@ -743,6 +793,9 @@
       "ActualDuration": 5517988400,
       "RequestedDuration": "5s",
       "ActualQPS": 0.9061273126271885,
+      "RetCodes": {
+        "200": 5
+      },
       "StartTime": "2021-08-23T14:15:21.8742222+08:00",
       "DurationHistogram": {
         "Avg": 0.31387598,
@@ -785,6 +838,9 @@
       "ActualDuration": 5369296600,
       "RequestedDuration": "5s",
       "ActualQPS": 0.9312206742313323,
+      "RetCodes": {
+        "200": 5
+      },
       "StartTime": "2021-08-23T14:14:57.7464438+08:00",
       "DurationHistogram": {
         "Avg": 0.35335834000000005,
@@ -827,6 +883,9 @@
       "ActualDuration": 5491033700,
       "RequestedDuration": "5s",
       "ActualQPS": 0.9105753621581306,
+      "RetCodes": {
+        "200": 5
+      },
       "StartTime": "2021-08-23T14:13:32.2774293+08:00",
       "DurationHistogram": {
         "Avg": 0.30857029999999996,
@@ -869,6 +928,9 @@
       "ActualDuration": 5295368000,
       "RequestedDuration": "5s",
       "ActualQPS": 0.9442214403229389,
+      "RetCodes": {
+        "200": 5
+      },
       "StartTime": "2021-08-23T14:13:21.6265863+08:00",
       "DurationHistogram": {
         "Avg": 0.39861176,
@@ -911,6 +973,9 @@
       "ActualDuration": 5306313700,
       "RequestedDuration": "5s",
       "ActualQPS": 0.9422737295007643,
+      "RetCodes": {
+        "200": 5
+      },
       "StartTime": "2021-08-23T14:13:13.399304+08:00",
       "DurationHistogram": {
         "Avg": 0.35675062,
@@ -953,6 +1018,9 @@
       "ActualDuration": 5168728100,
       "RequestedDuration": "5s",
       "ActualQPS": 0.9673559729326834,
+      "RetCodes": {
+        "200": 5
+      },
       "StartTime": "2021-08-23T14:12:58.4382741+08:00",
       "DurationHistogram": {
         "Avg": 0.25213823999999996,
@@ -995,6 +1063,9 @@
       "ActualDuration": 6182968600,
       "RequestedDuration": "5s",
       "ActualQPS": 0.8086730377378918,
+      "RetCodes": {
+        "200": 5
+      },
       "StartTime": "2021-08-23T14:09:03.4800433+08:00",
       "DurationHistogram": {
         "Avg": 0.46768858,
@@ -1037,6 +1108,9 @@
       "ActualDuration": 5283787900,
       "RequestedDuration": "5s",
       "ActualQPS": 0.9462908229151288,
+      "RetCodes": {
+        "200": 5
+      },
       "StartTime": "2021-08-23T14:04:44.5922649+08:00",
       "DurationHistogram": {
         "Avg": 0.26855039999999997,

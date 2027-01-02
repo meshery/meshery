@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/gofrs/uuid"
@@ -17,6 +19,43 @@ import (
 	connectionv1beta1 "github.com/meshery/schemas/models/v1beta1/connection"
 	connectionv1beta3 "github.com/meshery/schemas/models/v1beta3/connection"
 )
+
+const maxConnectionDefinitionPayloadSize = 4 << 20 // 4MB
+
+// decodeConnectionDefinition reads and unmarshals a connection definition
+// request body bounded by maxConnectionDefinitionPayloadSize, writing HTTP 413
+// when the limit is exceeded and HTTP 400 for malformed JSON.
+func (h *Handler) decodeConnectionDefinition(rw http.ResponseWriter, r *http.Request) (connectionv1beta3.ConnectionDefinition, bool) {
+	obj := "connection definition"
+	def := connectionv1beta3.ConnectionDefinition{}
+
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxConnectionDefinitionPayloadSize))
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		errToReport := models.ErrUnmarshal(err, obj)
+		status := http.StatusBadRequest
+		if errors.As(err, &maxBytesErr) {
+			errToReport = ErrRequestBody(err)
+			status = http.StatusRequestEntityTooLarge
+		}
+		if h != nil && h.log != nil {
+			h.log.Error(errToReport)
+		}
+		writeMeshkitError(rw, errToReport, status)
+		return def, false
+	}
+
+	if err := json.Unmarshal(body, &def); err != nil {
+		errToReport := models.ErrUnmarshal(err, obj)
+		if h != nil && h.log != nil {
+			h.log.Error(errToReport)
+		}
+		writeMeshkitError(rw, errToReport, http.StatusBadRequest)
+		return def, false
+	}
+
+	return def, true
+}
 
 // connectionDefinitionsFromEntities narrows the polymorphic registry entities
 // returned by the registry manager into concrete connection definitions.
@@ -42,6 +81,7 @@ func (h *Handler) GetConnectionDefinitions(rw http.ResponseWriter, r *http.Reque
 	enc := json.NewEncoder(rw)
 
 	page, offset, limit, search, order, sort, _ := getPaginationParams(r)
+	order, sort = sanitizeRegistryOrder(order, sort, connectionDefinitionOrderColumns)
 	q := r.URL.Query()
 
 	entities, count, _, err := h.registryManager.GetEntities(&regv1beta1.ConnectionFilter{
@@ -58,7 +98,9 @@ func (h *Handler) GetConnectionDefinitions(rw http.ResponseWriter, r *http.Reque
 		Offset:    offset,
 	})
 	if err != nil {
-		h.log.Error(ErrQueryGet("connection definitions"))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrQueryGet("connection definitions"))
+		}
 		writeMeshkitError(rw, ErrQueryGet("connection definitions"), http.StatusInternalServerError)
 		return
 	}
@@ -76,7 +118,9 @@ func (h *Handler) GetConnectionDefinitions(rw http.ResponseWriter, r *http.Reque
 	}
 
 	if err := enc.Encode(response); err != nil {
-		h.log.Error(models.ErrEncoding(err, "connection definitions"))
+		if h != nil && h.log != nil {
+			h.log.Error(models.ErrEncoding(err, "connection definitions"))
+		}
 		writeMeshkitError(rw, models.ErrEncoding(err, "connection definitions"), http.StatusInternalServerError)
 	}
 }
@@ -90,9 +134,18 @@ func (h *Handler) GetConnectionDefinitions(rw http.ResponseWriter, r *http.Reque
 func (h *Handler) GetConnectionDefinitionByID(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Add("Content-Type", "application/json")
 	connectionDefinitionID := mux.Vars(r)["connectionDefinitionId"]
-	if _, err := uuid.FromString(connectionDefinitionID); err != nil {
-		h.log.Error(models.ErrInvalidUUID(err))
-		writeMeshkitError(rw, models.ErrInvalidUUID(err), http.StatusBadRequest)
+	parsedID, err := uuid.FromString(connectionDefinitionID)
+	if err != nil || parsedID == uuid.Nil {
+		var invalidErr error
+		if err != nil {
+			invalidErr = models.ErrInvalidUUID(fmt.Errorf("invalid connection definition ID %q: %w", connectionDefinitionID, err))
+		} else {
+			invalidErr = models.ErrInvalidUUID(fmt.Errorf("invalid connection definition ID %q: must not be the nil UUID", connectionDefinitionID))
+		}
+		if h != nil && h.log != nil {
+			h.log.Error(invalidErr)
+		}
+		writeMeshkitError(rw, invalidErr, http.StatusBadRequest)
 		return
 	}
 
@@ -101,7 +154,9 @@ func (h *Handler) GetConnectionDefinitionByID(rw http.ResponseWriter, r *http.Re
 		Limit: 1,
 	})
 	if err != nil {
-		h.log.Error(ErrQueryGet("connection definition"))
+		if h != nil && h.log != nil {
+			h.log.Error(ErrQueryGet("connection definition"))
+		}
 		writeMeshkitError(rw, ErrQueryGet("connection definition"), http.StatusInternalServerError)
 		return
 	}
@@ -112,7 +167,9 @@ func (h *Handler) GetConnectionDefinitionByID(rw http.ResponseWriter, r *http.Re
 	}
 
 	if err := json.NewEncoder(rw).Encode(defs[0]); err != nil {
-		h.log.Error(models.ErrEncoding(err, "connection definition"))
+		if h != nil && h.log != nil {
+			h.log.Error(models.ErrEncoding(err, "connection definition"))
+		}
 		writeMeshkitError(rw, models.ErrEncoding(err, "connection definition"), http.StatusInternalServerError)
 	}
 }
@@ -127,16 +184,16 @@ func (h *Handler) GetConnectionDefinitionByID(rw http.ResponseWriter, r *http.Re
 func (h *Handler) RegisterConnectionDefinition(rw http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
 	obj := "connection definition"
 
-	def := connectionv1beta3.ConnectionDefinition{}
-	if err := json.NewDecoder(r.Body).Decode(&def); err != nil {
-		h.log.Error(models.ErrUnmarshal(err, obj))
-		writeMeshkitError(rw, models.ErrUnmarshal(err, obj), http.StatusBadRequest)
+	def, ok := h.decodeConnectionDefinition(rw, r)
+	if !ok {
 		return
 	}
 
 	if def.ModelReference == nil {
 		err := ErrFailToSave(fmt.Errorf("a modelReference (with registrant) is required to register a connection definition"), obj)
-		h.log.Error(err)
+		if h != nil && h.log != nil {
+			h.log.Error(err)
+		}
 		writeMeshkitError(rw, err, http.StatusBadRequest)
 		return
 	}
@@ -144,7 +201,9 @@ func (h *Handler) RegisterConnectionDefinition(rw http.ResponseWriter, r *http.R
 	registrant := connectionv1beta1.Connection{Kind: def.ModelReference.Registrant.Kind}
 	if _, _, err := h.registryManager.RegisterEntity(registry.RegistrantHostToV1beta3(registrant), &def); err != nil {
 		_err := ErrFailToSave(err, obj)
-		h.log.Error(_err)
+		if h != nil && h.log != nil {
+			h.log.Error(_err)
+		}
 		writeMeshkitError(rw, _err, http.StatusInternalServerError)
 		return
 	}
@@ -152,7 +211,9 @@ func (h *Handler) RegisterConnectionDefinition(rw http.ResponseWriter, r *http.R
 	rw.Header().Add("Content-Type", "application/json")
 	rw.WriteHeader(http.StatusCreated)
 	if err := json.NewEncoder(rw).Encode(def); err != nil {
-		h.log.Error(models.ErrEncoding(err, obj))
+		if h != nil && h.log != nil {
+			h.log.Error(models.ErrEncoding(err, obj))
+		}
 	}
 }
 
@@ -166,32 +227,63 @@ func (h *Handler) UpdateConnectionDefinition(rw http.ResponseWriter, r *http.Req
 	obj := "connection definition"
 	connectionDefinitionID := mux.Vars(r)["connectionDefinitionId"]
 	id, err := uuid.FromString(connectionDefinitionID)
-	if err != nil {
-		h.log.Error(models.ErrInvalidUUID(err))
-		writeMeshkitError(rw, models.ErrInvalidUUID(err), http.StatusBadRequest)
+	if err != nil || id == uuid.Nil {
+		var invalidErr error
+		if err != nil {
+			invalidErr = models.ErrInvalidUUID(fmt.Errorf("invalid connection definition ID %q: %w", connectionDefinitionID, err))
+		} else {
+			invalidErr = models.ErrInvalidUUID(fmt.Errorf("invalid connection definition ID %q: must not be the nil UUID", connectionDefinitionID))
+		}
+		if h != nil && h.log != nil {
+			h.log.Error(invalidErr)
+		}
+		writeMeshkitError(rw, invalidErr, http.StatusBadRequest)
 		return
 	}
 
-	def := connectionv1beta3.ConnectionDefinition{}
-	if err := json.NewDecoder(r.Body).Decode(&def); err != nil {
-		h.log.Error(models.ErrUnmarshal(err, obj))
-		writeMeshkitError(rw, models.ErrUnmarshal(err, obj), http.StatusBadRequest)
+	def, ok := h.decodeConnectionDefinition(rw, r)
+	if !ok {
 		return
 	}
 	def.ID = id
 
+	var existing connectionv1beta3.ConnectionDefinition
+	if err := h.dbHandler.First(&existing, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeJSONError(rw, fmt.Sprintf("connection definition with id %s not found", id), http.StatusNotFound)
+			return
+		}
+		_err := ErrQueryGet(obj)
+		if h != nil && h.log != nil {
+			h.log.Error(_err)
+		}
+		writeMeshkitError(rw, _err, http.StatusInternalServerError)
+		return
+	}
+	def.CreatedAt = existing.CreatedAt
+
 	// Persist only the connection definition row; associations (e.g. model) are
 	// managed through registration, not this update.
-	if err := h.dbHandler.Omit(clause.Associations).Save(&def).Error; err != nil {
-		_err := ErrFailToSave(err, obj)
-		h.log.Error(_err)
+	result := h.dbHandler.Model(&connectionv1beta3.ConnectionDefinition{}).Where("id = ?", id).
+		Select("*").Omit(clause.Associations, "created_at").Updates(&def)
+	if result.Error != nil {
+		_err := ErrFailToSave(result.Error, obj)
+		if h != nil && h.log != nil {
+			h.log.Error(_err)
+		}
 		writeMeshkitError(rw, _err, http.StatusInternalServerError)
+		return
+	}
+	if result.RowsAffected == 0 {
+		writeJSONError(rw, fmt.Sprintf("connection definition with id %s not found", id), http.StatusNotFound)
 		return
 	}
 
 	rw.Header().Add("Content-Type", "application/json")
 	if err := json.NewEncoder(rw).Encode(def); err != nil {
-		h.log.Error(models.ErrEncoding(err, obj))
+		if h != nil && h.log != nil {
+			h.log.Error(models.ErrEncoding(err, obj))
+		}
 	}
 }
 
@@ -202,12 +294,23 @@ func (h *Handler) UpdateConnectionDefinition(rw http.ResponseWriter, r *http.Req
 // responses:
 //
 //	204:
+//	400:
+//	404:
+//	500:
 func (h *Handler) DeleteConnectionDefinition(rw http.ResponseWriter, r *http.Request, _ *models.Preference, _ *models.User, _ models.Provider) {
 	connectionDefinitionID := mux.Vars(r)["connectionDefinitionId"]
 	id, err := uuid.FromString(connectionDefinitionID)
-	if err != nil {
-		h.log.Error(models.ErrInvalidUUID(err))
-		writeMeshkitError(rw, models.ErrInvalidUUID(err), http.StatusBadRequest)
+	if err != nil || id == uuid.Nil {
+		var invalidErr error
+		if err != nil {
+			invalidErr = models.ErrInvalidUUID(fmt.Errorf("invalid connection definition ID %q: %w", connectionDefinitionID, err))
+		} else {
+			invalidErr = models.ErrInvalidUUID(fmt.Errorf("invalid connection definition ID %q: must not be the nil UUID", connectionDefinitionID))
+		}
+		if h != nil && h.log != nil {
+			h.log.Error(invalidErr)
+		}
+		writeMeshkitError(rw, invalidErr, http.StatusBadRequest)
 		return
 	}
 
@@ -216,11 +319,24 @@ func (h *Handler) DeleteConnectionDefinition(rw http.ResponseWriter, r *http.Req
 			Delete(&registry.Registry{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&connectionv1beta3.ConnectionDefinition{}, "id = ?", id).Error
+		res := tx.Delete(&connectionv1beta3.ConnectionDefinition{}, "id = ?", id)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
 	})
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeJSONError(rw, fmt.Sprintf("connection definition with id %s not found", id), http.StatusNotFound)
+			return
+		}
 		_err := ErrFailToDelete(err, "connection definition")
-		h.log.Error(_err)
+		if h != nil && h.log != nil {
+			h.log.Error(_err)
+		}
 		writeMeshkitError(rw, _err, http.StatusInternalServerError)
 		return
 	}

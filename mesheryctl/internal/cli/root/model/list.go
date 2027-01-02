@@ -32,15 +32,7 @@ mesheryctl model list --page [page-number] --pagesize [pagesize]
 mesheryctl model list --count
     `,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-		flagValidator, ok := cmd.Context().Value(mesheryctlflags.FlagValidatorKey).(*mesheryctlflags.FlagValidator)
-		if !ok || flagValidator == nil {
-			return utils.ErrCommandContextMissing("flags-validator")
-		}
-		err := flagValidator.Validate(modelListFlags)
-		if err != nil {
-			return utils.ErrFlagsInvalid(err)
-		}
-		return nil
+		return mesheryctlflags.ValidateCmdFlags(cmd, &modelListFlags)
 	},
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) != 0 {
@@ -65,6 +57,6 @@ mesheryctl model list --count
 
 func init() {
 	listModelCmd.Flags().IntVarP(&modelListFlags.Page, "page", "p", 1, "(optional) List next set of models with --page (default = 1)")
-	listModelCmd.Flags().IntVarP(&modelListFlags.PageSize, "pagesize", "s", 10, "(optional) List next set of models with --pagesize (default = 10)")
+	listModelCmd.Flags().IntVarP(&modelListFlags.PageSize, "pagesize", "s", 10, "(optional) Number of models per page (default = 10)")
 	listModelCmd.Flags().BoolVarP(&modelListFlags.Count, "count", "c", false, "(optional) Get the number of models in total")
 }

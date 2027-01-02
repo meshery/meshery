@@ -17,8 +17,8 @@ const WrapIfAdditionalTemplate = ({
   disabled,
   id,
   label,
-  onDropPropertyClick,
-  onKeyChange,
+  onRemoveProperty,
+  onKeyRenameBlur,
   readonly,
   required,
   schema,
@@ -31,40 +31,43 @@ const WrapIfAdditionalTemplate = ({
   if (!additional) {
     return <div className={classNames}>{children}</div>;
   }
-  const handleChange = ({ target }) => onKeyChange(target.value);
 
   return (
     <Grid2
       container
       key={`${id}-key`}
-      alignItems="center"
-      spacing={2}
+      spacing={1}
       className={classNames}
-      size="grow"
+      size={12}
+      sx={{ width: '100%', minWidth: 0, flexWrap: 'wrap', alignItems: 'center' }}
     >
-      <Grid2 size={{ xs: 12 }}>
+      <Grid2 data-testid="key-field" sx={{ flex: '1 1 160px', minWidth: 0 }}>
         <FormControl fullWidth={true} required={required}>
-          <InputLabel>{keyLabel}</InputLabel>
+          <InputLabel shrink={true}>{keyLabel}</InputLabel>
           <Input
             autoFocus={true}
             defaultValue={value}
             disabled={disabled || readonly}
             id={`${id}-key`}
             name={`${id}-key`}
-            onChange={!readonly ? handleChange : undefined}
+            placeholder="key"
+            onBlur={!readonly ? onKeyRenameBlur : undefined}
             type="text"
           />
         </FormControl>
       </Grid2>
-      <Grid2 style={{ alignSelf: 'flex-end' }}>
+      <Grid2 sx={{ flex: '0 0 auto', alignSelf: 'flex-end' }}>
         <span style={{ fontSize: '1.25rem' }}>&nbsp;:&nbsp;</span>
       </Grid2>
-      <Grid2 size={{ xs: 12 }}>{children}</Grid2>
-      <Grid2>
+      <Grid2 data-testid="value-field" sx={{ flex: '1 1 160px', minWidth: 0 }}>
+        {children}
+      </Grid2>
+      <Grid2 sx={{ flex: '0 0 auto' }}>
         <IconButton
           component="span"
+          aria-label="Remove property"
           disabled={disabled || readonly}
-          onClick={onDropPropertyClick(label)}
+          onClick={onRemoveProperty}
         >
           <DeleteIcon style={iconMedium} fill={theme?.palette?.icon?.default} />
         </IconButton>

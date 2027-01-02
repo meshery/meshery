@@ -26,9 +26,9 @@ import {
 import {
   useGetDesignsOfWorkspaceQuery,
   useGetViewsOfWorkspaceQuery,
-  useGetWorkspacesQuery,
   useAssignDesignToWorkspaceMutation,
   useAssignViewToWorkspaceMutation,
+  useGetWorkspacesForMoveModalQuery,
 } from '@/rtk-query/workspace';
 import { getDefaultFilterType, useContentDelete, useContentDownload } from './hooks';
 import ExportDesignModal from '../../designs/export/ExportDesignModal';
@@ -140,7 +140,7 @@ const WorkspaceContent = ({ workspace }) => {
       page: filters.viewsPage,
       pagesize: 10,
       visibility: filters.visibility,
-      order: 'updated_at desc',
+      order: filters.sortBy,
     },
     {
       skip: filters.type !== RESOURCE_TYPE.VIEW || !workspace?.id,
@@ -272,7 +272,7 @@ const WorkspaceContent = ({ workspace }) => {
             currentWorkspace={workspace}
             type={filters.type}
             refetch={refetch}
-            useGetWorkspacesQuery={useGetWorkspacesQuery}
+            useGetWorkspacesQuery={useGetWorkspacesForMoveModalQuery}
             WorkspaceModalContext={WorkspaceModalContext}
             assignDesignToWorkspace={assignDesignToWorkspace}
             assignViewToWorkspace={assignViewToWorkspace}

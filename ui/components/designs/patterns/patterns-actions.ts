@@ -8,13 +8,11 @@ import downloadContent from '../../../utils/fileDownloader';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { buildImportDesignRequestBody } from '../import-design-request';
 import { ACTION_TYPES } from './MesheryPatterns.constants';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 
 /**
  * Factory that returns the full set of CRUD / publish / clone / download
- * handlers used by the Designs page. Behavior is identical to the
- * original inline definitions in MesheryPatterns.tsx — the same RTK
- * mutations are called with the same payloads, the same notifications
- * are emitted, and the same modal/notification side-effects fire.
+ * handlers used by the Designs page.
  */
 export function createPatternsActions(deps) {
   const {
@@ -50,8 +48,19 @@ export function createPatternsActions(deps) {
   const handleError = (action) => (error) => {
     updateProgress({ showProgress: false });
 
+    let message;
+    if (typeof error === 'string' && error.trim().length > 0) {
+      message = `${action.error_msg}: ${error}`;
+    } else {
+      try {
+        ({ message } = formatApiError(error, action.error_msg));
+      } catch {
+        message = action.error_msg;
+      }
+    }
+
     notify({
-      message: `${action.error_msg}: ${error}`,
+      message,
       event_type: EVENT_TYPES.ERROR,
     });
   };
@@ -62,25 +71,39 @@ export function createPatternsActions(deps) {
     };
   }
 
-  const handleDeploy = async ({ design, selectedK8sContexts }) => {
+  const executeDeploymentMutation = async (
+    mutation,
+    actionType,
+    { design, selectedK8sContexts },
+  ) => {
     updateProgress({ showProgress: true });
-    await deployPatternMutation({
-      patternFile: encodeDesignFile(design),
-      patternId: design.id,
-      selectedK8sContexts,
-    });
-    updateProgress({ showProgress: false });
+    try {
+      const request = mutation({
+        patternFile: encodeDesignFile(design),
+        patternId: design.id,
+        selectedK8sContexts,
+      });
+      if (typeof request?.unwrap === 'function') {
+        await request.unwrap();
+      } else {
+        const result = await request;
+        if (result && typeof result === 'object' && 'error' in result && result.error) {
+          throw result.error;
+        }
+      }
+    } catch (error) {
+      handleError(actionType)(error);
+      throw error;
+    } finally {
+      updateProgress({ showProgress: false });
+    }
   };
 
-  const handleUndeploy = async ({ design, selectedK8sContexts }) => {
-    updateProgress({ showProgress: true });
-    await undeployPatternMutation({
-      patternFile: encodeDesignFile(design),
-      patternId: design.id,
-      selectedK8sContexts,
-    });
-    updateProgress({ showProgress: false });
-  };
+  const handleDeploy = (payload) =>
+    executeDeploymentMutation(deployPatternMutation, ACTION_TYPES.DEPLOY_PATTERN, payload);
+
+  const handleUndeploy = (payload) =>
+    executeDeploymentMutation(undeployPatternMutation, ACTION_TYPES.UNDEPLOY_PATTERN, payload);
 
   const handleUploadImport = () => {
     setImportModal({
@@ -174,7 +197,7 @@ export function createPatternsActions(deps) {
       .unwrap()
       .then(() => {
         updateProgress({ showProgress: false });
-        if (user.roleNames.includes('admin')) {
+        if (Array.isArray(user?.roleNames) && user.roleNames.includes('admin')) {
           notify({
             message: `${publishModal?.name} Design Published`,
             event_type: EVENT_TYPES.SUCCESS,
@@ -227,14 +250,22 @@ export function createPatternsActions(deps) {
     return response;
   }
 
-  async function handleSubmit({ data, id, name, type, metadata, catalogData }) {
-    updateProgress({ showProgress: true });
+  async function handleSubmit({
+    data,
+    id,
+    name,
+    type,
+    metadata,
+    catalogData,
+    expectedUpdatedAt = undefined,
+  }) {
     if (type === FILE_OPS.DELETE) {
       const response = await showModal(1, name);
-      if (response == 'CANCEL') {
+      if (!response || response === 'CANCEL') {
         updateProgress({ showProgress: false });
         return;
       }
+      updateProgress({ showProgress: true });
       deletePatternFile({
         id: id,
       })
@@ -252,28 +283,43 @@ export function createPatternsActions(deps) {
     }
 
     if (type === FILE_OPS.UPDATE) {
-      const design = yaml.load(data);
+      let design;
+      try {
+        design = yaml.load(data);
+      } catch (error) {
+        // Not handleError: it turns off the shared progress bar, which this save never started.
+        notify({
+          message: `${ACTION_TYPES.UPDATE_PATTERN.error_msg}: ${error}`,
+          event_type: EVENT_TYPES.ERROR,
+        });
+        return;
+      }
+      updateProgress({ showProgress: true });
 
-      updatePattern({
+      // Resolves to the design the server stored, or undefined when the save failed.
+      return updatePattern({
         updateBody: JSON.stringify({
           id,
           name,
           designFile: design,
           catalogData,
+          expectedUpdatedAt,
         }),
       })
         .unwrap()
-        .then(() => {
+        .then((savedDesigns) => {
           updateProgress({ showProgress: false });
           notify({ message: `"${name}" Design updated`, event_type: EVENT_TYPES.SUCCESS });
+          return savedDesigns?.[0];
         })
         .catch((error) => {
           updateProgress({ showProgress: false });
-          handleError(ACTION_TYPES.UPDATE_PATTERN)(error);
+          handleError(ACTION_TYPES.UPDATE_PATTERN)(formatApiError(error).message);
         });
     }
 
     if (type === FILE_OPS.FILE_UPLOAD || type === FILE_OPS.URL_UPLOAD) {
+      updateProgress({ showProgress: true });
       let body;
       if (type === FILE_OPS.FILE_UPLOAD) {
         body = JSON.stringify({
@@ -344,7 +390,7 @@ export function createPatternsActions(deps) {
     const jsonPatterns = JSON.stringify(patterns);
 
     updateProgress({ showProgress: true });
-    deletePattern({
+    return deletePattern({
       deleteBody: jsonPatterns,
     })
       .unwrap()
@@ -358,24 +404,34 @@ export function createPatternsActions(deps) {
           getPatterns();
           resetSelectedRowData()();
         }, 1200);
+        return true;
       })
       .catch((error) => {
         updateProgress({ showProgress: false });
         handleError(ACTION_TYPES.DELETE_PATTERN)(error);
+        return false;
       });
   }
 
-  const handleDownload = (e, design, source_type, params) => {
+  const handleDownload = async (e, design, source_type, params) => {
     e.stopPropagation();
     updateProgress({ showProgress: true });
     try {
+      if (!design?.id) {
+        throw new Error('Missing design ID');
+      }
       let id = design.id;
       let name = design.name;
-      downloadContent({ id, name, type: 'pattern', source_type, params });
-      updateProgress({ showProgress: false });
+      await downloadContent({ id, name, type: 'pattern', source_type, params });
       notify({ message: `"${name}" design downloaded`, event_type: EVENT_TYPES.INFO });
-    } catch (e) {
-      console.error(e);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      notify({
+        message: `Failed to download "${design?.name ?? 'design'}": ${errorMessage}`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+    } finally {
+      updateProgress({ showProgress: false });
     }
   };
 

@@ -6,7 +6,11 @@
 set -e
 
 # DISCOURSE_URL should be provided as an environment variable
-DISCOURSE_URL="${DISCOURSE_URL:-http://discuss.meshery.io/}"
+DISCOURSE_URL="${DISCOURSE_URL:-https://discuss.meshery.io}"
+# Strip trailing slashes so path joins never produce double slashes (e.g. //t/...).
+while [[ "$DISCOURSE_URL" == */ ]]; do
+    DISCOURSE_URL="${DISCOURSE_URL%/}"
+done
 TAG="meetings"
 ARCHIVE_DIR=".github/meetings/archive"
 
@@ -15,30 +19,69 @@ mkdir -p "$ARCHIVE_DIR"
 
 echo "Fetching latest posts from $DISCOURSE_URL tag: $TAG"
 
-# Fetch the meetings tag JSON
-# Discourse API: /tag/{tag}.json
-TAG_JSON=$(curl -sL -f "${DISCOURSE_URL}/tag/${TAG}.json" 2>/dev/null || echo "")
-
-if [ -z "$TAG_JSON" ]; then
-    echo "Warning: Could not fetch tag JSON, trying alternate URL format"
-    TAG_JSON=$(curl -sL -f "${DISCOURSE_URL}/tags/${TAG}.json" 2>/dev/null || echo "")
+# Try both Discourse tag routes. An unavailable feed is not an empty feed.
+if ! TAG_JSON=$(curl -fsSL "${DISCOURSE_URL}/tag/${TAG}.json"); then
+    TAG_JSON=$(curl -fsSL "${DISCOURSE_URL}/tags/${TAG}.json")
 fi
 
-# Check if we have valid JSON
-if [ -z "$TAG_JSON" ]; then
-    echo "Warning: Could not fetch tag data from Discourse. This may be expected in restricted environments."
-    echo "The workflow will succeed in production with proper network access."
-    exit 0
-fi
+# Community posts can push the minutes off page one. Discourse orders by
+# activity, so compare creation times across pages, even after finding a match.
+declare -A seen_pages=()
+LATEST_TOPIC=null
+while true; do
+    # Return null for a valid page without matches. Let jq errors stop the job.
+    LATEST_TOPIC=$(jq -cs --argjson previous "$LATEST_TOPIC" '
+        # jq fromdateiso8601 accepts whole UTC seconds only. Keep the
+        # fraction as a separate sort key and convert numeric offsets to UTC.
+        def created:
+            .created_at
+            | (capture("^(?<time>[0-9-]+T[0-9:]+)(?<fraction>\\.[0-9]+)?(?<zone>Z|[+-][0-9]{2}:[0-9]{2})$")
+               // error("Invalid meeting timestamp")) as $ts
+            | ($ts.zone | if . == "Z" then 0 else
+                (if startswith("-") then -1 else 1 end) *
+                ((.[1:3] | tonumber) * 3600 + (.[4:] | tonumber) * 60)
+              end) as $offset
+            | [(($ts.time + "Z" | fromdateiso8601) - $offset), ("0" + ($ts.fraction // "") | tonumber)];
 
-echo "Tag data fetched successfully"
+        def nonblank: type == "string" and test("\\S");
+        def valid_topic:
+            type == "object" and (.title | nonblank) and (.created_at | nonblank)
+            and (.slug | nonblank) and (.id | type == "number" and . > 0 and . == floor);
 
-# Extract the latest topic from the meetings tag
-# Using jq to parse JSON and get the first topic
-LATEST_TOPIC=$(echo "$TAG_JSON" | jq -r '.topic_list.topics[]? | @json' 2>/dev/null | head -1 || echo "")
+        def meeting_title:
+            "(january|february|march|april|may|june|july|august|september|october|november|december)" as $month
+            | test(
+                "^(\\[recap\\][[:space:]-]+)?meshery[[:space:]]+" +
+                "((development|dev)[[:space:]]+meet(ing)?|" +
+                "build[[:space:]]+(and|&)[[:space:]]+release([[:space:]]+(call[[:space:]]+meeting|meeting|call))?)" +
+                "([[:space:]]+minutes([[:space:][:punct:]]|$)|[[:space:]]*[|(:–—-]|[[:space:]]+(\($month)[[:space:]]+)?[0-9])";
+                "i"
+            );
 
-if [ -z "$LATEST_TOPIC" ] || [ "$LATEST_TOPIC" = "null" ]; then
-    echo "No topics found with the meetings tag"
+        if length != 1 or (.[0].topic_list.topics | type) != "array" then
+            error("Expected a Discourse topic_list.topics array")
+        elif any(.[0].topic_list.topics[]; valid_topic | not) then
+            error("Invalid Discourse topic record")
+        else
+            [($previous // empty), (.[0].topic_list.topics[] | select(.title | meeting_title))]
+            | max_by(created)
+        end
+    ' <<< "$TAG_JSON")
+
+    NEXT=$(jq -r '.topic_list.more_topics_url // empty' <<< "$TAG_JSON")
+    [[ -n "$NEXT" ]] || break
+    # Discourse returns a relative HTML path. Keep its query on the JSON route.
+    if [[ ! "$NEXT" =~ ^/tags?/$TAG(\.json)?\? ]] || [[ -n "${seen_pages[$NEXT]:-}" ]]; then
+        echo "Unexpected or repeated meetings page: $NEXT" >&2
+        exit 1
+    fi
+    seen_pages[$NEXT]=1
+    PAGE_PATH=${NEXT%%\?*}
+    TAG_JSON=$(curl -fsSL "${DISCOURSE_URL}${PAGE_PATH%.json}.json?${NEXT#*\?}")
+done
+
+if [[ "$LATEST_TOPIC" == null ]]; then
+    echo "No Meshery development or Build & Release meeting notes found in the meetings tag"
     exit 0
 fi
 
@@ -52,36 +95,16 @@ echo "Found meeting topic: $TOPIC_TITLE (ID: $TOPIC_ID)"
 
 # Fetch the full topic content
 TOPIC_URL="${DISCOURSE_URL}/t/${TOPIC_SLUG}/${TOPIC_ID}.json"
-TOPIC_DATA=$(curl -sL -f "$TOPIC_URL" 2>/dev/null || echo "")
+TOPIC_DATA=$(curl -fsSL "$TOPIC_URL")
 
-if [ -z "$TOPIC_DATA" ]; then
-    echo "Warning: Could not fetch topic data from $TOPIC_URL"
-    exit 0
-fi
-
-# Extract the first post (the main content)
-POST_CONTENT=$(echo "$TOPIC_DATA" | jq -r '.post_stream.posts[0].cooked' 2>/dev/null || echo "")
-
-if [ -z "$POST_CONTENT" ] || [ "$POST_CONTENT" = "null" ]; then
-    echo "Warning: Could not extract post content from topic"
-    exit 0
-fi
+POST_CONTENT=$(jq -er '.post_stream.posts[0].cooked | select(type == "string" and length > 0)' <<< "$TOPIC_DATA")
 
 # Create a markdown file for the meeting minutes
 # Use topic ID in filename to ensure uniqueness
 FILENAME="${ARCHIVE_DIR}/${TOPIC_DATE}-${TOPIC_ID}.md"
 
-# Check if this meeting minutes already exists with the same topic ID
-if [ -f "$FILENAME" ]; then
-    # Check if the source URL in the file matches the current topic
-    if grep -q "Source.*${TOPIC_ID}" "$FILENAME" 2>/dev/null; then
-        echo "Meeting minutes already exist and are up to date: $FILENAME"
-        exit 0
-    fi
-fi
-
-# Write the meeting minutes to file
-cat > "$FILENAME" << EOF
+# Render the current minutes so edits to the same topic are detected.
+MINUTES=$(cat << EOF
 # ${TOPIC_TITLE}
 
 **Date:** ${TOPIC_DATE}
@@ -91,6 +114,14 @@ cat > "$FILENAME" << EOF
 
 ${POST_CONTENT}
 EOF
+)
+
+if [ -f "$FILENAME" ] && cmp -s "$FILENAME" <(printf '%s\n' "$MINUTES"); then
+    echo "Meeting minutes already exist and are up to date: $FILENAME"
+    exit 0
+fi
+
+printf '%s\n' "$MINUTES" > "$FILENAME"
 
 echo "Meeting minutes saved to: $FILENAME"
 echo "Title: $TOPIC_TITLE"

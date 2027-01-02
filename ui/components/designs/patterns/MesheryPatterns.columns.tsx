@@ -1,5 +1,12 @@
 import React from 'react';
-import { Box, crimson, InfoOutlinedIcon, AccountTreeIcon, EditIcon } from '@sistent/sistent';
+import {
+  Box,
+  crimson,
+  InfoOutlinedIcon,
+  AccountTreeIcon,
+  EditIcon,
+  DeleteIcon,
+} from '@sistent/sistent';
 import { Keys } from '@meshery/schemas/permissions';
 import Moment from 'react-moment';
 import { GetApp as GetAppIcon } from '@/assets/icons';
@@ -10,7 +17,6 @@ import CloneIcon from '../../../public/static/img/CloneIcon';
 import { DefaultTableCell, SortableTableCell } from '../../connections/common';
 import CheckIcon from '@/assets/icons/CheckIcon';
 import DryRunIcon from '@/assets/icons/DryRunIcon';
-import PatternConfigureIcon from '@/assets/icons/PatternConfigure';
 import ActionPopover from './ActionPopover';
 import CustomToolbarSelect from './CustomToolbarSelect';
 import { VISIBILITY } from '../../../utils/Enum';
@@ -18,18 +24,13 @@ import { genericClickHandler } from './MesheryPatterns.constants';
 
 /**
  * Builds the per-row action items list for the Designs table.
- * Extracted from the original Actions-column customBodyRender so the
- * entry-point file stays under the line-budget. Behavior is identical:
- * the same set of actions are returned in the same order, and each item's
- * onClick / disabled / condition values are wired to the same handlers.
  */
 export function buildPatternActions({
   rowData,
   visibility,
-  patterns,
-  tableMeta,
   handlers,
   permissions,
+  arePatternsReadOnly = false,
 }) {
   const {
     handleOpenInConfigurator,
@@ -43,6 +44,7 @@ export function buildPatternActions({
     handleUnpublishModal,
     handleEvaluateRelationship,
     userCanEdit,
+    handleDelete,
   } = handlers;
 
   return [
@@ -67,17 +69,6 @@ export function buildPatternActions({
       disabled: !permissions.cloneDesign,
       permissionKey: Keys.CatalogManagementCloneDesign,
       condition: visibility === VISIBILITY.PUBLISHED,
-    },
-    {
-      label: 'Edit',
-      icon: <PatternConfigureIcon />,
-      onClick: (e) => {
-        e.stopPropagation();
-        handleOpenInConfigurator(patterns[tableMeta.rowIndex].id);
-      },
-      disabled: !permissions.editDesign,
-      permissionKey: Keys.CatalogManagementEditDesign,
-      condition: visibility !== VISIBILITY.PUBLISHED,
     },
     {
       label: 'Validate Design',
@@ -163,6 +154,17 @@ export function buildPatternActions({
       permissionKey: Keys.CatalogManagementUnpublishDesign,
       condition: visibility === VISIBILITY.PUBLISHED,
     },
+    {
+      label: 'Delete',
+      icon: <DeleteIcon fill={crimson[40]} data-cy="delete-button" />,
+      onClick: (e) => {
+        e.stopPropagation();
+        handleDelete?.(rowData);
+      },
+      disabled: !permissions.deleteDesign,
+      permissionKey: Keys.CatalogManagementDeleteADesign,
+      condition: !arePatternsReadOnly,
+    },
   ].filter((action) => action.condition === undefined || action.condition);
 }
 
@@ -186,7 +188,12 @@ export const PATTERN_COL_VIEWS = [
  * we therefore rebuild the columns inside the parent component on each
  * render (matching the original behavior).
  */
-export function buildPatternColumns({ patterns, handlers, permissions }) {
+export function buildPatternColumns({
+  patterns,
+  handlers,
+  permissions,
+  arePatternsReadOnly = false,
+}) {
   return [
     {
       name: 'name',
@@ -279,10 +286,9 @@ export function buildPatternColumns({ patterns, handlers, permissions }) {
           const actions = buildPatternActions({
             rowData,
             visibility,
-            patterns,
-            tableMeta,
             handlers,
             permissions,
+            arePatternsReadOnly,
           });
 
           return (

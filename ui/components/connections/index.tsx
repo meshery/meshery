@@ -29,16 +29,24 @@ import { useRouter } from 'next/router';
  * - Keep the component's responsibilities focused on connection management. Avoid adding unrelated functionality and state.
  */
 
+/**
+ * Renders the Connections and MeshSync management views with RBAC gating and
+ * deferred schema loading.
+ */
 function ConnectionManagementPage(props) {
+  const hasViewConnections = useHasPermission(Keys.WorkspaceManagementViewConnections);
   const [createConnectionModal, setCreateConnectionModal] = useState({
     open: false,
   });
 
-  const { data: schemaResponse } = useGetSchemaQuery({
-    schemaName: 'helmRepo',
-  });
+  const { data: schemaResponse } = useGetSchemaQuery(
+    {
+      schemaName: 'helmRepo',
+    },
+    { skip: !hasViewConnections },
+  );
 
-  const createConnection = schemaResponse ?? {};
+  const createConnection = (hasViewConnections ? schemaResponse : undefined) ?? {};
 
   const handleCreateConnectionModalOpen = () => {
     setCreateConnectionModal({ open: true });
@@ -48,17 +56,24 @@ function ConnectionManagementPage(props) {
     setCreateConnectionModal({ open: false });
   };
 
+  useEffect(() => {
+    if (!hasViewConnections) {
+      setCreateConnectionModal((prev) => (prev.open ? { open: false } : prev));
+    }
+  }, [hasViewConnections]);
+
   const handleCreateConnectionSubmit = () => {};
 
   return (
     <>
       <Connections
+        hasViewConnections={hasViewConnections}
         createConnectionModal={createConnectionModal}
         onOpenCreateConnectionModal={handleCreateConnectionModalOpen}
         onCloseCreateConnectionModal={handleCreateConnectionModalClose}
         {...props}
       />
-      {createConnectionModal.open && (
+      {hasViewConnections && createConnectionModal.open && (
         <Modal
           open={true}
           schema={createConnection.rjsfSchema}
@@ -72,12 +87,12 @@ function ConnectionManagementPage(props) {
     </>
   );
 }
-function Connections() {
-  const hasViewConnections = useHasPermission(Keys.WorkspaceManagementViewConnections);
+function Connections({ hasViewConnections }) {
   const theme = useTheme();
   const router = useRouter();
   const { query, pathname, push, isReady, replace } = router;
-  const { openCreateConnection } = useConnectionWizardModal();
+  const { openCreateConnection, closeCreateConnection } = useConnectionWizardModal();
+  const prevHasViewConnectionsRef = useRef(hasViewConnections);
   const tabParam = typeof query.tab === 'string' ? query.tab.toLowerCase() : undefined;
   const connectionId = typeof query.connectionId === 'string' ? query.connectionId : undefined;
 
@@ -94,37 +109,49 @@ function Connections() {
         ? kindParam[0]
         : null;
 
+  // Next.js's pages-router `router.query`, `router.push`, and `router.replace`
+  // get fresh references on each render, which previously cascaded into a new
+  // `updateUrlWithConnectionId` every commit (triggering ConnectionTable's
+  // `options` memo and in-table useEffect into React error #185) and could
+  // re-trigger the deep-link `useEffect` before `replace` settles. Mirror the
+  // router state into a ref so the deep-link effect and callbacks below stay
+  // stable across router reference churn.
+  //
+  // Assigning ref.current during render (rather than in a useEffect) is the
+  // documented "latest value" pattern. Effects run child-first in the commit
+  // phase, so deferring the sync to a parent useEffect would leave child
+  // effects reading a stale `query`/`push`/`replace` on the same commit they
+  // fire - and ConnectionTable's expansion-sync effect calls `updateUrlParams`
+  // through this ref. Writing in render keeps the ref in lockstep with the
+  // values React just rendered with, before any child effect can read it.
+  const routerStateRef = useRef({ query, pathname, push, replace });
+  routerStateRef.current = { query, pathname, push, replace };
+
   useEffect(() => {
-    if (!isReady || !isCreateConnectionQuery(createFlag)) {
+    if (!hasViewConnections || !isReady || !isCreateConnectionQuery(createFlag)) {
       return;
     }
     openCreateConnection({
       kind: kindFromQuery,
       skipKindSelection: Boolean(kindFromQuery),
     });
-    const nextQuery = { ...query };
+    const {
+      query: currentQuery,
+      pathname: currentPathname,
+      replace: currentReplace,
+    } = routerStateRef.current;
+    const nextQuery = { ...currentQuery };
     delete nextQuery[CREATE_CONNECTION_QUERY.create];
     delete nextQuery[CREATE_CONNECTION_QUERY.kind];
-    replace({ pathname, query: nextQuery }, undefined, { shallow: true });
-  }, [isReady, createFlag, kindFromQuery, openCreateConnection]);
+    currentReplace({ pathname: currentPathname, query: nextQuery }, undefined, { shallow: true });
+  }, [hasViewConnections, isReady, createFlag, kindFromQuery, openCreateConnection]);
 
-  // Next.js's pages-router `router.query` and `router.push` get fresh
-  // references on each render, which previously cascaded into a new
-  // `updateUrlWithConnectionId` every commit. That prop is a dep of
-  // ConnectionTable's `options` memo and of an in-table useEffect, so the
-  // unstable reference forced both to invalidate every render, contributing
-  // to the connections-page update-depth loop (React error #185). Mirror the
-  // router state into refs so the callbacks below stay referentially stable.
-  //
-  // Assigning ref.current during render (rather than in a useEffect) is the
-  // documented "latest value" pattern. Effects run child-first in the commit
-  // phase, so deferring the sync to a parent useEffect would leave child
-  // effects reading a stale `query`/`push` on the same commit they fire — and
-  // ConnectionTable's expansion-sync effect does call `updateUrlParams`
-  // through this ref. Writing in render keeps the ref in lockstep with the
-  // values React just rendered with, before any child effect can read it.
-  const routerStateRef = useRef({ query, pathname, push });
-  routerStateRef.current = { query, pathname, push };
+  useEffect(() => {
+    if (prevHasViewConnectionsRef.current && !hasViewConnections) {
+      closeCreateConnection();
+    }
+    prevHasViewConnectionsRef.current = hasViewConnections;
+  }, [hasViewConnections, closeCreateConnection]);
 
   const updateUrlParams = useCallback((params) => {
     const {

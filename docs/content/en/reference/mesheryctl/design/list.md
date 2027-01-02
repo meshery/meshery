@@ -15,6 +15,7 @@ List designs
 ## Synopsis
 
 Display list of all available designs.
+With --catalog, list the designs published to the catalog instead.
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -51,7 +52,7 @@ Display a list of all available designs with specified page number (10 designs p
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design list --page [pange-number]
+mesheryctl design list --page [page-number]
 
 </div>
 </div>
@@ -77,10 +78,21 @@ mesheryctl design list --count
 </div>
 </pre> 
 
+Display the designs published to the catalog
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design list --catalog
+
+</div>
+</div>
+</pre> 
+
 ## Options
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+      --catalog        (optional) List the designs published to the catalog instead of your own
   -c, --count          (optional) Display count only
   -h, --help           help for list
   -p, --page int       (optional) List next set of designs with --page (default 1)
@@ -94,7 +106,7 @@ mesheryctl design list --count
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -t, --token string    Path to token file default from current context
 
 </div>
@@ -107,4 +119,4 @@ Usage of mesheryctl design list
 
 ## See Also
 
-Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#preserving-manually-added-documentation" >}}) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

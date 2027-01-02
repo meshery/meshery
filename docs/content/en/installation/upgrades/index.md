@@ -67,7 +67,7 @@ Various components of Meshery will need to be upgraded as new releases become av
 
 <p style="text-align:center">
 <a href="./images/upgrading-meshery.svg">
-    <img src="./images/upgrading-meshery.svg" style="margin: 1rem;" />
+    <img src="./images/upgrading-meshery.svg" alt="Meshery Server, Adapters, UI, and CLI architectural components" style="margin: 1rem;" />
 </a><br /><i><small>Figure: Meshery components</small></i>
 </p>
 
@@ -114,7 +114,7 @@ Docker Deployment: Watchtower updates this component in accordance with the user
         <ul> 
             <li><code>system start</code> on Docker downloads <code>meshery.yaml</code> again for your context's version, rewrites its services from your context, and pulls newer container images. Pass <code>--skip-update</code> to skip the image pull.</li>
             <li><code>system restart</code> on Docker also pulls newer container images, unless you pass <code>--skip-update</code>. On Kubernetes, it reapplies the Helm charts, and <code>--skip-update</code> has no effect.</li>
-            <li><code>system update</code> pulls new Meshery container images on Docker. On Kubernetes, it applies the latest Meshery Helm chart, unless you pass <code>--skip-reset</code>. If Meshery is not running, <code>system update</code> then starts it, which applies the charts even with <code>--skip-reset</code>. It does not update <code>mesheryctl</code> itself.</li>
+            <li>On Docker, <code>system update</code> downloads <code>meshery.yaml</code> again, writes the services of your context into it, and pulls the new container images. Changes you made to that file by hand are replaced. Pass <code>--skip-reset</code> to keep the existing file and only update its image tags. On Kubernetes, it applies the latest Meshery Helm chart, unless you pass <code>--skip-reset</code>. If Meshery is not running, <code>system update</code> then starts it, which applies the charts even with <code>--skip-reset</code>. It does not update <code>mesheryctl</code> itself.</li>
             <li><code>system reset</code> replaces the current context with the default context, keeping only its platform (the version becomes <code>latest</code>). It then downloads a fresh <code>meshery.yaml</code> and the Meshery Operator manifests on Docker, or the Meshery Server and Operator manifests on Kubernetes.</li>
             <li><code>system context</code> manages <code>config.yaml</code>, which determines the contents of <code>meshery.yaml</code>.</li>
             <li><code>mesheryctl</code> should generally check for the latest release and inform the user.</li>
@@ -160,7 +160,10 @@ helm upgrade meshery meshery/meshery --namespace meshery \
 
 Keep your copy of
 [`values-upgrade.yaml`](https://github.com/meshery/meshery/blob/master/install/kubernetes/helm/meshery/values-upgrade.yaml)
-version-controlled alongside your own values.
+version-controlled alongside your own values. Pass your own values file too, or add
+`--reuse-values`. Otherwise Helm resets your other settings to the chart defaults,
+which turns off [`persistence`]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}})
+if you enabled it.
 
 ### Managed-cluster components upgrade themselves
 
@@ -252,7 +255,7 @@ custom resource of those types - is an explicit, manual step:
 
 You can toggle operator deployment per cluster in Meshery UI under
 **Settings**, or avoid deploying the operator entirely by choosing MeshSync's
-[embedded mode]({{< ref "concepts/architecture/meshsync.md#meshsync-deployment-mode" >}})
+[embedded mode]({{< ref "concepts/architecture/meshsync.md#embedded-mode-default" >}})
 for the connection. See
 [Meshery Operator]({{< ref "concepts/architecture/operator/index.md" >}}) for
 the architecture.
@@ -284,17 +287,118 @@ kubectl -n meshery get brokers,meshsyncs
 kubectl -n meshery get statefulset/meshery-nats deployment/meshery-meshsync
 ```
 
-In Meshery UI, confirm the cluster connection shows the Operator, MeshSync,
-and Broker as connected under **Settings → Environment**.
+In Meshery UI, open **Lifecycle → Connections**, check that the Kubernetes
+connection's **Status** column is **Connected**, and expand its row. In
+**operator mode**, confirm **Operator State** shows **Deployed**,
+**MeshSync State** shows **Connected**, and **Broker State** shows
+**Connected**. In **embedded mode** (the default), those three fields are hidden when the mode
+is recorded on the connection (confirm **Deployment Mode** shows **Embedded**);
+if unset on an older connection, they remain visible and **Deployment Mode**
+shows **N/a**. Because controller attachment is asynchronous in both modes,
+verify a recent cluster change appears in MeshSync (for example via an
+authenticated `GET /api/system/meshsync/resources` request with `pageSize=all`
+and a URL-encoded `clusterIds=["<kubernetesServerId>"]` query parameter,
+checking `resourceVersion` or a newly created object since cached rows carry no
+sync timestamp). The `kubernetesServerId` is not the connection ID. Read it from
+an authenticated `GET /api/system/kubernetes/contexts` request. That list is
+paginated: `page` starts at `0` and `pagesize` (all lowercase) defaults to `10`
+on the local provider and, unlike `pageSize` above, does not accept `all`. If
+your context isn't listed, raise `pagesize` or filter by context name with
+`search`. If `kubernetesServerId` is missing (for example, the cluster was
+unreachable when first added) or out of date, use the UID of the cluster's
+`kube-system` namespace, which is the same value. Set `--context` to the kubectl
+context for that connection's cluster:
+
+```bash
+kubectl --context <context-name> get namespace kube-system -o jsonpath='{.metadata.uid}{"\n"}'
+```
+
+If startup fails, check the **Notification Center** for events (the
+**Diagnostics** section only covers operator mode).
 
 ## Rolling back
 
+If you're on revision 3 and you want to get back to 1, keep that number
+handy. You'll need it twice. Without it `helm rollback` would take you
+back to 2.
+
 ```bash
-helm rollback meshery --namespace meshery    # Kubernetes deployments
+helm history meshery -n meshery
+revision=1
+helm get manifest meshery -n meshery --revision "$revision"
 ```
 
-Rolling back the Server is low-risk for data: durable state lives with your
-Remote Provider, and the local database is a rebuildable cache. Two notes:
+Did you install Istio in between? Say you've since used Meshery to deploy
+a VirtualService. Can you find `networking.istio.io` in the Server's
+ClusterRole in revision 1? If you can't, have a look at the other rules.
+You may well have the old one with `*` for all three of `apiGroups`,
+`resources` and `verbs`. That'll let you delete the VirtualService too.
+
+Otherwise you can give the Server permission to delete it ahead of time
+with a Role and a RoleBinding in the same namespace. If you've already
+rolled back and you're getting a 403, you can still do a `helm upgrade` to
+the very version you just rolled back to.
+
+If you enabled
+[`persistence`]({{< ref "installation/kubernetes/helm.md#keeping-the-database-in-a-persistent-volume" >}}),
+account for connection deletion records **before** you roll back. The PVC is
+kept across the rollback, so the older Server opens a database that a newer
+version has written to, and `helm rollback` starts that older Server as part
+of the rollback. Deleting a connection keeps a deletion record (status
+`deleted`, with `deleted_at` set for API deletions) so that rediscovery does
+not recreate it, and current Server builds hide that record from listings,
+the status summary and operational lookups. An older build reading the same
+database may not apply those filters, so it can list the deleted connection
+again even though its environment mappings and linked Kubernetes context are
+already gone.
+
+Capture the deletion records first, while the current Server is still
+running. A graceful shutdown drops the `connections` table altogether, so
+after a clean stop there is nothing left to query — the records only survive
+in a database copied or backed up while the Server was running, or after an
+ungraceful stop. Query the `connections` table in `mesherydb.sql` on the
+volume, or in a consistent backup of it (the file sits at the root of the
+volume, which the Server pod mounts at `/home/appuser/.meshery/config`
+unless `env.USER_DATA_FOLDER` is set), and keep the list it returns. The
+database runs in WAL mode, so query the live file in place or take the
+backup with SQLite's `.backup` command; copying only `mesherydb.sql` while
+the Server runs can miss deletion records still in `mesherydb.sql-wal`:
+
+```bash
+sqlite3 mesherydb.sql "SELECT id, name, status, deleted_at FROM connections WHERE deleted_at IS NOT NULL OR status = 'deleted';"
+```
+
+Then stop the Server, so nothing serves traffic until the rollback is done,
+and wait for its pod to go away. Substitute your Deployment's name if you
+set `nameOverride` (`kubectl get deployments --namespace meshery` lists it):
+
+```bash
+kubectl scale deployment/meshery --namespace meshery --replicas=0
+kubectl rollout status deployment/meshery --namespace meshery --timeout=120s
+```
+
+Only then roll back — or straight away, if `persistence` is not enabled.
+The rollback reapplies the older release's manifest, which starts the
+Server again:
+
+```bash
+helm rollback meshery "$revision" -n meshery
+```
+
+After the rollback, check the connections you captured: if the older Server
+lists or rediscovers any of them, delete them again, and repeat that check
+after rediscovery runs, since an older build does not keep a deletion
+record to suppress it. Restoring a pre-upgrade backup needs the same care:
+it discards deletion decisions made after the backup was taken, so reapply
+the captured list after restoring. Do not simply delete the deletion-record
+rows from the database — that removes the records that suppress
+rediscovery, so the connections come back.
+
+Rolling back the Server is otherwise low-risk for data: durable state lives
+with your Remote Provider, and the local database is a rebuildable cache.
+With `persistence` enabled the older Server opens a database that a newer
+version has written to, which may not work, so back up the volume before
+you upgrade. Two more notes:
 
 - The Operator follows the Server: after a rollback, the Server re-applies the
   operator chart it resolves for the rolled-back release. Rolling back far
