@@ -35,6 +35,10 @@ type Finding struct {
 	Path         []string `json:"path,omitempty"`
 	BlastRadius  int      `json:"blastRadius"`
 	Remediation  string   `json:"remediation"`
+	// TargetID is the UUID of the component the finding is about. Consumers
+	// deduplicating findings across evaluations must key on it instead of the
+	// display label in Path, which can collide for same-named components.
+	TargetID string `json:"-"`
 }
 
 // Report holds all findings produced for one Design.
@@ -45,7 +49,7 @@ type Report struct {
 }
 
 // Analyze evaluates d for pre-deploy security risks (SEC-RBAC-001, SEC-NET-001,
-// SEC-SECRET-001) in deterministic order. Annotation-only components and
+// SEC-SECRET-001, SEC-POD-001) in deterministic order. Annotation-only components and
 // relationships are skipped, and so are components with status ignored, because
 // deploy leaves them out.
 func Analyze(d design.PatternFile) Report {
@@ -72,6 +76,7 @@ func Analyze(d design.PatternFile) Report {
 
 	findings = append(findings, findNetworkFindings(comps)...)
 	findings = append(findings, findSecretFindings(comps)...)
+	findings = append(findings, findPodPrivilegeFindings(comps)...)
 
 	sort.SliceStable(findings, func(i, j int) bool {
 		if findings[i].Severity != findings[j].Severity {
@@ -183,6 +188,7 @@ func buildRBACFinding(role *component.ComponentDefinition, reason string, comps 
 		Path:         bestPath,
 		BlastRadius:  blast,
 		Remediation:  "Replace wildcard '*' verbs, resources, apiGroups, or nonResourceURLs with the minimum explicit set required.",
+		TargetID:     roleID,
 	}
 }
 

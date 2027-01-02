@@ -969,7 +969,8 @@ func inDifferentNamespaces(a, b *component.ComponentDefinition, design *pattern.
 
 // namespacesAllowRelationship reports whether a namespace-scoped pair may be
 // identified. Kubernetes pairs keep the existing rule that only two explicit,
-// differing namespaces are rejected. A cert-manager Issuer names a resource in
+// differing namespaces are rejected, and a cluster-scoped component's stray
+// metadata.namespace is ignored. A cert-manager Issuer names a resource in
 // the Ingress namespace, so both namespaces must be present and equal.
 func namespacesAllowRelationship(
 	relDef *relationship.RelationshipDefinition,
@@ -984,7 +985,7 @@ func namespacesAllowRelationship(
 		nsTo := componentNamespace(compTo, design)
 		return nsFrom != "" && nsFrom == nsTo
 	}
-	return !inDifferentNamespaces(compFrom, compTo, design)
+	return !pairInDifferentNamespaces(compFrom, compTo, design)
 }
 
 // namespaceScoped reports whether a selector pair links components only within

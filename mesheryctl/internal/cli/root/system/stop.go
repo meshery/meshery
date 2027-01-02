@@ -140,6 +140,11 @@ func stopContext(ctx context.Context) error {
 		return err
 	}
 
+	// An unsupported platform would otherwise be reported as "not running".
+	if err := validatePlatform(currCtx.GetPlatform()); err != nil {
+		return err
+	}
+
 	ok, err := utils.AreMesheryComponentsRunning(currCtx.GetPlatform())
 	if err != nil {
 		return err

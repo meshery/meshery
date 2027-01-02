@@ -5,6 +5,7 @@ import fetchControlPlanes from '@/graphql/queries/ControlPlanesQuery';
 import { getK8sClusterIdsFromCtxId } from '../../utils/multi-ctx';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
+import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 import { buildPerformanceRunUrl, generateTestName, generateUUID } from './helper';
 
 import { Keys } from '@meshery/schemas/permissions';
@@ -286,9 +287,8 @@ const MesheryPerformanceComponent_ = (props) => {
         console.error(err);
         updateProgress({ showProgress: false });
         notify({
-          message: 'Failed to create performance profile',
+          message: formatApiErrorWithContext(err, 'Failed to create performance profile'),
           event_type: EVENT_TYPES.ERROR,
-          details: err.toString(),
         });
       });
   };

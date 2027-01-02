@@ -119,8 +119,10 @@ vi.mock('./shared/Modal/Modal', () => ({
     );
   },
 }));
+const { promptShow } = vi.hoisted(() => ({ promptShow: vi.fn(async () => 'DELETE') }));
 vi.mock('./general/PromptComponent', () => ({
-  default: React.forwardRef(function PromptStub() {
+  default: React.forwardRef(function PromptStub(_props, ref) {
+    React.useImperativeHandle(ref, () => ({ show: promptShow }));
     return null;
   }),
 }));
@@ -240,6 +242,43 @@ describe('MesheryCredentialComponent pagination', () => {
     });
   });
 
+  it('edits the credential on the current page after paging forward', async () => {
+    renderPage();
+    expect(await screen.findByText('cred-01')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /next page/i }));
+    expect(await screen.findByText('cred-11')).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+
+    const formData = JSON.parse(
+      screen.getByTestId('credential-modal').getAttribute('data-form-data') || '{}',
+    );
+    expect(formData.name).toBe('cred-11');
+  });
+
+  it('deletes the credential on the current page after paging forward', async () => {
+    renderPage();
+    expect(await screen.findByText('cred-01')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /next page/i }));
+    expect(await screen.findByText('cred-11')).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: /delete/i })[0]);
+
+    await waitFor(() => expect(promptShow).toHaveBeenCalledTimes(1));
+    expect(promptShow.mock.calls[0][0].subtitle).toContain('"cred-11"');
+    await waitFor(() => {
+      const deletes = fetchMock.mock.calls
+        .map(([req]) => req as Request)
+        .filter((req) => req.method === 'DELETE')
+        .map((req) => req.url);
+      expect(deletes).toHaveLength(1);
+      expect(deletes[0]).toContain('00000000-0000-0000-0000-000000000011');
+      expect(deletes[0]).not.toContain('00000000-0000-0000-0000-000000000001');
+    });
+  });
+
   it('offers no page size above the 25 the endpoint serves', async () => {
     renderPage();
     expect(await screen.findByText('cred-01')).toBeInTheDocument();
@@ -315,6 +354,22 @@ describe('MesheryCredentialComponent dates', () => {
     renderPage();
 
     const row = (await screen.findByText('cred-dated')).closest('tr') as HTMLElement;
+    expect(within(row).getByText('a year ago')).toBeInTheDocument();
+    expect(within(row).getByText('3 days ago')).toBeInTheDocument();
+  });
+
+  it('keeps the dates readable on the next page', async () => {
+    storedCredentials = seedCredentials().map((credential) => ({
+      ...credential,
+      createdAt: '2025-11-13T12:00:00Z',
+      updatedAt: '2026-11-10T12:00:00Z',
+    }));
+    renderPage();
+    expect(await screen.findByText('cred-01')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /next page/i }));
+
+    const row = (await screen.findByText('cred-11')).closest('tr') as HTMLElement;
     expect(within(row).getByText('a year ago')).toBeInTheDocument();
     expect(within(row).getByText('3 days ago')).toBeInTheDocument();
   });

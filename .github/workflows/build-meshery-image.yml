@@ -50,6 +50,10 @@ jobs:
       
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          # The runner is discarded after this job, and removing the builder
+          # takes several minutes.
+          cleanup: false
 
       - uses: docker/build-push-action@v5
         with:

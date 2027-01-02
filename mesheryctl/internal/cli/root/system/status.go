@@ -15,7 +15,6 @@
 package system
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -109,6 +108,10 @@ mesheryctl system status --verbose
 		}
 
 		currPlatform := currCtx.GetPlatform()
+		// An unsupported platform would otherwise be reported as "not running".
+		if err := validatePlatform(currPlatform); err != nil {
+			return err
+		}
 
 		ok, err := utils.AreMesheryComponentsRunning(currPlatform)
 		if err != nil {
@@ -132,7 +135,7 @@ mesheryctl system status --verbose
 				return errors.Wrap(err, utils.SystemError("failed to create compose client"))
 			}
 
-			outputString, err := composeClient.GetPsOutput(context.Background(), utils.DockerComposeFile)
+			outputString, err := composeClient.GetPsOutput(cmd.Context(), utils.DockerComposeFile)
 			if err != nil {
 				return errors.Wrap(err, utils.SystemError("failed to get Meshery status"))
 			}

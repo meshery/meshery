@@ -26,6 +26,7 @@ import {
 } from 'lib/console/errors';
 import ProviderStoreWrapper from '@/store/ProviderStoreWrapper';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
+import { RESET_TERMINAL } from './terminal-reset';
 import { useXTerm } from './useXTerm';
 import { useConsoleContainer, type ConsoleContainerProps } from './useConsoleContainer';
 import { getLogContainers, useConsoleCapabilities } from './useConsoleCapabilities';
@@ -47,9 +48,6 @@ export interface LogConsoleProps extends ConsoleContainerProps {
 
 /** Tail depths offered in the toolbar. */
 const TAIL_OPTIONS = [100, 500, 1000, 5000];
-
-// RIS (ESC c) resets the terminal, including scrollback and the cursor line.
-const RESET_TERMINAL = Uint8Array.of(0x1b, 0x63);
 
 /**
  * A log tail for the target container.

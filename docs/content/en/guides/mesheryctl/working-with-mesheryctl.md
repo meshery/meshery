@@ -92,6 +92,10 @@ The `endpoint` is the URL where `mesheryctl` reaches Meshery Server and where it
 - **Docker:** `mesheryctl system start` publishes Meshery on the port in the context's endpoint, for example `http://localhost:9081`.
 - **Kubernetes:** `mesheryctl system dashboard` looks up the Meshery service through the Kubernetes API and writes the address it finds back to the context's endpoint.
 
+`mesheryctl` warns on stderr before sending a request over plaintext `http://` to a non-loopback host, including when a redirect changes the request to a non-loopback `http://` target. The request body and auth cookies would be readable on the network. Loopback endpoints such as `http://localhost:9081` stay silent for local development; use `https://` for remote endpoints.
+
+`mesheryctl` also refuses redirects from an `https://` endpoint to `http://` so credentials and request bodies are not downgraded to plaintext. If a command reports that a redirect downgrade was refused, point the context at the final Meshery Server URL; check it with `mesheryctl system context view`.
+
 ### Can I get an API token using mesheryctl?
 
 Yes. Run `mesheryctl system login`. See [Authenticating Meshery via CLI]({{< ref "guides/mesheryctl/authenticate-with-meshery-via-cli/index.md" >}}).

@@ -117,12 +117,14 @@ govulncheck ./...                                  # e.g. the root module
 
 **Error codes** (the `MeshKit Error Codes Utility` workflow) - CI builds the MeshKit `errorutil` and regenerates the error export; if your change adds or edits an error, regenerate and commit it. See [Contributing to Error Handling]({{< ref "project/contributing/contributing-error.md" >}}) for the full workflow.
 
-**Docs links** - the `Build Docs Preview` workflow lists broken internal links in its job summary without failing. To run the same check:
+**Docs links** - the `Build Docs Preview` workflow fails when the site has broken internal links and lists them in its job summary. The build artifact is still uploaded, but the preview is not deployed until the links are fixed. To run the same check:
 
 ```bash
 # from the docs/ directory
 make check-links
 ```
+
+External links are checked once a week by the `Docs External Links` workflow, which never fails. It keeps one open `area/docs` issue, "Broken external links on docs.meshery.io", with the latest list, and closes it when none are left, so broken links are triaged like any other docs issue. Maintainers can also start it from the Actions tab.
 
 **Docs site** (the docs build and preview workflows).
 
