@@ -6,7 +6,8 @@
 #
 # The year comes from the meeting date. A new year folder is created
 # automatically when the meeting falls in a new year.
-# The new file is committed directly to master (no PR).
+# Each meeting has its own pull request so pending weeks stay independent.
+# Auto-merge is enabled so each PR enters the merge queue once a maintainer approves it.
 
 name: Create Newcomers Meeting Directory
 
@@ -24,6 +25,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 # Never run two copies at the same time
 concurrency:
@@ -75,36 +77,43 @@ jobs:
           mkdir -p "$dir"
           echo "Mark your attendance by committing your markdown files with names." > "$dir/index.md"
 
-          # Pass the details to the commit step
+          # Pass the details to the pull request step
           echo "file=$dir/index.md" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
       # Runs only if a new folder was created above
-      - name: Commit to master
+      - name: Open or update the meeting pull request
+        id: create-pull-request
         if: steps.create.outputs.file != ''
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
+          base: master
+          branch: newcomers/${{ steps.create.outputs.name }}
+          delete-branch: true
+          add-paths: ${{ steps.create.outputs.file }}
+          author: Meeting Minutes Bot <meetings@meshery.io>
+          committer: Meeting Minutes Bot <meetings@meshery.io>
+          signoff: true
+          commit-message: "Add newcomers meeting directory: ${{ steps.create.outputs.name }}"
+          title: "[Docs] Add newcomers meeting directory for ${{ steps.create.outputs.name }}"
+          body: |
+            Adds `${{ steps.create.outputs.file }}` for newcomers to record their attendance.
+
+            This pull request requires maintainer approval before entering the merge queue (the community manager token cannot approve its own pull request). Auto-merge is enabled and will enqueue this pull request once required approvals and checks pass.
+
+            Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Enable auto-merge
+        id: enable-auto-merge
+        if: steps.create-pull-request.outputs.pull-request-number != ''
         env:
-          FILE: ${{ steps.create.outputs.file }}
-          NAME: ${{ steps.create.outputs.name }}
+          GH_TOKEN: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
+          PR_URL: ${{ steps.create-pull-request.outputs.pull-request-url }}
         run: |
           set -euo pipefail
-
-          git config user.name "Meeting Minutes Bot"
-          git config user.email "meetings@meshery.io"
-
-          git add "$FILE"
-          git commit --signoff -m "Add newcomers meeting directory: $NAME"
-
-          # If master moved since checkout, rebase on top of it and try again
-          for attempt in 1 2 3; do
-            git pull --rebase origin master
-            if git push origin HEAD:master; then
-              echo "Pushed to master."
-              exit 0
-            fi
-            echo "Push failed (attempt $attempt of 3). Retrying..."
-            sleep 5
-          done
-
-          echo "::error::Could not push after 3 attempts. Please re-run the workflow."
-          exit 1
-          
+          if [ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
+            echo "Auto-merge is already enabled for $PR_URL"
+          else
+            gh pr merge --auto --merge "$PR_URL"
+          fi
