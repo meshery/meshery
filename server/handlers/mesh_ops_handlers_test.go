@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 	"testing"
 
 	"github.com/meshery/meshery/server/helpers"
@@ -284,9 +285,10 @@ func TestMeshAdapterConfigHandlerDeleteUpdatesTrackerAfterPersistence(t *testing
 
 type testMeshServiceServer struct {
 	meshes.UnimplementedMeshServiceServer
-	name    string
-	version string
-	gitSha  string
+	name          string
+	version       string
+	gitSha        string
+	applyRequests chan<- *meshes.ApplyRuleRequest
 }
 
 func (s *testMeshServiceServer) MeshName(context.Context, *meshes.MeshNameRequest) (*meshes.MeshNameResponse, error) {
@@ -309,7 +311,22 @@ func (s *testMeshServiceServer) ComponentInfo(context.Context, *meshes.Component
 	}, nil
 }
 
+func (s *testMeshServiceServer) ApplyOperation(_ context.Context, req *meshes.ApplyRuleRequest) (*meshes.ApplyRuleResponse, error) {
+	if s.applyRequests != nil {
+		s.applyRequests <- req
+	}
+	return &meshes.ApplyRuleResponse{OperationId: req.GetOperationId()}, nil
+}
+
+func (s *testMeshServiceServer) StreamEvents(*meshes.EventsRequest, grpc.ServerStreamingServer[meshes.EventsResponse]) error {
+	return nil
+}
+
 func startTestMeshAdapterServer(t *testing.T, name, version, gitSha string) string {
+	return startTestMeshAdapterServerWithApply(t, name, version, gitSha, nil)
+}
+
+func startTestMeshAdapterServerWithApply(t *testing.T, name, version, gitSha string, applyRequests chan<- *meshes.ApplyRuleRequest) string {
 	t.Helper()
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -317,9 +334,10 @@ func startTestMeshAdapterServer(t *testing.T, name, version, gitSha string) stri
 	}
 	srv := grpc.NewServer()
 	meshes.RegisterMeshServiceServer(srv, &testMeshServiceServer{
-		name:    name,
-		version: version,
-		gitSha:  gitSha,
+		name:          name,
+		version:       version,
+		gitSha:        gitSha,
+		applyRequests: applyRequests,
 	})
 	go func() {
 		_ = srv.Serve(lis)
@@ -812,6 +830,54 @@ func TestParseDeleteOp(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("parseDeleteOp(%q) = %v, want %v", tt.value, got, tt.want)
 		}
+	}
+}
+
+func TestMeshOpsHandlerPassesDeleteOpToAdapter(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		deleteOp  string
+		wantDelete bool
+	}{
+		{name: "omitted", wantDelete: false},
+		{name: "false", deleteOp: "false", wantDelete: false},
+		{name: "on", deleteOp: "on", wantDelete: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			applyRequests := make(chan *meshes.ApplyRuleRequest, 1)
+			adapterAddr := startTestMeshAdapterServerWithApply(t, "meshery-istio", "v1.0.0", "abc123", applyRequests)
+			h := &Handler{
+				config:           &models.HandlerConfig{},
+				log:              newTestLogger(t),
+				adapterOperations: newAdapterOperationOwners(),
+			}
+			form := url.Values{
+				"adapter": {adapterAddr},
+				"query":   {"test-op"},
+			}
+			if tt.deleteOp != "" {
+				form.Set("deleteOp", tt.deleteOp)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/system/adapter/operation", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req = req.WithContext(context.WithValue(req.Context(), models.KubeClustersKey, []models.K8sContext{{Name: "test"}}))
+			rec := httptest.NewRecorder()
+			pref := &models.Preference{MeshAdapters: []*models.Adapter{{Location: adapterAddr}}}
+
+			h.MeshOpsHandler(rec, req, pref, &models.User{}, &models.DefaultLocalProvider{})
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+			}
+
+			select {
+			case got := <-applyRequests:
+				if got.GetDeleteOp() != tt.wantDelete {
+					t.Fatalf("adapter DeleteOp = %v, want %v", got.GetDeleteOp(), tt.wantDelete)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("adapter did not receive ApplyOperation")
+			}
+		})
 	}
 }
 
