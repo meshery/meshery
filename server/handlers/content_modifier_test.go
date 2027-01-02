@@ -33,13 +33,16 @@ func TestAddMetadataForPatterns_GuardsNilInputs(t *testing.T) {
 
 func TestAddMetadataForPatterns_NilPatternElementDoesNotPanic(t *testing.T) {
 	mc := NewContentModifier("tok", nil, nil, "user-1")
-	mc.processPattern = func(_ *core.ProcessPatternOptions) (map[string]interface{}, error) {
+	var gotPatternName string
+	mc.processPattern = func(opts *core.ProcessPatternOptions) (map[string]interface{}, error) {
+		gotPatternName = opts.Pattern.Name
 		return map[string]interface{}{"messages": "supported"}, nil
 	}
 
-	raw := []byte(`{"patterns":[null,{"name":"valid","pattern_file":` + mustJSONString(t, minimalValidPatternYAML) + `}]}`)
+	raw := []byte(`{"patterns":[null,{"name":"valid","patternFile":` + mustJSONString(t, minimalValidPatternYAML) + `}]}`)
 	err := mc.AddMetadataForPatterns(context.Background(), &raw)
 	require.NoError(t, err)
+	assert.Equal(t, "test-pattern", gotPatternName)
 
 	var out struct {
 		Patterns []map[string]interface{} `json:"patterns"`
@@ -57,7 +60,7 @@ func TestAddMetadataForPatterns_InvalidPatternFileSetsUnsupported(t *testing.T) 
 		return nil, errors.New("dry run failed")
 	}
 
-	raw := []byte(`{"patterns":[{"name":"bad","pattern_file":` + mustJSONString(t, minimalValidPatternYAML) + `}]}`)
+	raw := []byte(`{"patterns":[{"name":"bad","patternFile":` + mustJSONString(t, minimalValidPatternYAML) + `}]}`)
 	err := mc.AddMetadataForPatterns(context.Background(), &raw)
 	require.NoError(t, err)
 
@@ -81,7 +84,7 @@ func TestAddMetadataForPatterns_CancelledContextReturnsError(t *testing.T) {
 		return map[string]interface{}{"messages": "ok"}, nil
 	}
 
-	raw := []byte(`{"patterns":[{"name":"p1","pattern_file":` + mustJSONString(t, minimalValidPatternYAML) + `}]}`)
+	raw := []byte(`{"patterns":[{"name":"p1","patternFile":` + mustJSONString(t, minimalValidPatternYAML) + `}]}`)
 	err := mc.AddMetadataForPatterns(ctx, &raw)
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.False(t, called.Load())
@@ -110,7 +113,7 @@ func TestAddMetadataForPatterns_BoundsConcurrency(t *testing.T) {
 	for i := range items {
 		items[i] = map[string]interface{}{
 			"name":         "pattern",
-			"pattern_file": minimalValidPatternYAML,
+			"patternFile": minimalValidPatternYAML,
 		}
 	}
 	raw, err := json.Marshal(map[string]interface{}{"patterns": items})

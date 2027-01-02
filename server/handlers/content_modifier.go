@@ -83,16 +83,16 @@ func (mc *ContentModifier) AddMetadataForPatterns(ctx context.Context, contentBy
 			continue
 		}
 
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return ctx.Err()
+		}
+
 		wg.Add(1)
 		go func(pattern *models.MesheryPattern, idx int) {
 			defer wg.Done()
-
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				errs[idx] = ctx.Err()
-				return
-			}
 			defer func() { <-sem }()
 
 			if err := ctx.Err(); err != nil {
