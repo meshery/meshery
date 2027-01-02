@@ -6,6 +6,7 @@ import (
 
 	"github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/handler"
+	"github.com/99designs/gqlgen/graphql/handler/extension"
 	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/99designs/gqlgen/graphql/playground"
 	"github.com/meshery/meshery/server/handlers"
@@ -53,6 +54,14 @@ func New(opts Options) http.Handler {
 	}
 
 	srv := handler.New(generated.NewExecutableSchema(config))
+
+	// Cap query complexity at ~4x the highest observed legitimate query
+	// (Meshery UI max: 23 in PerformanceProfilesQuery; mesheryctl: 0;
+	// Playground __schema introspection: 0) to block alias/nesting DoS
+	// before resolvers execute.
+	const maxGraphQLQueryComplexity = 100
+	srv.Use(extension.Introspection{})
+	srv.Use(extension.FixedComplexityLimit(maxGraphQLQueryComplexity))
 
 	// Only request/response transports. The schema has no `type Subscription`
 	// any more, so the graphql-ws WebSocket transport served nothing — and its
