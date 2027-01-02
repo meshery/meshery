@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/meshery/meshery/server/models/connections"
@@ -14,6 +15,10 @@ import (
 // applications on the database
 type MesheryK8sContextPersister struct {
 	DB *database.Handler
+}
+
+func (mkcp *MesheryK8sContextPersister) hasDB() bool {
+	return mkcp != nil && mkcp.DB != nil && mkcp.DB.DB != nil
 }
 
 // MesheryK8sContextPage represents a page of contexts
@@ -30,8 +35,19 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContexts(search, order stri
 }
 
 // GetMesheryK8sContextsWithStatus returns contexts filtered optionally by their connection status.
-// When status is empty, no connection status filter is applied.
+// When status is empty, no connection status filter is applied. Before SanitizeOrderInput runs,
+// single-token order values default to ascending and two-token values normalize internal whitespace
+// to a single space. A nil receiver, DB handler, or underlying DB returns ErrDBConnection.
 func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContextsWithStatus(search, order string, page, pageSize uint64, status string) ([]byte, error) {
+	if !mkcp.hasDB() {
+		return nil, ErrDBConnection
+	}
+
+	if fields := strings.Fields(order); len(fields) == 1 {
+		order = fields[0] + " asc"
+	} else if len(fields) == 2 {
+		order = strings.Join(fields, " ")
+	}
 	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
 
 	orderCol := clause.OrderByColumn{
@@ -87,9 +103,13 @@ func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContextsWithStatus(search, 
 }
 
 // SaveMesheryK8sContext persists the context, deriving its ID when unset. It returns
-// ErrContextAlreadyPersisted when a context with that ID already exists.
+// ErrDBConnection when the receiver, DB handler, or underlying DB is nil,
+// ErrContextAlreadyPersisted when a context with that ID already exists, and ErrDBRead on other lookup errors.
 func (mkcp *MesheryK8sContextPersister) SaveMesheryK8sContext(mkc K8sContext) (connections.Connection, error) {
 	conn := connections.Connection{}
+	if !mkcp.hasDB() {
+		return conn, ErrDBConnection
+	}
 	if mkc.ID == "" {
 		id, err := K8sContextGenerateID(mkc)
 		if err != nil {
@@ -104,8 +124,12 @@ func (mkcp *MesheryK8sContextPersister) SaveMesheryK8sContext(mkc K8sContext) (c
 		var mesheryK8sContext K8sContext
 
 		// Check if there is already an entry for this context
-		if err := tx.First(&mesheryK8sContext, "id = ?", mkc.ID).Error; err == nil {
+		err := tx.First(&mesheryK8sContext, "id = ?", mkc.ID).Error
+		if err == nil {
 			return ErrContextAlreadyPersisted
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrDBRead(err)
 		}
 
 		return tx.Save(&mkc).Error
@@ -114,15 +138,29 @@ func (mkcp *MesheryK8sContextPersister) SaveMesheryK8sContext(mkc K8sContext) (c
 	return conn, err
 }
 
-// GetMesheryK8sContext returns the context matching the given ID, or falling back
-// to matching ConnectionID if no direct ID match is found.
+// GetMesheryK8sContext returns the context matching the given ID, falling back to
+// matching ConnectionID only when no direct ID match is found. It returns
+// ErrDBConnection when the receiver, DB handler, or underlying DB is nil, ErrResultNotFound
+// when neither ID nor ConnectionID matches a record, and ErrDBRead for other lookup errors.
 func (mkcp *MesheryK8sContextPersister) GetMesheryK8sContext(id string) (K8sContext, error) {
 	var mesheryK8sContext K8sContext
+	if !mkcp.hasDB() {
+		return mesheryK8sContext, ErrDBConnection
+	}
 
 	err := mkcp.DB.Where("id = ?", id).First(&mesheryK8sContext).Error
 	if err == nil {
 		return mesheryK8sContext, nil
 	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return mesheryK8sContext, ErrDBRead(err)
+	}
 	err = mkcp.DB.Where("connection_id = ?", id).First(&mesheryK8sContext).Error
-	return mesheryK8sContext, err
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return mesheryK8sContext, ErrResultNotFound(err)
+		}
+		return mesheryK8sContext, ErrDBRead(err)
+	}
+	return mesheryK8sContext, nil
 }
