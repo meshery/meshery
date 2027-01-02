@@ -8155,7 +8155,7 @@ func (l *RemoteProvider) AddTeamToWorkspace(req *http.Request, workspaceID strin
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/teams/" + teamID)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + url.PathEscape(workspaceID) + "/teams/" + url.PathEscape(teamID))
 	if err != nil {
 		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
 	}
@@ -8203,7 +8203,7 @@ func (l *RemoteProvider) RemoveTeamFromWorkspace(req *http.Request, workspaceID 
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/teams/" + teamID)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + url.PathEscape(workspaceID) + "/teams/" + url.PathEscape(teamID))
 	if err != nil {
 		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
 	}
