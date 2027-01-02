@@ -228,8 +228,8 @@ Using CSV | fa fa-list
 <p>If <code>mesheryctl registry generate --directory</code> fails while reading the directory, check the CSV files before changing the model definition.</p>
 <ul>
   <li><strong>Missing model or component CSV:</strong> Point <code>--directory</code> at the folder containing both files. The generator skips subdirectories and files without a lowercase <code>.csv</code> extension. It identifies each file by its contents, so renaming a file alone may not help. Check for <code>modelDisplayName</code> in the models file and <code>component</code> in the components file within the first two CSV records of each.</li>
-  <li><strong>Error reading the second row:</strong> Check for empty or header-only exports. If you have a relationships file, rerun the same command with <code>--skip-relationships</code> to isolate it. If CSV discovery succeeds, check the <code>kind</code> header and relationship rows, then retry without the flag to include relationships.</li>
-  <li><strong>Zero models generated:</strong> Compare <code>--model</code> with the <code>model</code> column in <code>Models.csv</code>. Check the generation summary for the number of models written and the log directory (by default, <code>~/.meshery/logs/registry/</code>).</li>
+  <li><strong>Error reading the second row:</strong> Check for empty or header-only exports. Check every CSV file in the directory, including unrelated exports. The default discovery path reads the first two records of each lowercase <code>.csv</code> file. <code>--skip-relationships</code> can help narrow the problem, but a successful run with that flag does not prove the relationships file caused the error.</li>
+  <li><strong>Zero models generated:</strong> The summary counts models for which new components were written. A count of zero can mean that a run found no new components, including when the model’s output files already exist. Check the summary and the log directory (by default, <code>~/.meshery/logs/registry/</code>).</li>
 </ul>
 
 <!-- tab -->
