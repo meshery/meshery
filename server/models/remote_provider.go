@@ -1308,11 +1308,11 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 	}
 	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, ErrUrlParse(err)
+		return nil, ErrUnreachableRemoteProvider(redactURLErrors(err))
 	}
 	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodGet, remoteProviderURL.String(), nil)
 	if err != nil {
-		return nil, ErrFetch(err, "User Data", http.StatusInternalServerError)
+		return nil, ErrUnreachableRemoteProvider(redactURLErrors(err))
 	}
 	token, err := l.GetToken(req)
 	if err != nil {
