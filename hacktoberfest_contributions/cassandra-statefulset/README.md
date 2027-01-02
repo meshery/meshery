@@ -30,5 +30,7 @@ example.
   amd64 kind, the peak memory use was 790–830 MiB per pod, inside the limit. Under
   arm64 emulation it exceeded 1Gi, and the pod was OOMKilled.
 - **CPU.** Each pod requests 500m. On a two-vCPU node, the third pod can stay `Pending`.
-- **Probes.** The readiness probe runs `nodetool` with a five-second timeout. On slow or
-  emulated nodes, the probe can time out before Cassandra is ready.
+- **Probes.** The readiness probe runs `/ready-probe.sh` and the liveness probe runs
+  `nodetool status`, each with a five-second timeout. On slow or emulated nodes, the
+  liveness probe can fail before JMX is up and restart the container (exit code 143),
+  not just keep it unready.
