@@ -194,6 +194,13 @@ const Environments = () => {
     setLoadedAssignablePage(connectionsPage);
   }, [currentConnections]);
 
+  const totalCount = environmentsData?.totalCount;
+  useEffect(() => {
+    if (totalCount == null) return;
+    const lastPage = Math.max(0, Math.ceil(totalCount / pageSize) - 1);
+    if (page > lastPage) setPage(lastPage);
+  }, [page, pageSize, totalCount]);
+
   useEffect(() => {
     if (!currentEnvironmentConnections) return;
     if (environmentConnectionsDataRtk.length > 0) {
