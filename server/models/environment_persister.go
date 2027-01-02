@@ -132,15 +132,23 @@ func (ep *EnvironmentPersister) DeleteEnvironment(environment *environment.Envir
 	// deleting the environment doesn't leave orphaned rows in
 	// environment_connection_mappings that the UI then tries to render as an
 	// unlabeled tag for a now-deleted environment.
-	if err := ep.DB.Exec(
+	tx := ep.DB.Begin()
+	if tx.Error != nil {
+		return nil, ErrDBDelete(tx.Error, ep.fetchUserDetails().ID.String())
+	}
+	if err := tx.Exec(
 		"DELETE FROM environment_connection_mappings WHERE environment_id = ?",
 		environment.ID,
 	).Error; err != nil {
+		tx.Rollback()
 		return nil, ErrDBDelete(err, ep.fetchUserDetails().ID.String())
 	}
 
-	err = ep.DB.Delete(environment).Error
-	if err != nil {
+	if err := tx.Delete(environment).Error; err != nil {
+		tx.Rollback()
+		return nil, ErrDBDelete(err, ep.fetchUserDetails().ID.String())
+	}
+	if err := tx.Commit().Error; err != nil {
 		return nil, ErrDBDelete(err, ep.fetchUserDetails().ID.String())
 	}
 
