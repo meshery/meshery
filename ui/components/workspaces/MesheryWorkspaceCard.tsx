@@ -25,6 +25,7 @@ import {
   ViewIcon,
   WorkspaceCard,
   useHasPermission,
+  isSoftDeleted,
 } from '@sistent/sistent';
 import React from 'react';
 import { useEffect, useState } from 'react';
@@ -71,7 +72,7 @@ const MesheryWorkspaceCard = ({
   const isAssignViewsAllowed = useHasPermission(Keys.KanvasAssignViewsToWorkspace);
   const isRemoveViewsAllowed = useHasPermission(Keys.KanvasUnassignViewsFromWorkspace);
   const isViewAllowed = isAssignViewsAllowed || isRemoveViewsAllowed;
-  const deleted = workspaceDetails.deletedAt.Valid;
+  const deleted = isSoftDeleted(workspaceDetails.deletedAt);
 
   const { data: teamsOfWorkspace } = useGetTeamsOfWorkspaceQuery(
     {

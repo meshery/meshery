@@ -1,5 +1,5 @@
 import { Grid2, Pagination } from '@sistent/sistent';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import MesheryPatternCard from './MesheryPatternCard';
 import DesignConfigurator from '../configurator/MeshModel';
 import { FILE_OPS } from '../../../utils/Enum';
@@ -14,6 +14,7 @@ import ExportDesignModal from '../export/ExportDesignModal';
 import { PublishDesignModal } from '../PublishDesignModal';
 import downloadContent from '@/utils/fileDownloader';
 import { useNotification } from '@/utils/hooks/useNotification';
+import { useGuardedDesignSave } from '@/utils/hooks/useGuardedDesignSave';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import type {
   DownloadModalState,
@@ -41,49 +42,70 @@ function PatternCardGridItem({
   handleEvaluate,
   hideVisibility = false,
   isReadOnly = false,
+  designEdits,
 }: PatternCardGridItemProps) {
   const [gridProps, setGridProps] = useState<{ xl: number; md: number; xs: number }>(
     INITIAL_GRID_SIZE,
   );
   // The unsaved edit, or null while the card shows the stored design. Both
-  // editors display it and Save submits it, so they cannot disagree.
-  const [draft, setDraft] = useState<string | null>(null);
-  // The newest successful save of a draft: how many edits it included, and the
-  // file the server stored for it.
-  const [saved, setSaved] = useState<{ edit: number; storedFile: string } | null>(null);
-  const editCount = useRef(0);
-  const lastSaveId = useRef(0);
-  const recordedSaveId = useRef(0);
+  // editors display it and Save submits it, so they cannot disagree. It is held
+  // by the page, so it is still there when this card is shown again.
+  const editKey = pattern.id ?? pattern.name;
+  const { updateEdit, nextNumber } = designEdits;
+  const edit = designEdits.edits[editKey];
+  const draft = edit?.text ?? null;
+  const saved = edit?.saved;
+  const { guardedSave, copy, resume } = useGuardedDesignSave(pattern, draft !== null);
   const designFile = draft ?? pattern.patternFile ?? '';
+
+  // A card shown again saves from the copy its edit started from, not from the
+  // one the list shows by now.
+  const heldCopy = edit?.copy;
+  useEffect(() => {
+    if (heldCopy) resume(heldCopy);
+  }, [heldCopy, resume]);
 
   // Follow the stored design again only once the list shows the file that save
   // stored. An older save, a failed save or someone else's change leaves the
   // draft alone, and so does an edit typed after the save.
   useEffect(() => {
     if (!saved || pattern.patternFile !== saved.storedFile) return;
-    if (editCount.current === saved.edit) setDraft(null);
-    setSaved(null);
-  }, [pattern.patternFile, saved]);
+    updateEdit(editKey, (current) => {
+      if (!current || current.number === saved.number) return undefined;
+      return { ...current, saved: undefined };
+    });
+  }, [pattern.patternFile, saved, editKey, updateEdit]);
 
   const handleEdit = (value: string) => {
-    editCount.current += 1;
-    setDraft(value);
+    const number = nextNumber();
+    const held = copy();
+    updateEdit(editKey, (current) => ({
+      ...current,
+      text: value,
+      number,
+      copy: current?.copy ?? held,
+    }));
   };
 
   const handleUpdate = async () => {
-    const saveId = ++lastSaveId.current;
-    const edit = editCount.current;
-    const storedFile = await handleSubmit({
-      data: designFile,
-      id: pattern.id,
-      type: FILE_OPS.UPDATE,
-      name: pattern.name,
-      catalogData: pattern.catalogData,
+    const saveId = nextNumber();
+    const number = edit?.number;
+    const savedDesign = await guardedSave((expectedUpdatedAt) =>
+      handleSubmit({
+        data: designFile,
+        id: pattern.id,
+        type: FILE_OPS.UPDATE,
+        name: pattern.name,
+        catalogData: pattern.catalogData,
+        expectedUpdatedAt,
+      }),
+    );
+    const storedFile = savedDesign?.patternFile;
+    if (number === undefined || !storedFile) return;
+    updateEdit(editKey, (current) => {
+      if (!current || (current.saved && current.saved.saveId > saveId)) return current;
+      return { ...current, saved: { number, storedFile, saveId } };
     });
-    if (draft !== null && storedFile && saveId > recordedSaveId.current) {
-      recordedSaveId.current = saveId;
-      setSaved({ edit, storedFile });
-    }
   };
 
   return (
@@ -158,6 +180,7 @@ function MesheryPatternGrid({
   openDryRunModal,
   hideVisibility = false,
   arePatternsReadOnly = false,
+  designEdits,
   'data-testid': testId = 'meshery-patterns-grid',
 }: MesheryPatternGridProps) {
   const { notify } = useNotification();
@@ -259,6 +282,7 @@ function MesheryPatternGrid({
               setSelectedPatterns={setSelectedPattern}
               hideVisibility={hideVisibility}
               isReadOnly={arePatternsReadOnly}
+              designEdits={designEdits}
             />
           ))}
         </Grid2>

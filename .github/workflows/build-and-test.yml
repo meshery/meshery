@@ -83,12 +83,17 @@ jobs:
               break
             fi
           done
-          # Concatenate each shard's markdown report, in shard order.
-          : > out/ui/test-report.md
-          for f in $(ls -1 e2e-shards/*/ui/test-report.md 2>/dev/null | sort); do
+          # Concatenate non-empty shard reports in shard order. Do not create
+          # an empty report for metadata-only artifacts: the PR comment workflow
+          # needs the file to be absent when Playwright produced no report.
+          for f in e2e-shards/*/ui/test-report.md; do
+            [ -f "$f" ] && [ -s "$f" ] || continue
             cat "$f" >> out/ui/test-report.md
             printf '\n' >> out/ui/test-report.md
           done
+          if [ ! -f out/ui/test-report.md ]; then
+            echo "::notice::No non-empty E2E shard reports were produced; skipping merged report."
+          fi
       - name: Upload merged e2e-test-report
         uses: actions/upload-artifact@v6
         with:
@@ -97,6 +102,7 @@ jobs:
             out/ui/test-report.md
             out/pr/
           if-no-files-found: ignore
+          retention-days: 14
   merge-allure-results:
     # Shards upload allure-results-1..N; recombine them into the single
     # allure-results artifact that publish-allure-report consumes. Push to
@@ -120,6 +126,7 @@ jobs:
           name: allure-results
           path: allure-results/
           if-no-files-found: ignore
+          retention-days: 14
   publish-allure-report:
     # The E2E workflow uploads its report before enforcing the Playwright
     # verdict. Run this publisher after a failed suite so the failure remains

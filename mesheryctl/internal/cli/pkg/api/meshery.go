@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,6 +49,13 @@ func Add(url string, body io.Reader, headers map[string]string) (*http.Response,
 	return makeRequest(url, http.MethodPost, body, headers)
 }
 
+// AddWithContext sends a POST request to the given URL path with the provided
+// context, body, and optional headers. A context deadline bounds both waiting
+// for response headers and reading the returned response body.
+func AddWithContext(ctx context.Context, url string, body io.Reader, headers map[string]string) (*http.Response, error) {
+	return makeRequestWithContext(ctx, url, http.MethodPost, body, headers)
+}
+
 // Update sends a PUT request to the given URL path with the provided body and optional headers.
 // headers may be nil. Header keys/values will be added to the http.Request before dispatch.
 func Update(url string, body io.Reader, headers map[string]string) (*http.Response, error) {
@@ -77,6 +86,14 @@ func GenerateDataFromBodyResponse[T any](response *http.Response) (*T, error) {
 
 // Send a Http request to meshery server from mesheryctl cli
 func makeRequest(urlPath string, httpMethod string, body io.Reader, headers map[string]string) (*http.Response, error) {
+	return makeRequestWithContext(context.Background(), urlPath, httpMethod, body, headers)
+}
+
+func makeRequestWithContext(ctx context.Context, urlPath string, httpMethod string, body io.Reader, headers map[string]string) (*http.Response, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
 		return nil, utils.ErrLoadConfig(err)
@@ -90,6 +107,7 @@ func makeRequest(urlPath string, httpMethod string, body io.Reader, headers map[
 	if err != nil {
 		return nil, err
 	}
+	req = req.WithContext(ctx)
 
 	// Add any provided headers to the request. This is important for callers
 	// that construct bodies externally (e.g., multipart form) and need to
@@ -105,7 +123,11 @@ func makeRequest(urlPath string, httpMethod string, body io.Reader, headers map[
 
 	resp, err := utils.MakeRequest(req)
 	if err != nil {
-		if errors.GetCode(err) == utils.ErrFailRequestCode {
+		code := errors.GetCode(err)
+		if (code == utils.ErrFailRequestCode || code == utils.ErrReadResponseBodyCode) && stderrors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, utils.ErrFailRequest(fmt.Errorf("request to Meshery server at %s timed out: %w", baseUrl, context.DeadlineExceeded))
+		}
+		if code == utils.ErrFailRequestCode && !stderrors.Is(ctx.Err(), context.Canceled) {
 			currentContext := mctlCfg.Contexts[mctlCfg.CurrentContext]
 			endpoint := currentContext.GetEndpoint()
 			errCtx := fmt.Sprintf("Unable to connect to Meshery server at %s (current context).", endpoint)

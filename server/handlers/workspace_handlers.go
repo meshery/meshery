@@ -12,6 +12,7 @@ import (
 	"github.com/meshery/meshkit/errors"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	workspace "github.com/meshery/schemas/models/v1beta3/workspace"
 )
 
@@ -111,7 +112,7 @@ func (h *Handler) GetWorkspacesHandler(w http.ResponseWriter, req *http.Request,
 			writeMeshkitError(w, err, http.StatusBadRequest)
 			return
 		}
-		handlerErr := ErrGetWorkspaces(err)
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrGetWorkspaces(err), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -232,7 +233,7 @@ func (h *Handler) DeleteWorkspaceHandler(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	resp, err := provider.DeleteWorkspace(r, workspaceID)
+	_, err := provider.DeleteWorkspace(r, workspaceID)
 	if err != nil {
 		// Deleting an id the provider never issued is "not found", not a
 		// failure to write. The local provider says so with
@@ -248,10 +249,7 @@ func (h *Handler) DeleteWorkspaceHandler(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if _, err := w.Write(resp); err != nil {
-		h.workspaceLogError(err)
-	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) UpdateWorkspaceHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {

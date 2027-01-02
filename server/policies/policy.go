@@ -54,6 +54,9 @@ func identifyRelationshipsInDesign(
 		identified := policy.IdentifyRelationship(relDef, design)
 
 		for _, rel := range identified {
+			if deletedRelationshipCoversIdentified(design, rel) {
+				continue
+			}
 			if policy.AlreadyExists(rel, design) {
 				continue
 			}

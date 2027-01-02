@@ -314,8 +314,9 @@ release. The cluster-scoped rules live in `server/models/operator_cluster_lifecy
   `UndeployDeployedOperators` no longer exists; do not reintroduce an implicit
   `Undeploy`.
 - **Context refresh releases claims on prior clusters.** When
-  `RefreshK8sContext` or `DiscoverAction.Execute` updates a connection's
-  context, `ReleaseOperatorClaimOnRefresh` drops the connection's claim on
+  `RefreshK8sContext`, `DiscoverAction.Execute`, or `ProbeReachability` updates
+  a connection's context, `ReleaseOperatorClaimOnRefresh` drops the connection's
+  claim on
   cluster keys the refreshed context no longer reaches (retaining a
   `kubernetes-server-id:` claim across a same-URL refresh without an ID until a
   URL/ID change, explicit uninstall via `releaseOperatorClaim`, or detach) and
@@ -472,11 +473,18 @@ rules govern it:
   attached operator-mode data handler therefore has a supervisor
   (`server/models/broker_supervisor.go`). Once the connection has been down for
   `brokerStaleAfter` it re-reads the endpoint and token, and when either changed
-  it rebuilds the handler in place under `meshsyncMutex` with the inputs the
-  original was built from, and stops the old one only once the replacement
-  reports `IsConnected()` after re-acquiring `meshsyncMutex`; a rebuild that
+  it rebuilds the handler in place under the lifecycle and `meshsyncMutex`
+  locks with the inputs the original was built from, and stops the old one
+  only once the replacement reports `IsConnected()` after re-acquiring
+  `meshsyncMutex`; a rebuild that
   attaches nothing or whose replacement is disconnected at that recheck rolls
   back to the old handler and its supervisor, which retries on the next tick.
+  Switching away from operator mode stops the broker supervisor immediately;
+  if a replacement is still being awaited, the stale operator handler is
+  stopped without rolling back or emitting a broker-changed event. If an
+  in-progress mode switch is canceled before the old handler is retired, the
+  next operator attach retires that unsupervised handler and creates a fresh
+  supervised one.
   A merely-down Broker (same endpoint and token), a token not provisioned yet,
   an endpoint that cannot be resolved (even alongside a new token), and a live
   connection are left alone.
@@ -667,7 +675,8 @@ Live application and deployment-mode reconciliation
 use `MachineCtx.WithConnectedK8sContext` and attach `MachineCtx.LifecycleContext()`
 via `models.WithLifecycleContext` for lifecycle-sensitive handler attachment,
 embedded MeshSync restart, and mode reconciliation. When a connection is
-disconnected or disconnecting, `reconcileMeshsyncDeploymentMode` reports the
+disconnected or disconnecting, or when no state machine tracks it yet (as after
+a server restart), `reconcileMeshsyncDeploymentMode` reports the
 reconciliation as skipped (`reconciled = false`, `err = nil`) rather than
 successful, and `applyControllersConfigToConnection` returns early without
 emitting an apply-completed event; in embedded mode, it also suppresses the
@@ -733,7 +742,8 @@ Unit coverage that exists today:
   rebuild (merely down, live connection, token not provisioned, no endpoint),
   the outage clock resetting on reconnect, a removed handler ending its
   supervisor, the real ticker driving a rebuild, a failed rebuild keeping the
-  old handler and retrying, the live `IsConnected()` check deciding whether to
+  old handler and retrying, rollback preserving a context rebind that occurs
+  during reattachment, the live `IsConnected()` check deciding whether to
   accept or roll back a replacement after re-acquiring `meshsyncMutex`, a
   handler that fails to start closing its broker connection, and the startup
   token wait (`TestBrokerStartup*`): attaching once the token appears,

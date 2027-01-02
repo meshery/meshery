@@ -180,6 +180,11 @@ type MesheryControllersHelper struct {
 	// rebuilds the connection when the broker is recreated under it. nil when
 	// no such handler is attached. Guarded by meshsyncMutex.
 	brokerTarget *brokerTarget
+	// operatorSupervisorInvalidated marks a retained operator-mode handler
+	// whose supervisor was stopped by a deployment-mode change before the
+	// handler itself was retired, so the next operator attach recreates it
+	// with supervision. Guarded by meshsyncMutex.
+	operatorSupervisorInvalidated bool
 
 	// brokerStartupRetry owns a pending first attachment while the broker is
 	// becoming ready. Guarded by meshsyncMutex.
@@ -421,6 +426,9 @@ func (mch *MesheryControllersHelper) SetMeshsyncDeploymentMode(value connections
 	defer mch.meshsyncMutex.Unlock()
 	if mch.meshsyncDeploymentMode != value {
 		mch.stopBrokerStartupRetryLocked()
+		if mch.stopBrokerSupervisorLocked() && mch.ctxMeshsyncDataHandler != nil {
+			mch.operatorSupervisorInvalidated = true
+		}
 	}
 	mch.meshsyncDeploymentMode = value
 	mch.meshsyncDeploymentModeSet = value != ""
@@ -807,6 +815,7 @@ func (mch *MesheryControllersHelper) addMeshsyncDataHandlersLocked(ctx context.C
 			return brokerStartupSettled
 		}
 		mch.ctxMeshsyncDataHandler = msDataHandler
+		mch.operatorSupervisorInvalidated = false
 		mch.ownershipMu.Lock()
 		liveCtxID := ctxID
 		if mch.inFlightMeshsyncContextID != "" {
@@ -1202,7 +1211,10 @@ func (mch *MesheryControllersHelper) shouldRetireMeshsyncDataHandlerLocked(k8sco
 		admitted := mch.ctxControllerHandlers != nil && !mch.ctxControllerIdentity.isEmpty() && mch.ctxControllerIdentity.matches(k8scontext)
 		mch.ownershipMu.Unlock()
 		mch.ctrlMu.RUnlock()
-		return ownerMismatch && admitted
+		if ownerMismatch {
+			return admitted
+		}
+		return mch.operatorSupervisorInvalidated
 	}
 	if mch.meshsyncSessionEpoch != mch.ctxMeshsyncDataHandlerEpoch {
 		return true
@@ -1238,12 +1250,6 @@ func embeddedRunChanExited(done <-chan struct{}) bool {
 
 func (mch *MesheryControllersHelper) embeddedRunExitedLocked() bool {
 	return embeddedRunChanExited(mch.embeddedRunDone)
-}
-
-func (mch *MesheryControllersHelper) invalidatePendingRetiredRedriveLocked() {
-	mch.ownershipMu.Lock()
-	mch.pendingRetiredRedrive = nil
-	mch.ownershipMu.Unlock()
 }
 
 func (mch *MesheryControllersHelper) clearPendingRetiredEmbeddedRunLocked() {
@@ -1461,6 +1467,7 @@ func (mch *MesheryControllersHelper) removeMeshSyncDataHandlerLocked(contextID s
 		mch.ctxMeshsyncDataHandler.Stop()
 		mch.recordPendingRetiredEmbeddedRunLocked(mch.embeddedRunDone)
 		mch.ctxMeshsyncDataHandler = nil
+		mch.operatorSupervisorInvalidated = false
 		mch.ownershipMu.Lock()
 		mch.ctxMeshsyncDataHandlerContextID = ""
 		mch.ownershipMu.Unlock()

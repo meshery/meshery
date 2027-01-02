@@ -18,13 +18,13 @@ Meshery's [Deployment Engine]({{< ref "concepts/architecture/deployment-engine/i
 
 See [Creating a Meshery Design]({{< ref "guides/configuration-management/creating-a-meshery-design/index.md" >}}) for both workflows.
 
-### Constraints on Designs
+## Constraints on Designs
 
 - Designs belong to only one Workspace at any given time. Designs can be transferred between Workspaces.
 - Designs can be shared with other users or teams.
 - The user who creates a Design is the Design **Owner**. The Design Owner can grant other users *read* or *write* access to the Design and can *delete* the Design.
   
-### Features of Designs
+## Features of Designs
 
 - Designs can be **cloned**. Cloning a Design creates a new Design that is a copy of the original Design. The new Design is owned by the user who cloned it.
 - Designs can be **merged**. Merging a Design combines two Designs into a single Design. 
@@ -41,8 +41,13 @@ See [Creating a Meshery Design]({{< ref "guides/configuration-management/creatin
 - Designs are versioned. A new Design keeps the version its file carries
   (`0.0.1` when the file has none; a supplied version must be valid SemVer, or
   the save is rejected). Each save of an existing Design bumps the patch number
-  of the file's version.
+  of the file's version, or of the stored version when that is higher. A save
+  that leaves the design file out keeps the stored file and its version.
   <!-- - You can revert to any previous version of a Design. -->
+- A save can carry `expectedUpdatedAt`, the `updatedAt` of the copy that was
+  edited. When the Design has changed or been deleted since, Meshery's built-in
+  provider answers `412 Precondition Failed` and writes nothing, so an older
+  copy never replaces a newer save. A save without the field is unconditional.
 - Designs with deployable components can be deployed to one or more Environments. By default, any user of a Workspace can deploy a Design. Meshery resolves how to fulfill each component separately - see [Deployment Engine]({{< ref "concepts/architecture/deployment-engine/index.md" >}}).
 - Designs can be deleted.
   - Designs can be archived and restored (depending upon Remote Provider)
@@ -58,7 +63,7 @@ See [Creating a Meshery Design]({{< ref "guides/configuration-management/creatin
 <!-- - While there cannot be two components with the same name within a Design, however, there can be two components with the same name in different Designs. -->
 - _(Coming in v0.9)_ Designs can be converted into reusable Patterns. Creating a Pattern involves replacing the values of the variables in the design with the values provided by another user. Patterns can be shared with other users or teams.
 
-### Controlling Access to Designs
+## Controlling Access to Designs
 
 When creating a new design by default it's visibility level will be set to **public**. On the [Local Provider]({{< ref "reference/extensibility/providers/index.md#local-provider" >}}), user saves accept **private** and **public** (case and surrounding whitespace are normalized); **published** is reserved for seeded catalog designs and is rejected with `meshery-server-1534`. [Remote Providers]({{< ref "reference/extensibility/providers/index.md" >}}) have the option of offering additional visibility levels like **private** and **published**.
 

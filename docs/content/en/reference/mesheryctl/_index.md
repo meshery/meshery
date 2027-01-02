@@ -24,6 +24,7 @@ Meshery CLI commands are categorized by function, which are:
 - [`mesheryctl environment`](#meshery-environment) - Logical group of connections and their associated credentials.
 - [`mesheryctl event`](#meshery-events) - View the events recorded by Meshery, as shown in the notification center.
 - [`mesheryctl connection`](#meshery-connection) - Managed or unmanaged resources that either through discovery or manual entry are tracked by Meshery.
+- [`mesheryctl eks`](#amazon-eks-authentication) - Amazon EKS authentication for Kubernetes clients.
 - [`mesheryctl organization`](#meshery-organization) - Manage and interact with registered organizations.
 - [`mesheryctl relationship`](#meshery-relationship) - View and manage relationships registered in Meshery.
 - [`mesheryctl workspace`](#meshery-workspace) - View and manage workspaces under an organization.
@@ -107,6 +108,12 @@ Installation, troubleshooting and debugging of Meshery and its adapters
 ### Connection MeshSync
 
 {{< mesheryctl-command-table command="connection-meshsync" >}}
+
+## Amazon EKS Authentication
+
+Kubernetes clients such as `kubectl` run `mesheryctl eks get-token` for you. By default, `mesheryctl connection create --type eks` adds a kubeconfig entry that calls it. See [Local EKS kubeconfig]({{< ref "installation/kubernetes/eks/index.md#local-eks-kubeconfig" >}}) for setup and the AWS CLI alternative.
+
+{{< mesheryctl-command-table command="eks" >}}
 
 ## Meshery Organization
 

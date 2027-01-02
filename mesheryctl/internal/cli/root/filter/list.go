@@ -158,7 +158,7 @@ func fetchFilters(baseURL string, catalog bool, searchString string, pageSize, p
 
 	resp, err := utils.MakeRequest(req)
 	if err != nil {
-		return nil, utils.ErrRequestResponse(err)
+		return nil, err
 	}
 
 	defer func() { _ = resp.Body.Close() }()

@@ -11,6 +11,7 @@ import (
 	"github.com/gofrs/uuid"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 	"gorm.io/gorm"
@@ -78,7 +79,7 @@ func (h *Handler) GetEnvironments(w http.ResponseWriter, req *http.Request, _ *m
 			writeMeshkitError(w, err, http.StatusBadRequest)
 			return
 		}
-		handlerErr := ErrGetEnvironments(err)
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrGetEnvironments(err), err)
 		h.logErr(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -206,7 +207,7 @@ func (h *Handler) DeleteEnvironmentHandler(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	resp, err := provider.DeleteEnvironment(r, environmentID)
+	_, err := provider.DeleteEnvironment(r, environmentID)
 	if err != nil {
 		handlerErr := ErrDeleteEnvironment(err)
 		h.logErr(handlerErr)
@@ -219,10 +220,7 @@ func (h *Handler) DeleteEnvironmentHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if _, err := fmt.Fprint(w, string(resp)); err != nil {
-		h.logErr(err)
-	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) UpdateEnvironmentHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, user *models.User, provider models.Provider) {

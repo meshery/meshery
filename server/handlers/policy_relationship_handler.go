@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -117,6 +118,12 @@ func getComponentById(design pattern.PatternFile, id legacycoremodel.Uuid) *comp
 }
 
 func ResolveAlias(nonResolvedAlias coremodelv1beta2.NonResolvedAlias, currentNonResolved coremodelv1beta2.NonResolvedAlias, path []string, design pattern.PatternFile) coremodelv1beta2.ResolvedAlias {
+	return resolveAlias(nonResolvedAlias, currentNonResolved, path, design, make(map[legacycoremodel.Uuid]struct{}))
+}
+
+func resolveAlias(nonResolvedAlias coremodelv1beta2.NonResolvedAlias, currentNonResolved coremodelv1beta2.NonResolvedAlias, path []string, design pattern.PatternFile, visited map[legacycoremodel.Uuid]struct{}) coremodelv1beta2.ResolvedAlias {
+	visited[currentNonResolved.AliasComponentId] = struct{}{}
+
 	parentComponent := getComponentById(design, currentNonResolved.ImmediateParentId)
 	if parentComponent == nil {
 		return coremodelv1beta2.ResolvedAliasFromNonResolved(nonResolvedAlias, currentNonResolved.ImmediateParentId, path)
@@ -130,10 +137,14 @@ func ResolveAlias(nonResolvedAlias coremodelv1beta2.NonResolvedAlias, currentNon
 
 	}
 
+	if _, seen := visited[parentAlias.AliasComponentId]; seen {
+		return coremodelv1beta2.ResolvedAliasFromNonResolved(nonResolvedAlias, currentNonResolved.ImmediateParentId, path)
+	}
+
 	// slicing from 1 to remove "configuration" prefix when building the resolved ref
 	// so we dont get something like configuration,spec,configuration , containers , _
 	// appending to aprentAlias.ImmediateReffiled , than path , because this a recursive function it will otherwise build the path in reverse
-	return ResolveAlias(nonResolvedAlias, parentAlias, append(parentAlias.ImmediateRefFieldPath, path[1:]...), design)
+	return resolveAlias(nonResolvedAlias, parentAlias, append(parentAlias.ImmediateRefFieldPath, path[1:]...), design, visited)
 }
 
 func ResolveAliasesInDesign(design pattern.PatternFile) map[string]coremodelv1beta2.ResolvedAlias {
@@ -220,6 +231,14 @@ func mergeTraceUnique(dst, src *pattern.Trace) {
 		if !relSeen[r.ID] {
 			relSeen[r.ID] = true
 			dst.RelationshipsUpdated = append(dst.RelationshipsUpdated, r)
+		}
+	}
+	// Policy actions have no ID. Two in one pass can read the same and still
+	// be separate, so only those of earlier passes are skipped.
+	earlierActions := dst.PolicyActions
+	for _, action := range src.PolicyActions {
+		if !slices.Contains(earlierActions, action) {
+			dst.PolicyActions = append(dst.PolicyActions, action)
 		}
 	}
 }
@@ -461,6 +480,11 @@ func (h *Handler) EvaluateDesign(
 	lastEvaluationResponse.Design = relationshipPolicyEvalPayload.Design
 	options := relationshipPolicyEvalPayload.Options
 	returnDiffOnly := options != nil && options.ReturnDiffOnly != nil && *options.ReturnDiffOnly
+	enableTrace := options != nil && options.EnableTrace != nil && *options.EnableTrace
+	var evaluateOptions []gopolicies.EvaluateOption
+	if enableTrace {
+		evaluateOptions = append(evaluateOptions, gopolicies.WithRemovalReasons())
+	}
 	var inputRelationships []relationshipSnapshot
 	if returnDiffOnly {
 		var err error
@@ -493,7 +517,7 @@ func (h *Handler) EvaluateDesign(
 
 		graphBefore, graphBeforeErr := designGraphJSON(lastEvaluationResponse.Design)
 
-		evaluationResponse, err := h.GoEngine.EvaluateDesign(ctx, lastEvaluationResponse.Design, convertedRels)
+		evaluationResponse, err := h.GoEngine.EvaluateDesign(ctx, lastEvaluationResponse.Design, convertedRels, evaluateOptions...)
 		if err != nil {
 			if h.log != nil {
 				h.log.Debug(err)
@@ -543,6 +567,18 @@ func (h *Handler) EvaluateDesign(
 			break
 		}
 
+	}
+
+	// Explain missing relationships once, against the settled design. A pair
+	// that fails in one pass can match in the next, after a patch. The design is
+	// already evaluated, so a failure here only leaves out these reasons. The
+	// check before returning still ends a canceled request.
+	if enableTrace {
+		unmatched, err := h.GoEngine.ExplainUnmatched(ctx, &lastEvaluationResponse.Design, convertedRels)
+		if err != nil && h.log != nil {
+			h.log.Warnf("failed to explain unmatched relationships: %v", err)
+		}
+		lastEvaluationResponse.Trace.PolicyActions = append(lastEvaluationResponse.Trace.PolicyActions, unmatched...)
 	}
 
 	currentTime := time.Now()

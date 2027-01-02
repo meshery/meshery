@@ -93,6 +93,11 @@ type MesheryPattern struct {
 	// so an existing row keeps its stored pattern_file. Never persisted or
 	// sent on the wire.
 	PatternFileOmitted bool `json:"-" gorm:"-"`
+	// ExpectedUpdatedAt makes a save conditional: it applies only if the stored
+	// design's UpdatedAt still equals it. Nil saves unconditionally. Checked by
+	// the built-in provider; never persisted or sent on the wire, so a remote
+	// provider's save stays unconditional.
+	ExpectedUpdatedAt *time.Time `json:"-" gorm:"-"`
 	// UserID is the id of the design's owner. On the wire it is emitted as
 	// "userId", matching the canonical schemas v1beta3 design.MesheryPattern
 	// contract (github.com/meshery/schemas/models/v1beta3/design) rather than
