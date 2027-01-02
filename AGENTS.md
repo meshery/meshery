@@ -172,10 +172,10 @@ Before committing: `make golangci` (Go), `make ui-lint` (UI).
 
 ## Extensibility
 
-- **Providers:** interface in `server/models/providers.go`.
+- **Providers:** interface in `server/models/providers.go` (declared as `type Provider interface`).
 - **Adapters (gRPC):** `server/meshes/meshops.proto`; adapters self-register.
 - **UI extensions:** loaded via `@paciolan/remote-component`. A bundle MUST expose `module.exports = { default: Component, __esModule: true }` (`output.library.type = "commonjs2"`), and every event literal and capability key comes from `@sistent/sistent`'s `mesheryExtensionContract`, with `ui/utils/eventBus.ts` typed `EventBus<MesheryExtensionEvent>`. See [UI Extensions](./docs/content/en/project/contributing/ui/ui/index.md).
-- **GraphQL:** `server/internal/graphql/schema/schema.graphql`, then `make graphql-build`.
+- **GraphQL:** schema in `server/internal/graphql/schema/schema.graphql` (loaded by `server/internal/graphql/gqlgen.yml` via `schema/*.graphql`), then `make graphql-build`.
 - **Config:** env vars `PLAYGROUND`, `DEBUG`, `SKIP_COMP_GEN`; runtime config `~/.meshery/config.yaml`. NATS topics: `meshsync.request`, `meshery.broker`. Build: extend `Makefile` or `install/Makefile.core.mk`.
 
 ## Agent Tooling
@@ -230,7 +230,7 @@ External: [Meshery Documentation](https://docs.meshery.io) · [Architecture](htt
 
 ## Maintaining this file
 
-Keep this file for knowledge useful to almost every future agent session in this project.
+Keep this file for knowledge useful to almost every future agent session in this project. Before committing an edit, run `python3 .github/scripts/check_agents_md_paths.py` to verify the relative Markdown links and directory-prefixed repository paths this file cites still exist.
 
 **This file states rules; the files in Further Reading hold the detail.** A session must be able to learn that a constraint exists without opening anything else, so every MANDATORY rule and prohibition stays here, short and flat. Worked examples, causal history, run IDs, dates, evidence and per-endpoint walkthroughs belong in the linked file that owns the subject, with a pointer from here.
 
