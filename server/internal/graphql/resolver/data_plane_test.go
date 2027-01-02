@@ -319,4 +319,31 @@ func TestGetDataPlanes_AllMeshFilterExpandsSelectors(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, resWithoutType, resWithAllMesh)
+
+	// The selector expansion also runs before the DataLoader branch, so an
+	// explicit ALL_MESH request through a dataloader request context must
+	// return the same per-mesh entries as an omitted type there too.
+	mw := dataloader.Middleware(func(ctx context.Context) models.GenericPersisterGetter {
+		return provider
+	})
+	newLoaderCtx := func() context.Context {
+		var reqCtx context.Context
+		mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reqCtx = r.Context()
+		})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/graphql", nil))
+		return reqCtx
+	}
+
+	dlWithoutType, err := r.getDataPlanes(newLoaderCtx(), provider, &model.ServiceMeshFilter{
+		K8sClusterIDs: []string{"cluster-all-mesh"},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, dlWithoutType)
+
+	dlWithAllMesh, err := r.getDataPlanes(newLoaderCtx(), provider, &model.ServiceMeshFilter{
+		Type:          &allMesh,
+		K8sClusterIDs: []string{"cluster-all-mesh"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, dlWithoutType, dlWithAllMesh)
 }
