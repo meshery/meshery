@@ -88,6 +88,7 @@ export default function useDesignLifecycle() {
         },
         configuration: {
           metadata: {
+            name,
             labels,
             annotations,
             namespace,
