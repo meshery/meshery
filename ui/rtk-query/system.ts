@@ -127,6 +127,9 @@ const systemApi = api.injectEndpoints({
   }),
 });
 
+export const getRunningAdaptersQuery = () =>
+  systemApi.util.getRunningQueryThunk('getAdapters', undefined);
+
 export const {
   useGetDatabaseSummaryQuery,
   useGetAdaptersQuery,

@@ -21,6 +21,7 @@ import { Keys } from '@meshery/schemas/permissions';
 
 import { iconMedium } from 'css/icons.styles';
 import {
+  getRunningAdaptersQuery,
   useGetAdaptersQuery,
   useGetAvailableAdaptersQuery,
   useLazyPingAdapterQuery,
@@ -29,6 +30,7 @@ import {
 import { isPreferenceSavedLocallyError, useLazyGetUserPrefQuery } from '@/rtk-query/user';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { useDispatch, useSelector } from 'react-redux';
+import type { store } from '@/store';
 import { updateAdaptersInfo } from '@/store/slices/adapter';
 
 const WrapperStyledDiv = styled('div')(({ theme }) => ({
@@ -71,6 +73,9 @@ const MeshAdapterConfigComponent = () => {
   const labelRef = useRef(null);
   const modalRef = useRef<PromptRef>(null);
   const isDeletingRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const isRefreshingAdaptersRef = useRef(false);
+  const refreshAdaptersAgainRef = useRef(false);
   const { meshAdapters: globalAdapters, meshAdaptersts: meshAdapterStates } = useSelector(
     (state) => state.adapter,
   );
@@ -85,12 +90,51 @@ const MeshAdapterConfigComponent = () => {
   const [selectedAvailableAdapter, setSelectedAvailableAdapter] = useState();
   const { notify } = useNotification();
 
-  const { data: adapters } = useGetAdaptersQuery();
+  const dispatch = useDispatch<typeof store.dispatch>();
+  const { data: adapters, refetch: refetchAdapters } = useGetAdaptersQuery();
+  const refreshAdapterURLs = async () => {
+    if (!isMountedRef.current) {
+      return;
+    }
+
+    if (isRefreshingAdaptersRef.current) {
+      refreshAdaptersAgainRef.current = true;
+      return;
+    }
+
+    isRefreshingAdaptersRef.current = true;
+
+    try {
+      do {
+        while (isMountedRef.current) {
+          const pendingQuery = dispatch(getRunningAdaptersQuery());
+
+          if (!pendingQuery) break;
+
+          await pendingQuery;
+        }
+
+        if (!isMountedRef.current) return;
+
+        refreshAdaptersAgainRef.current = false;
+        await refetchAdapters();
+      } while (isMountedRef.current && refreshAdaptersAgainRef.current);
+    } finally {
+      isRefreshingAdaptersRef.current = false;
+    }
+  };
   const { data: availableAdaptersData } = useGetAvailableAdaptersQuery();
   const [pingAdapter] = useLazyPingAdapterQuery();
   const [manageAdapter] = useManageAdapterMutation();
   const [getUserPref] = useLazyGetUserPrefQuery();
-  const dispatch = useDispatch();
+
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const setAdapterURLs =
     adapters?.map((res) => ({
@@ -365,6 +409,7 @@ const MeshAdapterConfigComponent = () => {
         ...prevState,
         [adapterLabel]: STATUS.DEPLOYED,
       }));
+      void refreshAdapterURLs();
       notify({
         message: 'Adapter ' + response.adapterStatus.toLowerCase(),
         event_type: EVENT_TYPES.SUCCESS,
@@ -378,6 +423,7 @@ const MeshAdapterConfigComponent = () => {
       return;
     }
 
+    const submittedURL = meshLocationURL.value;
     updateProgress({ showProgress: true });
 
     const targetPort = (() => {
@@ -443,6 +489,8 @@ const MeshAdapterConfigComponent = () => {
         ...prevState,
         [adapterLabel]: STATUS.UNDEPLOYED,
       }));
+      setMeshLocationURL((currentURL) => (currentURL?.value === submittedURL ? '' : currentURL));
+      void refreshAdapterURLs();
     }, variables);
   };
 

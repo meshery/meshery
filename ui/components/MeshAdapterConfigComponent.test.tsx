@@ -9,7 +9,10 @@ const getUserPrefTrigger = vi.fn();
 const pingAdapterTrigger = vi.fn();
 const notify = vi.fn();
 const updateProgress = vi.fn();
-const dispatch = vi.fn();
+const dispatch = vi.fn((action) => (typeof action === 'function' ? action() : undefined));
+const pendingAdaptersQuery = vi.fn();
+const refetchAdapters = vi.fn();
+const changeAdapterStateMock = vi.fn();
 
 const makeAdapterPrefSavedLocallyError = () => ({
   status: 503,
@@ -39,12 +42,28 @@ const defaultAdapters = [
 ];
 
 vi.mock('@/rtk-query/system', () => ({
-  useGetAdaptersQuery: () => ({ data: defaultAdapters }),
+  getRunningAdaptersQuery: () => pendingAdaptersQuery,
+  useGetAdaptersQuery: () => {
+    const [data, setData] = React.useState(defaultAdapters);
+
+    return {
+      data,
+      refetch: async () => {
+        const updatedAdapters = await refetchAdapters();
+
+        if (updatedAdapters !== undefined) {
+          setData(updatedAdapters);
+        }
+      },
+    };
+  },
   useGetAvailableAdaptersQuery: () => ({ data: [] }),
   useLazyPingAdapterQuery: () => [pingAdapterTrigger],
   useManageAdapterMutation: () => [manageAdapterMutator],
 }));
-
+vi.mock('@/graphql/mutations/AdapterStatusMutation', () => ({
+  default: (...args: any[]) => changeAdapterStateMock(...args),
+}));
 vi.mock('@/rtk-query/user', async () => {
   const { isPreferenceSavedLocallyError } = await import('@/rtk-query/preferenceSyncError');
   return {
@@ -84,13 +103,20 @@ vi.mock('./general/PromptComponent', () => ({
 }));
 
 vi.mock('./general/ReactSelectWrapper', () => ({
-  default: ({ label, value, onChange }: any) => (
+  default: ({ label, value, onChange, options }: any) => (
     <div data-testid={`select-${label}`}>
       <input
         data-testid={`select-input-${label}`}
         value={value?.value ?? value ?? ''}
         onChange={(e) => onChange?.({ value: e.target.value, label: e.target.value })}
       />
+      <div role="listbox" aria-label={label}>
+        {options?.map((option: { label: string; value: string }) => (
+          <div key={option.value} role="option" aria-selected={value?.value === option.value}>
+            {option.label}
+          </div>
+        ))}
+      </div>
     </div>
   ),
 }));
@@ -487,6 +513,7 @@ describe('MeshAdapterConfigComponent - Adapter Configuration & Partial Save', ()
       status: 503,
       data: { error: 'service unavailable' },
     };
+
     manageAdapterMutator.mockReturnValue({
       unwrap: () => Promise.reject(err),
     });
@@ -508,26 +535,179 @@ describe('MeshAdapterConfigComponent - Adapter Configuration & Partial Save', ()
     expect(screen.queryByTestId('adapter-chip-localhost:10012')).not.toBeInTheDocument();
   });
 });
-
 describe('MeshAdapterConfigComponent - Adapter Deployment', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const selectURL = (value: string) => {
+    fireEvent.change(screen.getByTestId('select-input-Mesh Adapter URL'), {
+      target: { value },
+    });
+  };
+
+  const prepareDeployment = (adapter: string, value: string) => {
+    const port = document.querySelector('#deployPort') as HTMLInputElement;
+    port.after(document.createElement('label'));
+    fireEvent.change(screen.getByTestId('select-input-Available Adapters'), {
+      target: { value: adapter },
+    });
+    fireEvent.change(port, { target: { value } });
+  };
+
+  const undeploy = async (user: ReturnType<typeof userEvent.setup>, url: string) => {
+    selectURL(url);
+    await user.click(screen.getByTestId('adapter-undeploy-button'));
+  };
+
+  const completeOperation = async (index: number) => {
+    await act(async () => {
+      changeAdapterStateMock.mock.calls[index][0]({ adapterStatus: 'PROCESSING' }, null);
+    });
+  };
+
+  it.each([false, true])(
+    'refreshes adapter URLs after successful deployment (pending: %s)',
+    async (pending) => {
+      const user = userEvent.setup();
+      let resolvePending!: () => void;
+      if (pending) {
+        pendingAdaptersQuery.mockReturnValueOnce(
+          new Promise<void>((resolve) => {
+            resolvePending = resolve;
+          }),
+        );
+      }
+      render(<MeshAdapterConfigComponent />);
+      const options = within(screen.getByTestId('select-Mesh Adapter URL'));
+      const newUrl = 'meshery-istio:10002';
+
+      expect(options.queryByRole('option', { name: newUrl })).not.toBeInTheDocument();
+      prepareDeployment('meshery-istio', '10002');
+      await user.click(screen.getByTestId('adapter-deploy-button'));
+      expect(changeAdapterStateMock).toHaveBeenCalledTimes(1);
+      expect(refetchAdapters).not.toHaveBeenCalled();
+
+      refetchAdapters.mockResolvedValueOnce([
+        ...defaultAdapters,
+        { name: 'ISTIO', adapterLocation: newUrl, uniqueID: 'adapter-istio-new' },
+      ]);
+      await completeOperation(0);
+
+      if (pending) {
+        expect(refetchAdapters).not.toHaveBeenCalled();
+        await act(async () => resolvePending());
+      }
+
+      expect(refetchAdapters).toHaveBeenCalledTimes(1);
+      expect(options.getByRole('option', { name: newUrl })).toBeInTheDocument();
+    },
+  );
+
+  it('refreshes adapter URLs after successful undeployment', async () => {
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+    const options = within(screen.getByTestId('select-Mesh Adapter URL'));
+    const removedUrl = 'localhost:10000';
+
+    expect(options.getByRole('option', { name: removedUrl })).toBeInTheDocument();
+    await undeploy(user, removedUrl);
+    expect(changeAdapterStateMock).toHaveBeenCalledTimes(1);
+    expect(refetchAdapters).not.toHaveBeenCalled();
+
+    refetchAdapters.mockResolvedValueOnce([defaultAdapters[1]]);
+    await completeOperation(0);
+
+    expect(refetchAdapters).toHaveBeenCalledTimes(1);
+    expect(options.queryByRole('option', { name: removedUrl })).not.toBeInTheDocument();
+    expect(options.getByRole('option', { name: 'localhost:10001' })).toBeInTheDocument();
+    expect(screen.getByTestId('select-input-Mesh Adapter URL')).toHaveValue('');
+  });
+
+  it('queues another adapter refresh when a refresh is already pending', async () => {
+    let resolveRefresh!: (value: typeof defaultAdapters) => void;
+    refetchAdapters
+      .mockReturnValueOnce(
+        new Promise<typeof defaultAdapters>((resolve) => {
+          resolveRefresh = resolve;
+        }),
+      )
+      .mockResolvedValueOnce(defaultAdapters);
+
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+    prepareDeployment('meshery-istio', '10002');
+
+    await user.click(screen.getByTestId('adapter-deploy-button'));
+    await completeOperation(0);
+    expect(refetchAdapters).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByTestId('adapter-deploy-button'));
+    await completeOperation(1);
+    expect(refetchAdapters).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolveRefresh(defaultAdapters));
+    expect(refetchAdapters).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves a different URL selected during undeployment', async () => {
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+    await undeploy(user, 'localhost:10000');
+    selectURL('localhost:10001');
+    refetchAdapters.mockResolvedValueOnce([defaultAdapters[1]]);
+    await completeOperation(0);
+
+    expect(screen.getByTestId('select-input-Mesh Adapter URL')).toHaveValue('localhost:10001');
+    expect(refetchAdapters).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])('prevents refresh after unmount (queued: %s)', async (queued) => {
+    const user = userEvent.setup();
+    let resolveRefresh!: (value: typeof defaultAdapters) => void;
+
+    if (queued) {
+      refetchAdapters.mockReturnValueOnce(
+        new Promise<typeof defaultAdapters>((resolve) => {
+          resolveRefresh = resolve;
+        }),
+      );
+    }
+
+    const { unmount } = render(<MeshAdapterConfigComponent />);
+    await undeploy(user, 'localhost:10000');
+
+    if (queued) {
+      await completeOperation(0);
+      await undeploy(user, 'localhost:10001');
+      await completeOperation(1);
+    }
+
+    expect(refetchAdapters).toHaveBeenCalledTimes(Number(queued));
+    unmount();
+
+    if (queued) {
+      await act(async () => resolveRefresh(defaultAdapters));
+    } else {
+      await completeOperation(0);
+    }
+
+    expect(refetchAdapters).toHaveBeenCalledTimes(Number(queued));
+  });
+
   it('keeps the adapter state when Deploy is clicked without a port', async () => {
     const user = userEvent.setup();
     render(<MeshAdapterConfigComponent />);
     const badgeColor = () =>
       within(screen.getByTestId('adapter-chip-localhost:10000')).getByTestId('adapter-badge')
         .dataset.color;
-    const port = document.querySelector('#deployPort') as HTMLInputElement;
-    // The component animates the label that the mocked TextField does not render.
-    port.after(document.createElement('label'));
-    fireEvent.change(screen.getByTestId('select-input-Available Adapters'), {
-      target: { value: 'ISTIO' },
-    });
-    fireEvent.change(port, { target: { value: '' } });
+
+    prepareDeployment('ISTIO', '');
     const colorBeforeDeploy = badgeColor();
     expect(colorBeforeDeploy).toBeTruthy();
-
     await user.click(screen.getByTestId('adapter-deploy-button'));
 
     expect(badgeColor()).toBe(colorBeforeDeploy);
+    expect(refetchAdapters).not.toHaveBeenCalled();
   });
 });
