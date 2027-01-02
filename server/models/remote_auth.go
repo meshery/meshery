@@ -320,7 +320,8 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 
 	refreshURL, err := url.JoinPath(l.RemoteProviderURL, "refresh")
 	if err != nil {
-		return "", fmt.Errorf("failed to build token refresh URL: %w", err)
+		// The parser error quotes the raw URL, so drop it.
+		return "", errors.New("failed to build token refresh URL: provider URL cannot be parsed")
 	}
 
 	client := l.refreshHTTPClient
@@ -373,6 +374,11 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 		resp, err, safeToRetry = doAttempt()
 	}
 	if err != nil {
+		// Redact in place so the typed error chain survives for recovery.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			urlErr.URL = redactedProviderOrigin(urlErr.URL)
+		}
 		// Preserve the trace-based distinction: a dial-shaped error after
 		// connection acquisition is ambiguous and must not permit replay.
 		if isSafeTokenRefreshDialError(err) && !safeToRetry {
