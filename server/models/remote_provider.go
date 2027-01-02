@@ -1308,7 +1308,8 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 	}
 	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep)
 	if err != nil {
-		return nil, ErrUnreachableRemoteProvider(redactURLErrors(err))
+		// The parser error can quote fragments of a password, so drop it.
+		return nil, ErrUnreachableRemoteProvider(errors.New("provider URL cannot be parsed"))
 	}
 	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodGet, remoteProviderURL.String(), nil)
 	if err != nil {
