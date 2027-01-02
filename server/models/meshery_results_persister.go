@@ -44,8 +44,8 @@ func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, search, or
 	buildQuery := func() *gorm.DB {
 		query := mrp.DB.Table("meshery_results").Where("performance_profile = ?", profileID)
 		if search != "" {
-			escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(search))
-			query = query.Where(`lower(name) like ? escape '\'`, "%"+escaped+"%")
+			escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(search)
+			query = query.Where(`lower(name) like lower(?) escape '\'`, "%"+escaped+"%")
 		}
 		return query
 	}

@@ -324,4 +324,12 @@ func TestMesheryResultsPersisterGetResults_SearchEscapesWildcards(t *testing.T) 
 	}
 	require.Equal(t, []string{"offset-b", "offset-a"}, namesFor("offset", "testStartTime desc"))
 	require.Equal(t, []string{"offset-a", "offset-b"}, namesFor("offset", "testStartTime asc"))
+
+	err = persister.DB.DB.Exec(
+		"INSERT INTO meshery_results (id, name, mesh, performance_profile, result) VALUES (?, ?, ?, ?, ?)",
+		uuid.Must(uuid.NewV4()).String(), "Тест Ünit-run", "istio", profileID.String(), "{}",
+	).Error
+	require.NoError(t, err)
+	require.Equal(t, []string{"Тест Ünit-run"}, namesFor("Тест", ""))
+	require.Equal(t, []string{"Тест Ünit-run"}, namesFor("ÜNIT", ""))
 }
