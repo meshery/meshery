@@ -36,7 +36,13 @@ import (
 // maxDesignImportPayloadSize bounds the import request body. Design files are
 // materialized in memory before the import pipeline runs, so an unbounded
 // decode lets one request pin as much memory as it sends.
-const maxDesignImportPayloadSize = 4 << 20 // 4 MiB
+//
+// The UI uploads files as a JSON number array (each raw byte becomes 0-255),
+// which takes up to ~4 bytes per file byte on the wire (three digits plus a
+// comma), not base64's 4/3. Size the cap from the largest raw design, manifest,
+// or Helm chart payload we intend to accept (~4 MiB) times that 4x expansion:
+// 16 MiB allows ~4 MiB files in the UI's number-array encoding.
+const maxDesignImportPayloadSize = 16 << 20 // 16 MiB (~4 MiB raw file as a JSON byte array)
 
 // FileToImport is the internal tuple of bytes + filename that the
 // import pipeline works with after the request-body variant has been
