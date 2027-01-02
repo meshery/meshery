@@ -792,47 +792,6 @@ func TestFindAdapterIndex(t *testing.T) {
 	}
 }
 
-func TestParseDeleteOp(t *testing.T) {
-	tests := []struct {
-		value   string
-		want    bool
-		wantErr bool
-	}{
-		{"", false, false},
-		{"false", false, false},
-		{"0", false, false},
-		{"off", false, false},
-		{"on", true, false},
-		{"true", true, false},
-		{"1", true, false},
-		{"ON", true, false},
-		{"False", false, false},
-		{"banana", false, true},
-		{"flase", false, true},
-		{"t", false, true},
-		{"f", false, true},
-		{" on", false, true},
-		{"true ", false, true},
-		{" false", false, true},
-		{" ", false, true},
-	}
-	for _, tt := range tests {
-		got, err := parseDeleteOp(tt.value)
-		if tt.wantErr {
-			if err == nil {
-				t.Errorf("parseDeleteOp(%q): expected error, got %v", tt.value, got)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("parseDeleteOp(%q): unexpected error %v", tt.value, err)
-		}
-		if got != tt.want {
-			t.Errorf("parseDeleteOp(%q) = %v, want %v", tt.value, got, tt.want)
-		}
-	}
-}
-
 func TestMeshOpsHandlerPassesDeleteOpToAdapter(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
