@@ -10,8 +10,9 @@ Stage 2 came in two PRs: the Model selection config
 (`config/selection.yaml`), the Relationship exclusion manifest
 (`config/exclusions.yaml`) and the snapshot record (`data/snapshot.json`),
 then the intent specs and ground-truth review metadata (`config/`).
-Stage 3 adds the records (`data/benchmark.jsonl`) and the normalized
-Registry data (`data/normalized/`). Tooling, evaluation, and reports follow.
+Stage 3 added the records (`data/benchmark.jsonl`) and the normalized
+Registry data (`data/normalized/`). Stage 4 starts with the extractor
+(`tools/extract.py`); the builder, audit, evaluation, and reports follow.
 
 ## Why this directory is outside `models/`
 
@@ -103,6 +104,28 @@ Relationship despite the EC2 Instance schema's `spec.iamInstanceProfile`.
 These observations do not establish semantic correctness and remain subject
 to human and maintainer review.
 
+## Regenerating the Registry data
+
+`tools/extract.py` rebuilds `data/normalized/` and `data/snapshot.json`
+from a clean meshery/meshery checkout at the pinned commit. The benchmark
+directory does not exist at that commit, so check it out in a second
+treehouse worktree and run the tool from your branch:
+
+```bash
+git -C <pinned-worktree> checkout --detach 7034966103560a3ef00ae0b2ff5787c59c5ee5b3
+python3 registry-retrieval-benchmark/tools/extract.py --src <pinned-worktree>
+```
+
+It needs Python 3.9+, PyYAML and git, and its tests run with
+`python3 -m unittest discover -s registry-retrieval-benchmark/tests`. On
+the pinned commit the normalized files come out byte-identical, and
+`snapshot.json` keeps its ID and `extracted_at`; only `exclusion_recheck_at`
+changes. With `MESHERY_PINNED_CHECKOUT=<pinned-worktree>` set, the tests
+check that too. Re-pinning to another commit requires `--expect-commit`.
+Every file it reads must match the commit byte for byte, so a checkout
+that converts line endings is refused. The exclusion recheck details go to
+the git-ignored `data/raw/`.
+
 ## Provenance and planned layout
 
 The dataset contract retains pinned source paths, SHA-256 hashes, GitHub
@@ -133,7 +156,9 @@ registry-retrieval-benchmark/
 │   ├── benchmark_dataset_schema.md
 │   └── version_and_snapshot_policy.md
 ├── tools/
+│   └── extract.py
 ├── tests/
+│   └── test_extract.py
 └── reports/
 ```
 
