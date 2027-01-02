@@ -4804,6 +4804,33 @@
         "short_description": "The connection's health check failed",
         "probable_cause": "The URL is incorrect or not reachable from Meshery\nThe service rejected the linked credential",
         "suggested_remediation": "Check the connection's URL and credential, register the connection again with the corrected details, then connect it"
+      },
+      "1548": {
+        "name": "ErrTelemetryConnectionNotConnectedCode",
+        "code": "1548",
+        "severity": "Alert",
+        "long_description": "Telemetry requires a connected connection.",
+        "short_description": "Connection is not connected",
+        "probable_cause": "The connection has not been connected yet, is disconnected, or is in maintenance.",
+        "suggested_remediation": "Connect the connection from the Connections page, wait for it to reach the connected state, then retry."
+      },
+      "1549": {
+        "name": "ErrProviderNotFoundCode",
+        "code": "1549",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to retrieve provider from context",
+        "probable_cause": "Provider is not set or is nil in the execution context.",
+        "suggested_remediation": "Ensure a valid provider is attached to the context before running the state machine action."
+      },
+      "1553": {
+        "name": "ErrResultsDateBoundCode",
+        "code": "1553",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Ignoring an invalid performance results date",
+        "probable_cause": "The caller sent a date in another format, such as a full timestamp or a locale date",
+        "suggested_remediation": "Send from and to as dates in YYYY-MM-DD form, for example 2027-01-31"
       }
     }
   }

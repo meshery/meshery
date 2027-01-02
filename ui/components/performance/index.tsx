@@ -5,6 +5,7 @@ import fetchControlPlanes from '@/graphql/queries/ControlPlanesQuery';
 import { getK8sClusterIdsFromCtxId } from '../../utils/multi-ctx';
 import { useNotification } from '../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../lib/event-types';
+import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 import { buildPerformanceRunUrl, generateTestName, generateUUID } from './helper';
 
 import { Keys } from '@meshery/schemas/permissions';
@@ -17,7 +18,7 @@ import { getMeshModels } from '@/api/meshmodel';
 import { useDispatch, useSelector } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { updateLoadTest } from '@/store/slices/prefTest';
-import { normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
+import { isRunnableLoadTestDuration, normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
 import PerformanceForm from './PerformanceForm';
 import PerformanceFormActions from './PerformanceFormActions';
 import PerformanceTestResults from './PerformanceTestResults';
@@ -94,6 +95,8 @@ const MesheryPerformanceComponent_ = (props) => {
   const runResultsRef = useRef<any[]>([]);
   const latestUrlRef = useRef(urlState);
   latestUrlRef.current = urlState;
+  const additionalOptionsEditVersionRef = useRef(0);
+  const caCertificateEditVersionRef = useRef(0);
   const [testUUIDState, setTestUUID] = useState(generateUUID());
   const [selectedMeshState, setSelectedMesh] = useState('');
   const [metadataState, setMetadata] = useState({
@@ -146,6 +149,31 @@ const MesheryPerformanceComponent_ = (props) => {
     url: urlState,
     getUrl: () => latestUrlRef.current,
     additionalOptions: additionalOptionsState,
+    beginAdditionalOptionsEdit: () => {
+      additionalOptionsEditVersionRef.current += 1;
+      return additionalOptionsEditVersionRef.current;
+    },
+    isAdditionalOptionsEditCurrent: (version) =>
+      additionalOptionsEditVersionRef.current === version,
+    beginCaCertificateEdit: () => {
+      caCertificateEditVersionRef.current += 1;
+      return caCertificateEditVersionRef.current;
+    },
+    isCaCertificateEditCurrent: (version) => caCertificateEditVersionRef.current === version,
+    onCaCertificateReadError: (fileName, reason) => {
+      setCaCertificate({});
+      setMetadata((prev) => ({
+        ...prev,
+        ca_certificate: {},
+      }));
+      notify({
+        message:
+          reason === 'abort'
+            ? `Reading CA certificate ${fileName} was aborted`
+            : `Failed to read CA certificate ${fileName}`,
+        event_type: EVENT_TYPES.ERROR,
+      });
+    },
   });
 
   const handleDurationChange = (event, newValue) => {
@@ -157,6 +185,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
   const handleInputDurationChange = (event, newValue) => {
     setT(newValue);
+    setTError('');
   };
 
   const handleSubmit = () => {
@@ -165,27 +194,9 @@ const MesheryPerformanceComponent_ = (props) => {
       return;
     }
 
-    let err = false;
-    let tNum = 0;
-    try {
-      tNum = parseInt(tState.substring(0, tState.length - 1));
-    } catch {
-      err = true;
-    }
-
-    if (
-      tState === '' ||
-      tState === null ||
-      !(
-        tState.toLowerCase().endsWith('h') ||
-        tState.toLowerCase().endsWith('m') ||
-        tState.toLowerCase().endsWith('s')
-      ) ||
-      err ||
-      tNum <= 0
-    ) {
+    // Keep the form open, as for a missing URL, so the duration error stays visible.
+    if (!isRunnableLoadTestDuration(tState)) {
       setTError('error-autocomplete-value');
-      closeModal && closeModal();
       return;
     }
 
@@ -199,6 +210,12 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const submitProfile = (cb) => {
+    // Save Profile comes here without handleSubmit, and a profile saved with a
+    // duration the run endpoint cannot parse fails on every later run.
+    if (!isRunnableLoadTestDuration(tState)) {
+      setTError('error-autocomplete-value');
+      return;
+    }
     const profile = generatePerformanceProfile({
       name: profileNameState,
       loadGenerator: loadGeneratorState,
@@ -221,8 +238,13 @@ const MesheryPerformanceComponent_ = (props) => {
   };
 
   const handleAbort = () => {
+    additionalOptionsEditVersionRef.current += 1;
+    caCertificateEditVersionRef.current += 1;
+    setTError('');
+    setUrlError(false);
+    setJsonError(false);
     setProfileName('');
-    setLoadGenerator('');
+    setLoadGenerator('fortio');
     setAdditionalOptions('');
     setUrl('');
     setMeshName('');
@@ -233,6 +255,11 @@ const MesheryPerformanceComponent_ = (props) => {
     setCookies('');
     setReqBody('');
     setContentType('');
+    setCaCertificate({});
+    setMetadata((prev) => ({
+      ...prev,
+      ca_certificate: {},
+    }));
     setTestName('');
     setPerformanceProfileID('');
     setDisableTest(true);
@@ -260,9 +287,8 @@ const MesheryPerformanceComponent_ = (props) => {
         console.error(err);
         updateProgress({ showProgress: false });
         notify({
-          message: 'Failed to create performance profile',
+          message: formatApiErrorWithContext(err, 'Failed to create performance profile'),
           event_type: EVENT_TYPES.ERROR,
-          details: err.toString(),
         });
       });
   };
@@ -276,7 +302,7 @@ const MesheryPerformanceComponent_ = (props) => {
 
     const data = {
       name: computedTestName,
-      mesh: meshName === '' || meshName === 'None' ? '' : meshNameState, // to prevent None from getting to the DB
+      mesh: !meshNameState || meshNameState === 'None' ? '' : meshNameState, // to prevent None from getting to the DB
       url: urlState,
       qps: qpsState,
       c: cState,
@@ -504,7 +530,6 @@ const MesheryPerformanceComponent_ = (props) => {
       const newMetadata = {
         ...metadataState,
         ca_certificate: {
-          ...metadataState?.ca_certificate,
           name: file.name,
         },
       };

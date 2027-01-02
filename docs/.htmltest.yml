@@ -1,0 +1,19 @@
+# Checks internal links and their #anchors only. Run it from docs/ with: make check-links
+CheckExternal: false
+CheckInternalHash: true
+CheckMailto: false
+CheckTel: false
+CheckDoctype: false
+IgnoreAltMissing: true
+IgnoreAltEmpty: true
+IgnoreInternalEmptyHash: true
+# GitHub Pages redirects /path to /path/.
+IgnoreDirectoryMissingTrailingSlash: true
+# The archived v0.8 and v0.9 sites are not maintained or part of PR previews.
+IgnoreURLs:
+  - ^/v0\.[89]/
+IgnoreDirs:
+  - ^v0\.[89]
+  # Second copy of the site that build-docs-preview.yml adds for prefixed links.
+  - ^docs-preview
+OutputDir: /tmp/htmltest

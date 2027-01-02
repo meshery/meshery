@@ -19,7 +19,7 @@ import prometheusApi, {
   usePingPrometheusConnectionQuery,
   useUpdatePrometheusPanelsMutation,
 } from '@/rtk-query/telemetryPrometheus';
-import { CoreConnectionKinds } from '@/utils/Enum';
+import { CONNECTION_STATES, CoreConnectionKinds } from '@/utils/Enum';
 import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '../../general/error-404/index';
 import { useConnectionWizardModal } from '@/utils/context/ConnectionWizardContextProvider';
@@ -88,7 +88,7 @@ type PanelEditor = { id: string; saving: boolean; error?: unknown };
 
 /**
  * TelemetryMetrics is the root of the Prometheus-native telemetry experience. A
- * user picks a Prometheus connection, explores its metrics, writes PromQL, and
+ * user picks a connected Prometheus connection, explores its metrics, writes PromQL, and
  * saves panels that render live on a shared time range via MetricsGrid.
  */
 const TelemetryMetrics: React.FC = () => {
@@ -108,17 +108,28 @@ const TelemetryMetrics: React.FC = () => {
   } = useGetConnectionsQuery(
     {
       kind: CoreConnectionKinds.prometheus,
-      pageSize: 100,
+      // Fetch all matching connections so every connection is selectable.
+      // This trades bounded response size for completeness in the picker.
+      pageSize: 'all',
     },
     { skip: !canViewMetrics },
   );
 
+  const matchingConnections: any[] = useMemo(
+    () =>
+      ((connectionsData as any)?.connections ?? []).filter(
+        (c: any) =>
+          c.kind === CoreConnectionKinds.prometheus && c.status !== CONNECTION_STATES.DELETED,
+      ),
+    [connectionsData],
+  );
+
   const connections: TelemetryConnection[] = useMemo(
     () =>
-      ((connectionsData as any)?.connections ?? [])
-        .filter((c: any) => c.kind === CoreConnectionKinds.prometheus && c.status !== 'deleted')
+      matchingConnections
+        .filter((c: any) => c.status === CONNECTION_STATES.CONNECTED)
         .map((c: any) => ({ id: c.id, name: c.name, kind: c.kind, metadata: c.metadata })),
-    [connectionsData],
+    [matchingConnections],
   );
 
   const [connectionID, setActiveConnection] = useState('');
@@ -225,6 +236,22 @@ const TelemetryMetrics: React.FC = () => {
   }
 
   if (connections.length === 0) {
+    if (matchingConnections.length > 0) {
+      return (
+        <Centered data-testid="telemetry-prometheus-no-connected">
+          <InsertChartIcon style={{ width: 56, height: 56, fill: theme.palette.icon.secondary }} />
+          <Box>
+            <Typography variant="h6" gutterBottom>
+              No connected Prometheus connections
+            </Typography>
+            <Typography color="textSecondary" sx={{ maxWidth: 460 }}>
+              Connect an existing Prometheus connection from Lifecycle → Connections to explore its
+              metrics and build panels here.
+            </Typography>
+          </Box>
+        </Centered>
+      );
+    }
     return (
       <Centered data-testid="telemetry-prometheus-empty">
         <InsertChartIcon style={{ width: 56, height: 56, fill: theme.palette.icon.secondary }} />

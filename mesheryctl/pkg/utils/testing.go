@@ -15,7 +15,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jarcoal/httpmock"
 	mesheryctllogger "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/logger"
@@ -432,34 +431,6 @@ func Populate(src, dst string) error {
 	defer func() { _ = destination.Close() }()
 	_, err = io.Copy(destination, source)
 	return err
-}
-
-func StartMockMesheryServer(t *testing.T) error {
-	serverAddr := strings.TrimPrefix(MesheryEndpoint, "http://")
-	l, err := net.Listen("tcp", serverAddr)
-	if err != nil {
-		return err
-	}
-
-	go func() {
-		for {
-			conn, err := l.Accept()
-			if err != nil {
-				// Log error and break the loop if it's a permanent error
-				if opErr, ok := err.(*net.OpError); ok && !opErr.Temporary() {
-					t.Logf("Failed to accept connection: %v", err)
-					break
-				}
-				continue
-			}
-			// Close the connection to verify IsServerRunning() in auth.go
-			_ = conn.Close()
-		}
-	}()
-
-	// Give the server some time to start
-	time.Sleep(100 * time.Millisecond)
-	return nil
 }
 
 // CleanStringFromHandlePagination removes undesired characters and spaces added by the

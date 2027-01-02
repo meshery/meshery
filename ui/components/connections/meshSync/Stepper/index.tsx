@@ -109,7 +109,7 @@ export default function CustomizedSteppers({
       capabilities: connectionData.capabilities,
       kind: connectionData.kind,
     });
-  }, [connectionData]);
+  }, [connectionData, setSharedData]);
 
   React.useEffect(() => {
     setSharedData((prevState) => ({

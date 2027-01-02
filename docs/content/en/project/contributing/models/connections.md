@@ -178,11 +178,17 @@ For example, the shipped definitions live under [`models/meshery-core/.../connec
    | `PUT`    | `/api/registry/connections/{id}`                | Update a definition                    |
    | `DELETE` | `/api/registry/connections/{id}`                | Remove a definition                    |
 
+   Deleting a Model also deletes its connection definitions, matched by Model name, Model version, and registrant kind. If another registrant of the same kind still has a copy of that Model, the definitions stay until the last copy is deleted.
+
 2. **Consumption.** The [Connection Wizard]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}) lists every registered definition as a creatable kind and renders its `connectionSchema` and `credentialSchema` as wizard steps. **Register your definition and it appears in the wizard automatically** - no UI changes required.
 
 3. **Lifecycle.** Registration drives the default connection state machine, which implements these transitions: `discovered → registered | ignored`, `registered → connected | ignored`, `connected → disconnected | deleted`, and `disconnected → connected | deleted`. Registering stores the Connection and its credential, and registering a **Registered** Connection again saves new details over it. Connecting checks the stored Connection where its kind has a check, and a failed check leaves it **Registered**. **No server code is required** - add a health check for the kind to `healthCheckForKind` in `server/machines/helpers/helpers.go` only when it needs a reachability probe before it may advance to `connected`; connecting and auto-registration both run it (Grafana and Prometheus verify their stored endpoint with the stored credential; Kubernetes has a bespoke machine altogether). Keep the [`transitionMap`](#lifecycle-status-and-transitionmap) you author in step with this machine: it is the copy the UI shows for each transition.
 
 4. **Seeding.** Most Connections are created by a user through the wizard. A few, though, describe something Meshery itself uses, and Meshery seeds those for itself at boot so they are present out of the box - see [System-owned Connections](#system-owned-connections) below.
+
+{{% alert color="warning" title="Updating a stored Connection replaces all of it" %}}
+A Remote Provider stores the body of `PUT /api/integrations/connections/{connectionId}` as the Connection, so a field missing from the body is stored empty. Server code must not send that request itself. Pass only what changes to `UpdateConnectionById`, `UpdateConnectionStatusByID` or `UpdateConnectionStatusIf`, and the provider carries the rest over from the stored Connection. A field added to `ConnectionPayload` in `meshery/schemas` must also be added to `ConnectionPayload` and `MergePayloadOntoExisting` in `server/models/connections/connections.go`; a test in `server/models` fails until it is.
+{{% /alert %}}
 
 {{% alert color="info" title="Verify it appears" %}}
 After registering, open the Connection Wizard (**Connections → Create Connection**) and confirm your kind is listed with its icon, that the Configure and Associate Credential steps render your schemas, and that creating a Connection drives the states you declared in the `transitionMap`.

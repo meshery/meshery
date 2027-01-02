@@ -17,6 +17,7 @@ package system
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -250,16 +251,28 @@ func commandContext(cmd *cobra.Command) context.Context {
 	return context.Background()
 }
 
-// keepConnectionAlive sends a periodic HTTP GET request to prevent port-forwarding timeouts and ensures the response body is safely closed.
+const (
+	keepAliveTimeout       = 5 * time.Second
+	keepAliveMaxDrainBytes = 64 * 1024
+)
+
+// keepAliveClient bounds keepConnectionAlive requests with an explicit timeout
+// while delegating to http.DefaultTransport when Transport is nil.
+var keepAliveClient = &http.Client{Timeout: keepAliveTimeout}
+
+// keepConnectionAlive sends a periodic HTTP GET request to prevent port-forwarding timeouts and ensures the response body is drained and safely closed.
 func keepConnectionAlive(url string) {
-	resp, err := http.Get(url)
+	resp, err := keepAliveClient.Get(url)
 	if err != nil {
 		if utils.Log != nil {
 			utils.Log.Debugf("connection request failed %v", err)
 		}
 		return
 	}
-	defer utils.SafeClose(resp.Body)
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, keepAliveMaxDrainBytes))
+		utils.SafeClose(resp.Body)
+	}()
 	if utils.Log != nil {
 		utils.Log.Debug("connection request success")
 	}

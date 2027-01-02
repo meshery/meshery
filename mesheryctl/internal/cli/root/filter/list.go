@@ -39,6 +39,7 @@ type filterListFlags struct {
 	Page     int  `json:"page" validate:"gte=1"`
 	PageSize int  `json:"pagesize" validate:"gte=1"`
 	Verbose  bool `json:"verbose" validate:"boolean"`
+	Catalog  bool `json:"catalog" validate:"boolean"`
 }
 
 var filterListFlagsProvided filterListFlags
@@ -49,6 +50,7 @@ var listCmd = &cobra.Command{
 	Use:   "list [filter-name]",
 	Short: "List filters",
 	Long: `Display list of all available filter files.
+	With --catalog, list the filters published to the catalog instead.
 	Find more information at: https://docs.meshery.io/reference/mesheryctl/filter/list`,
 	Example: `
 // List all WASM filter files present (maximum 25 filters)
@@ -59,6 +61,9 @@ mesheryctl filter list Test
 
 // Search for filter with space
 mesheryctl filter list 'Test Filter'
+
+// List the filters published to the catalog
+mesheryctl filter list --catalog
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		return mesheryctlflags.ValidateCmdFlags(cmd, &filterListFlagsProvided)
@@ -79,7 +84,7 @@ mesheryctl filter list 'Test Filter'
 			searchString = args[0]
 		}
 
-		response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), searchString, filterListFlagsProvided.PageSize, filterListFlagsProvided.Page-1)
+		response, err := fetchFilters(mctlCfg.GetBaseMesheryURL(), filterListFlagsProvided.Catalog, searchString, filterListFlagsProvided.PageSize, filterListFlagsProvided.Page-1)
 		if err != nil {
 			if meshkiterrors.GetCode(err) == utils.ErrUnauthenticatedCode {
 				return err
@@ -124,12 +129,16 @@ mesheryctl filter list 'Test Filter'
 }
 
 // Pagination(making multiple requests) to retrieve filter Data in batches
-func fetchFilters(baseURL, searchString string, pageSize, pageNumber int) (*models.FiltersAPIResponse, error) {
+// With catalog set it reads the filters published to the catalog instead.
+func fetchFilters(baseURL string, catalog bool, searchString string, pageSize, pageNumber int) (*models.FiltersAPIResponse, error) {
 	// Decode into a value, not a pointer: a response body of null leaves a value as
 	// an empty page, but would leave a pointer nil for the callers to crash on.
 	var response models.FiltersAPIResponse
 
 	endpoint := baseURL + "/api/filter"
+	if catalog {
+		endpoint += "/catalog"
+	}
 
 	endpoint = fmt.Sprintf("%s?pagesize=%d&page=%d", endpoint, pageSize, pageNumber)
 	if searchString != "" {
@@ -146,7 +155,7 @@ func fetchFilters(baseURL, searchString string, pageSize, pageNumber int) (*mode
 
 	resp, err := utils.MakeRequest(req)
 	if err != nil {
-		return nil, utils.ErrRequestResponse(err)
+		return nil, err
 	}
 
 	defer func() { _ = resp.Body.Close() }()
@@ -170,8 +179,9 @@ func fetchFilters(baseURL, searchString string, pageSize, pageNumber int) (*mode
 func init() {
 	listCmd.Flags().BoolVarP(&filterListFlagsProvided.Count, "count", "c", false, "(optional) Display count only")
 	listCmd.Flags().IntVarP(&filterListFlagsProvided.Page, "page", "p", 1, "(optional) List next set of filters with --page (default = 1)")
-	listCmd.Flags().IntVarP(&filterListFlagsProvided.PageSize, "pagesize", "s", 25, "(optional) List next set of filters with --pagesize (default = 25)")
+	listCmd.Flags().IntVarP(&filterListFlagsProvided.PageSize, "pagesize", "s", 25, "(optional) Number of filters per page (default = 25)")
 	listCmd.Flags().BoolVarP(&filterListFlagsProvided.Verbose, "verbose", "v", false, "Display full length user and filter file identifiers")
+	listCmd.Flags().BoolVarP(&filterListFlagsProvided.Catalog, "catalog", "", false, "(optional) List the filters published to the catalog instead of your own")
 }
 
 func processFilterData(response *models.FiltersAPIResponse, isVerbose, isLocal bool) ([]string, [][]string, []string) {

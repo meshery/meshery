@@ -478,6 +478,32 @@
       padding-top: 0;
     }
   }
+
+  // Inactive sidebar items in light mode use the darkest secondary color
+  // (#212529, 7.43:1 against the darkest sidebar gradient stop #adb5bd,
+  // up from 5.55:1 for #343a40) so every navigation item stays clearly
+  // readable, not only the active one. The section toggle and the search
+  // placeholder also drop their reduced opacity in light mode, which
+  // previously brought them to about 3.12:1 and 2.86:1 respectively.
+  body:not(.dark-mode) & .td-sidebar-nav__section-title,
+  body:not(.dark-mode) & .td-sidebar-link:not(.active):not(:hover):not(:focus),
+  body:not(.dark-mode) & .td-sidebar-link:not(.active):not(:hover):not(:focus) > span {
+    color: var(--sidebar-active-text-color);
+  }
+
+  body:not(.dark-mode) & .td-sidebar-nav .ul-1 ul > li > a.td-sidebar-link::before {
+    color: var(--sidebar-active-text-color);
+  }
+
+  body:not(.dark-mode) & .sidebar-section-toggle {
+    color: var(--sidebar-active-text-color);
+    opacity: 1;
+  }
+
+  body:not(.dark-mode) & .td-search__input::placeholder {
+    color: var(--sidebar-text-color);
+    opacity: 1;
+  }
 }
 .dark-mode .sidebar-container {
   & .td-search__input {

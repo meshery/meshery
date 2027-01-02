@@ -23,6 +23,7 @@ jobs:
     if: github.repository == 'meshery/meshery'
     name: sync
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
     - name: check out code for meshery
       uses: actions/checkout@v6
@@ -65,6 +66,7 @@ jobs:
         branch: master
   notify-via-email:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     needs:
       - sync
     if: ${{ always() && contains(needs.*.result, 'failure') }}

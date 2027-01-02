@@ -239,6 +239,14 @@ func TestLoginReportsFailedConnectionsAsUnreachable(t *testing.T) {
 			}()
 			return "http://" + ln.Addr().String()
 		}},
+		{"server closed idle connection", func(t *testing.T) string {
+			prev := http.DefaultTransport
+			http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return nil, errors.New("http: server closed idle connection")
+			})
+			t.Cleanup(func() { http.DefaultTransport = prev })
+			return "http://127.0.0.1:1"
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

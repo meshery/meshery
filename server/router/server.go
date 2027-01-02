@@ -72,6 +72,15 @@ func registerRegistryRoute(gMux *mux.Router, subpath string, handler http.Handle
 	gMux.Handle("/api/meshmodels"+subpath, handler).Methods(methods...) // Deprecated: /api/meshmodels alias
 }
 
+func otelmuxMiddleware(service string) mux.MiddlewareFunc {
+	otelMW := otelmux.Middleware(service)
+	return func(next http.Handler) http.Handler {
+		return otelMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(preserveFlushError(w), r)
+		}))
+	}
+}
+
 // NewRouter returns a new ServeMux with app routes.
 func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Handler, gp http.Handler, opts ...Option) *Router {
 	var options routerOptions
@@ -80,7 +89,7 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 	}
 
 	gMux := mux.NewRouter()
-	gMux.Use(otelmux.Middleware("meshery-server"))
+	gMux.Use(otelmuxMiddleware("meshery-server"))
 	for _, mw := range options.preRecoveryMiddlewares {
 		gMux.Use(mw)
 	}
@@ -291,6 +300,8 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 	gMux.Handle("/api/pattern", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.PatternFileRequestHandler), models.ProviderAuth))).
 		Methods("POST", "GET")
 
+	gMux.Handle("/api/pattern/security", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.AnalyzeDesignSecurityHandler), models.ProviderAuth))).
+		Methods("POST")
 	gMux.Handle("/api/pattern/import", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.DesignFileImportHandler), models.ProviderAuth))).
 		Methods("POST")
 	gMux.Handle("/api/pattern/clone", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.CloneMesheryPatternHandler), models.ProviderAuth))).
@@ -566,16 +577,6 @@ func NewRouter(_ context.Context, h models.HandlerInterface, port int, g http.Ha
 		w.Header().Set("Cache-Control", "public, max-age=3600") // 1 hr
 		http.ServeFile(w, r, "../ui/out/static/img/meshery-logo/meshery-logo.svg")
 	}))
-
-	// Handlers for User Credentials
-	gMux.Handle("/api/integrations/credentials", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.SaveUserCredential), models.ProviderAuth))).
-		Methods("POST")
-	gMux.Handle("/api/integrations/credentials", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.GetUserCredentials), models.ProviderAuth))).
-		Methods("GET")
-	gMux.Handle("/api/integrations/credentials", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.UpdateUserCredential), models.ProviderAuth))).
-		Methods("PUT")
-	gMux.Handle("/api/integrations/credentials", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.DeleteUserCredential), models.ProviderAuth))).
-		Methods("DELETE")
 
 	// Handlers for User Connections
 	gMux.Handle("/api/integrations/connections", h.ProviderMiddleware(h.AuthMiddleware(h.SessionInjectorMiddleware(h.SaveConnection), models.ProviderAuth))).

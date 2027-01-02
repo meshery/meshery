@@ -7,6 +7,7 @@ on:
     paths:
       - "docs/tests/terminal.test.js"
       - "docs/tests/terminal-container.test.js"
+      - "docs/tests/terminal-progress.test.js"
       - "docs/static/js/terminal.js"
       - "docs/layouts/shortcodes/adapters-table.html"
       - "docs/layouts/shortcodes/network-ports.html"
@@ -21,6 +22,8 @@ on:
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
       - "docs/tests/test_section_pages.py"
+      - "docs/tests/test_integration_channels.py"
+      - "docs/layouts/partials/channel-filters.html"
       - "docs/layouts/partials/section-children.html"
       - "docs/layouts/partials/section-index.html"
       - "docs/layouts/partials/sidebar.html"
@@ -28,6 +31,9 @@ on:
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
       - "docs/layouts/compatibility-matrix/single.html"
+      - "docs/layouts/models/single.html"
+      - "docs/layouts/partials/models/icon-url.html"
+      - "docs/tests/test_model_icons.py"
       - "docs/layouts/shortcodes/integration-tests.html"
       - "docs/tests/integration-tests-a11y.test.js"
       - "docs/layouts/shortcodes/vulnerabilities-table.html"
@@ -63,6 +69,7 @@ on:
     paths:
       - "docs/tests/terminal.test.js"
       - "docs/tests/terminal-container.test.js"
+      - "docs/tests/terminal-progress.test.js"
       - "docs/static/js/terminal.js"
       - "docs/layouts/shortcodes/adapters-table.html"
       - "docs/layouts/shortcodes/network-ports.html"
@@ -77,6 +84,8 @@ on:
       - "docs/tests/test_version_navigation.py"
       - "docs/tests/test_pagination.py"
       - "docs/tests/test_section_pages.py"
+      - "docs/tests/test_integration_channels.py"
+      - "docs/layouts/partials/channel-filters.html"
       - "docs/layouts/partials/section-children.html"
       - "docs/layouts/partials/section-index.html"
       - "docs/layouts/partials/sidebar.html"
@@ -84,6 +93,9 @@ on:
       - "docs/layouts/partials/sidebar-tree.html"
       - "docs/layouts/shortcodes/section-pages.html"
       - "docs/layouts/compatibility-matrix/single.html"
+      - "docs/layouts/models/single.html"
+      - "docs/layouts/partials/models/icon-url.html"
+      - "docs/tests/test_model_icons.py"
       - "docs/layouts/shortcodes/integration-tests.html"
       - "docs/tests/integration-tests-a11y.test.js"
       - "docs/layouts/shortcodes/vulnerabilities-table.html"
@@ -146,6 +158,7 @@ jobs:
             docs/data/errorref
             docs/layouts/_default
             docs/layouts/compatibility-matrix
+            docs/layouts/models
             docs/layouts/partials
             docs/layouts/releases
             docs/layouts/shortcodes
@@ -160,6 +173,9 @@ jobs:
 
       - name: Test Termynal line construction and container visibility
         run: node --test docs/tests/terminal.test.js docs/tests/terminal-container.test.js
+
+      - name: Test terminal progress bars
+        run: node --test docs/tests/terminal-progress.test.js
 
       - name: Test adapter table accessibility
         run: node --test docs/tests/adapter-tables.test.js
@@ -201,6 +217,12 @@ jobs:
         with:
           hugo-version: "0.158.0"
           extended: true
+
+      - name: Test integration channel selection
+        run: python3 -m unittest docs/tests/test_integration_channels.py -v
+
+      - name: Test model icon URLs
+        run: python3 docs/tests/test_model_icons.py
 
       - name: Run pagination tests
         run: python3 docs/tests/test_pagination.py

@@ -25,8 +25,8 @@ var (
 	ErrRegistryInitCode          = "mesheryctl-1277"
 	ErrGeneratePrerequisitesCode = "mesheryctl-1278"
 	ErrSheetCredentialCode       = "mesheryctl-1290"
-	ErrAuditCode                 = "mesheryctl-1304"
-	ErrAuditDriftCode            = "mesheryctl-1305"
+	ErrAuditCode                 = "mesheryctl-1313"
+	ErrAuditDriftCode            = "mesheryctl-1314"
 )
 
 func errString(err error) string {

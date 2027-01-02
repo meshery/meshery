@@ -701,11 +701,6 @@ func probeProviderKeys(ctx context.Context, provider string, supportedProviders 
 	return firstMatchTier(advertised, named)
 }
 
-func VerifyMesheryProvider(provider string, supportedProviders map[string]Provider) bool {
-	_, ok := ResolveProviderKey(provider, supportedProviders)
-	return ok
-}
-
 // SystemEventPersister persists a system-initiated event - one raised outside
 // any user request, such as the registrant summaries and registration failures
 // emitted while models are seeded at boot.
@@ -871,7 +866,10 @@ type Provider interface {
 	GetConnections(req *http.Request, userID string, page, pageSize int, search, order string, filter string, status []string, kind []string, connType []string, name string) (*connections.ConnectionPage, error)
 	GetConnectionByID(token string, connectionID core.Uuid) (*connections.Connection, int, error)
 	UpdateConnection(req *http.Request, conn *connections.Connection) (*connections.Connection, error)
+	// UpdateConnectionById applies the fields set in conn to the stored
+	// connection. A field conn leaves empty keeps its stored value.
 	UpdateConnectionById(token string, conn *connections.ConnectionPayload, connId string) (*connections.Connection, error)
+	// UpdateConnectionStatusByID changes a connection's status and nothing else.
 	UpdateConnectionStatusByID(token string, connectionID core.Uuid, connectionStatus connections.ConnectionStatus) (*connections.Connection, int, error)
 
 	// UpdateConnectionStatusIf updates a connection's status to newStatus

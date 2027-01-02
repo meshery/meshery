@@ -7,11 +7,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const deniedPermissionIds = new Set<string>();
 let capturedMultiSelectProps: any[] = [];
 let capturedChipProps: any[] = [];
+let capturedNameEditorProps: any[] = [];
 
 vi.mock('@sistent/sistent', () => ({
   useHasPermission: (key: { id?: string }) => !deniedPermissionIds.has(key?.id ?? ''),
   Box: ({ children, id }: any) => <div id={id}>{children}</div>,
-  IconButton: ({ children }: any) => <button type="button">{children}</button>,
+  IconButton: ({ children, 'aria-label': ariaLabel }: any) => (
+    <button type="button" aria-label={ariaLabel}>
+      {children}
+    </button>
+  ),
   TableCell: ({ children }: any) => <td>{children}</td>,
   InfoOutlinedIcon: () => <svg />,
   MoreVertIcon: () => <svg />,
@@ -54,8 +59,22 @@ vi.mock('./ConnectionChip', () => ({
   },
 }));
 
+vi.mock('./ConnectionNameEditor', () => ({
+  // Surface props so the rename wiring and its permission gate are assertable.
+  ConnectionNameEditor: ({ children, ...props }: any) => {
+    capturedNameEditorProps.push(props);
+    return <div data-testid="connection-name-editor">{children}</div>;
+  },
+}));
+
 vi.mock('../meshery-mesh-interface/PatternService/CustomTextTooltip', () => ({
   CustomTextTooltip: ({ children }: any) => <div>{children}</div>,
+}));
+
+// Intentional: only the header icon matters here, so the real cells are not rendered in this file.
+vi.mock('./common', () => ({
+  SortableTableCell: ({ icon }: any) => <div>{icon}</div>,
+  DefaultTableCell: ({ icon }: any) => <div>{icon}</div>,
 }));
 
 // `utils/utils` re-exports through `pages/_app`, which pulls the whole app in.
@@ -326,6 +345,33 @@ describe('useConnectionColumns chip ping wiring', () => {
     expect(pingMeshery).not.toHaveBeenCalled();
   });
 
+  // A kubernetes chip shows, and the editor edits, metadata.name.
+  it.each([
+    ['allowed', true, 'connected', 'prometheus', 'metrics', true],
+    ['denied without the edit permission', false, 'connected', 'prometheus', 'metrics', false],
+    ['denied for a deleted connection', true, 'deleted', 'prometheus', 'metrics', false],
+    ['on metadata.name for kubernetes', true, 'connected', 'kubernetes', 'cluster-a', true],
+  ])('wires the rename editor: %s', (_, canEdit, status, kind, name, canRename) => {
+    deniedPermissionIds.clear();
+    if (!canEdit) deniedPermissionIds.add(Keys.LifecycleManagementEditConnection.id);
+    capturedNameEditorProps = [];
+    const handleRenameConnection = vi.fn();
+
+    renderNameCell(
+      renderColumns({ handleRenameConnection }),
+      { id: 'conn-9', kind, status, 'metadata.name': 'cluster-a' },
+      'metrics',
+    );
+
+    expect(capturedNameEditorProps.at(-1)).toMatchObject({
+      connectionId: 'conn-9',
+      name,
+      onRename: handleRenameConnection,
+      canRename,
+    });
+    deniedPermissionIds.clear();
+  });
+
   it('attaches no ping handler for kinds without one (github)', () => {
     const columns = renderColumns();
     const chip = renderNameCell(columns, { id: 'conn-4', kind: 'github' }, 'github-repo');
@@ -379,5 +425,33 @@ describe('useConnectionColumns chip ping wiring', () => {
       'k8s-custom',
     );
     expect(k8sRowLogoChip.iconSrc).toBe('/static/img/custom-k8s.svg');
+  });
+});
+
+describe('useConnectionColumns info button accessible names', () => {
+  it.each([
+    ['name', 'Name'],
+    ['environments', 'Environments'],
+    ['kind', 'Kind'],
+    ['type', 'Category'],
+    ['subType', 'Sub Category'],
+    ['updatedAt', 'Updated At'],
+    ['createdAt', 'Discovered At'],
+    ['ConnectionID', 'Connection ID'],
+    ['status', 'Status'],
+  ])('names the %s header info button after its column', (columnName, label) => {
+    const column = renderColumns().find((col: any) => col.name === columnName) as any;
+    render(<>{column.options.customHeadRender({ index: 0, ...column }, vi.fn(), {})}</>);
+    expect(screen.getByRole('button', { name: `Learn more about ${label}` })).toBeInTheDocument();
+  });
+
+  it('names the Kubernetes connection status info button', () => {
+    const columns = renderColumns() as any[];
+    const rowData = columns.map((col) => (col.name === 'kind' ? 'kubernetes' : undefined));
+    const nameColumn = columns.find((col) => col.name === 'name');
+    render(<>{nameColumn.options.customBodyRender('cluster', { rowData })}</>);
+    expect(
+      screen.getByRole('button', { name: 'Learn more about Kubernetes connection status' }),
+    ).toBeInTheDocument();
   });
 });

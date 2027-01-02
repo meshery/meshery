@@ -4,11 +4,15 @@ on:
   schedule:
     - cron:  '0 0 * * *'  # Run the job every day at midnight UTC
 
+# Runs the cleanup over SSH; GITHUB_TOKEN is not used.
+permissions: {}
+
 jobs:
   reset:
     name: reset
     if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
     - name: Cluster cleanup by running the cleanup script inside VM
       uses: appleboy/ssh-action@master

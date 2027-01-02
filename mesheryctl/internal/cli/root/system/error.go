@@ -27,6 +27,9 @@ import (
 // https://docs.meshery.io/project/contributing/contributing-error
 // https://github.com/meshery/meshkit/blob/master/errors/errors.go
 const (
+	ErrLogStreamOpenCode                  = "mesheryctl-1308"
+	ErrLogStreamOpenSummaryCode           = "mesheryctl-1309"
+	ErrLogStreamReadCode                  = "mesheryctl-1310"
 	ErrHealthCheckFailedCode              = "mesheryctl-1060"
 	ErrStopMesheryCode                    = "mesheryctl-1062"
 	ErrResetMeshconfigCode                = "mesheryctl-1063"
@@ -94,6 +97,7 @@ const (
 	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
 	ErrMesheryEndpointUnreachableCode     = "mesheryctl-1291"
 	ErrLoginEndpointCode                  = "mesheryctl-1303"
+	ErrMesheryContainerStoppedCode        = "mesheryctl-1311"
 )
 
 var (
@@ -206,7 +210,7 @@ func ErrApplyOperatorManifest(err error, deleteStatus, updateStatus bool) error 
 }
 
 func ErrCreateDir(err error, obj string) error {
-	return errors.New(ErrCreateDirCode, errors.Alert, []string{"Error creating directory", fmt.Sprintf(" Path: %s", obj)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrCreateDirCode, errors.Alert, []string{"Error creating directory", fmt.Sprintf(" Path: %s", obj)}, []string{err.Error()}, []string{"You do not have permission to write to this path, the disk is full or read-only, or a file with the same name is in the way"}, []string{"Check the permissions on the path and the free disk space, and move any file that is in the way. Then run the command again"})
 }
 
 func ErrSystemAzureCliNotFound(err error) error {
@@ -252,7 +256,7 @@ func ErrUnsupportedPlatform(platform string, config string) error {
 		[]string{"Unsupported platform"},
 		[]string{"The provided platform is not supported."},
 		[]string{"The platform is not supported for the deployment of Meshery", fmt.Sprintf(" Platform: %s", platform)},
-		[]string{"Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`", fmt.Sprintf(" Meshconfig: %s", config)})
+		[]string{"Use `docker` or `kubernetes` as the platform. If you passed `--platform`, correct its value. Otherwise, set `platform` in your meshconfig for the context you are using. To see its current value, run `mesheryctl system context view`", fmt.Sprintf(" Meshconfig: %s", config)})
 }
 
 func ErrRetrievingCurrentContext(err error) error {
@@ -596,6 +600,18 @@ func ErrMesheryEndpointNotAccessible() error {
 		[]string{"Check the status later with `mesheryctl system status`"})
 }
 
+func ErrMesheryContainerStopped(exitCode int) error {
+	e := errors.New(
+		ErrMesheryContainerStoppedCode,
+		errors.Alert,
+		[]string{"Meshery failed to start"},
+		[]string{"The Meshery container stopped while starting"},
+		[]string{"Meshery Server exited, for example because of an invalid provider or environment variable in the current context"},
+		[]string{"Check the Meshery logs for the reason. Review the current context with `mesheryctl system context view`, correct it, and run `mesheryctl system start` again"})
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf(" Exit code: %d", exitCode))
+	return e
+}
+
 // wrappedMeshkitError pairs a MeshKit error with one or more underlying causes
 // so callers can inspect causes with errors.Is/As while MeshKit utilities
 // (errors.GetCode, utils.Log.Error) still read the MeshKit metadata via Unwrap.
@@ -827,4 +843,26 @@ func redactEndpoint(endpoint string) string {
 		return "<invalid endpoint>"
 	}
 	return u.Redacted()
+}
+
+func errLogStreamOpen(cause error) error {
+	return errors.New(ErrLogStreamOpenCode, errors.Alert,
+		[]string{"Failed to open Kubernetes container logs"}, []string{cause.Error()},
+		[]string{"The container log request could not be completed"},
+		[]string{"Check the named pod and container status and verify access to pods/log in the Meshery namespace."},
+	).WithCause(cause)
+}
+
+func errLogStreamOpenSummary(cause error) error {
+	return errors.New(ErrLogStreamOpenSummaryCode, errors.Alert, []string{},
+		[]string{"Failed to open one or more Kubernetes log streams"}, []string{}, []string{},
+	).WithCause(cause)
+}
+
+func errLogStreamRead(cause error) error {
+	return errors.New(ErrLogStreamReadCode, errors.Alert,
+		[]string{"Failed to read Kubernetes container logs"}, []string{cause.Error()},
+		[]string{"The Kubernetes API log stream failed while reading container logs."},
+		[]string{"Check connectivity to the Kubernetes API server and retry logs for the named pod and container."},
+	).WithCause(cause)
 }

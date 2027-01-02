@@ -58,7 +58,7 @@ func TestAnalyze_RoleBindingToClusterRoleIsNamespaceScoped(t *testing.T) {
 
 	got := Analyze(design.PatternFile{Name: "rb-to-cr", Components: []*component.ComponentDefinition{cr, rbProd, sa, dep}})
 	wantPath := []string{"ClusterRole/admin-role", "RoleBinding/prod-bind", "ServiceAccount/api-sa", "Deployment/api"}
-	if len(got.Findings) != 1 || got.Findings[0].Severity != SeverityHigh || got.Findings[0].Scope != "namespace:prod" || got.Findings[0].BlastRadius != 3 || !reflect.DeepEqual(got.Findings[0].Path, wantPath) {
+	if len(got.Findings) != 1 || got.Findings[0].Severity != SeverityHigh || got.Findings[0].Scope != "namespace:prod" || got.Findings[0].BlastRadius != 3 || got.Findings[0].TargetID != cr.ID.String() || !reflect.DeepEqual(got.Findings[0].Path, wantPath) {
 		t.Fatalf("unexpected finding: %+v", got.Findings)
 	}
 

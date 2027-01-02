@@ -102,6 +102,164 @@ func TestKeepConnectionAlive_Failure(t *testing.T) {
 	}
 }
 
+func TestKeepConnectionAlive_Timeout(t *testing.T) {
+	buf := utils.SetupMeshkitLoggerTesting(t, true)
+
+	const wantTimeout = 5 * time.Second
+	if keepAliveClient == nil || keepAliveClient.Timeout != wantTimeout {
+		t.Fatalf("expected default keepAliveClient timeout %v, got %v", wantTimeout, keepAliveClient)
+	}
+
+	origClient := keepAliveClient
+	keepAliveClient = &http.Client{Timeout: 100 * time.Millisecond}
+	defer func() {
+		keepAliveClient = origClient
+	}()
+
+	unblock := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-unblock:
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() {
+		close(unblock)
+		server.Close()
+	}()
+
+	start := time.Now()
+	keepConnectionAlive(server.URL)
+	elapsed := time.Since(start)
+
+	if elapsed > 2*time.Second {
+		t.Fatalf("expected keepConnectionAlive to time out promptly, took %v", elapsed)
+	}
+	output := buf.String()
+	if !strings.Contains(output, "connection request failed") {
+		t.Fatalf("expected timeout failure to be logged, got: %s", output)
+	}
+	if strings.Contains(output, "connection request success") {
+		t.Fatalf("did not expect success to be logged on timeout, got: %s", output)
+	}
+}
+
+type drainTrackingBody struct {
+	io.ReadCloser
+	bytesRead      *int64
+	eofReached     *bool
+	closed         *bool
+	drainedAtClose *bool
+}
+
+func (b *drainTrackingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	*b.bytesRead += int64(n)
+	if errors.Is(err, io.EOF) {
+		*b.eofReached = true
+	}
+	return n, err
+}
+
+func (b *drainTrackingBody) Close() error {
+	*b.drainedAtClose = *b.eofReached
+	*b.closed = true
+	return b.ReadCloser.Close()
+}
+
+type drainTrackingTransport struct {
+	base           http.RoundTripper
+	bytesRead      *int64
+	eofReached     *bool
+	closed         *bool
+	drainedAtClose *bool
+}
+
+func (t drainTrackingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &drainTrackingBody{
+		ReadCloser:     resp.Body,
+		bytesRead:      t.bytesRead,
+		eofReached:     t.eofReached,
+		closed:         t.closed,
+		drainedAtClose: t.drainedAtClose,
+	}
+	return resp, nil
+}
+
+func TestKeepConnectionAlive_DrainsBody(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	t.Run("drains small body before closing", func(t *testing.T) {
+		var bytesRead int64
+		var eofReached, closed, drainedAtClose bool
+
+		origTransport := http.DefaultTransport
+		http.DefaultTransport = drainTrackingTransport{
+			base:           origTransport,
+			bytesRead:      &bytesRead,
+			eofReached:     &eofReached,
+			closed:         &closed,
+			drainedAtClose: &drainedAtClose,
+		}
+		defer func() { http.DefaultTransport = origTransport }()
+
+		payload := "meshery-dashboard-ok"
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(payload))
+		}))
+		defer server.Close()
+
+		keepConnectionAlive(server.URL)
+
+		if !closed {
+			t.Fatal("expected response body to be closed")
+		}
+		if !drainedAtClose {
+			t.Fatal("expected response body to be drained to EOF before Close")
+		}
+		if bytesRead != int64(len(payload)) {
+			t.Fatalf("expected %d bytes drained, got %d", len(payload), bytesRead)
+		}
+	})
+
+	t.Run("caps drain on oversized body", func(t *testing.T) {
+		var bytesRead int64
+		var eofReached, closed, drainedAtClose bool
+
+		origTransport := http.DefaultTransport
+		http.DefaultTransport = drainTrackingTransport{
+			base:           origTransport,
+			bytesRead:      &bytesRead,
+			eofReached:     &eofReached,
+			closed:         &closed,
+			drainedAtClose: &drainedAtClose,
+		}
+		defer func() { http.DefaultTransport = origTransport }()
+
+		const wantMaxDrainBytes = 64 * 1024
+		oversized := strings.Repeat("x", wantMaxDrainBytes+4096)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(oversized))
+		}))
+		defer server.Close()
+
+		keepConnectionAlive(server.URL)
+
+		if !closed {
+			t.Fatal("expected response body to be closed")
+		}
+		if bytesRead != wantMaxDrainBytes {
+			t.Fatalf("expected drain to stop at %d bytes, got %d", wantMaxDrainBytes, bytesRead)
+		}
+	})
+}
+
 // TestOpenMesheryUI verifies that --skip-browser keeps the browser closed, and
 // that the user is always pointed to the given URL.
 func TestOpenMesheryUI(t *testing.T) {

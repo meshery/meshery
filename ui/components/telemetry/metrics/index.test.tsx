@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import api, { panelWrites } from '@/rtk-query/telemetryPrometheus';
@@ -8,8 +8,13 @@ import { SistentThemeProvider } from '@sistent/sistent';
 import type { MetricPanel } from './types';
 
 const useGetConnectionsQuery = vi.fn();
+const mocks = vi.hoisted(() => ({ allowed: vi.fn(() => true) }));
 vi.hoisted(() => vi.stubEnv('RTK_MESHERY_ENDPOINT_PREFIX', 'http://localhost'));
 afterAll(() => vi.unstubAllEnvs());
+beforeEach(() => {
+  useGetConnectionsQuery.mockClear();
+  mocks.allowed.mockReturnValue(true);
+});
 afterEach(() => vi.unstubAllGlobals());
 
 vi.mock('@/rtk-query/connection', () => ({
@@ -36,7 +41,7 @@ vi.mock('../common/RefreshControl', () => ({ default: () => <div /> }));
 
 vi.mock('@sistent/sistent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sistent/sistent')>()),
-  useHasPermission: () => true,
+  useHasPermission: () => mocks.allowed(),
 }));
 
 import TelemetryMetrics from './index';
@@ -111,11 +116,19 @@ const readPanels = (connectionID: string, forceRefetch = false) =>
   store.dispatch(endpoint.initiate({ connectionID }, { subscribe: false, forceRefetch }));
 
 function setConnections(...ids: string[]) {
-  const connections = ids.map((id) => ({ id, name: id, kind: 'prometheus' }));
+  const connections = ids.map((id) => ({ id, name: id, kind: 'prometheus', status: 'connected' }));
   useGetConnectionsQuery.mockReturnValue({ data: { connections } });
 }
 
-function renderMetrics(servers: Record<string, PanelServer> = {}) {
+function renderMetrics(
+  servers: Record<string, PanelServer> = {},
+  connectionsResult?: {
+    data?: { connections: unknown[] } | undefined;
+    isFetching?: boolean;
+    isError?: boolean;
+    refetch?: () => void;
+  },
+) {
   vi.stubGlobal('fetch', async (req: Request) => {
     const match = /^\/api\/telemetry\/prometheus\/([^/]+)\/panels$/.exec(new URL(req.url).pathname);
     const server = match && servers[match[1]!];
@@ -124,7 +137,11 @@ function renderMetrics(servers: Record<string, PanelServer> = {}) {
     throw new Error(`Unexpected ${req.method} ${req.url}`);
   });
 
-  setConnections(...Object.keys(servers));
+  if (connectionsResult) {
+    useGetConnectionsQuery.mockReturnValue(connectionsResult);
+  } else {
+    setConnections(...Object.keys(servers));
+  }
   store = makeStore();
   const wrapper = ({ children }: React.PropsWithChildren) => (
     <Provider store={store}>
@@ -142,8 +159,111 @@ describe('TelemetryMetrics', () => {
     expect(screen.getByText('No Prometheus connections yet')).toBeInTheDocument();
     // #20617: plain ?kind=prometheus, not JSON.stringify(['prometheus'])
     expect(useGetConnectionsQuery).toHaveBeenCalledWith(
-      { kind: 'prometheus', pageSize: 100 },
+      { kind: 'prometheus', pageSize: 'all' },
       { skip: false },
+    );
+  });
+
+  it('skips the connections query when metrics permission is denied', () => {
+    mocks.allowed.mockReturnValue(false);
+    renderMetrics();
+
+    expect(screen.getByTestId('default-error')).toBeInTheDocument();
+    expect(useGetConnectionsQuery).toHaveBeenCalledWith(
+      { kind: 'prometheus', pageSize: 'all' },
+      { skip: true },
+    );
+  });
+
+  it('shows connection loading and error states and retries the connection query', () => {
+    const retry = vi.fn();
+    const { rerender } = renderMetrics(
+      {},
+      { data: undefined, isFetching: true, isError: false, refetch: retry },
+    );
+    expect(screen.getByRole('progressbar')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Loading saved panels')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('telemetry-prometheus-empty')).not.toBeInTheDocument();
+    expect(screen.queryByText('Could not load Prometheus connections')).not.toBeInTheDocument();
+
+    useGetConnectionsQuery.mockReturnValue({
+      data: undefined,
+      isFetching: false,
+      isError: true,
+      refetch: retry,
+    });
+    rerender(<TelemetryMetrics />);
+    expect(screen.getByText('Could not load Prometheus connections')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('distinguishes no connected Prometheus connections from no connections', () => {
+    renderMetrics(
+      {},
+      {
+        data: {
+          connections: [
+            { id: 'reg', name: 'Registered Prometheus', kind: 'prometheus', status: 'registered' },
+          ],
+        },
+      },
+    );
+
+    expect(screen.getByTestId('telemetry-prometheus-no-connected')).toBeInTheDocument();
+    expect(screen.getByText('No connected Prometheus connections')).toBeInTheDocument();
+    expect(screen.queryByTestId('telemetry-prometheus-empty')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Add a Prometheus connection' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('offers only connected Prometheus connections in the picker', async () => {
+    const prod = new PanelServer([]);
+    renderMetrics(
+      { prod },
+      {
+        data: {
+          connections: [
+            { id: 'reg', name: 'Registered Prometheus', kind: 'prometheus', status: 'registered' },
+            { id: 'prod', name: 'Production', kind: 'prometheus', status: 'connected' },
+          ],
+        },
+      },
+    );
+
+    await screen.findByText('No panels yet');
+    expect(prod.get).toHaveBeenCalledTimes(1);
+    const picker = screen.getByRole('combobox', { name: /Prometheus connection/ });
+    expect(picker).toHaveTextContent('Production');
+    fireEvent.mouseDown(picker);
+    expect(await screen.findByRole('option', { name: 'Production' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Registered Prometheus' })).not.toBeInTheDocument();
+  });
+
+  it('offers connections beyond the first 100 for selection', async () => {
+    const connections = Array.from({ length: 101 }, (_, index) => ({
+      id: `conn-${index + 1}`,
+      name: `conn-${index + 1}`,
+      kind: 'prometheus',
+      status: 'connected',
+    }));
+    const servers = {
+      'conn-1': new PanelServer([]),
+      'conn-101': new PanelServer([]),
+    };
+    renderMetrics(servers, { data: { connections } });
+
+    expect(useGetConnectionsQuery).toHaveBeenCalledWith(
+      { kind: 'prometheus', pageSize: 'all' },
+      { skip: false },
+    );
+    await screen.findByText('No panels yet');
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /Prometheus connection/ }));
+    fireEvent.click(await screen.findByRole('option', { name: 'conn-101' }));
+    await waitFor(() => expect(servers['conn-101'].get).toHaveBeenCalled());
+    expect(screen.getByRole('combobox', { name: /Prometheus connection/ })).toHaveTextContent(
+      'conn-101',
     );
   });
 

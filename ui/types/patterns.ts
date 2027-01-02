@@ -1,5 +1,6 @@
 import type React from 'react';
 import type { v1beta2, v1beta3 } from '@meshery/schemas';
+import type { DesignCopy } from '../utils/hooks/useGuardedDesignSave';
 
 /**
  * Owner profile shape shared by resource-owner hooks and pattern types.
@@ -99,7 +100,17 @@ export interface PatternSubmitPayload {
   type: string;
   metadata?: { name?: string | undefined } | undefined;
   catalogData?: PatternCatalogData | undefined;
+  /** `updatedAt` of the copy an update started from; the server refuses the update if it changed. */
+  expectedUpdatedAt?: string | undefined;
 }
+
+/**
+ * Submits a payload. A successful update resolves to the design the server stored;
+ * a failed one, and every other operation, resolves to undefined.
+ */
+export type PatternSubmitHandler = (
+  payload: PatternSubmitPayload,
+) => Promise<MesheryPattern | undefined | void> | void;
 
 /**
  * State tracking whether a pattern is currently open in the inline configurator view.
@@ -151,6 +162,8 @@ export interface MesheryPatternCardProps {
   updatedAt?: string | undefined;
   createdAt?: string | undefined;
   patternFile: string;
+  /** Unsaved editor content; null or omitted shows `patternFile`. */
+  draft?: string | null | undefined;
   handleVerify: (event: React.MouseEvent) => void;
   handleDryRun: (event: React.MouseEvent) => void;
   handleUnpublishModal: (event: React.MouseEvent) => Promise<void> | void;
@@ -161,7 +174,7 @@ export interface MesheryPatternCardProps {
   deleteHandler: () => void;
   handleClone: (event: React.MouseEvent) => void;
   setSelectedPatterns: (event?: React.MouseEvent) => void;
-  setYaml: React.Dispatch<React.SetStateAction<string>>;
+  setYaml: (value: string) => void;
   description?: PatternDescription | string | null | undefined;
   visibility?: string | undefined;
   user?: MesheryPatternUser | undefined;
@@ -176,10 +189,31 @@ export interface MesheryPatternCardProps {
   'data-testid'?: string | undefined;
 }
 
+/** An unsaved edit made in a design card. */
+export interface DesignEdit {
+  text: string;
+  /** Changes with every edit. */
+  number: number;
+  /** The design copy the edit started from, which saves move forward. */
+  copy: DesignCopy;
+  /** The newest successful save, until the list shows the file it stored. */
+  saved?: { number: number; storedFile: string; saveId: number } | undefined;
+}
+
+export interface DesignEdits {
+  edits: Record<string, DesignEdit>;
+  updateEdit: (
+    id: string,
+    update: (current: DesignEdit | undefined) => DesignEdit | undefined,
+  ) => void;
+  nextNumber: () => number;
+}
+
 /**
  * Props for the grid item wrapper around `MesheryPatternCard`.
  */
 export interface PatternCardGridItemProps {
+  designEdits: DesignEdits;
   pattern: MesheryPattern;
   handleDeploy: (event: React.MouseEvent) => void;
   handleVerify: (event: React.MouseEvent) => void;
@@ -188,7 +222,7 @@ export interface PatternCardGridItemProps {
   handleUnpublishModal: (event: React.MouseEvent) => Promise<void> | void;
   handleUnDeploy: (event: React.MouseEvent) => void;
   handleClone: (event: React.MouseEvent) => void;
-  handleSubmit: (payload: PatternSubmitPayload) => Promise<void> | void;
+  handleSubmit: PatternSubmitHandler;
   handleDownload: (event: React.MouseEvent) => void;
   setSelectedPatterns: React.Dispatch<React.SetStateAction<SelectedPatternState>>;
   user?: MesheryPatternUser | undefined;
@@ -202,11 +236,12 @@ export interface PatternCardGridItemProps {
  * Props for `MesheryPatternGrid` (`MesheryPatternGridView`).
  */
 export interface MesheryPatternGridProps {
+  designEdits: DesignEdits;
   patterns?: MesheryPattern[] | undefined;
   handlePublish: (formData: unknown) => void;
   handleUnpublishModal: (event: React.MouseEvent, pattern: MesheryPattern) => () => Promise<void>;
   handleClone: (patternId: string, name: string) => void;
-  handleSubmit: (payload: PatternSubmitPayload) => Promise<void> | void;
+  handleSubmit: PatternSubmitHandler;
   setSelectedPattern: React.Dispatch<React.SetStateAction<SelectedPatternState>>;
   selectedPattern: SelectedPatternState;
   pages?: number | undefined;

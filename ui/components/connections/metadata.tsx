@@ -9,7 +9,7 @@ import {
   styled,
   useTheme,
 } from '@sistent/sistent';
-import { useGetControllerDiagnosticsQuery } from '@/rtk-query/connection';
+import { useGetBrokerStatusQuery, useGetControllerDiagnosticsQuery } from '@/rtk-query/connection';
 
 import {
   FormatId,
@@ -26,7 +26,7 @@ import useKubernetesHook, {
   useNatsController,
 } from '@/utils/hooks/useKubernetesHook';
 import { TooltipWrappedConnectionChip } from './ConnectionChip';
-import { ControllerLogsButton, controllerHasLogs } from './controllerLogs';
+import { ControllerLogsButton, controllerHasLogs, isControllerAbsent } from './controllerLogs';
 import { CONTROLLER_STATES, CoreConnectionKinds, MESHSYNC_DEPLOYMENT_TYPE } from '../../utils/Enum';
 import { getConnectionIconSrc, type ConnectionMetadataMap } from '@/utils/fallback';
 import { formatToTitleCase } from '../../utils/utils';
@@ -34,7 +34,6 @@ import { KUBERNETES } from '@/constants/common';
 
 import { ColumnWrapper, ContentContainer, OperationButton, FormatterWrapper } from './styles';
 
-const DISABLED = 'DISABLED';
 const MESHERY = 'meshery';
 
 const customIdFormatter = (title, id) => (
@@ -195,6 +194,32 @@ type ConnectionDetails = {
   [key: string]: any;
 };
 
+export type BrokerConnectionSummary = {
+  totalClients?: number;
+  reachableReplicas?: number;
+  desiredReplicas?: number;
+  partial?: boolean;
+};
+
+export const formatBrokerConnections = (
+  connections?: BrokerConnectionSummary | null,
+): string | null => {
+  if (!connections) {
+    return null;
+  }
+  const totalClients = connections.totalClients ?? 0;
+  const reachableReplicas = connections.reachableReplicas ?? 0;
+  const desiredReplicas = connections.desiredReplicas ?? 0;
+  const isPartial = Boolean(connections.partial) || reachableReplicas < desiredReplicas;
+  if (isPartial) {
+    if (reachableReplicas === 0) {
+      return 'Unavailable';
+    }
+    return `${totalClients} (partial: ${reachableReplicas}/${desiredReplicas} replicas)`;
+  }
+  return String(totalClients);
+};
+
 const KubernetesMetadataFormatter = ({
   meshsyncControllerState,
   connection,
@@ -234,6 +259,14 @@ const KubernetesMetadataFormatter = ({
   const meshsyncDeploymentMode =
     metadata?.meshsyncDeploymentMode ?? metadata?.meshsync_deployment_mode;
   const isEmbeddedMode = meshsyncDeploymentMode === MESHSYNC_DEPLOYMENT_TYPE.EMBEDDED;
+
+  const { data: brokerStatus } = useGetBrokerStatusQuery(connection.id || '', {
+    skip: !connection.id || isEmbeddedMode,
+    pollingInterval: 30000,
+  });
+  const brokerConnectionsLabel = formatBrokerConnections(
+    (brokerStatus as { connections?: BrokerConnectionSummary } | undefined)?.connections,
+  );
 
   return (
     <Grid2 container spacing={1} sx={{ textTransform: 'none' }} size="grow">
@@ -337,7 +370,9 @@ const KubernetesMetadataFormatter = ({
                     <List>
                       <ListItem>
                         <TooltipWrappedConnectionChip
-                          tooltip={meshSyncState !== DISABLED ? `Ping MeshSync` : 'Not Available'}
+                          tooltip={
+                            isControllerAbsent(meshSyncState) ? 'Not Available' : `Ping MeshSync`
+                          }
                           title={'MeshSync'}
                           status={meshSyncState}
                           handlePing={handleMeshSyncClick}
@@ -357,7 +392,9 @@ const KubernetesMetadataFormatter = ({
                     <List>
                       <ListItem>
                         <TooltipWrappedConnectionChip
-                          tooltip={natsState === 'Not Active' ? 'Not Available' : `Reconnect NATS`}
+                          tooltip={
+                            isControllerAbsent(natsState) ? 'Not Available' : `Reconnect NATS`
+                          }
                           title={'BROKER'}
                           status={natsState}
                           handlePing={handleNATSClick}
@@ -414,6 +451,14 @@ const KubernetesMetadataFormatter = ({
                     <ListItem>
                       <StyledListItemText primary="Broker Version" secondary={natsVersion} />
                     </ListItem>
+                    {brokerConnectionsLabel !== null && (
+                      <ListItem>
+                        <StyledListItemText
+                          primary="Broker Clients"
+                          secondary={brokerConnectionsLabel}
+                        />
+                      </ListItem>
+                    )}
                   </List>
                 </Grid2>
               </>
