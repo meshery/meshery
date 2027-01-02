@@ -44,23 +44,31 @@ describe('ViewSwitch', () => {
     expect(screen.getByTestId('tooltip')).toHaveAttribute('data-title', 'Table View');
   });
 
-  it('toggles from grid to table when clicked', async () => {
+  it('announces table view and switches from grid to table when clicked', async () => {
     const user = userEvent.setup();
     const changeView = vi.fn();
     render(<ViewSwitch view="grid" changeView={changeView} />);
 
-    await user.click(screen.getByRole('button', { name: 'Switch View' }));
-    expect(changeView).toHaveBeenCalledWith('table');
-  });
+    const button = screen.getByRole('button', { name: 'Switch to table view' });
 
-  it('toggles from table to grid when clicked', async () => {
+    expect(button).toBeInTheDocument();
+
+    await user.click(button);
+    expect(changeView).toHaveBeenCalledWith('table');
+});
+
+  it('announces grid view and switches from table to grid when clicked', async () => {
     const user = userEvent.setup();
     const changeView = vi.fn();
     render(<ViewSwitch view="table" changeView={changeView} />);
 
-    await user.click(screen.getByRole('button', { name: 'Switch View' }));
+    const button = screen.getByRole('button', { name: 'Switch to grid view' });
+
+    expect(button).toBeInTheDocument();
+
+    await user.click(button);
     expect(changeView).toHaveBeenCalledWith('grid');
-  });
+});
 
   it('passes the current view as the icon button value', () => {
     render(<ViewSwitch view="grid" changeView={vi.fn()} />);
