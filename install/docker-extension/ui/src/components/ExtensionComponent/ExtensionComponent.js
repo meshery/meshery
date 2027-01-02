@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Typography, Button, Tooltip, Grid } from "@mui/material";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import Tour from "../Walkthrough/Tour";
@@ -82,6 +82,8 @@ const ExtensionsComponent = () => {
   const isDarkTheme = useThemeDetector();
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [user, setUser] = useState("");
+  // Counts logouts, so a response requested before one can be ignored after it.
+  const session = useRef(0);
   const [token, setToken] = useState();
   const [changing, isChanging] = useState(false);
   const [catalogDesigns, setCatalogDesigns] = useState(null);
@@ -122,7 +124,12 @@ const ExtensionsComponent = () => {
     let ws = new WebSocket("ws://127.0.0.1:7877/ws");
     ws.onmessage = (msg) => {
       if (msg.data === AuthenticatedMsg) setIsLoggedIn(true);
-      if (msg.data === UnauthenticatedMsg) setIsLoggedIn(false);
+      if (msg.data === UnauthenticatedMsg) {
+        session.current += 1;
+        setIsLoggedIn(false);
+        // Do not carry this profile into the next user's session.
+        setUser("");
+      }
     };
     return () => ws.close();
   }, []);
@@ -150,18 +157,19 @@ const ExtensionsComponent = () => {
   }, []);
 
   useEffect(() => {
-    let isCurrentSession = true;
+    const requestedIn = session.current;
+    const isCurrentSession = () => session.current === requestedIn;
     fetch(proxyUrl + "/token")
       .then((res) => res.text())
       .then((res) => {
-        if (!isCurrentSession) return;
+        if (!isCurrentSession()) return;
         setToken(res);
         if (res !== "null") {
           setIsLoggedIn(true);
 
           fetchJson(proxyUrl + "/api/user")
             .then((profile) => {
-              if (isCurrentSession) setUser(profile);
+              if (isCurrentSession()) setUser(profile);
             })
             .catch(console.error);
           fetch(proxyUrl + "/api/system/version")
@@ -173,12 +181,6 @@ const ExtensionsComponent = () => {
         }
       })
       .catch(console.error);
-    return () => {
-      // Do not carry this profile into the next user's session, even if its
-      // response is still on the way.
-      isCurrentSession = false;
-      setUser("");
-    };
   }, [isLoggedIn]);
 
   useEffect(() => {

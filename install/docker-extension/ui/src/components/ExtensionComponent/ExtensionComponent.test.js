@@ -153,6 +153,26 @@ describe("ExtensionComponent", () => {
     },
   );
 
+  it("keeps the profile when the token request after login fails", async () => {
+    mockApi();
+    const api = global.fetch;
+    let tokenRequests = 0;
+    global.fetch = jest.fn(async (url) => {
+      if (url.endsWith("/token") && ++tokenRequests > 1) {
+        throw new Error("token request failed");
+      }
+      return api(url);
+    });
+    render(<ExtensionComponent />);
+
+    await waitFor(() =>
+      expect(console.error).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "token request failed" }),
+      ),
+    );
+    expect(await screen.findByText("Ada Lovelace")).toBeInTheDocument();
+  });
+
   it("labels each design with its own catalog type", async () => {
     mockApi();
     render(<ExtensionComponent />);
