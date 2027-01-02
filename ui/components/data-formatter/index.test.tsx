@@ -259,6 +259,58 @@ describe('FormatId', () => {
     });
     expect(screen.getAllByTestId('tooltip')[1].getAttribute('data-title')).toBe('Copy');
   });
+
+  it('restarts the reset timer on rapid consecutive copies', async () => {
+    vi.useFakeTimers();
+    try {
+      render(<FormatId id="abc-xyz" />);
+      const button = screen.getByTestId('icon-button');
+      const copyTooltip = () => screen.getAllByTestId('tooltip')[1].getAttribute('data-title');
+
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      expect(copyTooltip()).toBe('Copied!');
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      expect(copyTooltip()).toBe('Copied!');
+
+      // The first click's timer would have fired by now if it had not been cleared.
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(copyTooltip()).toBe('Copied!');
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(copyTooltip()).toBe('Copy');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears the pending reset timer on unmount', async () => {
+    vi.useFakeTimers();
+    try {
+      const { unmount } = render(<FormatId id="abc-xyz" />);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('icon-button'));
+      });
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('createColumnUiSchema', () => {
@@ -277,19 +329,38 @@ describe('createColumnUiSchema', () => {
     expect(schema.a).toEqual({});
   });
 
-  it('returns empty schema safely for nullish metadata or numCols', () => {
+  it('skips invalid numCols values', () => {
+    const schema = createColumnUiSchema({
+      metadata: { a: {} },
+      numCols: {
+        zero: 0,
+        negative: -2,
+        fractional: 2.5,
+        text: 'x',
+        tooBig: 13,
+        infinite: Infinity,
+        notANumber: NaN,
+        valid: 3,
+        one: 1,
+      },
+    });
+    expect(schema.a).toEqual({ valid: 4, one: 12 });
+  });
+
+  it('returns an empty schema safely for nullish metadata or numCols', () => {
     expect(createColumnUiSchema(undefined as any)).toEqual({});
     expect(createColumnUiSchema(null as any)).toEqual({});
+    expect(createColumnUiSchema()).toEqual({});
     expect(createColumnUiSchema({ metadata: null, numCols: { md: 2 } } as any)).toEqual({});
     expect(createColumnUiSchema({ metadata: { a: {} }, numCols: null } as any)).toEqual({});
   });
 
-  it('falls back to full-width span (12) for zero, negative, NaN, or non-numeric numCols values', () => {
+  it('skips zero, negative, NaN, and non-finite numCols values', () => {
     const schema = createColumnUiSchema({
       metadata: { a: {} },
       numCols: { zero: 0, neg: -2, nan: Number.NaN, str: '2', inf: Number.POSITIVE_INFINITY },
     });
-    expect(schema.a).toEqual({ zero: 12, neg: 12, nan: 12, str: 12, inf: 12 });
+    expect(schema.a).toEqual({});
   });
 });
 
@@ -319,6 +390,13 @@ describe('Link / LinkFormatters', () => {
     const anchor = container.querySelector('a');
     expect(anchor).toHaveAttribute('href', '');
     expect(anchor?.textContent).toBe('');
+  });
+
+  it('LinkFormatters.DEFAULT truncates a long link title to 30 characters', () => {
+    const url = `https://example.com/${'a'.repeat(80)}`;
+    const { container } = render(<>{LinkFormatters.DEFAULT.formatter(url)}</>);
+    expect(container.textContent).toHaveLength(30);
+    expect(container.textContent?.endsWith('...')).toBe(true);
   });
 });
 
@@ -429,6 +507,19 @@ describe('TextWithLinks', () => {
     const { container } = render(<TextWithLinks text={undefined as any} />);
     expect(container).toBeInTheDocument();
   });
+
+  it('renders multiple links without React key warnings', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      render(<TextWithLinks text="one https://example.com/a two https://docs.meshery.io/b" />);
+      const keyWarnings = errorSpy.mock.calls.filter((args) =>
+        String(args[0]).includes('unique "key" prop'),
+      );
+      expect(keyWarnings).toHaveLength(0);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });
 
 describe('KeyValue', () => {
@@ -448,6 +539,16 @@ describe('KeyValue', () => {
   it('renders the value as-is when it is a React element', () => {
     render(<KeyValue Key="x" Value={<span data-testid="custom-value">CUSTOM</span>} />);
     expect(screen.getByTestId('custom-value')).toBeInTheDocument();
+  });
+
+  it('does not crash on a nullish or non-string key', () => {
+    const { container } = render(<KeyValue Key={null as any} Value="nullish-key-value" />);
+    expect(container.textContent).toContain('nullish-key-value');
+
+    const { container: numericKeyContainer } = render(
+      <KeyValue Key={42 as any} Value="numeric-key-value" />,
+    );
+    expect(numericKeyContainer.textContent).toContain('42');
   });
 });
 
@@ -477,9 +578,13 @@ describe('ArrayFormatter', () => {
         <ArrayFormatter items={['dup', 'dup', { count: 1 }, { count: 2 }] as any} />,
       );
       expect(container.querySelectorAll('li')).toHaveLength(4);
-      const keyWarnings = errorSpy.mock.calls.filter((args) =>
-        args.some((arg) => typeof arg === 'string' && arg.toLowerCase().includes('key')),
-      );
+      const keyWarnings = errorSpy.mock.calls.filter((args) => {
+        const message = String(args[0]);
+        return (
+          message.includes('unique "key" prop') ||
+          message.includes('Encountered two children with the same key')
+        );
+      });
       expect(keyWarnings).toHaveLength(0);
     } finally {
       errorSpy.mockRestore();
@@ -489,6 +594,11 @@ describe('ArrayFormatter', () => {
   it('handles null/undefined items safely without crashing', () => {
     const { container } = render(<ArrayFormatter items={null as any} style={{}} />);
     expect(container.firstChild).toBeNull();
+  });
+
+  it('renders a non-array value instead of crashing', () => {
+    const { container } = render(<ArrayFormatter items={'solo' as any} />);
+    expect(container.textContent).toContain('solo');
   });
 });
 

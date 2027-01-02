@@ -182,21 +182,24 @@ export const FormatId = ({ id }) => {
   );
 };
 
-export const createColumnUiSchema = (input: any = {}) => {
-  const { metadata, numCols } = input ?? {};
-  if (!metadata || typeof metadata !== 'object' || !numCols || typeof numCols !== 'object') {
+const columnSpan = (count: unknown) => {
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 12) {
+    return null;
+  }
+  return Math.floor(12 / count);
+};
+
+export const createColumnUiSchema = (options: any = {}) => {
+  const { metadata, numCols } = options ?? {};
+  if (!metadata || !numCols || typeof metadata !== 'object' || typeof numCols !== 'object') {
     return {};
   }
-  return Object.keys(metadata).reduce((schema, key) => {
-    schema[key] = Object.keys(numCols).reduce((colSpan, colKey) => {
-      const cols = numCols[colKey];
-      return {
-        ...colSpan,
-        [colKey]:
-          typeof cols === 'number' && Number.isFinite(cols) && cols > 0
-            ? Math.floor(12 / cols)
-            : 12,
-      };
+  const metadataKeys = Object.keys(metadata);
+  const columnKeys = Object.keys(numCols);
+  return metadataKeys.reduce((schema, key) => {
+    schema[key] = columnKeys.reduce((colSpan, columnKey) => {
+      const span = columnSpan(numCols[columnKey]);
+      return span === null ? colSpan : { ...colSpan, [columnKey]: span };
     }, {});
     return schema;
   }, {});
@@ -375,6 +378,8 @@ export const SectionBody = ({ body, style = {} }) => {
 export const ArrayFormatter = ({ items, style }) => {
   const theme = useTheme();
   if (items == null) return null;
+  // Normalize so a non-array value renders instead of crashing on .map, and
+  // key by index because items may be objects or repeated strings.
   const safeItems = Array.isArray(items) ? items : [items];
   return (
     <ol
