@@ -172,10 +172,19 @@ func TestRemoteProviderWorkspaceTeamOperations(t *testing.T) {
 
 			// Regression pin: unescaped IDs would split the path segments.
 			t.Run("escapes workspaceID and teamID path segments", func(t *testing.T) {
-				var gotMethod, gotEscapedPath string
+				type capturedRequest struct {
+					method      string
+					escapedPath string
+				}
+				captured := make(chan capturedRequest, 1)
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					gotMethod = r.Method
-					gotEscapedPath = r.URL.EscapedPath()
+					select {
+					case captured <- capturedRequest{
+						method:      r.Method,
+						escapedPath: r.URL.EscapedPath(),
+					}:
+					default:
+					}
 					w.WriteHeader(http.StatusOK)
 					_, _ = w.Write([]byte(op.success))
 				}))
@@ -188,12 +197,18 @@ func TestRemoteProviderWorkspaceTeamOperations(t *testing.T) {
 				if _, err := op.call(rp, req, "ws/1", "team/2"); err != nil {
 					t.Fatalf("expected nil error, got %v", err)
 				}
-				if gotMethod != op.method {
-					t.Fatalf("method = %q, want %q", gotMethod, op.method)
+				var got capturedRequest
+				select {
+				case got = <-captured:
+				default:
+					t.Fatal("expected request to reach test server")
+				}
+				if got.method != op.method {
+					t.Fatalf("method = %q, want %q", got.method, op.method)
 				}
 				const wantPath = "/api/workspaces/ws%2F1/teams/team%2F2"
-				if gotEscapedPath != wantPath {
-					t.Fatalf("escaped path = %q, want %q", gotEscapedPath, wantPath)
+				if got.escapedPath != wantPath {
+					t.Fatalf("escaped path = %q, want %q", got.escapedPath, wantPath)
 				}
 			})
 
