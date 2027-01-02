@@ -24,6 +24,9 @@ import (
 	"github.com/spf13/viper"
 )
 
+// deploySuccessText leaves room for a version, as in "mesh 1.29.0 is now installed".
+const deploySuccessText = "is now installed"
+
 var linkDocMeshDeploy = map[string]string{
 	"link":    "![mesh-deploy-usage](../../../images/deploy-mesh.png)",
 	"caption": "Usage of mesheryctl adapter deploy",
@@ -92,6 +95,3 @@ func init() {
 	deployCmd.Flags().StringVarP(&utils.TokenFlag, "token", "t", "", "Path to token for authenticating to Meshery API")
 	deployCmd.Flags().BoolVarP(&watch, "watch", "w", false, "Watch for events and verify operation (in beta testing)")
 }
-
-// deploySuccessText leaves room for a version, as in "mesh 1.29.0 is now installed".
-const deploySuccessText = "is now installed"
