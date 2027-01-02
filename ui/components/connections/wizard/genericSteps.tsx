@@ -193,6 +193,12 @@ export const genericCredentialStep: WizardStep = {
 // 4. Review & register (generic: register + connect)
 // ---------------------------------------------------------------------------
 
+// Credentials are optional for kinds such as GitHub, so the form can be left empty.
+const hasCredentialValues = (ctx: WizardContext) =>
+  Object.values(ctx.data.credentialFormData).some(
+    (value) => value !== undefined && value !== null && value !== '',
+  );
+
 const RegisterStepBody = ({ ctx }: { ctx: WizardContext }) => {
   const { kindConfig, registrationError } = ctx.data;
   const connectionName = resolveConnectionName(
@@ -210,7 +216,7 @@ const RegisterStepBody = ({ ctx }: { ctx: WizardContext }) => {
         label={kindConfig?.label}
         kubeconfigFile={null}
         connectionName={connectionName}
-        credentialName={credentialName}
+        credentialName={selectedCredential || hasCredentialValues(ctx) ? credentialName : ''}
         skipCredentialVerification={ctx.data.skipCredentialVerification}
       />
       {Boolean(registrationError) && (
@@ -233,12 +239,17 @@ const buildGenericPayload = (ctx: WizardContext) => {
     kindConfig?.kind || 'connection',
     ctx.data.connectionFormData,
   );
-  const credentialSecret = buildCredentialSecret(selectedCredential, ctx.data.credentialFormData);
+  const hasNewCredential = !selectedCredential && hasCredentialValues(ctx);
+  const credentialSecret = buildCredentialSecret(
+    selectedCredential,
+    hasNewCredential ? ctx.data.credentialFormData : {},
+  );
 
   // For a newly created credential, stamp the user-supplied name (falling back
   // to the connection name) so it is persisted as a first-class, identifiable
-  // credential rather than an unnamed secret.
-  if (!selectedCredential) {
+  // credential rather than an unnamed secret. With no values there is nothing to
+  // save, and a name alone would make the server store an empty credential.
+  if (hasNewCredential) {
     credentialSecret.name = ctx.data.credentialName.trim() || connectionName;
   }
 
