@@ -10,29 +10,54 @@ import (
 func TestPerfCmd(t *testing.T) {
 	utils.SetupContextEnv(t)
 
-	// test scenrios for fetching data
 	tests := []struct {
 		Name        string
 		Args        []string
-		ExpectError bool
+		ExpectError string
+		ExpectHelp  bool
 	}{
-		{"Invalid command", []string{"invalid"}, true},
-		{"Empty command argument", []string{""}, true},
+		{"No arguments displays help", []string{}, "", true},
+		{"Invalid command", []string{"invalid"}, `unknown command "invalid" for "perf"`, false},
+		{"Empty command argument", []string{""}, "'' is an invalid command for 'perf'", false},
 	}
 
-	// Run tests
 	for _, tt := range tests {
 		t.Run(tt.Name, func(t *testing.T) {
+			defer func() {
+				PerfCmd.SetArgs(nil)
+				PerfCmd.SetOut(nil)
+				PerfCmd.SetErr(nil)
+				utils.ResetCommandFlags(PerfCmd, t)
+			}()
+
+			var out strings.Builder
+			PerfCmd.SetOut(&out)
+			PerfCmd.SetErr(&out)
 			PerfCmd.SetArgs(tt.Args)
 			err := PerfCmd.Execute()
-			if err != nil {
-				if tt.ExpectError && strings.Contains(err.Error(), "invalid") {
-					return
+
+			if tt.ExpectError != "" {
+				if err == nil {
+					t.Fatalf("expected an error for args %v, got nil", tt.Args)
 				}
-				t.Error("Failed")
+				if !strings.Contains(err.Error(), tt.ExpectError) {
+					t.Fatalf("expected error containing %q for args %v, got %v", tt.ExpectError, tt.Args, err)
+				}
+				return
 			}
-			t.Error("Failed")
+
+			if err != nil {
+				t.Fatalf("expected no error for args %v, got %v", tt.Args, err)
+			}
+
+			if tt.ExpectHelp {
+				help := out.String()
+				for _, want := range []string{"Usage:", "perf [flags]", "Load generation and performance characterization"} {
+					if !strings.Contains(help, want) {
+						t.Fatalf("expected help output to contain %q, got:\n%s", want, help)
+					}
+				}
+			}
 		})
-		t.Log("Perf tests Passed")
 	}
 }
