@@ -41,6 +41,7 @@ const (
 	ErrSendOperationCode                     = "mesheryctl-1034"
 	ErrValidMeshNameCode                     = "mesheryctl-1035"
 	ErrWaitValidateResponseCode              = "mesheryctl-1036"
+	ErrIstioVetFailedCode                    = "mesheryctl-1312"
 )
 
 var (
@@ -169,4 +170,13 @@ func ErrWaitValidateResponse(err error) error {
 		[]string{err.Error()},
 		[]string{"Unable to create responses after verifying operation"},
 		[]string{"Ensure your connection is valid and verify the status of the Meshery server with `mesheryctl system status`."})
+}
+
+// ErrIstioVetFailed is returned when istio-vet reports an error event.
+func ErrIstioVetFailed(summary string) error {
+	return errors.New(ErrIstioVetFailedCode, errors.Fatal,
+		[]string{"istio-vet reported an error"},
+		[]string{summary},
+		[]string{"A vetter found a problem in the Istio configuration, or could not run against the cluster"},
+		[]string{"Fix the reported problem and run the validation again. Check the Istio adapter logs for details."})
 }

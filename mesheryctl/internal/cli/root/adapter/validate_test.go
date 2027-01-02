@@ -12,6 +12,7 @@ import (
 
 	"github.com/jarcoal/httpmock"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshkit/errors"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -318,4 +319,53 @@ func TestValidateMesh(t *testing.T) {
 		})
 	}
 	utils.StopMockery(t)
+}
+
+// TestValidateIstioVetWatch verifies that validate --spec istio-vet --watch
+// reports the vet result instead of waiting for an SMI conformance event.
+func TestValidateIstioVetWatch(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		wantCode string
+	}{
+		{name: "vetters succeed", body: vetEvents},
+		{
+			name:     "vetter reports an error",
+			body:     vetEvents + `data: {"event_type":2,"summary":"Vetter: serviceportprefix reported error","details":"failed to list services"}` + "\n\n",
+			wantCode: ErrWaitValidateResponseCode,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// --token is bound to utils.TokenFlag, so reset the flags first.
+			resetValidateFlags(t)
+			testContext := utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			utils.TokenFlag = utils.GetToken(t)
+			shortVetIdleTimeout(t)
+			oldMeshName, oldWatch := meshName, watch
+			t.Cleanup(func() { meshName, watch = oldMeshName, oldWatch })
+			meshName, spec, watch = "ISTIO", "istio-vet", true
+
+			httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/system/adapter/operation",
+				httpmock.NewStringResponder(http.StatusOK, `{"operationId":"my-op"}`))
+			httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/system/adapter/events?client=cli_validate",
+				openEventStreamResponder(t, tt.body))
+
+			err := waitWithDeadline(t, func() error {
+				return validateCmd.RunE(validateCmd, nil)
+			})
+
+			if tt.wantCode == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.Equal(t, tt.wantCode, errors.GetCode(err))
+			assert.Contains(t, err.Error(), "Vetter: serviceportprefix reported error")
+			assert.NotContains(t, err.Error(), "SMI conformance tests failed")
+		})
+	}
 }

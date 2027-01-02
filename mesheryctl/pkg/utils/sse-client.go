@@ -18,6 +18,7 @@ type Event struct {
 
 type EventData struct {
 	Details     string `json:"details"`
+	EventType   int    `json:"event_type"`
 	OperationID string `json:"operation_id"`
 	Summary     string `json:"summary"`
 }

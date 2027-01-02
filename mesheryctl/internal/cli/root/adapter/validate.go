@@ -106,7 +106,7 @@ mesheryctl adapter validate istio --adapter meshery-istio --spec smi
 
 		if watch {
 			utils.Log.Info("Verifying Operation")
-			_, err = waitForValidateResponse(mctlCfg, "Smi conformance test", operationIDFromResponse(response))
+			_, err = waitForValidateResponse(mctlCfg, spec, operationIDFromResponse(response))
 			if err != nil {
 				return ErrWaitValidateResponse(err)
 			}

@@ -28,6 +28,7 @@ import (
 	"github.com/manifoldco/promptui"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshery/server/meshes"
 	"github.com/spf13/cobra"
 )
 
@@ -35,6 +36,11 @@ var availableSubcommands []*cobra.Command
 
 // errEventStreamClosed is the cause when the stream ends without a result.
 var errEventStreamClosed = errors.New("event stream closed before the operation finished")
+
+// vetIdleTimeout is how long istio-vet must stay quiet before it counts as
+// finished. The Istio adapter sends no event when the vet ends, and it syncs
+// each cluster for up to 20s before that cluster's vetters report.
+var vetIdleTimeout = 30 * time.Second
 
 // AdapterCmd represents the adapter CLI command
 var (
@@ -324,9 +330,9 @@ func waitForDeployResponse(mctlCfg *config.MesheryCtlConfig, query, operationID 
 }
 
 // waitForValidateResponse waits on the event stream for the result of a
-// validation whose event summary contains query. When operationID is set,
-// events of other operations are ignored.
-func waitForValidateResponse(mctlCfg *config.MesheryCtlConfig, query, operationID string) (string, error) {
+// validation against spec. When operationID is set, events of other operations
+// are ignored.
+func waitForValidateResponse(mctlCfg *config.MesheryCtlConfig, spec, operationID string) (string, error) {
 	path := mctlCfg.GetBaseMesheryURL() + "/api/system/adapter/events?client=cli_validate"
 	method := "GET"
 	client := &http.Client{}
@@ -353,10 +359,14 @@ func waitForValidateResponse(mctlCfg *config.MesheryCtlConfig, query, operationI
 
 	timer := time.NewTimer(1200 * time.Second)
 	defer timer.Stop()
+	// vetDone fires once istio-vet events stop arriving.
+	var vetDone <-chan time.Time
 	for {
 		select {
 		case <-timer.C:
 			return "", ErrTimeoutWaitingForValidateResponse
+		case <-vetDone:
+			return "", nil
 		case item, ok := <-event:
 			if !ok {
 				return "", ErrCreatingValidateResponseStream(errEventStreamClosed)
@@ -364,7 +374,15 @@ func waitForValidateResponse(mctlCfg *config.MesheryCtlConfig, query, operationI
 			if !isOperationEvent(item.Data, operationID) {
 				continue
 			}
-			if strings.Contains(item.Data.Summary, query) {
+			if spec == "istio-vet" {
+				utils.Log.Infof("%s\n%s", item.Data.Summary, item.Data.Details)
+				if item.Data.EventType == int(meshes.EventType_ERROR) {
+					return "", ErrIstioVetFailed(item.Data.Summary)
+				}
+				vetDone = time.After(vetIdleTimeout)
+				continue
+			}
+			if strings.Contains(item.Data.Summary, "Smi conformance test") {
 				utils.Log.Infof("%s\n%s", item.Data.Summary, item.Data.Details)
 				return "", nil
 			}
