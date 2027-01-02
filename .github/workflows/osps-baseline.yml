@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
 
       - name: OSPS Baseline scan
-        uses: revanite-io/osps-baseline-action@1af7ff8b44af83f120b20cc5f63b877286849257 # v1.5.2
+        uses: revanite-io/osps-baseline-action@8417b9d0c0e789c3fe4e93996e47a3a8aafe6965 # v1.5.4
         with:
           owner: ${{ github.repository_owner }}
           repo: ${{ github.event.repository.name }}
