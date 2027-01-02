@@ -14,7 +14,7 @@ import (
 
 // GetControlPlaneState fetches the control plane state across the specified clusters and mesh types.
 func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, cid []string) ([]*ControlPlane, error) {
-	cid = dedupeNonEmptyStrings(cid)
+	cid = DedupClusterIDs(cid)
 	selectors = dedupeMeshTypes(selectors)
 	if len(cid) == 0 {
 		return make([]*ControlPlane, 0), nil
@@ -27,7 +27,7 @@ func GetControlPlaneState(ctx context.Context, selectors []MeshType, provider mo
 	controlplanelist := make([]*ControlPlane, 0, len(selectors))
 	for _, selector := range selectors {
 		selectorName := strings.ToLower(selector.String())
-		var members []*ControlPlaneMember
+		members := make([]*ControlPlaneMember, 0)
 		for _, c := range cid {
 			for _, cp := range batchMap[c] {
 				if cp.Name == selectorName {
@@ -69,7 +69,7 @@ func BatchGetControlPlaneState(ctx context.Context, selectors []MeshType, provid
 // BatchGetControlPlaneStateDetailed fetches control plane data for multiple clusters and mesh selectors
 // in a single batched SQL query, scoping Pod spec decode errors to the cluster that produced them.
 func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType, provider models.GenericPersisterGetter, clusterIDs []string) (map[string]*ControlPlaneClusterResult, error) {
-	clusterIDs = dedupeNonEmptyStrings(clusterIDs)
+	clusterIDs = DedupClusterIDs(clusterIDs)
 	selectors = dedupeMeshTypes(selectors)
 
 	resultMap := make(map[string]*ControlPlaneClusterResult, len(clusterIDs))
