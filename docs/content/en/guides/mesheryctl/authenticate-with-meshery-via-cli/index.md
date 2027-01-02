@@ -27,7 +27,7 @@ description: Log in to Meshery Server from mesheryctl and get an authentication 
 
 2. Choose a provider:
 
-    - **Meshery** (or another remote provider) opens your browser at the provider's sign-in page. After you sign in, the page says "you have logged in, you can close this window now". Close it and return to your terminal. A remote provider keeps your designs, environments, and performance results between sessions.
+    - **Meshery** (or another remote provider) opens your browser at the provider's sign-in page. After you sign in, the page says "you have logged in, you can close this window now". Close it and return to your terminal within five minutes; if authentication times out, run `mesheryctl system login` again. A remote provider keeps your designs, environments, and performance results between sessions.
     - **Local** signs you in without a browser. Your work stays on this Meshery Server only.
 
 3. Confirm that `mesheryctl` printed `authenticated` and that it saved the token to `~/.meshery/auth.json`:
