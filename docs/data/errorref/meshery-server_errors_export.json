@@ -4831,6 +4831,15 @@
         "short_description": "Ignoring an invalid performance results date",
         "probable_cause": "The caller sent a date in another format, such as a full timestamp or a locale date",
         "suggested_remediation": "Send from and to as dates in YYYY-MM-DD form, for example 2027-01-31"
+      },
+      "1554": {
+        "name": "ErrInvalidDeleteOpCode",
+        "code": "1554",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Invalid deleteOp value",
+        "probable_cause": "The value is not a recognized deleteOp boolean literal",
+        "suggested_remediation": "Use one of: on, true, 1 to delete; false, 0, off, or omit the field to apply"
       }
     }
   }

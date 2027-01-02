@@ -321,12 +321,34 @@ func (h *Handler) deleteAdapter(meshAdapters []*models.Adapter, w http.ResponseW
 	return newMeshAdapters, nil
 }
 
+// parseDeleteOp is case-insensitive. An omitted or empty field, "false", "0",
+// or "off" means apply. "on", "true", or "1" means delete. Any other value,
+// including whitespace-padded spellings, is rejected so a nonempty field alone
+// cannot trigger deletion.
+func parseDeleteOp(value string) (bool, error) {
+	switch strings.ToLower(value) {
+	case "", "false", "0", "off":
+		return false, nil
+	case "on", "true", "1":
+		return true, nil
+	default:
+		return false, ErrInvalidDeleteOp(value)
+	}
+}
+
 // MeshOpsHandler is used to send operations to the adapters
 func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefObj *models.Preference, user *models.User, provider models.Provider) {
 	// if req.Method != http.MethodPost {
 	// 	w.WriteHeader(http.StatusNotFound)
 	// 	return
 	// }
+
+	deleteOp, err := parseDeleteOp(req.PostFormValue("deleteOp"))
+	if err != nil {
+		h.log.Error(err)
+		writeMeshkitError(w, err, http.StatusBadRequest)
+		return
+	}
 
 	meshAdapters := prefObj.MeshAdapters
 	if meshAdapters == nil {
@@ -347,7 +369,6 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 	opName := req.PostFormValue("query")
 	customBody := req.PostFormValue("customBody")
 	namespace := req.PostFormValue("namespace")
-	deleteOp := req.PostFormValue("deleteOp")
 	version := req.PostFormValue("version")
 	if namespace == "" {
 		namespace = "default"
@@ -407,7 +428,7 @@ func (h *Handler) MeshOpsHandler(w http.ResponseWriter, req *http.Request, prefO
 		Username:    user.ID.String(),
 		Namespace:   namespace,
 		CustomBody:  customBody,
-		DeleteOp:    (deleteOp != ""),
+		DeleteOp:    deleteOp,
 		KubeConfigs: configs,
 		Version:     version,
 	})

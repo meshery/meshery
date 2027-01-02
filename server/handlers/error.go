@@ -253,6 +253,7 @@ const (
 	ErrNilProviderCode            = "meshery-server-1492"
 	ErrRequestTooLargeCode        = "meshery-server-1494"
 	ErrInvalidBoolQueryParamCode  = "meshery-server-1506"
+	ErrInvalidDeleteOpCode        = "meshery-server-1554"
 	ErrInvalidEventIDCode         = "meshery-server-1525"
 	ErrInvalidPagingParamCode     = "meshery-server-1541"
 	ErrInvalidWaitTimeoutCode     = "meshery-server-1533"
@@ -1452,6 +1453,19 @@ func ErrInvalidBoolQueryParam(param, value string) error {
 		[]string{fmt.Sprintf("query parameter %q must be a boolean, got %q", param, value)},
 		[]string{"The value is not a recognized boolean literal"},
 		[]string{"Use one of: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False, or omit the parameter"},
+	)
+}
+
+// ErrInvalidDeleteOp is returned when the deleteOp form field of an adapter
+// operation is present but is not one of its accepted boolean spellings.
+func ErrInvalidDeleteOp(value string) error {
+	return errors.New(
+		ErrInvalidDeleteOpCode,
+		errors.Alert,
+		[]string{"Invalid deleteOp value"},
+		[]string{fmt.Sprintf("form field %q must be a boolean, got %q", "deleteOp", value)},
+		[]string{"The value is not a recognized deleteOp boolean literal"},
+		[]string{"Use one of: on, true, 1 to delete; false, 0, off, or omit the field to apply"},
 	)
 }
 

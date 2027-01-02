@@ -8551,6 +8551,23 @@
       "suggestedRemediation": [
         "Send from and to as dates in YYYY-MM-DD form, for example 2027-01-31"
       ]
+    },
+    {
+      "code": "meshery-server-1554",
+      "moniker": "ErrInvalidDeleteOpCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1554",
+      "severity": "alert",
+      "shortDescription": "Invalid deleteOp value",
+      "probableCause": [
+        "The value is not a recognized deleteOp boolean literal"
+      ],
+      "suggestedRemediation": [
+        "Use one of: on, true, 1 to delete; false, 0, off, or omit the field to apply"
+      ]
     }
   ],
   "schemaVersion": 2
