@@ -37,7 +37,7 @@ mesheryctl system dashboard
 </div>
 </pre> 
 
-Open Meshery UI in browser and use port-forwarding (if default port is taken already)
+Open Meshery UI through port forwarding. If local port 9081 is busy, use an available local port.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -47,7 +47,7 @@ mesheryctl system dashboard --port-forward
 </div>
 </pre> 
 
-Listen on port 9081 locally and forward to the Meshery container’s listener (PORT, then the named TCP http port, then 8080)
+Require local port 9081. For either invocation, the target in the selected Meshery container is its literal numeric PORT value (1–65535), its TCP port named http if no valid literal PORT is set, or 8080 if neither is available.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>

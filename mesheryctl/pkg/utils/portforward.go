@@ -46,8 +46,8 @@ type PortForward struct {
 // NewPortForward returns an instance of the PortForward struct that can be used
 // to establish a port-forward connection to a pod in the deployment that's
 // specified by namespace and deployName. If localPort is 0, it will use a
-// random ephemeral port. A zero remotePort uses the Meshery container’s PORT
-// setting or named TCP HTTP port, defaulting to 8080.
+// random ephemeral port. A zero remotePort resolves the target from the selected
+// pod's Meshery container. A nonzero remotePort is used as supplied.
 // Note that the connection remains open for the life of the process, as this
 // function is typically called by the CLI.
 func NewPortForward(
