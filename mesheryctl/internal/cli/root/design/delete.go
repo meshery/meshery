@@ -32,7 +32,7 @@ import (
 )
 
 var deleteCmd = &cobra.Command{
-	Use:   "delete",
+	Use:   "delete [design-name | ID | file | URL]",
 	Short: "Delete design file",
 	Long: `Delete a design by ID, exact name, unique ID prefix, file, or URL.
 	When a positional target is passed, it is resolved with the following precedence:
