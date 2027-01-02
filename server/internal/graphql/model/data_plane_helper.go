@@ -106,7 +106,7 @@ func appendProxyContainers(proxies []*Container, podName string, containers []co
 				break
 			}
 		}
-		if !found || (!strings.Contains(status.Name, "proxy") && !strings.Contains(status.Image, "proxy") && !(istio && isIstioProxyContainer(container.Name, container.Image))) {
+		if !found || (!strings.Contains(status.Name, "proxy") && !strings.Contains(status.Image, "proxy") && (!istio || !isIstioProxyContainer(container.Name, container.Image))) {
 			continue
 		}
 		// Started is nil until the kubelet reports startup-probe status; treat unknown as not started.
