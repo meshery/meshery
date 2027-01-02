@@ -908,3 +908,65 @@ func TestDeleteMeshSyncResource_RemovesChildRows(t *testing.T) {
 		})
 	}
 }
+
+func TestIsValidMeshSyncResourceID(t *testing.T) {
+	tests := []struct {
+		name string
+		id   string
+		want bool
+	}{
+		{
+			name: "valid UUID",
+			id:   "550e8400-e29b-41d4-a716-446655440000",
+			want: true,
+		},
+		{
+			name: "valid namespaced composite ID",
+			id:   base64.StdEncoding.EncodeToString([]byte("cluster-1.Pod.v1.default.my-pod")),
+			want: true,
+		},
+		{
+			name: "valid cluster-scoped composite ID with empty namespace",
+			id:   base64.StdEncoding.EncodeToString([]byte("cluster-1.Node.v1..node-1")),
+			want: true,
+		},
+		{
+			name: "valid composite ID with dots in name",
+			id:   base64.StdEncoding.EncodeToString([]byte("cluster-1.Service.v1.default.my.svc.local")),
+			want: true,
+		},
+		{
+			name: "reject five dots (all empty parts)",
+			id:   base64.StdEncoding.EncodeToString([]byte(".....")),
+			want: false,
+		},
+		{
+			name: "reject empty clusterID",
+			id:   base64.StdEncoding.EncodeToString([]byte(".Pod.v1.default.my-pod")),
+			want: false,
+		},
+		{
+			name: "reject empty kind",
+			id:   base64.StdEncoding.EncodeToString([]byte("cluster-1..v1.default.my-pod")),
+			want: false,
+		},
+		{
+			name: "reject empty apiVersion",
+			id:   base64.StdEncoding.EncodeToString([]byte("cluster-1.Pod..default.my-pod")),
+			want: false,
+		},
+		{
+			name: "reject empty name",
+			id:   base64.StdEncoding.EncodeToString([]byte("cluster-1.Pod.v1.default.")),
+			want: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isValidMeshSyncResourceID(tc.id); got != tc.want {
+				t.Fatalf("isValidMeshSyncResourceID(%q) = %v, want %v", tc.id, got, tc.want)
+			}
+		})
+	}
+}
