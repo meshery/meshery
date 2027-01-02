@@ -249,15 +249,19 @@ const MesheryResults = () => {
               <b>{column.label}</b>
             </TableCell>
           ),
-          customBodyRender: (value, tableMeta) => (
-            <IconButton
-              aria-label="more"
-              color="inherit"
-              onClick={() => setSelectedRowData(results[tableMeta.rowIndex])}
-            >
-              <MoreHorizIcon />
-            </IconButton>
-          ),
+          customBodyRender: (value, tableMeta) => {
+            const result = results[tableMeta.rowIndex];
+            const name = result?.name?.trim();
+            return (
+              <IconButton
+                aria-label={name ? `View details for ${name}` : 'View test result details'}
+                color="inherit"
+                onClick={() => setSelectedRowData(result)}
+              >
+                <MoreHorizIcon />
+              </IconButton>
+            );
+          },
         },
       },
     ],
