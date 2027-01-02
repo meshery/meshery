@@ -181,8 +181,14 @@ func includesIstioWorkloads(selectors []MeshType) bool {
 	return false
 }
 
-func meshSelectorsForPod(namespace string, nsToMeshTypes map[string][]MeshType, selectors []MeshType, hasIstioProxy bool) []MeshType {
-	affectedSelectors := append([]MeshType(nil), nsToMeshTypes[namespace]...)
+func meshSelectorsForPod(obj meshsyncmodel.KubernetesResource, nsToMeshTypes map[string][]MeshType, selectors []MeshType, hasIstioProxy bool) []MeshType {
+	var affectedSelectors []MeshType
+	legacyCandidate := obj.Spec != nil && obj.Status != nil && strings.Contains(obj.Spec.Attribute, "proxy") && strings.Contains(obj.Status.Attribute, "proxy")
+	for _, selector := range nsToMeshTypes[obj.KubernetesResourceMeta.Namespace] {
+		if legacyCandidate || selector == MeshTypeIstio || selector == MeshTypeAllMesh {
+			affectedSelectors = append(affectedSelectors, selector)
+		}
+	}
 	if !hasIstioProxy {
 		return affectedSelectors
 	}
@@ -268,7 +274,7 @@ func GetDataPlaneState(ctx context.Context, selectors []MeshType, provider model
 			continue
 		}
 		podProxies, istioInitProxies, hasIstioProxy, err := extractProxyContainers(obj)
-		affectedSelectors := meshSelectorsForPod(obj.KubernetesResourceMeta.Namespace, nsToMeshTypes, selectors, hasIstioProxy && includeIstioWorkloads)
+		affectedSelectors := meshSelectorsForPod(obj, nsToMeshTypes, selectors, hasIstioProxy && includeIstioWorkloads)
 		if err != nil {
 			if len(affectedSelectors) > 0 {
 				return nil, err
@@ -375,7 +381,7 @@ func BatchGetDataPlaneStateDetailed(ctx context.Context, selectors []MeshType, p
 			}
 			podProxies, istioInitProxies, hasIstioProxy, err := extractProxyContainers(obj)
 			if err != nil {
-				affectedSelectors := meshSelectorsForPod(obj.KubernetesResourceMeta.Namespace, nsToMeshTypes, selectors, hasIstioProxy && includeIstioWorkloads)
+				affectedSelectors := meshSelectorsForPod(obj, nsToMeshTypes, selectors, hasIstioProxy && includeIstioWorkloads)
 				for _, meshType := range affectedSelectors {
 					if _, exists := clusterRes.SelectorErrors[meshType]; !exists {
 						clusterRes.SelectorErrors[meshType] = err
@@ -383,7 +389,7 @@ func BatchGetDataPlaneStateDetailed(ctx context.Context, selectors []MeshType, p
 				}
 				continue
 			}
-			affectedSelectors := meshSelectorsForPod(obj.KubernetesResourceMeta.Namespace, nsToMeshTypes, selectors, hasIstioProxy && includeIstioWorkloads)
+			affectedSelectors := meshSelectorsForPod(obj, nsToMeshTypes, selectors, hasIstioProxy && includeIstioWorkloads)
 			if len(affectedSelectors) == 0 {
 				continue
 			}

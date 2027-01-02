@@ -745,3 +745,28 @@ func TestLinkerdDoesNotIncludeIstioExtractionChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestIstioCandidateDoesNotExpandLinkerd(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+	seedDataPlanePod(t, db, "transition", "cluster-1", "transition", "linkerd-system", corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "nginx"}}}, corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", Image: "istio/proxyv2"}}})
+	provider := &mockPersister{dbHandler: db}
+	selectors := []model.MeshType{model.MeshTypeLinkerd, model.MeshTypeIstio}
+	direct, err := model.GetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	batch, err := model.BatchGetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	for path, planes := range map[string][]*model.DataPlane{"direct": direct, "batch": batch["cluster-1"]} {
+		t.Run(path, func(t *testing.T) {
+			for _, plane := range planes {
+				if plane.Name == "linkerd" {
+					assert.Empty(t, plane.Proxies)
+				}
+				if plane.Name == "istio" {
+					require.Len(t, plane.Proxies, 1)
+					assert.Equal(t, "transition", plane.Proxies[0].ControlPlaneMemberName)
+				}
+			}
+		})
+	}
+}
