@@ -24,9 +24,9 @@ type LoaderEntry = {
 };
 
 // Track active entries per Loader instance so overlapping/nested mounts
-// (e.g. _app.tsx, AbilityProvider, NavigatorExtension, extension page) do not
+// (e.g. _app.tsx, LoadSessionGuard, NavigatorExtension, extension page) do not
 // hide or reset the shared window.Loader while another instance is still loading,
-// and restore the remaining active loader's message when a sibling finishes.
+// and restore the most recently applied active message when a sibling finishes.
 const activeLoaderEntries = new WeakMap<Loader, Set<LoaderEntry>>();
 
 const applyLoaderMessage = (loader: Loader, message?: string) => {
@@ -86,6 +86,7 @@ export const DynamicFullScreenLoader = ({
         entries = new Set();
         activeLoaderEntries.set(loader, entries);
       }
+      // Re-insert so Set order reflects the most recently applied message.
       entries.delete(entryRef.current);
       entries.add(entryRef.current);
       activeLoaderRef.current = loader;
