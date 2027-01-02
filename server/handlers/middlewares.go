@@ -19,6 +19,7 @@ import (
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
@@ -442,6 +443,10 @@ func (h *Handler) SessionInjectorMiddleware(next func(http.ResponseWriter, *http
 			// cookie still falls through to the genuine auth-failure path below.
 			if isTransientProviderError(err) {
 				writeMeshkitError(w, ErrTransientProvider(err), http.StatusServiceUnavailable)
+				return
+			}
+			if meshkiterrors.GetCode(err) == models.ErrUrlParseCode {
+				writeMeshkitError(w, ErrGetUserDetails(err), http.StatusInternalServerError)
 				return
 			}
 			// Genuine auth failure — logout and redirect to login
