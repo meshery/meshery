@@ -56,15 +56,38 @@ describe('useSecurityTypesConfig', () => {
     }
   });
 
-  it('exposes the canonical ClusterRole columns including namespace', () => {
-    const names = config.ClusterRole.columns.map((c: any) => c.name);
-    expect(names).toEqual([
-      'id',
-      'metadata.name',
-      'apiVersion',
-      'metadata.namespace',
-      'cluster_id',
-      'metadata.creationTimestamp',
-    ]);
-  });
+  const columnNames = (kind: string) => config[kind].columns.map((c: any) => c.name);
+  const viewNames = (kind: string) => config[kind].colViews.map(([name]: [string, string]) => name);
+
+  // ServiceAccount, Role and RoleBinding are namespaced in Kubernetes, so rows that
+  // share a name (every namespace has a "default" ServiceAccount) differ only here.
+  it.each(['ServiceAccount', 'Role', 'RoleBinding'])(
+    'shows the namespace of the namespaced %s kind',
+    (kind) => {
+      expect(columnNames(kind)).toEqual([
+        'id',
+        'metadata.name',
+        'apiVersion',
+        'metadata.namespace',
+        'cluster_id',
+        'metadata.creationTimestamp',
+      ]);
+      expect(viewNames(kind)).toEqual(columnNames(kind));
+    },
+  );
+
+  // ClusterRole and ClusterRoleBinding are cluster-scoped, so metadata.namespace is never set.
+  it.each(['ClusterRole', 'ClusterRoleBinding'])(
+    'has no Namespace column for the cluster-scoped %s kind',
+    (kind) => {
+      expect(columnNames(kind)).toEqual([
+        'id',
+        'metadata.name',
+        'apiVersion',
+        'cluster_id',
+        'metadata.creationTimestamp',
+      ]);
+      expect(viewNames(kind)).toEqual(columnNames(kind));
+    },
+  );
 });

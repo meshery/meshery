@@ -24,6 +24,7 @@ export const useSecurityTypesConfig = (
         ['id', 'na'],
         ['metadata.name', 'xs'],
         ['apiVersion', 'na'],
+        ['metadata.namespace', 'm'],
         ['cluster_id', 'xs'],
         ['metadata.creationTimestamp', 'l'],
       ],
@@ -70,6 +71,16 @@ export const useSecurityTypesConfig = (
                   onSort={() => sortColumn(index)}
                 />
               );
+            },
+          },
+        },
+        {
+          name: 'metadata.namespace',
+          label: 'Namespace',
+          options: {
+            sort: false,
+            customHeadRender: function CustomHead({ ...column }) {
+              return <DefaultTableCell columnData={column} />;
             },
           },
         },
@@ -180,37 +191,6 @@ export const useSecurityTypesConfig = (
           },
         },
         {
-          name: 'metadata.namespace',
-          label: 'Namespace',
-          options: {
-            sort: false,
-            customHeadRender: function CustomHead({ ...column }) {
-              return <DefaultTableCell columnData={column} />;
-            },
-            customBodyRender: function CustomBody(value, tableMeta) {
-              return (
-                <>
-                  {value ? (
-                    <div
-                      style={{
-                        color: 'inherit',
-                        textDecorationLine: 'underline',
-                        cursor: 'pointer',
-                        marginBottom: '0.5rem',
-                      }}
-                      onClick={() => switchView(SINGLE_VIEW, meshSyncResources[tableMeta.rowIndex])}
-                    >
-                      {value}
-                    </div>
-                  ) : (
-                    <div style={{ textAlign: 'center' }}>-</div>
-                  )}
-                </>
-              );
-            },
-          },
-        },
-        {
           name: 'cluster_id',
           label: 'Cluster',
           options: {
@@ -264,6 +244,7 @@ export const useSecurityTypesConfig = (
         ['id', 'na'],
         ['metadata.name', 'xs'],
         ['apiVersion', 'na'],
+        ['metadata.namespace', 'm'],
         ['cluster_id', 'xs'],
         ['metadata.creationTimestamp', 'l'],
       ],
@@ -313,6 +294,16 @@ export const useSecurityTypesConfig = (
                   onSort={() => sortColumn(index)}
                 />
               );
+            },
+          },
+        },
+        {
+          name: 'metadata.namespace',
+          label: 'Namespace',
+          options: {
+            sort: false,
+            customHeadRender: function CustomHead({ ...column }) {
+              return <DefaultTableCell columnData={column} />;
             },
           },
         },
@@ -476,6 +467,7 @@ export const useSecurityTypesConfig = (
         ['id', 'na'],
         ['metadata.name', 'xs'],
         ['apiVersion', 'na'],
+        ['metadata.namespace', 'm'],
         ['cluster_id', 'xs'],
         ['metadata.creationTimestamp', 'l'],
       ],
@@ -525,6 +517,16 @@ export const useSecurityTypesConfig = (
                   onSort={() => sortColumn(index)}
                 />
               );
+            },
+          },
+        },
+        {
+          name: 'metadata.namespace',
+          label: 'Namespace',
+          options: {
+            sort: false,
+            customHeadRender: function CustomHead({ ...column }) {
+              return <DefaultTableCell columnData={column} />;
             },
           },
         },
