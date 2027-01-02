@@ -9,10 +9,15 @@ type TableColumn = { name: string; options?: Record<string, unknown> };
  * closed-over array keeps reading the rows the snapshot was taken with (after
  * an async load, page change, sort, search, or org switch, row actions can
  * act on the wrong row or render null). This re-pushes the latest columns
- * whenever `rows` changes by reference, preserving `display: 'excluded'` and
- * falling back to each column's own `options.display` when visibility is
- * nullish. Callers must pass a referentially stable `rows` value (e.g., a
- * module-level empty array) to avoid re-render loops.
+ * whenever `rows` changes by reference. An explicit visibility value wins, so a
+ * column the user enabled stays visible; otherwise the column keeps its own
+ * `options.display` (including `'excluded'`).
+ *
+ * Visibility-only changes are deliberately not handled here: ResponsiveDataTable
+ * already refreshes `tableCols` for those, so the effect depends on `rows` only.
+ *
+ * Callers must pass a referentially stable `rows` value (e.g., a module-level
+ * empty array) to avoid re-render loops.
  */
 export function useTableColumnsForRows<C extends TableColumn>(
   columns: C[],
@@ -33,10 +38,7 @@ export function useTableColumnsForRows<C extends TableColumn>(
         ...column,
         options: {
           ...column.options,
-          display:
-            column.options?.display === 'excluded'
-              ? 'excluded'
-              : (columnVisibility?.[column.name] ?? column.options?.display),
+          display: columnVisibility?.[column.name] ?? column.options?.display,
         },
       })),
     );

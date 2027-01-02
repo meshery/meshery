@@ -61,6 +61,39 @@ describe('useTableColumnsForRows', () => {
     expect(result.current[0]).toBe(before);
   });
 
+  it('keeps an excluded column visible after the user enables it and rows change', () => {
+    const columns = [{ name: 'ownerId', options: { display: 'excluded' } }];
+    const { result, rerender } = renderHook(
+      ({ rows, visibility }) => useTableColumnsForRows(columns, visibility, rows),
+      {
+        initialProps: {
+          rows: [{ id: 'a' }],
+          visibility: {} as Record<string, boolean>,
+        },
+      },
+    );
+    expect(result.current[0][0].options?.display).toBe('excluded');
+
+    const visibility = { ownerId: true };
+    rerender({ rows: [{ id: 'a' }], visibility });
+    rerender({ rows: [{ id: 'b' }], visibility });
+
+    expect(result.current[0][0].options?.display).toBe(true);
+  });
+
+  it('leaves visibility-only changes to ResponsiveDataTable', () => {
+    const rows = [{ id: 'a' }];
+    const { result, rerender } = renderHook(
+      ({ visibility }) => useTableColumnsForRows(buildColumns(rows), visibility, rows),
+      { initialProps: { visibility: { name: true, Actions: true } } },
+    );
+    const before = result.current[0];
+
+    rerender({ visibility: { name: false, Actions: true } });
+
+    expect(result.current[0]).toBe(before);
+  });
+
   it('preserves excluded and fallback display options across row updates', () => {
     const makeColumns = (rows: Row[]) => [
       { name: 'internalId', options: { display: 'excluded' } },
@@ -74,8 +107,7 @@ describe('useTableColumnsForRows', () => {
       },
     ];
     const { result, rerender } = renderHook(
-      ({ rows }) =>
-        useTableColumnsForRows(makeColumns(rows), { internalId: true, Actions: true }, rows),
+      ({ rows }) => useTableColumnsForRows(makeColumns(rows), { Actions: true }, rows),
       { initialProps: { rows: [{ id: 'a' }] } },
     );
 
