@@ -18,6 +18,15 @@ YAML
 }
 
 # bats test_tags=system:doctor
+@test "[cut=System][tg=System Management] mesheryctl system doctor --help displays usage" {
+    run "$MESHERYCTL_BIN" --config "$config" system doctor --help
+    assert_success
+    assert_line "Usage:"
+    assert_line --partial "mesheryctl system doctor [flags]"
+    assert_files_equal "$config" "$config.snapshot"
+}
+
+# bats test_tags=system:doctor
 @test "[cut=System][tg=System Management] mesheryctl system doctor rejects an extra argument" {
     run "$MESHERYCTL_BIN" --config "$config" system doctor extra
     assert_failure 1
