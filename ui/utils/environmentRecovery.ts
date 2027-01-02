@@ -238,9 +238,7 @@ export function validateEnvironment(input: {
   // A step is affected when any resource it requires is a problem.
   const affectedSteps = steps.filter((step) =>
     step.requires.some((req) =>
-      problems.some(
-        (p) => matches(req, { kind: p.resource.kind, metadata: p.resource }),
-      ),
+      problems.some((p) => matches(req, { kind: p.resource.kind, metadata: p.resource })),
     ),
   );
 
