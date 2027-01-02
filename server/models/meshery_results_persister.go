@@ -56,10 +56,27 @@ func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, profileID 
 	return marshalMesheryResultsPage(resultPage), err
 }
 
-func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, log logger.Handler) ([]byte, error) {
+// GetAllResults returns a page of results, newest test first. from and to are
+// YYYY-MM-DD dates, both inclusive, compared against the date each test was
+// recorded on in its own offset, which is the date the performance calendar
+// displays it on. A bound that is empty or not a valid date is not applied; a
+// non-empty one that does not parse is logged.
+func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, from, to string, log logger.Handler) ([]byte, error) {
 	var res []*localMesheryResultDBRepresentation
 	var count int64
 	query := mrp.DB.Table("meshery_results")
+
+	// test_start_time is stored as text in the offset it was recorded in: its
+	// first ten characters are the recorded date.
+	if resultsDateBoundValid("from", from, log) {
+		query = query.Where("substr(test_start_time, 1, 10) >= ?", from)
+	}
+	if resultsDateBoundValid("to", to, log) {
+		query = query.Where("substr(test_start_time, 1, 10) <= ?", to)
+	}
+	// The results DB is SQLite. julianday reads the stored offset and keeps
+	// fractional seconds, so runs in the same second still sort by start time.
+	query = query.Order("julianday(test_start_time) desc").Order("id desc")
 
 	err := query.Count(&count).Error
 	if err != nil {
@@ -80,8 +97,11 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, log log
 func (mrp *MesheryResultsPersister) GetResult(key core.Uuid, log logger.Handler) (*MesheryResult, error) {
 	var lres localMesheryResultDBRepresentation
 
-	err := mrp.DB.Table("meshery_results").Find(&lres).Where("id = ?", key).Error
-	res := convertLocalRepresentationToMesheryResult(&lres, log)
+	err := mrp.DB.Table("meshery_results").Where("id = ?", key).First(&lres).Error
+	if err != nil {
+		return nil, err
+	}
+	res, err := convertLocalRepresentationToMesheryResult(&lres, log)
 	return res, err
 }
 
@@ -93,8 +113,19 @@ func (mrp *MesheryResultsPersister) WriteResult(key core.Uuid, result []byte) er
 
 	data.ID = key
 
-	t := time.Now()
-	data.TestStartTime = &t
+	// Runner results include the measured start time. Saving happens after the
+	// run completes, so prefer that timestamp over the persistence time.
+	if data.TestStartTime == nil {
+		if startTime, ok := data.Result["StartTime"].(string); ok {
+			if parsedStartTime, err := time.Parse(time.RFC3339Nano, startTime); err == nil {
+				data.TestStartTime = &parsedStartTime
+			}
+		}
+	}
+	if data.TestStartTime == nil {
+		savedAt := time.Now()
+		data.TestStartTime = &savedAt
+	}
 	return mrp.DB.Table("meshery_results").Save(convertMesheryResultToLocalRepresentation(&data)).Error
 }
 
@@ -104,20 +135,27 @@ func marshalMesheryResultsPage(mrp *MesheryResultPage) []byte {
 	return res
 }
 
-func convertLocalRepresentationSliceToMesheryResultSlice(local []*localMesheryResultDBRepresentation, log logger.Handler) (res []*MesheryResult) {
+func convertLocalRepresentationSliceToMesheryResultSlice(local []*localMesheryResultDBRepresentation, log logger.Handler) []*MesheryResult {
+	// Not nil, so that a page without results encodes as [] and not as null.
+	res := make([]*MesheryResult, 0, len(local))
 	for _, val := range local {
-		res = append(res, convertLocalRepresentationToMesheryResult(val, log))
+		r, _ := convertLocalRepresentationToMesheryResult(val, log)
+		if r != nil {
+			res = append(res, r)
+		}
 	}
 
-	return
+	return res
 }
 
-func convertLocalRepresentationToMesheryResult(local *localMesheryResultDBRepresentation, log logger.Handler) *MesheryResult {
+func convertLocalRepresentationToMesheryResult(local *localMesheryResultDBRepresentation, log logger.Handler) (*MesheryResult, error) {
 	var jsonmap map[string]interface{}
 	if err := json.Unmarshal(local.Result, &jsonmap); err != nil {
 		err = ErrUnmarshal(err, "MesheryResult")
-		log.Error(err)
-		return nil
+		if log != nil {
+			log.Error(err)
+		}
+		return nil, err
 	}
 
 	res := &MesheryResult{
@@ -131,7 +169,7 @@ func convertLocalRepresentationToMesheryResult(local *localMesheryResultDBRepres
 		TestStartTime:      local.TestStartTime,
 	}
 
-	return res
+	return res, nil
 }
 
 func convertMesheryResultToLocalRepresentation(mr *MesheryResult) *localMesheryResultDBRepresentation {
@@ -149,4 +187,20 @@ func convertMesheryResultToLocalRepresentation(mr *MesheryResult) *localMesheryR
 	}
 
 	return res
+}
+
+// resultsDateBoundValid reports whether value is a YYYY-MM-DD date, and logs a
+// non-empty value that is not, so a bad caller shows up instead of the query
+// quietly covering every result.
+func resultsDateBoundValid(name, value string, log logger.Handler) bool {
+	if value == "" {
+		return false
+	}
+	if _, err := time.Parse(time.DateOnly, value); err != nil {
+		if log != nil {
+			log.Warn(ErrResultsDateBound(name, value, err))
+		}
+		return false
+	}
+	return true
 }

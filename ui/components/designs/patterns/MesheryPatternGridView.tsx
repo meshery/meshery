@@ -1,5 +1,5 @@
 import { Grid2, Pagination } from '@sistent/sistent';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import MesheryPatternCard from './MesheryPatternCard';
 import DesignConfigurator from '../configurator/MeshModel';
 import { FILE_OPS } from '../../../utils/Enum';
@@ -14,6 +14,15 @@ import ExportDesignModal from '../export/ExportDesignModal';
 import { PublishDesignModal } from '../PublishDesignModal';
 import downloadContent from '@/utils/fileDownloader';
 import { useNotification } from '@/utils/hooks/useNotification';
+import { useGuardedDesignSave } from '@/utils/hooks/useGuardedDesignSave';
+import { updateProgress } from '@/store/slices/mesheryUi';
+import type {
+  DownloadModalState,
+  MesheryPattern,
+  MesheryPatternGridProps,
+  PatternCardGridItemProps,
+} from '../../../types/patterns';
+
 const INITIAL_GRID_SIZE = { xl: 6, md: 6, xs: 12 };
 
 function PatternCardGridItem({
@@ -33,20 +42,82 @@ function PatternCardGridItem({
   handleEvaluate,
   hideVisibility = false,
   isReadOnly = false,
-}) {
-  const [gridProps, setGridProps] = useState(INITIAL_GRID_SIZE);
-  const [yaml, setYaml] = useState(pattern.patternFile);
+  designEdits,
+}: PatternCardGridItemProps) {
+  const [gridProps, setGridProps] = useState<{ xl: number; md: number; xs: number }>(
+    INITIAL_GRID_SIZE,
+  );
+  // The unsaved edit, or null while the card shows the stored design. Both
+  // editors display it and Save submits it, so they cannot disagree. It is held
+  // by the page, so it is still there when this card is shown again.
+  const editKey = pattern.id ?? pattern.name;
+  const { updateEdit, nextNumber } = designEdits;
+  const edit = designEdits.edits[editKey];
+  const draft = edit?.text ?? null;
+  const saved = edit?.saved;
+  const { guardedSave, copy, resume } = useGuardedDesignSave(pattern, draft !== null);
+  const designFile = draft ?? pattern.patternFile ?? '';
+
+  // A card shown again saves from the copy its edit started from, not from the
+  // one the list shows by now.
+  const heldCopy = edit?.copy;
+  useEffect(() => {
+    if (heldCopy) resume(heldCopy);
+  }, [heldCopy, resume]);
+
+  // Follow the stored design again only once the list shows the file that save
+  // stored. An older save, a failed save or someone else's change leaves the
+  // draft alone, and so does an edit typed after the save.
+  useEffect(() => {
+    if (!saved || pattern.patternFile !== saved.storedFile) return;
+    updateEdit(editKey, (current) => {
+      if (!current || current.number === saved.number) return undefined;
+      return { ...current, saved: undefined };
+    });
+  }, [pattern.patternFile, saved, editKey, updateEdit]);
+
+  const handleEdit = (value: string) => {
+    const number = nextNumber();
+    const held = copy();
+    updateEdit(editKey, (current) => ({
+      ...current,
+      text: value,
+      number,
+      copy: current?.copy ?? held,
+    }));
+  };
+
+  const handleUpdate = async () => {
+    const saveId = nextNumber();
+    const number = edit?.number;
+    const savedDesign = await guardedSave((expectedUpdatedAt) =>
+      handleSubmit({
+        data: designFile,
+        id: pattern.id,
+        type: FILE_OPS.UPDATE,
+        name: pattern.name,
+        catalogData: pattern.catalogData,
+        expectedUpdatedAt,
+      }),
+    );
+    const storedFile = savedDesign?.patternFile;
+    if (number === undefined || !storedFile) return;
+    updateEdit(editKey, (current) => {
+      if (!current || (current.saved && current.saved.saveId > saveId)) return current;
+      return { ...current, saved: { number, storedFile, saveId } };
+    });
+  };
 
   return (
     <Grid2 size={gridProps}>
       <MesheryPatternCard
         data-testid="meshery-pattern-card-item"
-        id={pattern.id}
+        id={pattern.id ?? ''}
         user={user}
         name={pattern.name}
         updatedAt={pattern.updatedAt}
         createdAt={pattern.createdAt}
-        patternFile={pattern.patternFile}
+        patternFile={pattern.patternFile ?? ''}
         requestFullSize={() => setGridProps({ xl: 12, md: 12, xs: 12 })}
         requestSizeRestore={() => setGridProps(INITIAL_GRID_SIZE)}
         handleDeploy={handleDeploy}
@@ -61,24 +132,17 @@ function PatternCardGridItem({
         handleDownload={handleDownload}
         deleteHandler={() =>
           handleSubmit({
-            data: yaml,
+            data: designFile,
             id: pattern.id,
             type: FILE_OPS.DELETE,
             name: pattern.name,
             catalogData: pattern.catalogData,
           })
         }
-        updateHandler={() =>
-          handleSubmit({
-            data: yaml,
-            id: pattern.id,
-            type: FILE_OPS.UPDATE,
-            name: pattern.name,
-            catalogData: pattern.catalogData,
-          })
-        }
+        updateHandler={handleUpdate}
         setSelectedPatterns={() => setSelectedPatterns({ pattern: pattern, show: true })}
-        setYaml={setYaml}
+        draft={draft}
+        setYaml={handleEdit}
         description={pattern.description}
         visibility={pattern.visibility}
         pattern={pattern}
@@ -90,36 +154,8 @@ function PatternCardGridItem({
 }
 
 /**
- * MesheryPatternGrid is the react component for rendering grid
- * @param {{
- *  patterns:Array<{
- *  id:string,
- *  createdAt: string,
- *  updatedAt: string,
- *  patternFile: string,
- * }>,
- *  handleVerify: (e: Event, patternFile: any, patternId: string) => void,
- *  handlePublish: (catalogData : any) => void,
- *  handleUnpublishModal: (ev: Event, pattern: any) => (() => Promise<void>),
- *  handleDeploy: (patternFile: any) => void,
- *  handleUnDeploy: (patternFile: any) => void,
- *  handleSubmit: (data: any, id: string, name: string, type: string) => void,
- *  setSelectedPattern : ({show: boolean, pattern:any}) => void,
- *  selectedPattern: {show : boolean, pattern : any},
- *  pages?: number,
- *  selectedPage?: number,
- *  setPage: (page: number) => void
- *  patternErrors: Map
- *  canPublishPattern: boolean,
- *  publishModal: {
- *   open: boolean,
- *   filter: any,
- *   name: string
- *  },
- *  setPublishModal: (publishModal: { open: boolean, filter: any, name: string }) => void
- * }} props props
+ * MesheryPatternGrid is the React component for rendering the designs grid.
  */
-
 function MesheryPatternGrid({
   patterns = [],
   handlePublish,
@@ -130,7 +166,7 @@ function MesheryPatternGrid({
   selectedPattern,
   pages = 1,
   setPage,
-  selectedPage,
+  selectedPage = 0,
   canPublishPattern = false,
   publishModal,
   setPublishModal,
@@ -144,10 +180,11 @@ function MesheryPatternGrid({
   openDryRunModal,
   hideVisibility = false,
   arePatternsReadOnly = false,
+  designEdits,
   'data-testid': testId = 'meshery-patterns-grid',
-}) {
+}: MesheryPatternGridProps) {
   const { notify } = useNotification();
-  const handlePublishModal = (pattern) => {
+  const handlePublishModal = (pattern: MesheryPattern) => {
     if (canPublishPattern) {
       setPublishModal({
         open: true,
@@ -164,19 +201,36 @@ function MesheryPatternGrid({
     });
   };
 
-  const [downloadModal, setDownloadModal] = useState({
+  const [downloadModal, setDownloadModal] = useState<DownloadModalState>({
     open: false,
     content: null,
   });
-  const handleDownload = (e, design, source_type, params) => {
+  const handleDownload = async (
+    e: React.MouseEvent,
+    design: unknown,
+    source_type?: string | null,
+    params?: string,
+  ) => {
     e.stopPropagation();
+    updateProgress({ showProgress: true });
+    const targetDesign = design as MesheryPattern | null;
     try {
-      let id = design.id;
-      let name = design.name;
-      downloadContent({ id, name, type: 'pattern', source_type, params });
+      if (!targetDesign?.id) {
+        throw new Error('Missing design id');
+      }
+      const id = targetDesign.id;
+      const name = targetDesign.name ?? '';
+      await downloadContent({ id, name, type: 'pattern', source_type, params });
       notify({ message: `"${name}" design downloaded`, event_type: EVENT_TYPES.INFO });
     } catch (e) {
       console.error(e);
+      notify({
+        message: `Error downloading "${targetDesign?.name ?? 'design'}" design`,
+        event_type: EVENT_TYPES.ERROR,
+        details: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      updateProgress({ showProgress: false });
     }
   };
   const handleDownloadDialogClose = () => {
@@ -187,7 +241,7 @@ function MesheryPatternGrid({
     }));
   };
 
-  const handleDesignDownloadModal = (e, pattern) => {
+  const handleDesignDownloadModal = (e: React.MouseEvent, pattern: MesheryPattern) => {
     e.stopPropagation();
     setDownloadModal((prevState) => ({
       ...prevState,
@@ -198,21 +252,15 @@ function MesheryPatternGrid({
 
   return (
     <div>
-      {selectedPattern.show && (
-        <DesignConfigurator
-          pattern={selectedPattern.pattern}
-          show={setSelectedPattern}
-          onSubmit={handleSubmit}
-        />
-      )}
+      {selectedPattern.show && <DesignConfigurator />}
       {!selectedPattern.show && (
         <Grid2 container spacing={3} size="grow" data-testid={testId}>
-          {patterns.map((pattern) => (
+          {patterns.map((pattern, index) => (
             <PatternCardGridItem
-              key={pattern.id}
+              key={pattern.id ?? `${pattern.name}-${index}`}
               user={user}
               pattern={pattern}
-              handleClone={() => handleClone(pattern.id, pattern.name)}
+              handleClone={() => handleClone(pattern.id ?? '', pattern.name)}
               handleDeploy={(e) => {
                 openDeployModal(e, pattern.patternFile, pattern.name, pattern.id);
               }}
@@ -234,6 +282,7 @@ function MesheryPatternGrid({
               setSelectedPatterns={setSelectedPattern}
               hideVisibility={hideVisibility}
               isReadOnly={arePatternsReadOnly}
+              designEdits={designEdits}
             />
           ))}
         </Grid2>
@@ -248,7 +297,7 @@ function MesheryPatternGrid({
           </GridNoContainerStyles>
         </GridNoPapperStyles>
       )}
-      {patterns.length ? (
+      {patterns.length || selectedPage > 0 ? (
         <GridPaginationStyles>
           <Pagination
             count={pages}

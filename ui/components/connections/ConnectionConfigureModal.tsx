@@ -9,7 +9,7 @@ import {
   ModalFooter,
 } from '@sistent/sistent';
 import { Modal } from '@/components/shared/Modal';
-import { useListConnectionDefinitionsQuery } from '@meshery/schemas/mesheryApi';
+import { useGetConnectionDefinitionsQuery } from '@/rtk-query/meshModel';
 import {
   buildConnectionWizardKindConfigs,
   DEFAULT_CONNECTION_DOCS_URL,
@@ -63,7 +63,7 @@ const ConnectionConfigureModal = ({
   onClose,
   connection,
 }: ConnectionConfigureModalProps) => {
-  const { data: connectionDefinitionsResponse } = useListConnectionDefinitionsQuery(
+  const { data: connectionDefinitionsResponse } = useGetConnectionDefinitionsQuery(
     {},
     { skip: !isOpen },
   );
@@ -86,11 +86,13 @@ const ConnectionConfigureModal = ({
     onComplete: onClose,
   });
 
+  const { reset: resetWizard } = wizard;
+
   useEffect(() => {
     if (!isOpen) {
-      wizard.reset();
+      resetWizard();
     }
-  }, [isOpen]);
+  }, [isOpen, resetWizard]);
 
   const steps = wizard.steps.map((step, index) => ({
     label: step.label,

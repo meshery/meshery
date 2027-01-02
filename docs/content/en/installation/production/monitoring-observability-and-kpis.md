@@ -31,8 +31,13 @@ foundation of both self-healing and external monitoring:
 Query readiness with a verbose breakdown for detail:
 
 ```bash
-kubectl exec --namespace meshery deployment/meshery -- \
-  curl -s 'http://localhost:8080/healthz/ready?verbose=1'
+kubectl port-forward --namespace meshery deployment/meshery 8080:8080
+```
+
+Then, in another terminal (the Meshery Server image does not include `curl`, so query the endpoint from your workstation):
+
+```bash
+curl -s 'http://localhost:8080/healthz/ready?verbose=1'
 ```
 
 ```
@@ -94,6 +99,10 @@ infrastructure's performance and for observing Meshery itself:
 
 - Scrape Kubernetes workload metrics (CPU, memory, restarts) for the Meshery
   namespace to drive the Server/Operator/MeshSync/Broker KPIs above.
+- Set `METRICS_PORT` (for example `METRICS_PORT=9090`) to enable Meshery
+  Server's opt-in Prometheus listener, which exposes HTTP request counters,
+  non-streaming latency histograms, in-flight request gauges, build metadata,
+  and Go runtime/process metrics on `/metrics` alongside `/healthz`.
 - The Broker exposes an **HTTP monitoring endpoint on `8222/tcp`** (NATS
   monitoring) for Broker-level visibility.
 - Connect Prometheus and Grafana to Meshery to correlate management-plane health
@@ -155,7 +164,7 @@ links (troubleshooting, sizing, networking) in the alert.
 
 - **`mesheryctl system check`** runs pre- and post-deployment health checks,
   including connectivity, and is well suited to scheduled synthetic validation.
-  See the [reference]({{< ref "reference/references/mesheryctl/system/check.md" >}}).
+  See the [reference]({{< ref "reference/mesheryctl/system/check.md" >}}).
 - **External uptime checks** against `/healthz/ready` validate the full ingress
   → Server path (TLS, routing, readiness) from a user's perspective.
 - **Per-connection checks** in the UI provide on-demand validation of each
@@ -165,10 +174,8 @@ links (troubleshooting, sizing, networking) in the alert.
 
 When a KPI trips, these guides are the fastest path to resolution:
 
-- [Operator & MeshSync troubleshooting]({{< ref "guides/troubleshooting/meshery-operator-meshsync.md" >}})
-  — Broker, MeshSync, and Operator issues.
-- [Meshery Server troubleshooting]({{< ref "guides/troubleshooting/meshery-server.md" >}})
-  — Server startup, provider, and API issues.
+- [Operator & MeshSync troubleshooting]({{< ref "guides/troubleshooting/meshery-operator-meshsync.md" >}}) - Broker, MeshSync, and Operator issues.
+- [Meshery Server troubleshooting]({{< ref "guides/troubleshooting/meshery-server.md" >}}) - Server startup, provider, and API issues.
 
 ## Monitoring checklist
 

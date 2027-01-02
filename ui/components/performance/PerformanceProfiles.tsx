@@ -1,13 +1,13 @@
 import React, { useEffect, useState, useRef } from 'react';
-import Moment from 'react-moment';
-import { ToolWrapper } from '@/assets/styles/general/tool.styles';
 import {
   AddCircleIcon as AddIcon,
   Button,
   CustomColumnVisibilityControl,
   CustomTooltip,
+  DataTableToolbar,
   DeleteIcon,
   EditIcon,
+  FormattedTime,
   IconButton,
   Modal,
   Paper,
@@ -24,6 +24,7 @@ import {
 import MesheryPerformanceComponent from './index';
 import PerformanceProfileGrid from './PerformanceProfileGrid';
 import PerformanceResults from './PerformanceResults';
+import PerformanceTestResults from './PerformanceTestResults';
 import _PromptComponent from '../general/PromptComponent';
 import ViewSwitch from '../general/ViewSwitch';
 import { EVENT_TYPES } from '../../lib/event-types';
@@ -33,6 +34,7 @@ import {
   useGetPerformanceProfilesQuery,
 } from '@/rtk-query/performance-profile';
 import { useNotification } from '@/utils/hooks/useNotification';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 import { updateVisibleColumns } from '@/utils/responsive-column';
 import { useWindowDimensions } from '@/utils/dimension';
 import { ConditionalTooltip } from '@/utils/utils';
@@ -40,11 +42,13 @@ import { ConditionalTooltip } from '@/utils/utils';
 import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '../general/error-404';
 import { isLocalProvider } from '@/utils/provider';
-import { ButtonTextWrapper, ProfileContainer, ViewSwitchBUtton } from './style';
+import { ButtonTextWrapper, ProfileContainer } from './style';
 import { DefaultTableCell, SortableTableCell } from '../connections/common';
 import { useDispatch, useSelector } from 'react-redux';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
 import type { GetPerformanceProfilesApiResponse } from '@meshery/schemas/mesheryApi';
+import { clampPageToTotal } from './performance-helpers';
+import { useTableColumnsForRows } from '@/utils/hooks/useTableColumnsForRows';
 
 /**
  * Type Definition for View Type
@@ -73,6 +77,10 @@ function PerformanceProfile() {
   const [pageSize, setPageSize] = useState(10);
   const [testProfiles, setTestProfiles] = useState<PerformanceProfileItem[]>([]);
   const [profileForModal, setProfileForModal] = useState<Partial<SelectablePerformanceProfile>>();
+  // Held here because the wizard unmounts on submit, before its run completes.
+  // Runs can overlap, so each one waits until the run on display is dismissed.
+  const [completedRuns, setCompletedRuns] = useState<any[][]>([]);
+  const showNextCompletedRun = () => setCompletedRuns((runs) => runs.slice(1));
   const { notify } = useNotification();
   const { width } = useWindowDimensions();
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
@@ -107,9 +115,15 @@ function PerformanceProfile() {
   useEffect(() => {
     if (!performanceProfilesData) return;
 
-    setCount(performanceProfilesData.totalCount || 0);
-    setPageSize(performanceProfilesData.pageSize || pageSize);
+    const total = performanceProfilesData.totalCount || 0;
+    const size = performanceProfilesData.pageSize || pageSize;
+    setCount(total);
+    setPageSize(size);
     setTestProfiles(performanceProfilesData.profiles || []);
+    // Deleting the last profile on the last page makes that page vanish;
+    // step back to the last valid page instead of showing an empty state.
+    const clamped = clampPageToTotal(page, total, size);
+    if (clamped !== page) setPage(clamped);
   }, [performanceProfilesData]);
 
   useEffect(() => {
@@ -130,7 +144,11 @@ function PerformanceProfile() {
     return response;
   }
 
-  function deleteProfile(id) {
+  async function deleteProfile(id) {
+    const response = await showModal(1);
+    if (response !== 'DELETE') {
+      return;
+    }
     deletePerformanceProfile({ id: id })
       .unwrap()
       .then(() => {
@@ -138,16 +156,18 @@ function PerformanceProfile() {
         notify({ message: 'Performance Profile Deleted!', event_type: EVENT_TYPES.SUCCESS });
         refetchProfiles();
       })
-      .catch(() => handleError('Failed To Delete Profile'));
+      .catch(handleError('Failed To Delete Profile'));
   }
 
+  // Curried: call sites pass the failing operation and hand the raw error to
+  // the returned callback, e.g. `.catch(handleError('Failed To Delete Profile'))`.
   function handleError(msg) {
     return function (error) {
       dispatch(updateProgressAction({ showProgress: false }));
+      const { message } = formatApiError(error, msg);
       notify({
-        message: `${msg}: ${error}`,
+        message,
         event_type: EVENT_TYPES.ERROR,
-        details: error.toString(),
       });
     };
   }
@@ -168,6 +188,10 @@ function PerformanceProfile() {
     ['updatedAt', 'l'],
     ['Actions', 'xs'],
   ];
+
+  // Matches the renderer ResponsiveDataTable adds to date columns, which it does
+  // only when column visibility changes and not when the rows do.
+  const renderDate = (value?: string | null) => (value ? <FormattedTime date={value} /> : null);
 
   const columns = [
     {
@@ -225,9 +249,7 @@ function PerformanceProfile() {
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
-        },
+        customBodyRender: renderDate,
       },
     },
     {
@@ -247,9 +269,7 @@ function PerformanceProfile() {
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
-        },
+        customBodyRender: renderDate,
       },
     },
     {
@@ -269,9 +289,7 @@ function PerformanceProfile() {
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
-        },
+        customBodyRender: renderDate,
       },
     },
     {
@@ -292,7 +310,7 @@ function PerformanceProfile() {
                   <IconButton
                     onClick={(ev) => {
                       ev.stopPropagation();
-                      setSelectedProfile(testProfiles[tableMeta.rowIndex]);
+                      setProfileForModal({ ...testProfiles[tableMeta.rowIndex] });
                     }}
                     aria-label="edit"
                     permissionKey={Keys.PerformanceManagementEditPerformanceTest}
@@ -339,8 +357,6 @@ function PerformanceProfile() {
     }
   });
 
-  const [tableCols, updateCols] = useState(columns);
-
   const [columnVisibility, setColumnVisibility] = useState(() => {
     let showCols = updateVisibleColumns(colViews, width);
     const initialVisibility = {};
@@ -349,6 +365,8 @@ function PerformanceProfile() {
     });
     return initialVisibility;
   });
+
+  const [tableCols, updateCols] = useTableColumnsForRows(columns, columnVisibility, testProfiles);
 
   const options = {
     filter: false,
@@ -389,11 +407,13 @@ function PerformanceProfile() {
             .then((results) => {
               let successCount = 0;
               let failureCount = 0;
+              let firstFailureReason;
 
               results.forEach((result) => {
                 if (result.status === 'fulfilled') {
                   successCount++;
                 } else {
+                  if (failureCount === 0) firstFailureReason = result.reason;
                   failureCount++;
                 }
               });
@@ -405,8 +425,11 @@ function PerformanceProfile() {
                 });
               }
               if (failureCount > 0) {
+                const summary = `Failed to delete ${failureCount} Profile${failureCount > 1 ? 's' : ''}`;
+                // Include the server's reason (from the first failure) when there is one.
+                const { message: reason } = formatApiError(firstFailureReason, summary);
                 notify({
-                  message: `Failed to delete ${failureCount} Profile${failureCount > 1 ? 's' : ''}`,
+                  message: reason === summary ? summary : `${summary}: ${reason}`,
                   event_type: EVENT_TYPES.ERROR,
                 });
               }
@@ -495,45 +518,46 @@ function PerformanceProfile() {
   return (
     <>
       <div style={{ padding: '0.5rem' }}>
-        <ToolWrapper>
-          {width < 550 && isSearchExpanded ? null : (
-            <>
-              {(testProfiles.length > 0 || viewType == 'table') && (
-                <div style={{ width: 'fit-content', alignSelf: 'flex-start' }}>
-                  <Button
-                    aria-label="Add Performance Profile"
-                    variant="contained"
-                    color="primary"
-                    size="large"
-                    onClick={() => setProfileForModal({})}
-                    permissionKey={Keys.PerformanceManagementAddPerformaceProfile}
-                  >
-                    <AddIcon style={{ paddingRight: '0.5', ...iconMedium }} />
-                    <ButtonTextWrapper> Add Performance Profile </ButtonTextWrapper>
-                  </Button>
-                </div>
-              )}
-            </>
-          )}
-          <ViewSwitchBUtton>
+        <DataTableToolbar
+          primaryActions={
+            !(width < 550 && isSearchExpanded) &&
+            (testProfiles.length > 0 || viewType === 'table') ? (
+              <Button
+                aria-label="Add Performance Profile"
+                variant="contained"
+                color="primary"
+                size="large"
+                onClick={() => setProfileForModal({})}
+                permissionKey={Keys.PerformanceManagementAddPerformaceProfile}
+              >
+                <AddIcon style={{ paddingRight: '0.5', ...iconMedium }} />
+                <ButtonTextWrapper> Add Performance Profile </ButtonTextWrapper>
+              </Button>
+            ) : null
+          }
+          search={
             <SearchBar
               onSearch={(value) => {
                 setSearch(value);
+                setPage(0);
               }}
               expanded={isSearchExpanded}
               setExpanded={setIsSearchExpanded}
               placeholder="Search Profiles..."
             />
-            {viewType === 'table' && (
+          }
+          columnVisibility={
+            viewType === 'table' ? (
               <CustomColumnVisibilityControl
                 id="ref"
                 columns={columns}
                 customToolsProps={{ columnVisibility, setColumnVisibility }}
               />
-            )}
-            <ViewSwitch view={viewType} changeView={setViewType} />
-          </ViewSwitchBUtton>
-        </ToolWrapper>
+            ) : null
+          }
+          viewSwitch={<ViewSwitch view={viewType} changeView={setViewType} />}
+          compactTrailing={false}
+        />
 
         {viewType === 'grid' ? (
           <PerformanceProfileGrid
@@ -541,6 +565,7 @@ function PerformanceProfile() {
             deleteHandler={deleteProfile}
             setProfileForModal={setProfileForModal}
             pages={Math.ceil(count / pageSize)}
+            page={page}
             setPage={setPage}
             testHandler={setSelectedProfile}
           />
@@ -580,6 +605,7 @@ function PerformanceProfile() {
           maxWidth="md"
         >
           <MesheryPerformanceComponent
+            key={profileForModal?.id}
             loadAsPerformanceProfile
             performanceProfileID={profileForModal?.id}
             profileName={profileForModal?.name}
@@ -596,6 +622,19 @@ function PerformanceProfile() {
             runTestOnMount={!!profileForModal?.runTest}
             metadata={profileForModal?.metadata}
             closeModal={() => setProfileForModal(undefined)}
+            onRunComplete={(results) => setCompletedRuns((runs) => [...runs, results])}
+          />
+        </Modal>
+        <Modal
+          open={completedRuns.length > 0}
+          title="Performance Test Results"
+          closeModal={showNextCompletedRun}
+          maxWidth="md"
+        >
+          <PerformanceTestResults
+            testResult={completedRuns[0]}
+            chartStyle={{}}
+            onBack={showNextCompletedRun}
           />
         </Modal>
       </div>

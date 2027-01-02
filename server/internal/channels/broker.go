@@ -7,11 +7,6 @@ var (
 	BrokerSubscribe = "broker-subscribe"
 )
 
-type BrokerPublishPayload struct {
-	Subject string
-	Data    *broker.Message
-}
-
 func NewBrokerSubscribeChannel() BrokerSubscribeChannel {
 	return make(chan *broker.Message)
 }
@@ -19,15 +14,5 @@ func NewBrokerSubscribeChannel() BrokerSubscribeChannel {
 type BrokerSubscribeChannel chan *broker.Message
 
 func (ch BrokerSubscribeChannel) Stop() {
-	<-ch
-}
-
-func NewBrokerPublishChannel() BrokerPublishChannel {
-	return make(chan *BrokerPublishPayload)
-}
-
-type BrokerPublishChannel chan *BrokerPublishPayload
-
-func (ch BrokerPublishChannel) Stop() {
 	<-ch
 }

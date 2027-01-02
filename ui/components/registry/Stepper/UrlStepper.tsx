@@ -68,7 +68,6 @@ const UrlStepper = React.memo(({ handleClose }: UrlStepperProps) => {
     ModelDefinitionV1Beta1Schema.properties.metadata.properties.shape.default,
   );
   const [modelUrl, setModelUrl] = React.useState<string>('');
-  const [urlError, setUrlError] = React.useState<string>('');
   const [primaryColor, setPrimaryColor] = React.useState<string>(
     ModelDefinitionV1Beta1Schema.properties.metadata.properties.primaryColor.default,
   );
@@ -120,35 +119,24 @@ const UrlStepper = React.memo(({ handleClose }: UrlStepperProps) => {
 
   const validateUrl = (url: string) => {
     let testUrl;
-    if (!url) {
-      return false;
-    }
-
     if (modelSource === 'github') {
       testUrl = '^git://github\\.com/[\\w.-]+/[\\w.-]+(/[\\w.-]+/[\\w/-]+)?$';
-    } else if (modelSource === 'artifacthub') {
+    } else if (modelSource === 'artifact hub') {
       testUrl =
-        '^https:\\/\\/artifacthub\\.io\\/packages\\/(search\\?ts_query_web=[\\w.-]+|[\\w.-]+\\/[\\w.-]+\\/[\\w.-]+)$';
+        '^https://artifacthub\\.io/packages/(search\\?([^\\s#]*&)?ts_query_web=[\\w.~%+-]+(&[^\\s#]*)?|[\\w.-]+/[\\w.-]+/[\\w.-]+(/[\\w.~%+-]+)?(\\?[^\\s#]*)?)(#\\S*)?$';
     }
     return new RegExp(testUrl).test(url);
   };
 
-  const handleUrlChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const newUrl = e.target.value;
-    setModelUrl(newUrl);
-    if (modelSource) {
-      const isValid = validateUrl(newUrl);
-      if (!isValid) {
-        setUrlError(
-          modelSource === 'github'
-            ? 'Invalid GitHub URL. Format: git://github.com/org/repo/branch/path'
-            : 'Invalid ArtifactHub URL. Example: https://artifacthub.io/packages/search?ts_query_web={meshery-operator}',
-        );
-      } else {
-        setUrlError('');
-      }
+  const getUrlError = () => {
+    if (!modelSource || !modelUrl || validateUrl(modelUrl)) {
+      return '';
     }
+    return modelSource === 'github'
+      ? 'Invalid GitHub URL. Format: git://github.com/org/repo/branch/path'
+      : 'Invalid ArtifactHub URL. Example: https://artifacthub.io/packages/search?ts_query_web=meshery-operator';
   };
+  const urlError = getUrlError();
 
   // Summary field component with consistent styling
   const SummaryField = ({
@@ -513,7 +501,7 @@ const UrlStepper = React.memo(({ handleClose }: UrlStepperProps) => {
                 id="model-url"
                 label="Model URL"
                 value={modelUrl}
-                onChange={handleUrlChange}
+                onChange={(e) => setModelUrl(e.target.value)}
                 variant="outlined"
                 error={!!urlError}
                 helperText={urlError}

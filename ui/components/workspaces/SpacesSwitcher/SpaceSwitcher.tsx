@@ -36,6 +36,7 @@ import { MobileOrgWksSwither } from './MobileViewSwitcher';
 import WorkspaceFormModal from '../WorkspaceFormModal';
 import { WorkspaceModalContext } from '@/utils/context/WorkspaceModalContextProvider';
 import { BottomSheetInlineSelect } from './BottomSheetInlineSelect';
+import { removeSessionStorageItem, setSessionStorageItem } from '@/utils/sessionStorage';
 
 export const SlideInMenu = styled('div')(() => ({
   width: 0,
@@ -153,7 +154,9 @@ const StyledSwitcher = styled('div')(({ theme }) => ({
 }));
 
 export function OrgMenu(props) {
-  const { data: orgsResponse, isSuccess: isOrgsSuccess } = useGetOrgsQuery({});
+  // Every organization, not the server's default first page: the switcher must
+  // offer all of them.
+  const { data: orgsResponse, isSuccess: isOrgsSuccess } = useGetOrgsQuery({ pagesize: 'all' });
   let orgs = orgsResponse?.organizations || [];
   let uniqueOrgs = _.uniqBy(orgs, 'id');
 
@@ -182,17 +185,25 @@ export function OrgMenu(props) {
     const selected = uniqueOrgs.find((org) => org.id === id);
     try {
       await updateSelectedOrg(id).unwrap();
-      if (selected && typeof window !== 'undefined' && window.sessionStorage) {
-        sessionStorage.setItem('currentOrg', JSON.stringify(selected));
-        sessionStorage.removeItem('keys');
-        sessionStorage.removeItem('currentWorkspace');
-      }
-      window.location.reload();
-    } catch (err) {
+    } catch {
       notify({
         message: 'Failed to switch organization. Please try again.',
         event_type: EVENT_TYPES.ERROR,
       });
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      if (selected) {
+        if (!setSessionStorageItem('currentOrg', JSON.stringify(selected))) {
+          removeSessionStorageItem('currentOrg');
+        }
+      }
+      if (!removeSessionStorageItem('keys')) {
+        removeSessionStorageItem('currentOrg');
+      }
+      removeSessionStorageItem('currentWorkspace');
+      window.location.reload();
     }
   };
 

@@ -51,23 +51,19 @@ build_bin() {
 }
 
 main() {
-   echo -e "### start: Test environment setup ###\n"
-
    check_bin_file
 
-   export MESHERYCTL_BIN="../../$MESHERYCTL_FILE"
-   export MESHERY_CONFIG_FILE_PATH="$HOME/.meshery/config.yaml"
-   export MESHERY_AUTH_FILE="$HOME/.meshery/auth.json"
    export E2E_HELPERS_PATH="$(pwd)/helpers"
    export BATS_LIB_PATH="$(pwd)/helpers/bats-libs"
    export BATS_TEST_DIRNAME=""
- 
-   echo -e "\nCreate temp directory for test data"
-   TEMP_DATA_DIR=`mktemp -d`
-   # Expose the temp directory to the following tests
-   export TEMP_DATA_DIR=$TEMP_DATA_DIR
 
-   echo -e "### done: Test environment setup ###\n"
+   # Own the directory for this run; never delete a caller-provided path.
+   temp_data_dir=$(mktemp -d) || exit 1
+   export TEMP_DATA_DIR="$temp_data_dir"
+   trap 'rm -rf -- "$temp_data_dir"' EXIT
+
+   # Run suite setup
+   source ./setup_suite.bash
 
    # Run tests
    # Uncomment the following line to enable junit format output
@@ -90,8 +86,6 @@ main() {
    fi
 
    test_result=$?
-
-   # Run suite teardown (always)
 
    exit $test_result
 }
