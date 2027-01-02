@@ -358,9 +358,9 @@ system-context:
       flags:
         adapters:
           name: --components, -a
-          description: create a new context in config.yaml file- specify the list of adapters to be added
-          usage: mesheryctl system context create [context name] --adapters [list of adapters]
-          example: mesheryctl system context create k8s-sample --adapters "meshery-linkerd:10001", "meshery-istio:10000"
+          description: create a new context in config.yaml file- add a component to the context. Repeat the flag to add more than one.
+          usage: mesheryctl system context create [context name] --components [component name]
+          example: mesheryctl system context create k8s-sample --components meshery-istio --components meshery-linkerd
         set:
           name: --set, -s
           description: create a new context in config.yaml file- set as current context
@@ -368,7 +368,7 @@ system-context:
           example: mesheryctl system context create k8s-sample --set
         url:
           name: --url, -u
-          description: create a new context in config.yaml file- set Meshery server URL. Defaults to "https://localhost:9081"
+          description: create a new context in config.yaml file- set Meshery server URL. Defaults to "http://localhost:9081"
           usage: mesheryctl system context create [context name] --url [URL]
           example: mesheryctl system context create k8s-sample --url "https://localhost:9990"
         platform:
@@ -613,7 +613,7 @@ perf:
       example:
         mesheryctl perf --token "~/Downloads/auth.json" --output-format json
     token:
-      name: --token
+      name: --token, -t
       description: (required) Path to Meshery user's access token.
       usage: mesheryctl perf --token [path to access token]
       example: mesheryctl perf --token "~/Downloads/auth.json"
