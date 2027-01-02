@@ -66,11 +66,11 @@ func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, search, or
 	case "mesh desc":
 		query = query.Order("lower(mesh) desc")
 	case "test_start_time asc":
-		query = query.Order("test_start_time asc nulls last")
+		query = query.Order("julianday(test_start_time) asc nulls last")
 	case "test_start_time desc":
-		query = query.Order("test_start_time desc nulls last")
+		query = query.Order("julianday(test_start_time) desc nulls last")
 	default:
-		query = query.Order("test_start_time desc nulls last")
+		query = query.Order("julianday(test_start_time) desc nulls last")
 	}
 	query = query.Order("id asc")
 

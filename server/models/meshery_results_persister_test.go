@@ -187,6 +187,7 @@ func TestGetAllResultsOrdersWithinOneSecond(t *testing.T) {
 		require.Len(t, got.Results, 1)
 		require.Equal(t, want, got.Results[0].Name, "page %d", page)
 	}
+}
 
 func TestMesheryResultsPersisterGetResults_SearchAndOrder(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -307,4 +308,20 @@ func TestMesheryResultsPersisterGetResults_SearchEscapesWildcards(t *testing.T) 
 		require.NoError(t, err)
 	}
 	require.Equal(t, []string{"tie-z", "tie-a"}, namesFor("tie", "testStartTime desc"))
+
+	for _, row := range []struct {
+		name      string
+		startTime time.Time
+	}{
+		{"offset-a", time.Date(2026, time.December, 31, 23, 30, 0, 0, time.FixedZone("UTC+7", 7*60*60))},
+		{"offset-b", time.Date(2026, time.December, 31, 20, 0, 0, 0, time.FixedZone("UTC-5", -5*60*60))},
+	} {
+		err := persister.DB.DB.Exec(
+			"INSERT INTO meshery_results (id, name, mesh, performance_profile, result, test_start_time) VALUES (?, ?, ?, ?, ?, ?)",
+			uuid.Must(uuid.NewV4()).String(), row.name, "istio", profileID.String(), "{}", row.startTime,
+		).Error
+		require.NoError(t, err)
+	}
+	require.Equal(t, []string{"offset-b", "offset-a"}, namesFor("offset", "testStartTime desc"))
+	require.Equal(t, []string{"offset-a", "offset-b"}, namesFor("offset", "testStartTime asc"))
 }
