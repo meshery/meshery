@@ -233,6 +233,22 @@ func TestDesignCostSkipsJobsAndOtherGroups(t *testing.T) {
 	require.Equal(t, []string{"Deployment"}, report.UnpricedKinds)
 }
 
+func TestDesignCostSkipsIgnoredComponents(t *testing.T) {
+	web := costTestComponent(0, "Deployment", "apps/v1", "web", costWebSpec)
+	db := costTestComponent(1, "StatefulSet", "apps/v1", "db", costDBSpec)
+	for status, want := range map[string]float64{"ignored": 34.5, "enabled": 62.5} {
+		t.Run(status, func(t *testing.T) {
+			report := runCostJSON(t, costTestDesign(web, db+"    status: "+status+"\n"))
+			require.Equal(t, want, report.TotalMonthly)
+			if status == "ignored" {
+				require.Equal(t, []costNote{{Kind: "StatefulSet", Name: "db", Reason: "is ignored, so Meshery does not deploy it"}}, report.Skipped)
+				return
+			}
+			require.Empty(t, report.Skipped)
+		})
+	}
+}
+
 func TestDesignCostReplicas(t *testing.T) {
 	spec := `{replicas: %s, template: {spec: {containers: [{name: a, resources: {requests: {cpu: 1, memory: 0}}}]}}}`
 	for replicas, want := range map[string]int64{"0": 0, "null": 1, `"2"`: 2, `$(#ref.components.0.configuration.spec.replicas)`: 4} {
