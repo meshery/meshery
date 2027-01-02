@@ -1125,7 +1125,7 @@ func pairMismatch(
 	if reason := certManagerComponentsMismatch(compFrom, compTo, relDef, design, false); reason != noMismatch {
 		return reason
 	}
-	unmatched, ok := matchingMutatorsWithRelDef(compFrom, compTo, fromSel, toSel, relDef, design)
+	unmatched, ok := matchingMutators(compFrom, compTo, fromSel, toSel, relDef, design)
 	switch {
 	case ok:
 		return noMismatch
@@ -1232,14 +1232,6 @@ func refsCompareNamespace(refs [][]string) bool {
 // When they don't, unmatched is the index of the first ref pair whose values
 // differ, or -1 if the selectors declare no refs to compare.
 func matchingMutators(
-	compFrom, compTo *component.ComponentDefinition,
-	fromClause, toClause relationship.SelectorItem,
-	design *pattern.PatternFile,
-) (unmatched int, ok bool) {
-	return matchingMutatorsWithRelDef(compFrom, compTo, fromClause, toClause, nil, design)
-}
-
-func matchingMutatorsWithRelDef(
 	compFrom, compTo *component.ComponentDefinition,
 	fromClause, toClause relationship.SelectorItem,
 	relDef *relationship.RelationshipDefinition,

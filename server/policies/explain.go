@@ -394,7 +394,7 @@ func (x *explainer) pairReason(from, to *component.ComponentDefinition, fromSel,
 		}
 		return fmt.Sprintf("configuration.spec.issuerRef.kind on %s must be %q", x.label(certComp), issuerComp.Component.Kind)
 	case valueMismatch:
-		index, _ := matchingMutatorsWithRelDef(from, to, fromSel, toSel, relDef, x.design)
+		index, _ := matchingMutators(from, to, fromSel, toSel, relDef, x.design)
 		mutatorRefs, mutatedRefs, mutator, mutated := resolveMutatorMutatedRefs(
 			fromSel.RelationshipDefinitionSelectorsPatch, toSel.RelationshipDefinitionSelectorsPatch, from, to)
 		return x.valueReason(mutator, mutated, mutatorRefs[index:index+1], mutatedRefs[index:index+1])
