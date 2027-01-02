@@ -28,6 +28,7 @@ import (
 	"github.com/manifoldco/promptui"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/meshery/meshery/server/meshes"
 	"github.com/spf13/cobra"
 )
 
@@ -35,6 +36,13 @@ var availableSubcommands []*cobra.Command
 
 // errEventStreamClosed is the cause when the stream ends without a result.
 var errEventStreamClosed = errors.New("event stream closed before the operation finished")
+
+// vetCompletedText is in the summary of the event the Istio adapter sends
+// after the last vetter of an istio-vet run has reported. The adapter sends it
+// as an ERROR event when any vetter reported an error. It publishes events
+// concurrently, so this event can arrive before some results; its type, not
+// the order of events, decides the run.
+const vetCompletedText = "Istio vet completed"
 
 // AdapterCmd represents the adapter CLI command
 var (
@@ -259,6 +267,14 @@ func isOperationEvent(data utils.EventData, operationID string) bool {
 	return operationID == "" || data.OperationID == "" || data.OperationID == operationID
 }
 
+// isVetEvent reports whether an event is a result of the istio-vet run. The
+// stream also carries core events and events of every configured adapter, many
+// without an operation ID, so once the server has returned an ID only events
+// tagged with it count. Without one, every event may be a vet result.
+func isVetEvent(data utils.EventData, operationID string) bool {
+	return operationID == "" || data.OperationID == operationID
+}
+
 // checkEventStream returns an error unless res is an open event stream, so a
 // response that can never carry a result fails right away.
 func checkEventStream(res *http.Response) error {
@@ -324,9 +340,9 @@ func waitForDeployResponse(mctlCfg *config.MesheryCtlConfig, query, operationID 
 }
 
 // waitForValidateResponse waits on the event stream for the result of a
-// validation whose event summary contains query. When operationID is set,
-// events of other operations are ignored.
-func waitForValidateResponse(mctlCfg *config.MesheryCtlConfig, query, operationID string) (string, error) {
+// validation against spec. When operationID is set, events of other operations
+// are ignored.
+func waitForValidateResponse(mctlCfg *config.MesheryCtlConfig, spec, operationID string) (string, error) {
 	path := mctlCfg.GetBaseMesheryURL() + "/api/system/adapter/events?client=cli_validate"
 	method := "GET"
 	client := &http.Client{}
@@ -361,10 +377,23 @@ func waitForValidateResponse(mctlCfg *config.MesheryCtlConfig, query, operationI
 			if !ok {
 				return "", ErrCreatingValidateResponseStream(errEventStreamClosed)
 			}
+			if spec == "istio-vet" {
+				if !isVetEvent(item.Data, operationID) {
+					continue
+				}
+				utils.Log.Infof("%s\n%s", item.Data.Summary, item.Data.Details)
+				if item.Data.EventType == int(meshes.EventType_ERROR) {
+					return "", ErrIstioVetFailed(item.Data.Summary)
+				}
+				if strings.Contains(item.Data.Summary, vetCompletedText) {
+					return "", nil
+				}
+				continue
+			}
 			if !isOperationEvent(item.Data, operationID) {
 				continue
 			}
-			if strings.Contains(item.Data.Summary, query) {
+			if strings.Contains(item.Data.Summary, "Smi conformance test") {
 				utils.Log.Infof("%s\n%s", item.Data.Summary, item.Data.Details)
 				return "", nil
 			}
