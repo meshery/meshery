@@ -15,11 +15,13 @@
 package root
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // exampleFlagPattern matches a flag token such as --token, --page=2, -s or
@@ -106,4 +108,104 @@ func TestExampleResolutionWithLeadingFlags(t *testing.T) {
 			t.Errorf("expected target %q to accept flag %q", target.CommandPath(), flag)
 		}
 	}
+}
+
+// TestExamplesGiveValuesToValueFlags catches examples that pass a flag which
+// needs a value (a string, int, duration, ... flag) without one, e.g.
+// `--spreadsheet-cred --model "[model-name]"`. pflag would read the next word,
+// here `--model`, as the flag's value, so a user copying the example gets a
+// different command from the one it describes. Both long (--name) and
+// shorthand (-n) flags are checked, including inherited ones.
+func TestExamplesGiveValuesToValueFlags(t *testing.T) {
+	for _, problem := range examplesWithBareValueFlags(RootCmd) {
+		t.Error(problem)
+	}
+}
+
+// TestExamplesWithBareValueFlagsDetectsLongAndShorthand runs the check on a
+// small command tree so the detection itself is covered for long flags,
+// shorthand flags, and flags inherited from a parent command.
+func TestExamplesWithBareValueFlagsDetectsLongAndShorthand(t *testing.T) {
+	root := &cobra.Command{Use: "mesheryctl"}
+	root.PersistentFlags().StringP("token", "t", "", "inherited value flag")
+	child := &cobra.Command{
+		Use: "child",
+		Run: func(*cobra.Command, []string) {},
+		Example: `
+mesheryctl child --name --verbose
+mesheryctl child -n -v
+mesheryctl child -t
+mesheryctl child --name foo -n bar -t auth.json --verbose -v
+mesheryctl child --name=foo
+`,
+	}
+	child.Flags().StringP("name", "n", "", "value flag")
+	child.Flags().BoolP("verbose", "v", false, "boolean flag")
+	root.AddCommand(child)
+
+	got := examplesWithBareValueFlags(root)
+	want := []string{"passes --name without a value", "passes -n without a value", "passes -t without a value"}
+	if len(got) != len(want) {
+		t.Fatalf("expected %d problems, got %d: %q", len(want), len(got), got)
+	}
+	for i := range want {
+		if !strings.Contains(got[i], want[i]) {
+			t.Errorf("problem %d = %q, want it to mention %q", i, got[i], want[i])
+		}
+	}
+}
+
+// examplesWithBareValueFlags walks every command under root and returns one
+// message per example that passes a value flag with nothing after it, or with
+// another flag directly after it.
+func examplesWithBareValueFlags(root *cobra.Command) []string {
+	var problems []string
+	walkCommands(root, func(cmd *cobra.Command) {
+		for _, line := range strings.Split(cmd.Example, "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "mesheryctl ") {
+				continue
+			}
+
+			words := strings.Fields(strings.TrimPrefix(line, "mesheryctl "))
+			target, _, err := root.Find(words)
+			if err != nil {
+				continue // reported by TestExamplesUseKnownFlags
+			}
+
+			for i, word := range words {
+				flag := lookupExampleFlag(target, word)
+				if flag == nil || flag.Value.Type() == "bool" || flag.NoOptDefVal != "" {
+					continue
+				}
+				if i+1 >= len(words) || strings.HasPrefix(words[i+1], "-") {
+					problems = append(problems, fmt.Sprintf("example for %q passes %s without a value:\n    %s",
+						cmd.CommandPath(), word, line))
+				}
+			}
+		}
+	})
+	return problems
+}
+
+// lookupExampleFlag resolves a bare `--name` or single-letter `-n` word in an
+// example to the flag it sets, using the same lookup as commandAcceptsFlag.
+// Words carrying an inline value (`--name=x`) and anything else return nil.
+func lookupExampleFlag(cmd *cobra.Command, word string) *pflag.Flag {
+	if strings.Contains(word, "=") {
+		return nil
+	}
+	if strings.HasPrefix(word, "--") {
+		return cmd.Flag(strings.TrimPrefix(word, "--"))
+	}
+	shorthand := strings.TrimPrefix(word, "-")
+	if !strings.HasPrefix(word, "-") || len(shorthand) != 1 {
+		return nil
+	}
+	for _, set := range []*pflag.FlagSet{cmd.Flags(), cmd.InheritedFlags(), cmd.PersistentFlags()} {
+		if flag := set.ShorthandLookup(shorthand); flag != nil {
+			return flag
+		}
+	}
+	return nil
 }
