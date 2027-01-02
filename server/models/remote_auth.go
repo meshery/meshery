@@ -21,6 +21,7 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -374,11 +375,7 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 		resp, err, safeToRetry = doAttempt()
 	}
 	if err != nil {
-		// Redact in place so the typed error chain survives for recovery.
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			urlErr.URL = redactedProviderOrigin(urlErr.URL)
-		}
+		err = redactRefreshError(err, refreshURL)
 		// Preserve the trace-based distinction: a dial-shaped error after
 		// connection acquisition is ambiguous and must not permit replay.
 		if isSafeTokenRefreshDialError(err) && !safeToRetry {
@@ -426,6 +423,37 @@ func (l *RemoteProvider) performTokenRefresh(ctx context.Context, tokenString st
 	}
 
 	return newToken, nil
+}
+
+// redactedRefreshError replaces only the message, so errors.Is and errors.As
+// still reach the typed chain used for dial-error recovery.
+type redactedRefreshError struct {
+	msg string
+	err error
+}
+
+func (e *redactedRefreshError) Error() string { return e.msg }
+
+func (e *redactedRefreshError) Unwrap() error { return e.err }
+
+// redactRefreshError redacts every *url.Error in the chain, as well as inner
+// messages that quote the refresh URL.
+func redactRefreshError(err error, refreshURL string) error {
+	var replacements []redactedURLReplacement
+	collectRedactedURLs(err, &replacements)
+	replacements = append(replacements, redactedURLReplacement{old: refreshURL, new: redactedProviderOrigin(refreshURL)})
+	slices.SortStableFunc(replacements, func(a, b redactedURLReplacement) int {
+		return len(b.old) - len(a.old)
+	})
+	args := make([]string, 0, len(replacements)*2)
+	for _, replacement := range replacements {
+		args = append(args, replacement.old, replacement.new)
+	}
+	msg := strings.NewReplacer(args...).Replace(err.Error())
+	if msg == err.Error() {
+		return err
+	}
+	return &redactedRefreshError{msg: msg, err: err}
 }
 
 // isSafeTokenRefreshDialError only accepts failures that occur before an
