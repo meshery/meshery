@@ -8,7 +8,9 @@ import (
 )
 
 // RulePodPrivileged flags workloads running with privileged containers or
-// hostNetwork, hostPID, or hostIPC enabled.
+// hostNetwork, hostPID, or hostIPC enabled. It intentionally excludes
+// securityContext.capabilities.add (such as SYS_ADMIN or ALL), so a clean
+// report does not rule out capability escalation.
 const RulePodPrivileged = "SEC-POD-001"
 
 func findPodPrivilegeFindings(comps []*component.ComponentDefinition) []Finding {
