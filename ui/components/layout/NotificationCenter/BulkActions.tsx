@@ -70,6 +70,7 @@ const BulkActionButton = ({
     <CustomTooltip title={tooltip} placement="top">
       <div>
         <IconButton
+          aria-label={tooltip}
           onClick={onClick}
           disabled={disabled}
           sx={{ '& svg': { opacity: disabled ? 0.5 : 1 } }}
