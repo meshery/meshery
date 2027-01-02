@@ -33,6 +33,17 @@ import (
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
 
+// maxDesignImportPayloadSize bounds the import request body. Design files are
+// materialized in memory before the import pipeline runs, so an unbounded
+// decode lets one request pin as much memory as it sends.
+//
+// The UI uploads files as a JSON number array (each raw byte becomes 0-255),
+// which takes up to ~4 bytes per file byte on the wire (three digits plus a
+// comma), not base64's 4/3. Size the cap from the largest raw design, manifest,
+// or Helm chart payload we intend to accept (~4 MiB) times that 4x expansion:
+// 16 MiB allows ~4 MiB files in the UI's number-array encoding.
+const maxDesignImportPayloadSize = 16 << 20 // 16 MiB (~4 MiB raw file as a JSON byte array)
+
 // FileToImport is the internal tuple of bytes + filename that the
 // import pipeline works with after the request-body variant has been
 // resolved. It is not part of the wire contract — see the schemas
@@ -426,7 +437,16 @@ func (h *Handler) DesignFileImportHandler(
 
 	var importBody pattern.MesheryPatternImportRequestBody
 
-	if err := json.NewDecoder(r.Body).Decode(&importBody); err != nil {
+	body, statusCode, err := readBoundedBody(rw, r, maxDesignImportPayloadSize)
+	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
+		if h.log != nil {
+			h.log.Error(requestBodyErr)
+		}
+		writeMeshkitError(rw, requestBodyErr, statusCode)
+		return
+	}
+	if err := json.Unmarshal(body, &importBody); err != nil {
 		h.logErrorParsingRequestBody(rw, provider, err, userID, eventBuilder)
 		return
 	}
