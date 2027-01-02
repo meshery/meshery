@@ -49,7 +49,7 @@ var updateCmd = &cobra.Command{
 // Pull new Meshery images from Docker Hub. This does not update mesheryctl. This command may be executed while Meshery is running.
 mesheryctl system update
 
-// Update Meshery, but keep the current manifest files
+// Update Meshery on Docker, but keep the current compose file
 mesheryctl system update --skip-reset
 	`,
 	Annotations: linkDocUpdate,
@@ -89,6 +89,9 @@ mesheryctl system update --skip-reset
 		currCtx, err := mctlCfg.GetCurrentContext()
 		if err != nil {
 			return err
+		}
+		if utils.SkipResetFlag && currCtx.GetPlatform() == platformKubernetes {
+			return utils.ErrInvalidArgument(fmt.Errorf("--skip-reset is not supported on Kubernetes. Rerun 'mesheryctl system update' without --skip-reset to apply the update."))
 		}
 		err = currCtx.ValidateVersion()
 		if err != nil {
@@ -311,5 +314,5 @@ func mappingValue(mapping *yaml.Node, key string) *yaml.Node {
 }
 
 func init() {
-	updateCmd.Flags().BoolVarP(&utils.SkipResetFlag, "skip-reset", "", false, "(optional) skip checking for new Meshery manifest files.")
+	updateCmd.Flags().BoolVarP(&utils.SkipResetFlag, "skip-reset", "", false, "(optional) skip checking for new Meshery manifest files (Docker only).")
 }

@@ -1,0 +1,13 @@
+contexts:
+  pinned:
+    endpoint: http://localhost:9081
+    token: default
+    platform: kubernetes
+    components: []
+    channel: stable
+    version: v1.0.80
+    provider: Layer5
+current-context: pinned
+tokens:
+- name: default
+  location: auth.json

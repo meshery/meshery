@@ -16,10 +16,13 @@ package system
 
 import (
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUpdateCmdArgs(t *testing.T) {
@@ -59,4 +62,29 @@ func TestUpdateCmdArgs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUpdateSkipResetUnsupportedOnKubernetesDoesNotSaveLatest(t *testing.T) {
+	configPath := utils.CopyMeshconfigFixture(t, filepath.Join("testdata", "update", "kubernetes.yaml"))
+	oldCfgFile, oldDefaultConfigPath := utils.CfgFile, utils.DefaultConfigPath
+	oldSilent, oldSkipReset, oldTempContext, oldMeshconfig := utils.SilentFlag, utils.SkipResetFlag, tempContext, utils.ViperMeshconfig
+	t.Cleanup(func() {
+		utils.CfgFile, utils.DefaultConfigPath = oldCfgFile, oldDefaultConfigPath
+		utils.SilentFlag, utils.SkipResetFlag, tempContext, utils.ViperMeshconfig = oldSilent, oldSkipReset, oldTempContext, oldMeshconfig
+		viper.Reset()
+	})
+
+	utils.SetupCustomContextEnv(t, configPath)
+	output := utils.SetupMeshkitLoggerTesting(t, false)
+	utils.SilentFlag = true
+	utils.SkipResetFlag = true
+
+	err := updateCmd.RunE(updateCmd, nil)
+	require.ErrorContains(t, err, "--skip-reset is not supported on Kubernetes")
+	require.NotContains(t, output.String(), "Meshery is now up-to-date")
+
+	saved := viper.New()
+	saved.SetConfigFile(configPath)
+	require.NoError(t, saved.ReadInConfig())
+	require.Equal(t, "v1.0.80", saved.GetString("contexts.pinned.version"))
 }

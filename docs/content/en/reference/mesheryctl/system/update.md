@@ -37,7 +37,7 @@ mesheryctl system update
 </div>
 </pre> 
 
-Update Meshery, but keep the current manifest files
+Update Meshery on Docker, but keep the current compose file
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
@@ -52,7 +52,7 @@ mesheryctl system update --skip-reset
 <pre class='codeblock-pre'>
 <div class='codeblock'>
   -h, --help         help for update
-      --skip-reset   (optional) skip checking for new Meshery manifest files.
+      --skip-reset   (optional) skip checking for new Meshery manifest files (Docker only).
 
 </div>
 </pre>
