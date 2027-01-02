@@ -5,6 +5,7 @@ import StyledTreeItem from './StyledTreeItem';
 import { groupRelationshipsByKind } from './helper';
 import { useGetRelationshipsFromModalQuery } from '@/rtk-query/meshModel';
 import { useNotification } from '@/utils/hooks/useNotification';
+import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 import { EVENT_TYPES } from 'lib/event-types';
 import RelationshipTree from './RelationshipTree';
 import { useRegistryRouter } from './hooks';
@@ -77,7 +78,7 @@ const VersionedModelRelationshipTree = ({
   useEffect(() => {
     if (isError) {
       notify({
-        message: `There was an error fetching relationships data: ${error?.data}`,
+        message: formatApiErrorWithContext(error, 'There was an error fetching relationships data'),
         event_type: EVENT_TYPES.ERROR,
       });
     }

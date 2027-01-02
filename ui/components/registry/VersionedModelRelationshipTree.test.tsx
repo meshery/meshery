@@ -154,6 +154,25 @@ describe('VersionedModelRelationshipTree', () => {
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'error' }));
   });
 
+  it.each([
+    [
+      'the reason from the API error',
+      { status: 500, data: { error: 'database unavailable' } },
+      'There was an error fetching relationships data: database unavailable',
+    ],
+    [
+      'no reason when the error has none',
+      { status: 500, data: {} },
+      'There was an error fetching relationships data',
+    ],
+  ])('shows %s', (_name, error, message) => {
+    queryReturn = { data: { relationships: [] }, isLoading: false, isError: true, error };
+
+    render(<VersionedModelRelationshipTree {...baseProps} />);
+
+    expect(notify).toHaveBeenCalledWith({ message, event_type: 'error' });
+  });
+
   it('prefixes the registrantID into tree item itemId', () => {
     queryReturn = {
       data: { relationships: [] },
