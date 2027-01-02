@@ -2,11 +2,19 @@ package models
 
 import (
 	"encoding/json"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/meshery/meshkit/database"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/core"
+	"gorm.io/gorm"
+)
+
+const (
+	defaultOrderTestStartTimeDesc = "julianday(test_start_time) desc nulls last"
+	mesheryResultsLookupBatchSize = 900
 )
 
 type MesheryResultsPersister struct {
@@ -35,16 +43,66 @@ type localMesheryResultDBRepresentation struct {
 	PerformanceProfileInfo PerformanceProfile `json:"-" gorm:"constraint:OnDelete:SET NULL;foreignKey:PerformanceProfile"`
 }
 
-func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, profileID string, log logger.Handler) ([]byte, error) {
+func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, search, order, profileID string, log logger.Handler) ([]byte, error) {
+	query := mrp.DB.Table("meshery_results").Where("performance_profile = ?", profileID)
+	return mrp.fetchResultsPage(query, page, pageSize, search, order, "", "", log)
+}
+
+// GetAllResults returns a page of results, newest test first by default. from
+// and to are YYYY-MM-DD dates, both inclusive, compared against the date each
+// test was recorded on in its own offset, which is the date the performance
+// calendar displays it on. A bound that is empty or not a valid date is not
+// applied; a non-empty one that does not parse is logged.
+func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, search, order, from, to string, log logger.Handler) ([]byte, error) {
+	query := mrp.DB.Table("meshery_results")
+	return mrp.fetchResultsPage(query, page, pageSize, search, order, from, to, log)
+}
+
+func (mrp *MesheryResultsPersister) fetchResultsPage(query *gorm.DB, page, pageSize uint64, search, order, from, to string, log logger.Handler) ([]byte, error) {
+	switch SanitizeOrderInput(order, []string{"test_start_time", "name", "mesh"}) {
+	case "test_start_time asc":
+		order = "julianday(test_start_time) asc nulls last"
+	case "test_start_time desc":
+		order = defaultOrderTestStartTimeDesc
+	case "name asc":
+		order = "name COLLATE NOCASE asc"
+	case "name desc":
+		order = "name COLLATE NOCASE desc"
+	case "mesh asc":
+		order = "mesh COLLATE NOCASE asc"
+	case "mesh desc":
+		order = "mesh COLLATE NOCASE desc"
+	default:
+		order = defaultOrderTestStartTimeDesc
+	}
+
+	// test_start_time is stored as text in the offset it was recorded in: its
+	// first ten characters are the recorded date.
+	if resultsDateBoundValid("from", from, log) {
+		query = query.Where("substr(test_start_time, 1, 10) >= ?", from)
+	}
+	if resultsDateBoundValid("to", to, log) {
+		query = query.Where("substr(test_start_time, 1, 10) <= ?", to)
+	}
+
+	// The results DB is SQLite. julianday reads the stored offset and keeps
+	// fractional seconds, so runs in the same second still sort by start time;
+	// id desc breaks ties deterministically.
+	orderedQuery := query.Order(order).Order("id desc")
 	var res []*localMesheryResultDBRepresentation
 	var count int64
-	query := mrp.DB.Where("performance_profile = ?", profileID)
-
-	err := query.Table("meshery_results").Count(&count).Error
-	if err != nil {
-		return nil, err
+	var err error
+	if search = strings.TrimSpace(search); search != "" {
+		res, count, err = mrp.fetchSearchedResults(orderedQuery, page, pageSize, search)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if err = query.Count(&count).Error; err != nil {
+			return nil, err
+		}
+		err = Paginate(uint(page), uint(pageSize))(orderedQuery).Find(&res).Error
 	}
-	err = Paginate(uint(page), uint(pageSize))(query).Find(&res).Error
 
 	resultPage := &MesheryResultPage{
 		Page:       page,
@@ -56,42 +114,70 @@ func (mrp *MesheryResultsPersister) GetResults(page, pageSize uint64, profileID 
 	return marshalMesheryResultsPage(resultPage), err
 }
 
-// GetAllResults returns a page of results, newest test first. from and to are
-// YYYY-MM-DD dates, both inclusive, compared against the date each test was
-// recorded on in its own offset, which is the date the performance calendar
-// displays it on. A bound that is empty or not a valid date is not applied; a
-// non-empty one that does not parse is logged.
-func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, from, to string, log logger.Handler) ([]byte, error) {
-	var res []*localMesheryResultDBRepresentation
-	var count int64
-	query := mrp.DB.Table("meshery_results")
+type resultSearchCandidate struct {
+	ID   core.Uuid
+	Name string
+	Mesh string
+}
 
-	// test_start_time is stored as text in the offset it was recorded in: its
-	// first ten characters are the recorded date.
-	if resultsDateBoundValid("from", from, log) {
-		query = query.Where("substr(test_start_time, 1, 10) >= ?", from)
-	}
-	if resultsDateBoundValid("to", to, log) {
-		query = query.Where("substr(test_start_time, 1, 10) <= ?", to)
-	}
-	// The results DB is SQLite. julianday reads the stored offset and keeps
-	// fractional seconds, so runs in the same second still sort by start time.
-	query = query.Order("julianday(test_start_time) desc").Order("id desc")
-
-	err := query.Count(&count).Error
-	if err != nil {
-		return nil, err
-	}
-	err = Paginate(uint(page), uint(pageSize))(query).Find(&res).Error
-
-	resultPage := &MesheryResultPage{
-		Page:       page,
-		PageSize:   pageSize,
-		TotalCount: int(count),
-		Results:    convertLocalRepresentationSliceToMesheryResultSlice(res, log),
+// fetchSearchedResults applies Unicode-aware case-insensitive literal matching
+// in Go because SQLite's built-in lower() and LIKE only fold ASCII letters.
+// It scans only (id, name, mesh) in the already-ordered query and fetches full
+// rows only for the requested page.
+func (mrp *MesheryResultsPersister) fetchSearchedResults(orderedQuery *gorm.DB, page, pageSize uint64, search string) ([]*localMesheryResultDBRepresentation, int64, error) {
+	var candidates []resultSearchCandidate
+	if err := orderedQuery.Select("id", "name", "mesh").Find(&candidates).Error; err != nil {
+		return nil, 0, err
 	}
 
-	return marshalMesheryResultsPage(resultPage), err
+	needle := strings.ToLower(search)
+	matchedIDs := make([]core.Uuid, 0)
+	for _, c := range candidates {
+		if strings.Contains(strings.ToLower(c.Name), needle) || strings.Contains(strings.ToLower(c.Mesh), needle) {
+			matchedIDs = append(matchedIDs, c.ID)
+		}
+	}
+
+	count := int64(len(matchedIDs))
+	var pageIDs []core.Uuid
+	if pageSize > 0 {
+		total := uint64(len(matchedIDs))
+		if page <= math.MaxUint64/pageSize {
+			start := page * pageSize
+			if start < total {
+				end := total
+				if pageSize < total-start {
+					end = start + pageSize
+				}
+				pageIDs = matchedIDs[start:end]
+			}
+		}
+	}
+	if len(pageIDs) == 0 {
+		return nil, count, nil
+	}
+
+	byID := make(map[core.Uuid]*localMesheryResultDBRepresentation, len(pageIDs))
+	for start := 0; start < len(pageIDs); start += mesheryResultsLookupBatchSize {
+		end := start + mesheryResultsLookupBatchSize
+		if end > len(pageIDs) {
+			end = len(pageIDs)
+		}
+		var batch []*localMesheryResultDBRepresentation
+		if err := mrp.DB.Table("meshery_results").Where("id IN ?", pageIDs[start:end]).Find(&batch).Error; err != nil {
+			return nil, count, err
+		}
+		for _, row := range batch {
+			byID[row.ID] = row
+		}
+	}
+	ordered := make([]*localMesheryResultDBRepresentation, 0, len(pageIDs))
+	for _, id := range pageIDs {
+		if row, ok := byID[id]; ok {
+			ordered = append(ordered, row)
+		}
+	}
+	return ordered, count, nil
 }
 
 func (mrp *MesheryResultsPersister) GetResult(key core.Uuid, log logger.Handler) (*MesheryResult, error) {

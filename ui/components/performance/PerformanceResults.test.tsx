@@ -3,7 +3,7 @@ import { SistentThemeProvider } from '@sistent/sistent';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useGetPerformanceProfileResultsQuery, tableProps } = vi.hoisted(() => ({
+const { useGetPerformanceProfileResultsQuery, tableProps, uiState } = vi.hoisted(() => ({
   useGetPerformanceProfileResultsQuery: vi.fn(
     (_args: Record<string, unknown>, _opts?: unknown) => ({
       data: undefined,
@@ -13,6 +13,7 @@ const { useGetPerformanceProfileResultsQuery, tableProps } = vi.hoisted(() => ({
     }),
   ),
   tableProps: { current: null as any, renderShare: false, renderTable: false },
+  uiState: { providerCapabilities: {} as Record<string, unknown> },
 }));
 
 vi.mock('@meshery/schemas/mesheryApi', () => ({ useGetPerformanceProfileResultsQuery }));
@@ -43,7 +44,7 @@ vi.mock('@sistent/mui-datatables', async (importOriginal) => {
 });
 vi.mock('react-redux', () => ({
   useDispatch: () => dispatch,
-  useSelector: (selector: any) => selector({ ui: { providerCapabilities: {} } }),
+  useSelector: (selector: any) => selector({ ui: uiState }),
 }));
 const dispatch = vi.fn();
 vi.mock('../../utils/hooks/useNotification', () => ({
@@ -172,6 +173,7 @@ describe('PerformanceResults', () => {
     tableProps.current = null;
     tableProps.renderShare = false;
     tableProps.renderTable = false;
+    uiState.providerCapabilities = {};
   });
 
   afterEach(() => {
@@ -417,5 +419,36 @@ describe('PerformanceResults', () => {
 
     fireEvent.click(nodeDetailsButton);
     expect(screen.getByTestId('generic-modal-ResultNodeDetails')).toBeInTheDocument();
+  });
+
+  it('keeps search and sort enabled, ignores null activeColumn, and resets page when changing rows per page', () => {
+    uiState.providerCapabilities = { providerType: 'local' };
+    render(<MesheryResults endpoint="/api/user/performance/profiles/profile-1/results" />);
+    expect(tableProps.current.options.search).toBe(true);
+    expect(tableProps.current.options.sort).toBe(true);
+
+    act(() =>
+      tableProps.current.options.onTableChange('changePage', { page: 2, activeColumn: null }),
+    );
+    expect(lastQueryArgs()).toMatchObject({ page: '2', order: '' });
+
+    act(() =>
+      tableProps.current.options.onTableChange('sort', {
+        activeColumn: null,
+        announceText: 'Name : ascending',
+      }),
+    );
+    expect(lastQueryArgs()).toMatchObject({ order: '' });
+
+    act(() =>
+      tableProps.current.options.onTableChange('changeRowsPerPage', {
+        rowsPerPage: 20,
+        activeColumn: null,
+      }),
+    );
+    expect(lastQueryArgs()).toMatchObject({ page: '0', pagesize: '20' });
+
+    act(() => tableProps.current.options.onTableChange('sort', { activeColumn: 0 }));
+    expect(lastQueryArgs()).toMatchObject({ order: 'name desc' });
   });
 });
