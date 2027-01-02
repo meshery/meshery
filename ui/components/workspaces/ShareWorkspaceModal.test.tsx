@@ -56,7 +56,7 @@ vi.mock('@/utils/Enum', () => ({
 
 vi.mock('@/utils/utils', () => ({
   isInOperatorMode: () => false,
-  JsonParse: (value: string) => JSON.parse(value),
+  parseDesignFile: (value: string) => JSON.parse(value),
 }));
 
 vi.mock('lib/event-types', () => ({ EVENT_TYPES: {} }));
