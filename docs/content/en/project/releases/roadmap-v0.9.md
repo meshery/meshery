@@ -89,7 +89,7 @@ Stretch
     1. :warning: :nighthawk: UI: `meshery-nighthawk` adapter chip [@Yash.Sharma]
 [/details]
 
-#### Basic Adaptive Load Controller
+### Basic Adaptive Load Controller
 [details="Roadmap v0.9.0 (stretch goal)"]
 **Basic Adaptive Load Controller** ([spec](https://docs.google.com/presentation/d/1arewKYZuhkv7NGRZKx0w-7bQdS-ho-YSYJF0X32qfHo/edit#slide=id.gfbc0c4fb3f_0_8)) (*v0.9.0*)
   * Exposure of “Adaptive Test” in Meshery UI. [?]
@@ -97,7 +97,7 @@ Stretch
   * Storage of n result sets in Provider for a given Performance Profile.  [@Xin_Huang], [@theBeginner86]
 [/details]
 
-#### Custom Telemetry Provider
+### Custom Telemetry Provider
 [details="Roadmap v0.9.0 (stretch goal)"]
 - Multiple Telemetry Providers and Custom Boards ([spec](https://docs.google.com/presentation/d/1SQMfyu5shjpGKlYONdVzOtd7UYTgLWBcgUvHMLCZ2tY/edit#slide=id.g1044af767ce_5_21)) [?]
 - User-defined Dashboards and Metrics ([spec](https://docs.google.com/presentation/d/1SQMfyu5shjpGKlYONdVzOtd7UYTgLWBcgUvHMLCZ2tY/edit#slide=id.gcb74201a11_0_119)) [?]
