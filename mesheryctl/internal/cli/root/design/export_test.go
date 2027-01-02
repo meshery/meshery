@@ -721,6 +721,8 @@ func TestCenterAlign(t *testing.T) {
 		{name: "fits in characters but not in bytes", text: "приложение", width: 12, want: " приложение "},
 		{name: "text longer than width", text: "long-name", width: 4, want: "long-name"},
 		{name: "empty text", text: "", width: 4, want: "    "},
+		// Counted as one column each, although terminals draw them as two.
+		{name: "wide characters", text: "设计", width: 6, want: "  设计  "},
 	}
 
 	for _, tt := range tests {
