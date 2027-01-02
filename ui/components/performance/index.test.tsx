@@ -781,4 +781,74 @@ describe('MesheryPerformanceComponent permission and query skipping', () => {
       }),
     });
   });
+
+  it.each([
+    [
+      'RTK Query 500 error',
+      { status: 500, data: { message: 'database unavailable' } },
+      'Failed to create performance profile: database unavailable',
+    ],
+    [
+      'MeshKit error envelope',
+      {
+        status: 500,
+        meshkit: {
+          message: 'Unable to save profile',
+          code: 'meshery-server-1002',
+          suggestedRemediation: ['Retry the request'],
+        },
+      },
+      'Failed to create performance profile: **Unable to save profile**\n\n*Try:*\n- Retry the request\n\n`meshery-server-1002`',
+    ],
+    [
+      'standard JS Error',
+      new Error('network failure'),
+      'Failed to create performance profile: network failure',
+    ],
+    [
+      'string rejection',
+      'request timed out',
+      'Failed to create performance profile: request timed out',
+    ],
+    ['error without message', { status: 500, data: {} }, 'Failed to create performance profile'],
+    [
+      'MeshKit envelope with a blank message',
+      { status: 500, meshkit: { message: ' ', code: '' } },
+      '**Failed to create performance profile**',
+    ],
+    [
+      'MeshKit envelope with remediation but no message',
+      {
+        status: 500,
+        meshkit: {
+          message: '',
+          code: 'meshery-server-1002',
+          suggestedRemediation: ['Retry the request'],
+        },
+      },
+      '**Failed to create performance profile**\n\n*Try:*\n- Retry the request\n\n`meshery-server-1002`',
+    ],
+  ])(
+    'shows the reason from a %s in the toast when saving a profile fails',
+    async (_label, err, expectedMessage) => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      savePerformanceProfileSpy.mockReturnValueOnce({
+        unwrap: () => Promise.reject(err),
+      });
+
+      try {
+        render(<MesheryPerformanceComponent url="https://example.com" />);
+        fireEvent.click(screen.getByTestId('save-profile-btn'));
+
+        await waitFor(() => {
+          expect(notifySpy).toHaveBeenCalledWith({
+            message: expectedMessage,
+            event_type: { type: 'error' },
+          });
+        });
+      } finally {
+        consoleErrorSpy.mockRestore();
+      }
+    },
+  );
 });

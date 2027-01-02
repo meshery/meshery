@@ -38,6 +38,17 @@ const (
 	platformKubernetes = "kubernetes"
 )
 
+// validatePlatform returns ErrUnsupportedPlatform unless platform is one that
+// Meshery can be deployed on.
+func validatePlatform(platform string) error {
+	switch platform {
+	case platformDocker, platformKubernetes:
+		return nil
+	default:
+		return ErrUnsupportedPlatform(platform, utils.CfgFile)
+	}
+}
+
 func unsupportedPlatformError(platform string) error {
 	return fmt.Errorf("the platform %s is not supported currently. The supported platforms are:\n%s\n%s\nPlease check %s/config.yaml file", platform, platformDocker, platformKubernetes, utils.MesheryFolder)
 }

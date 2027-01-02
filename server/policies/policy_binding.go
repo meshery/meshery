@@ -1094,8 +1094,9 @@ func bindingComponentModelFeasible(bindingDecl *component.ComponentDefinition, f
 			return true
 		}
 	}
-	return matchName(bindingDecl.ModelReference.Name, fromSel.Model.Name) ||
-		matchName(bindingDecl.ModelReference.Name, toSel.Model.Name)
+	bindingModel := componentModelName(bindingDecl)
+	return matchName(bindingModel, fromSel.Model.Name) ||
+		matchName(bindingModel, toSel.Model.Name)
 }
 
 // bindingSelectorComparesNamespace reports whether a binding selector's match

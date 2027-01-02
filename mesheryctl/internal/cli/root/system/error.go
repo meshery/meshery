@@ -97,6 +97,7 @@ const (
 	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
 	ErrMesheryEndpointUnreachableCode     = "mesheryctl-1291"
 	ErrLoginEndpointCode                  = "mesheryctl-1303"
+	ErrMesheryContainerStoppedCode        = "mesheryctl-1311"
 )
 
 var (
@@ -209,7 +210,7 @@ func ErrApplyOperatorManifest(err error, deleteStatus, updateStatus bool) error 
 }
 
 func ErrCreateDir(err error, obj string) error {
-	return errors.New(ErrCreateDirCode, errors.Alert, []string{"Error creating directory", fmt.Sprintf(" Path: %s", obj)}, []string{err.Error()}, []string{}, []string{})
+	return errors.New(ErrCreateDirCode, errors.Alert, []string{"Error creating directory", fmt.Sprintf(" Path: %s", obj)}, []string{err.Error()}, []string{"You do not have permission to write to this path, the disk is full or read-only, or a file with the same name is in the way"}, []string{"Check the permissions on the path and the free disk space, and move any file that is in the way. Then run the command again"})
 }
 
 func ErrSystemAzureCliNotFound(err error) error {
@@ -255,7 +256,7 @@ func ErrUnsupportedPlatform(platform string, config string) error {
 		[]string{"Unsupported platform"},
 		[]string{"The provided platform is not supported."},
 		[]string{"The platform is not supported for the deployment of Meshery", fmt.Sprintf(" Platform: %s", platform)},
-		[]string{"Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`", fmt.Sprintf(" Meshconfig: %s", config)})
+		[]string{"Use `docker` or `kubernetes` as the platform. If you passed `--platform`, correct its value. Otherwise, set `platform` in your meshconfig for the context you are using. To see its current value, run `mesheryctl system context view`", fmt.Sprintf(" Meshconfig: %s", config)})
 }
 
 func ErrRetrievingCurrentContext(err error) error {
@@ -597,6 +598,18 @@ func ErrMesheryEndpointNotAccessible() error {
 		[]string{"Meshery endpoint did not become accessible within the expected time"},
 		[]string{"Meshery server may still be initializing or failed to start"},
 		[]string{"Check the status later with `mesheryctl system status`"})
+}
+
+func ErrMesheryContainerStopped(exitCode int) error {
+	e := errors.New(
+		ErrMesheryContainerStoppedCode,
+		errors.Alert,
+		[]string{"Meshery failed to start"},
+		[]string{"The Meshery container stopped while starting"},
+		[]string{"Meshery Server exited, for example because of an invalid provider or environment variable in the current context"},
+		[]string{"Check the Meshery logs for the reason. Review the current context with `mesheryctl system context view`, correct it, and run `mesheryctl system start` again"})
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf(" Exit code: %d", exitCode))
+	return e
 }
 
 // wrappedMeshkitError pairs a MeshKit error with one or more underlying causes

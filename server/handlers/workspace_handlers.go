@@ -12,6 +12,7 @@ import (
 	"github.com/meshery/meshkit/errors"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	workspace "github.com/meshery/schemas/models/v1beta3/workspace"
 )
 
@@ -111,7 +112,7 @@ func (h *Handler) GetWorkspacesHandler(w http.ResponseWriter, req *http.Request,
 			writeMeshkitError(w, err, http.StatusBadRequest)
 			return
 		}
-		handlerErr := ErrGetWorkspaces(err)
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrGetWorkspaces(err), err)
 		h.workspaceLogError(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return

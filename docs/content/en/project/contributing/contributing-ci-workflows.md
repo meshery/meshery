@@ -58,7 +58,7 @@ If any changed path falls outside those, the PR is not exempt and needs a green 
 | Install Artifacts Drift Check | `check-install.yml` | PR touching `install/**` and related generated files | generated install artifacts match their sources |
 | Release Charts | `helm-chart-releaser.yml` | PR touching `install/kubernetes/**` | Helm chart lint and tests |
 | GraphQL Docs Sync Check | `graphql-docs-sync-check.yml` | PR touching the GraphQL schema or its docs | GraphQL reference docs match `schema.graphql` |
-| Build Docs Preview | `build-docs-preview.yml` | PR touching `docs/**` (except `docs/meetings/**`) or `mesheryctl/doc/**` | docs site builds; preview is posted back |
+| Build Docs Preview | `build-docs-preview.yml` | PR touching `docs/**` (except `docs/meetings/**`) or `mesheryctl/doc/**` | docs site builds and passes its browser tests; preview is posted back |
 | Docs clipboard / regression tests | `docs-clipboard-test.yml`, `docs-regression-tests.yml` | PR touching the relevant `docs/**` assets | docs behavior and rendering |
 | Pull Request Labeler | `labeler.yml` | `pull_request_target` | applies labels from changed paths |
 | Trivy Container Image Scan | `image-scan.yml` | `pull_request_target` (skips `docs/**`, `mesheryctl/**`, `*.md`, `.github/**`, `Makefile`); `push` | container image vulnerability scan |
@@ -117,6 +117,13 @@ govulncheck ./...                                  # e.g. the root module
 
 **Error codes** (the `MeshKit Error Codes Utility` workflow) - CI builds the MeshKit `errorutil` and regenerates the error export; if your change adds or edits an error, regenerate and commit it. See [Contributing to Error Handling]({{< ref "project/contributing/contributing-error.md" >}}) for the full workflow.
 
+**Docs links** - the `Build Docs Preview` workflow fails when the site has broken internal links and lists them in its job summary. The build artifact is still uploaded, but the preview is not deployed until the links are fixed. To run the same check:
+
+```bash
+# from the docs/ directory
+make check-links
+```
+
 **Docs site** (the docs build and preview workflows).
 
 Local dev preview (starts a foreground server, so run it on its own):
@@ -131,6 +138,14 @@ The production build CI runs (reproduces `build:production` failures):
 ```bash
 # from the docs/ directory
 npm ci && npm run build:production
+```
+
+**Docs regression tests** (the `Docs Regression Tests` workflow) - run the file in `docs/tests/` that covers your change. Most of them need only Node.js or Python:
+
+```bash
+# from the repository root
+node --test docs/tests/terminal.test.js docs/tests/terminal-progress.test.js
+python3 docs/tests/test_version_navigation.py
 ```
 
 For end-to-end tests, see the [`mesheryctl` tests]({{< ref "project/contributing/cli/tests/index.md" >}}) and the Meshery Test Plan referenced in [Build &amp; Release (CI)]({{< ref "project/contributing/build-and-release.md" >}}).

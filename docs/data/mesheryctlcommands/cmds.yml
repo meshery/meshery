@@ -946,6 +946,32 @@ design:
           description: Print why relationships were removed or not matched
           usage: mesheryctl design evaluate -f [filepath] -o [output-filepath] --explain
           example: mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml --explain
+    cost:
+      name: cost
+      description: Estimate the monthly cost of a design file without a Meshery Server
+      usage: mesheryctl design cost [file] --prices [filepath]
+      example: mesheryctl design cost design.yaml --prices prices.yaml
+      flags:
+        prices:
+          name: --prices
+          description: Path to the YAML price file (required)
+          usage: mesheryctl design cost [file] --prices [filepath]
+          example: mesheryctl design cost design.yaml --prices prices.yaml
+        max-monthly:
+          name: --max-monthly
+          description: Exit 1 when the monthly total is above this amount
+          usage: mesheryctl design cost [file] --prices [filepath] --max-monthly [amount]
+          example: mesheryctl design cost design.yaml --prices prices.yaml --max-monthly 50
+        nodes:
+          name: --nodes
+          description: Number of cluster nodes, to price DaemonSets
+          usage: mesheryctl design cost [file] --prices [filepath] --nodes [count]
+          example: mesheryctl design cost design.yaml --prices prices.yaml --nodes 3
+        output-format:
+          name: --output-format, -o
+          description: Output format for the estimate [table|json] (default table)
+          usage: mesheryctl design cost [file] --prices [filepath] --output-format [table|json]
+          example: mesheryctl design cost design.yaml --prices prices.yaml --output-format json
     export:
       name: export
       description: Export a design from Meshery
@@ -1060,8 +1086,19 @@ design:
 filter:
   name: filter
   description: Envoy Filter Management
-  usage: mesheryctl filter [command] or
+  usage: mesheryctl filter [command] [flags]
   example: mesheryctl filter list
+  flags:
+    count:
+      name: --count
+      description: (optional) Get the number of filters in total
+      usage: mesheryctl filter --count
+      example: mesheryctl filter --count
+    token:
+      name: --token, -t
+      description: (optional) path to the token file (defaults to the token of the current context)
+      usage: mesheryctl filter [command] --token [path to token file]
+      example: mesheryctl filter list --token ./auth.json
   subcommands:
     clone:
       name: clone
@@ -1111,6 +1148,21 @@ filter:
           description: List the filters published to the catalog instead of your own
           usage: mesheryctl filter list --catalog
           example: mesheryctl filter list 'Test Filter' --catalog
+        count:
+          name: --count, -c
+          description: (optional) display only the number of filters
+          usage: mesheryctl filter list --count
+          example: mesheryctl filter list --count
+        page:
+          name: --page, -p
+          description: (optional) page of filters to list (default 1)
+          usage: mesheryctl filter list --page [page-number]
+          example: mesheryctl filter list --page 2
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of filters per page (default 25)
+          usage: mesheryctl filter list --pagesize [number]
+          example: mesheryctl filter list --pagesize 50
     view:
       name: view
       description: View the specified WASM filter
@@ -1127,6 +1179,11 @@ filter:
           description: (optional) format to display in [json|yaml] (default "yaml")
           usage: mesheryctl filter view [filter-name | ID] -o [json/yaml]
           example: mesheryctl filter view myfilter.wasm -o json
+        save:
+          name: --save, -s
+          description: (optional) save output as a JSON/YAML file
+          usage: mesheryctl filter view [filter-name | ID] --save
+          example: mesheryctl filter view myfilter.wasm -o json --save
     export:
       name: export
       description: Download the WASM file of a filter stored in Meshery Server
@@ -1401,6 +1458,10 @@ model:
           name: --discard-relationships, -r
           description: (optional) whether to discard relationships in the exported model definition (default false)
           usage: mesheryctl model export [model-name] --discard-relationships
+        model-id:
+          name: --model-id
+          description: (optional) ID of the model to export; cannot be combined with [model-name]
+          usage: mesheryctl model export --model-id [model-id]
         output-format:
           name: --output-format, -t
           description: (optional) format of the exported model definition [json|yaml] (default yaml)
@@ -1482,11 +1543,34 @@ model:
       flags:
         page:
           name: --page, -p
-          description: list models by specific page number (25 models per page)
+          description: (optional) page of models to list (default 1, 10 models per page)
+          usage: mesheryctl model list --page [page-number]
+          example: mesheryctl model list --page 2
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of models per page (default 10)
+          usage: mesheryctl model list --pagesize [number]
+          example: mesheryctl model list --page 2 --pagesize 25
+        count:
+          name: --count, -c
+          description: (optional) Get the number of models in total
+          usage: mesheryctl model list --count
+          example: mesheryctl model list --count
     search:
       name: search
       description: Using a keyword(s) search the registry for matching model(s)
-      usage: mesheryctl model search [keyword]
+      usage: mesheryctl model search [keyword] [flags]
+      flags:
+        page:
+          name: --page, -p
+          description: (optional) page of matching models to list (default 1)
+          usage: mesheryctl model search [keyword] --page [page-number]
+          example: mesheryctl model search istio --page 2
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of models per page (default 10)
+          usage: mesheryctl model search [keyword] --pagesize [number]
+          example: mesheryctl model search istio --pagesize 25
     view:
       name: view
       description: View details of a specific model
@@ -1495,6 +1579,11 @@ model:
         output-format:
           name: -o, --output-format
           description: (optional) format to display in [json|yaml] (default "yaml")
+        save:
+          name: --save, -s
+          description: (optional) save output as a JSON/YAML file
+          usage: mesheryctl model view [model-name] --save
+          example: mesheryctl model view istio --output-format json --save
 
 component:
   name: component
@@ -1517,11 +1606,34 @@ component:
       flags:
         page:
           name: --page, -p
-          description: list components by specific page number (25 models per page)
+          description: (optional) page of components to list (default 1, 10 components per page)
+          usage: mesheryctl component list --page [page-number]
+          example: mesheryctl component list --page 2
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of components per page (default 10)
+          usage: mesheryctl component list --pagesize [number]
+          example: mesheryctl component list --page 2 --pagesize 25
+        count:
+          name: --count, -c
+          description: (optional) display only the number of components
+          usage: mesheryctl component list --count
+          example: mesheryctl component list --count
     search:
       name: search
       description: Using a keyword(s) search the registry for matching component(s)
-      usage: mesheryctl component search [keyword]
+      usage: mesheryctl component search [keyword] [flags]
+      flags:
+        page:
+          name: --page, -p
+          description: (optional) page of matching components to list (default 1)
+          usage: mesheryctl component search [keyword] --page [page-number]
+          example: mesheryctl component search Deployment --page 2
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of components per page (default 10)
+          usage: mesheryctl component search [keyword] --pagesize [number]
+          example: mesheryctl component search Deployment --pagesize 25
     view:
       name: view
       description: View details of a specific component
@@ -1531,10 +1643,10 @@ component:
           name: -o, --output-format
           description: (optional) format to display in [json|yaml] (default "yaml")
         save:
-          name: --save
-          description: Save output as a JSON/YAML file
-          usage: mesheryctl component view --output-format [json|yaml] --save [filepath]
-          example: mesheryctl component view --save "bookInfo.yaml" --output-format yaml
+          name: --save, -s
+          description: (optional) save output as a JSON/YAML file
+          usage: mesheryctl component view [component-name] --output-format [json|yaml] --save
+          example: mesheryctl component view Deployment --output-format yaml --save
 
 environment:
   name: environment

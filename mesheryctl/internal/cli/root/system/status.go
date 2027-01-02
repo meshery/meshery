@@ -109,6 +109,10 @@ mesheryctl system status --verbose
 		}
 
 		currPlatform := currCtx.GetPlatform()
+		// An unsupported platform would otherwise be reported as "not running".
+		if err := validatePlatform(currPlatform); err != nil {
+			return err
+		}
 
 		ok, err := utils.AreMesheryComponentsRunning(currPlatform)
 		if err != nil {
