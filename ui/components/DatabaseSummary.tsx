@@ -11,6 +11,7 @@ import { useGetDatabaseSummaryQuery } from '@/rtk-query/system';
 import { Keys } from '@meshery/schemas/permissions';
 import { PROMPT_VARIANTS } from '@sistent/sistent';
 import { updateProgress } from '@/store/slices/mesheryUi';
+import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 
 interface DatabaseSummaryProps {
   promptRef: React.RefObject<any>;
@@ -25,12 +26,18 @@ const DatabaseSummary: FC<DatabaseSummaryProps> = (props) => {
   const [sortOrder, setSortOrder] = useState('');
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
 
-  const handleError = (msg) => (error) => {
+  const handleResetError = (error) => {
     updateProgress({ showProgress: false });
+    // When the server answers with GraphQL errors, Relay keeps them in `source`.
+    const serverReason = error?.source?.errors
+      ?.map((entry) => entry?.message)
+      .filter(Boolean)
+      .join('; ');
     notify({
-      message: `${msg}: ${error}`,
+      message: serverReason
+        ? formatApiErrorWithContext(serverReason, 'Unable to reset database')
+        : formatApiErrorWithContext(error, 'Database is not reachable, try restarting server'),
       event_type: EVENT_TYPES.ERROR,
-      details: error.toString(),
     });
   };
 
@@ -66,7 +73,7 @@ const DatabaseSummary: FC<DatabaseSummaryProps> = (props) => {
               refetch();
             }
           },
-          error: handleError('Database is not reachable, try restarting server.'),
+          error: handleResetError,
         });
       }
     };
