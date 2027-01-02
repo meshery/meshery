@@ -168,78 +168,46 @@ func openEventStreamResponder(t *testing.T, body string) httpmock.Responder {
 	}
 }
 
-// staggeredEventStreamResponder serves each event gap after the previous one,
-// on an event stream that stays open until the test ends.
-func staggeredEventStreamResponder(t *testing.T, gap time.Duration, events ...string) httpmock.Responder {
-	return func(*http.Request) (*http.Response, error) {
-		pr, pw := io.Pipe()
-		t.Cleanup(func() { _ = pw.Close() })
-		go func() {
-			for i, event := range events {
-				if i > 0 {
-					time.Sleep(gap)
-				}
-				if _, err := io.WriteString(pw, event); err != nil {
-					return
-				}
-			}
-		}()
-		resp := httpmock.NewStringResponse(http.StatusOK, "")
-		resp.Body = pr
-		resp.Header.Set("Content-Type", "text/event-stream")
-		return resp, nil
-	}
-}
-
-// setVetIdleTimeout sets how long istio-vet must stay quiet to count as
-// finished, for the rest of the test.
-func setVetIdleTimeout(t *testing.T, d time.Duration) {
-	t.Helper()
-	old := vetIdleTimeout
-	vetIdleTimeout = d
-	t.Cleanup(func() { vetIdleTimeout = old })
-}
-
-// shortVetIdleTimeout makes istio-vet count as finished soon after its last
-// event, so tests don't wait out the real quiet period.
-func shortVetIdleTimeout(t *testing.T) {
-	t.Helper()
-	setVetIdleTimeout(t, 100*time.Millisecond)
-}
-
-// vetEvents are the events of a clean istio-vet run. They carry the operation
+// vetEvents are vetter results of an istio-vet run. They carry the operation
 // ID of the validate request, which the Istio adapter has to copy onto each vet
 // event for the CLI to count it, and no event type, which means INFO.
 const vetEvents = `data: {"operation_id":"my-op","summary":"Vetter: podsinmesh ran successfully","details":"No notes generated"}` + "\n\n" +
 	`data: {"operation_id":"my-op","summary":"Vetter: meshversion ran successfully","details":"No notes generated"}` + "\n\n" +
 	`data: {"operation_id":"my-op","summary":"Vetter: applabel ran successfully","details":"No notes generated"}` + "\n\n"
 
-// TestWaitForIstioVetResponse verifies that an istio-vet validation ends once
-// its events stop, and fails when the adapter reports an error event.
+// vetCompleted is the event the Istio adapter sends after the last vetter.
+const vetCompleted = `data: {"operation_id":"my-op","summary":"Istio vet completed","details":"All vetters have reported"}` + "\n\n"
+
+// vetError is a vetter that could not run.
+const vetError = `data: {"operation_id":"my-op","event_type":2,"summary":"Vetter: serviceportprefix reported error","details":"failed to list services"}` + "\n\n"
+
+// TestWaitForIstioVetResponse verifies that an istio-vet validation succeeds on
+// the adapter's completion event, and fails when the adapter reports an error
+// event.
 func TestWaitForIstioVetResponse(t *testing.T) {
 	tests := []struct {
 		name     string
 		body     string
 		wantCode string
 	}{
-		{name: "clean run", body: vetEvents},
+		{name: "clean run", body: vetEvents + vetCompleted},
 		{
 			name: "warning note",
-			body: vetEvents + `data: {"operation_id":"my-op","event_type":1,"summary":"Service reviews has an unnamed port","details":"this is an error-prone setup"}` + "\n\n",
+			body: vetEvents + `data: {"operation_id":"my-op","event_type":1,"summary":"Service reviews has an unnamed port","details":"this is an error-prone setup"}` + "\n\n" + vetCompleted,
 		},
 		{
 			name:     "vetter reports an error after another succeeds",
-			body:     vetEvents + `data: {"operation_id":"my-op","event_type":2,"summary":"Vetter: serviceportprefix reported error","details":"failed to list services"}` + "\n\n",
+			body:     vetEvents + vetError + vetCompleted,
 			wantCode: ErrIstioVetFailedCode,
 		},
 		{
 			name:     "error note",
-			body:     vetEvents + `data: {"operation_id":"my-op","event_type":2,"summary":"Dangling route destination host","details":"host reviews.default is not found"}` + "\n\n",
+			body:     vetEvents + `data: {"operation_id":"my-op","event_type":2,"summary":"Dangling route destination host","details":"host reviews.default is not found"}` + "\n\n" + vetCompleted,
 			wantCode: ErrIstioVetFailedCode,
 		},
 		{
 			name:     "cluster sync fails",
-			body:     `data: {"operation_id":"my-op","event_type":2,"summary":"Failed to sync: Request timed out","details":"istio service mesh was either not found or is not deployed"}` + "\n\n",
+			body:     `data: {"operation_id":"my-op","event_type":2,"summary":"Failed to sync: Request timed out","details":"istio service mesh was either not found or is not deployed"}` + "\n\n" + vetCompleted,
 			wantCode: ErrIstioVetFailedCode,
 		},
 	}
@@ -250,7 +218,6 @@ func TestWaitForIstioVetResponse(t *testing.T) {
 			defer utils.StopMockery(t)
 			_ = utils.SetupMeshkitLoggerTesting(t, false)
 			utils.TokenFlag = utils.GetToken(t)
-			shortVetIdleTimeout(t)
 
 			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 			require.NoError(t, err)
@@ -272,32 +239,41 @@ func TestWaitForIstioVetResponse(t *testing.T) {
 	}
 }
 
-// TestWaitForIstioVetIgnoresUnrelatedEvents verifies that events of other
-// operations, or without an operation ID, neither decide an istio-vet run nor
-// start its quiet period. The server sends core events and the events of every
-// configured adapter on the same stream.
-func TestWaitForIstioVetIgnoresUnrelatedEvents(t *testing.T) {
-	// A design save error, which the server publishes without an operation ID.
-	unrelatedError := `data: {"event_type":2,"summary":"Error saving design","details":"design not found"}` + "\n\n"
-	unrelatedInfo := `data: {"summary":"Adapter connected","details":"meshery-linkerd is up"}` + "\n\n"
-	otherOpError := `data: {"operation_id":"other-op","event_type":2,"summary":"Failed to install","details":"timeout"}` + "\n\n"
-	vetError := `data: {"operation_id":"my-op","event_type":2,"summary":"Vetter: serviceportprefix reported error","details":"failed to list services"}` + "\n\n"
-
+// TestWaitForIstioVetNeedsCompletionEvent verifies that istio-vet succeeds only
+// on the completion event of its own operation. The stream closes after the
+// events, so a run that did not succeed reports the closed stream.
+func TestWaitForIstioVetNeedsCompletionEvent(t *testing.T) {
 	tests := []struct {
-		name     string
-		gap      time.Duration
-		events   []string
-		wantCode string
+		name        string
+		operationID string
+		body        string
+		wantCode    string
 	}{
-		{name: "error without an operation ID before a clean run", events: []string{unrelatedError, vetEvents}},
-		{name: "error of another operation before a clean run", events: []string{otherOpError, vetEvents}},
+		{name: "vetters report but the run never completes", operationID: "my-op", body: vetEvents, wantCode: ErrCreatingValidateResponseStreamCode},
 		{
-			// The gap is longer than the quiet period: if the unrelated event
-			// started it, the run would succeed before the vet error arrives.
-			name:     "event without an operation ID before the vet result",
-			gap:      500 * time.Millisecond,
-			events:   []string{unrelatedInfo, vetError},
-			wantCode: ErrIstioVetFailedCode,
+			name:        "another operation completes",
+			operationID: "my-op",
+			body:        vetEvents + `data: {"operation_id":"other-op","summary":"Istio vet completed","details":"All vetters have reported"}` + "\n\n",
+			wantCode:    ErrCreatingValidateResponseStreamCode,
+		},
+		{
+			// The completion event can overtake the results it counts.
+			name:        "completion reports an error that has not arrived",
+			operationID: "my-op",
+			body:        vetEvents + `data: {"operation_id":"my-op","event_type":2,"summary":"Istio vet completed with 1 error","details":"1 of 7 vetters reported an error"}` + "\n\n",
+			wantCode:    ErrIstioVetFailedCode,
+		},
+		{
+			name:        "completion without an operation ID",
+			operationID: "my-op",
+			body:        vetEvents + `data: {"summary":"Istio vet completed","details":"All vetters have reported"}` + "\n\n",
+			wantCode:    ErrCreatingValidateResponseStreamCode,
+		},
+		{
+			// An older server returns no operation ID, so every event counts.
+			name: "server returned no operation ID",
+			body: `data: {"summary":"Vetter: podsinmesh ran successfully","details":"No notes generated"}` + "\n\n" +
+				`data: {"summary":"Istio vet completed","details":"All vetters have reported"}` + "\n\n",
 		},
 	}
 
@@ -307,13 +283,59 @@ func TestWaitForIstioVetIgnoresUnrelatedEvents(t *testing.T) {
 			defer utils.StopMockery(t)
 			_ = utils.SetupMeshkitLoggerTesting(t, false)
 			utils.TokenFlag = utils.GetToken(t)
-			setVetIdleTimeout(t, 300*time.Millisecond)
 
 			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 			require.NoError(t, err)
 
 			httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/system/adapter/events?client=cli_validate",
-				staggeredEventStreamResponder(t, tt.gap, tt.events...))
+				eventStreamResponder(http.StatusOK, "text/event-stream", tt.body))
+
+			err = waitWithDeadline(t, func() error {
+				_, err := waitForValidateResponse(mctlCfg, "istio-vet", tt.operationID)
+				return err
+			})
+
+			if tt.wantCode == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.Equal(t, tt.wantCode, errors.GetCode(err))
+		})
+	}
+}
+
+// TestWaitForIstioVetIgnoresUnrelatedEvents verifies that events of other
+// operations, or without an operation ID, don't decide an istio-vet run. The
+// server sends core events and the events of every configured adapter on the
+// same stream.
+func TestWaitForIstioVetIgnoresUnrelatedEvents(t *testing.T) {
+	// A design save error, which the server publishes without an operation ID.
+	unrelatedError := `data: {"event_type":2,"summary":"Error saving design","details":"design not found"}` + "\n\n"
+	otherOpError := `data: {"operation_id":"other-op","event_type":2,"summary":"Failed to install","details":"timeout"}` + "\n\n"
+	otherOpCompleted := `data: {"operation_id":"other-op","summary":"Istio vet completed","details":"All vetters have reported"}` + "\n\n"
+
+	tests := []struct {
+		name     string
+		body     string
+		wantCode string
+	}{
+		{name: "error without an operation ID before a clean run", body: unrelatedError + vetEvents + vetCompleted},
+		{name: "error of another operation before a clean run", body: otherOpError + vetEvents + vetCompleted},
+		{name: "another operation completes before the vet result", body: otherOpCompleted + vetError + vetCompleted, wantCode: ErrIstioVetFailedCode},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			defer utils.StopMockery(t)
+			_ = utils.SetupMeshkitLoggerTesting(t, false)
+			utils.TokenFlag = utils.GetToken(t)
+
+			mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+			require.NoError(t, err)
+
+			httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/system/adapter/events?client=cli_validate",
+				openEventStreamResponder(t, tt.body))
 
 			err = waitWithDeadline(t, func() error {
 				_, err := waitForValidateResponse(mctlCfg, "istio-vet", "my-op")
@@ -327,33 +349,4 @@ func TestWaitForIstioVetIgnoresUnrelatedEvents(t *testing.T) {
 			assert.Equal(t, tt.wantCode, errors.GetCode(err))
 		})
 	}
-}
-
-// TestWaitForIstioVetQuietPeriodRestarts verifies that each vet event restarts
-// the quiet period, so a result that arrives within it of the previous event
-// still counts even when it comes later than one quiet period after the first.
-func TestWaitForIstioVetQuietPeriodRestarts(t *testing.T) {
-	testContext := utils.InitTestEnvironment(t)
-	defer utils.StopMockery(t)
-	_ = utils.SetupMeshkitLoggerTesting(t, false)
-	utils.TokenFlag = utils.GetToken(t)
-	// Events arrive at 0, 200 and 400ms. With a fixed 300ms period the run
-	// would end at 300ms; restarted, it ends at 500ms, after the error.
-	setVetIdleTimeout(t, 300*time.Millisecond)
-
-	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
-	require.NoError(t, err)
-
-	httpmock.RegisterResponder("GET", testContext.BaseURL+"/api/system/adapter/events?client=cli_validate",
-		staggeredEventStreamResponder(t, 200*time.Millisecond,
-			`data: {"operation_id":"my-op","summary":"Vetter: podsinmesh ran successfully","details":"No notes generated"}`+"\n\n",
-			`data: {"operation_id":"my-op","summary":"Vetter: meshversion ran successfully","details":"No notes generated"}`+"\n\n",
-			`data: {"operation_id":"my-op","event_type":2,"summary":"Vetter: applabel reported error","details":"failed to list pods"}`+"\n\n",
-		))
-
-	err = waitWithDeadline(t, func() error {
-		_, err := waitForValidateResponse(mctlCfg, "istio-vet", "my-op")
-		return err
-	})
-	assert.Equal(t, ErrIstioVetFailedCode, errors.GetCode(err))
 }

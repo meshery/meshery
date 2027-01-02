@@ -37,10 +37,12 @@ var availableSubcommands []*cobra.Command
 // errEventStreamClosed is the cause when the stream ends without a result.
 var errEventStreamClosed = errors.New("event stream closed before the operation finished")
 
-// vetIdleTimeout is how long istio-vet must stay quiet before it counts as
-// finished. The Istio adapter sends no event when the vet ends, and it syncs
-// each cluster for up to 20s before that cluster's vetters report.
-var vetIdleTimeout = 30 * time.Second
+// vetCompletedText is in the summary of the event the Istio adapter sends
+// after the last vetter of an istio-vet run has reported. The adapter sends it
+// as an ERROR event when any vetter reported an error. It publishes events
+// concurrently, so this event can arrive before some results; its type, not
+// the order of events, decides the run.
+const vetCompletedText = "Istio vet completed"
 
 // AdapterCmd represents the adapter CLI command
 var (
@@ -367,14 +369,10 @@ func waitForValidateResponse(mctlCfg *config.MesheryCtlConfig, spec, operationID
 
 	timer := time.NewTimer(1200 * time.Second)
 	defer timer.Stop()
-	// vetDone fires once istio-vet events stop arriving.
-	var vetDone <-chan time.Time
 	for {
 		select {
 		case <-timer.C:
 			return "", ErrTimeoutWaitingForValidateResponse
-		case <-vetDone:
-			return "", nil
 		case item, ok := <-event:
 			if !ok {
 				return "", ErrCreatingValidateResponseStream(errEventStreamClosed)
@@ -387,7 +385,9 @@ func waitForValidateResponse(mctlCfg *config.MesheryCtlConfig, spec, operationID
 				if item.Data.EventType == int(meshes.EventType_ERROR) {
 					return "", ErrIstioVetFailed(item.Data.Summary)
 				}
-				vetDone = time.After(vetIdleTimeout)
+				if strings.Contains(item.Data.Summary, vetCompletedText) {
+					return "", nil
+				}
 				continue
 			}
 			if !isOperationEvent(item.Data, operationID) {

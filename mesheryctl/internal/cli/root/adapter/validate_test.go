@@ -329,10 +329,10 @@ func TestValidateIstioVetWatch(t *testing.T) {
 		body     string
 		wantCode string
 	}{
-		{name: "vetters succeed", body: vetEvents},
+		{name: "vetters succeed", body: vetEvents + vetCompleted},
 		{
 			name:     "vetter reports an error",
-			body:     vetEvents + `data: {"operation_id":"my-op","event_type":2,"summary":"Vetter: serviceportprefix reported error","details":"failed to list services"}` + "\n\n",
+			body:     vetEvents + vetError + vetCompleted,
 			wantCode: ErrWaitValidateResponseCode,
 		},
 	}
@@ -345,7 +345,6 @@ func TestValidateIstioVetWatch(t *testing.T) {
 			defer utils.StopMockery(t)
 			_ = utils.SetupMeshkitLoggerTesting(t, false)
 			utils.TokenFlag = utils.GetToken(t)
-			shortVetIdleTimeout(t)
 			oldMeshName, oldWatch := meshName, watch
 			t.Cleanup(func() { meshName, watch = oldMeshName, oldWatch })
 			meshName, spec, watch = "ISTIO", "istio-vet", true
