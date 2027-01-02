@@ -16,14 +16,19 @@ package utils
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	stdErrors "errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1469,5 +1474,208 @@ func TestValidateTokenProviderCanonicalizesWhitespaceOnly(t *testing.T) {
 	}
 	if got := tokenObj[providerName]; got != "" {
 		t.Fatalf("tokenObj[%q] = %q, want empty string", providerName, got)
+	}
+}
+
+func TestInitiateRemoteProviderAuth_ClosesServerOnEarlyFailure(t *testing.T) {
+	origOpenURL := openURL
+	origNewTempAuthServer := newTempAuthServer
+	t.Cleanup(func() {
+		openURL = origOpenURL
+		newTempAuthServer = origNewTempAuthServer
+	})
+
+	assertServerStopped := func(t *testing.T, port int, srv *http.Server) {
+		t.Helper()
+		client := &http.Client{Timeout: time.Second}
+		resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
+		if err == nil {
+			_ = resp.Body.Close()
+			t.Fatalf("expected temporary auth server on port %d to be closed, but HTTP request succeeded", port)
+		}
+		if !stdErrors.Is(srv.Shutdown(context.Background()), http.ErrServerClosed) && srv.Shutdown(context.Background()) != nil {
+			t.Fatalf("expected closed server on port %d", port)
+		}
+	}
+
+	t.Run("createProviderURI failure shuts down server", func(t *testing.T) {
+		var capturedSrv *http.Server
+		var capturedPort int
+		newTempAuthServer = func(fn func(http.ResponseWriter, *http.Request)) (*http.Server, int, error) {
+			srv, port, err := CreateTempAuthServer(fn)
+			capturedSrv = srv
+			capturedPort = port
+			return srv, port, err
+		}
+		openURL = func(string) error {
+			t.Fatal("openURL should not be called when createProviderURI fails")
+			return nil
+		}
+
+		_, err := initiateRemoteProviderAuthWithContext(context.Background(), Provider{
+			ProviderURL:  "http://[::1",
+			ProviderName: "Broken",
+		}, time.Second)
+		if err == nil {
+			t.Fatal("expected error from invalid provider URL, got nil")
+		}
+		if capturedSrv == nil || capturedPort <= 0 {
+			t.Fatalf("expected temp auth server to have been created, got srv=%v port=%d", capturedSrv, capturedPort)
+		}
+		assertServerStopped(t, capturedPort, capturedSrv)
+	})
+
+	t.Run("NavigateToBrowser failure shuts down server", func(t *testing.T) {
+		var capturedSrv *http.Server
+		var capturedPort int
+		newTempAuthServer = func(fn func(http.ResponseWriter, *http.Request)) (*http.Server, int, error) {
+			srv, port, err := CreateTempAuthServer(fn)
+			capturedSrv = srv
+			capturedPort = port
+			return srv, port, err
+		}
+		browserErr := stdErrors.New("browser unavailable")
+		openURL = func(string) error {
+			return browserErr
+		}
+
+		_, err := initiateRemoteProviderAuthWithContext(context.Background(), Provider{
+			ProviderURL:  "https://cloud.meshery.io",
+			ProviderName: "Meshery",
+		}, time.Second)
+		if !stdErrors.Is(err, browserErr) {
+			t.Fatalf("expected error wrapping %v, got %v", browserErr, err)
+		}
+		assertServerStopped(t, capturedPort, capturedSrv)
+	})
+}
+
+func TestInitiateRemoteProviderAuth_TimeoutAndCancellation(t *testing.T) {
+	origOpenURL := openURL
+	origNewTempAuthServer := newTempAuthServer
+	t.Cleanup(func() {
+		openURL = origOpenURL
+		newTempAuthServer = origNewTempAuthServer
+	})
+
+	t.Run("times out with ErrAuthTimeout and closes server", func(t *testing.T) {
+		var capturedPort int
+		newTempAuthServer = func(fn func(http.ResponseWriter, *http.Request)) (*http.Server, int, error) {
+			srv, port, err := CreateTempAuthServer(fn)
+			capturedPort = port
+			return srv, port, err
+		}
+		openURL = func(string) error { return nil }
+
+		start := time.Now()
+		_, err := initiateRemoteProviderAuthWithContext(context.Background(), Provider{
+			ProviderURL:  "https://cloud.meshery.io",
+			ProviderName: "Meshery",
+		}, 40*time.Millisecond)
+		if elapsed := time.Since(start); elapsed > 3*time.Second {
+			t.Fatalf("auth wait took %v, expected bounded timeout", elapsed)
+		}
+		if err == nil {
+			t.Fatal("expected timeout error, got nil")
+		}
+		if got := errors.GetCode(err); got != ErrAuthTimeoutCode {
+			t.Fatalf("error code = %q, want %q (err: %v)", got, ErrAuthTimeoutCode, err)
+		}
+		if !stdErrors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected DeadlineExceeded cause, got %v", err)
+		}
+		if resp, reqErr := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", capturedPort)); reqErr == nil {
+			_ = resp.Body.Close()
+			t.Fatalf("expected server on port %d to be shut down after timeout", capturedPort)
+		}
+	})
+
+	t.Run("context cancellation unblocks immediately and closes server", func(t *testing.T) {
+		var capturedPort int
+		newTempAuthServer = func(fn func(http.ResponseWriter, *http.Request)) (*http.Server, int, error) {
+			srv, port, err := CreateTempAuthServer(fn)
+			capturedPort = port
+			return srv, port, err
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		openURL = func(string) error {
+			cancel()
+			return nil
+		}
+
+		start := time.Now()
+		_, err := initiateRemoteProviderAuthWithContext(ctx, Provider{
+			ProviderURL:  "https://cloud.meshery.io",
+			ProviderName: "Meshery",
+		}, 5*time.Second)
+		if elapsed := time.Since(start); elapsed > 3*time.Second {
+			t.Fatalf("cancelled auth wait took %v, expected immediate return", elapsed)
+		}
+		if got := errors.GetCode(err); got != ErrAuthTimeoutCode {
+			t.Fatalf("error code = %q, want %q (err: %v)", got, ErrAuthTimeoutCode, err)
+		}
+		if !stdErrors.Is(err, context.Canceled) {
+			t.Fatalf("expected Canceled cause, got %v", err)
+		}
+		if resp, reqErr := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", capturedPort)); reqErr == nil {
+			_ = resp.Body.Close()
+			t.Fatalf("expected server on port %d to be shut down after cancel", capturedPort)
+		}
+	})
+}
+
+func TestInitiateRemoteProviderAuth_DuplicateCallbackDoesNotBlock(t *testing.T) {
+	origOpenURL := openURL
+	t.Cleanup(func() {
+		openURL = origOpenURL
+	})
+
+	openURL = func(rawURI string) error {
+		parsed, err := url.Parse(rawURI)
+		if err != nil {
+			return err
+		}
+		sourceRaw, err := base64.RawURLEncoding.DecodeString(parsed.Query().Get("source"))
+		if err != nil {
+			return err
+		}
+		callbackBase := strings.Replace(string(sourceRaw), "http://localhost:", "http://127.0.0.1:", 1)
+
+		go func() {
+			client := &http.Client{Timeout: 2 * time.Second}
+
+			// A request without a token (such as /favicon.ico) must not satisfy auth.
+			if resp, err := client.Get(callbackBase + "/favicon.ico"); err == nil {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
+
+			var wg sync.WaitGroup
+			for _, tok := range []string{"first-token", "second-token"} {
+				wg.Add(1)
+				go func(token string) {
+					defer wg.Done()
+					resp, err := client.Get(callbackBase + "/?token=" + token)
+					if err == nil {
+						_, _ = io.Copy(io.Discard, resp.Body)
+						_ = resp.Body.Close()
+					}
+				}(tok)
+			}
+			wg.Wait()
+		}()
+		return nil
+	}
+
+	token, err := initiateRemoteProviderAuthWithContext(context.Background(), Provider{
+		ProviderURL:  "https://cloud.meshery.io",
+		ProviderName: "Meshery",
+	}, 3*time.Second)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if token != "first-token" && token != "second-token" {
+		t.Fatalf("got unexpected token %q", token)
 	}
 }
