@@ -360,10 +360,10 @@ function MesheryFilters() {
     handleUnpublishModal,
     setSelectedRowData,
     sortOrder,
+    isLocalProvider: isLocalProvider(capabilitiesData),
   });
 
   const options = buildFiltersTableOptions({
-    isLocalProvider: isLocalProvider(capabilitiesData),
     count,
     page,
     pageSize,

@@ -104,6 +104,22 @@ describe('buildFiltersColumns', () => {
     expect(names).toEqual(['name', 'created_at', 'updated_at', 'visibility', 'Actions']);
   });
 
+  it('sorts visibility and disables name sorting on local filters', () => {
+    const sortColumn = vi.fn();
+    const columns = build({ isLocalProvider: true });
+
+    expect(columns.find((c) => c.name === 'name')!.options.sort).toBe(false);
+    expect(columns.find((c) => c.name === 'created_at')!.options.sort).toBe(false);
+    expect(columns.find((c) => c.name === 'updated_at')!.options.sort).toBe(false);
+
+    const visibility = columns.find((c) => c.name === 'visibility')!;
+    const { getByTestId } = render(
+      visibility.options.customHeadRender({ index: 3, label: 'Visibility' }, sortColumn, {}),
+    );
+    getByTestId('sort-Visibility').click();
+    expect(sortColumn).toHaveBeenCalledWith(3);
+  });
+
   it('applies sortDirection to the column matching sortOrder', () => {
     const columns = build({ sortOrder: 'name asc' });
     const nameCol = columns.find((c) => c.name === 'name')!;

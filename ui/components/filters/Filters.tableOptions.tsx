@@ -1,7 +1,6 @@
 import type React from 'react';
 
 type BuildFiltersTableOptionsArgs = {
-  isLocalProvider: boolean;
   count: number;
   page: number;
   pageSize: number;
@@ -20,7 +19,6 @@ type BuildFiltersTableOptionsArgs = {
 };
 
 export function buildFiltersTableOptions({
-  isLocalProvider,
   count,
   page,
   pageSize,
@@ -40,7 +38,7 @@ export function buildFiltersTableOptions({
   return {
     filter: false,
     viewColumns: false,
-    sort: !isLocalProvider,
+    sort: true,
     search: false,
     filterType: 'textField',
     responsive: 'standard',
@@ -53,8 +51,8 @@ export function buildFiltersTableOptions({
     print: false,
     download: false,
     sortOrder: {
-      name: 'updated_at',
-      direction: 'desc',
+      name: sortOrder.split(' ')[0],
+      direction: sortOrder.split(' ')[1],
     },
     textLabels: {
       selectedRows: {

@@ -335,6 +335,7 @@ function MesheryPatterns({
   const columns = buildPatternColumns({
     patterns,
     arePatternsReadOnly,
+    isLocalProvider: isLocalProvider(capabilitiesData),
     handlers: {
       handleOpenInConfigurator,
       handleClone,
@@ -403,7 +404,6 @@ function MesheryPatterns({
     page,
     search,
     sortOrder,
-    isLocalProvider: isLocalProvider(capabilitiesData),
     searchTimeout,
     setPage,
     setPageSize,

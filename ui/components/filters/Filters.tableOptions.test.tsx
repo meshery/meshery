@@ -37,7 +37,6 @@ describe('buildFiltersTableOptions', () => {
 
   const build = (overrides: any = {}) =>
     buildFiltersTableOptions({
-      isLocalProvider: false,
       count: 10,
       page: 0,
       pageSize: 25,
@@ -56,8 +55,7 @@ describe('buildFiltersTableOptions', () => {
       ...overrides,
     });
 
-  it('disables sort on the local provider and enables it on a remote provider', () => {
-    expect(build({ isLocalProvider: true }).sort).toBe(false);
+  it('enables sorting for the table', () => {
     expect(build().sort).toBe(true);
   });
 
@@ -67,6 +65,14 @@ describe('buildFiltersTableOptions', () => {
     expect(options.count).toBe(99);
     expect(options.page).toBe(4);
     expect(options.rowsPerPage).toBe(50);
+  });
+
+  it.each([
+    ['visibility asc', 'visibility', 'asc'],
+    ['visibility desc', 'visibility', 'desc'],
+  ])('initializes table sortOrder from %s', (sortOrder, name, direction) => {
+    const options = build({ sortOrder });
+    expect(options.sortOrder).toEqual({ name, direction });
   });
 
   it('selects row data when cell click is NOT on visibility / actions columns', () => {
