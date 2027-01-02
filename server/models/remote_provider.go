@@ -5725,7 +5725,7 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 
 	remoteProviderURL.RawQuery = q.Encode()
 	l.Log.Debug("Making request to : ", remoteProviderURL.String())
-	cReq, err := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodGet, remoteProviderURL.String(), nil)
 	if err != nil {
 		return nil, ErrFetch(err, "Connections Page", http.StatusInternalServerError)
 	}

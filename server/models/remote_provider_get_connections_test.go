@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -42,6 +44,28 @@ func newConnectionsTestProvider(t *testing.T, rt http.RoundTripper) (*RemoteProv
 	req := httptest.NewRequest(http.MethodGet, "/api/integrations/connections", nil)
 	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
 	return p, req
+}
+
+func TestGetConnections_PropagatesRequestContext(t *testing.T) {
+	deadline := time.Now().Add(time.Minute)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+
+	var outboundDeadline time.Time
+	var outboundErr error
+	p, req := newConnectionsTestProvider(t, connectionsRoundTripperFunc(func(outbound *http.Request) (*http.Response, error) {
+		outboundDeadline, _ = outbound.Context().Deadline()
+		// Cancel while the request is in flight, before the transport returns.
+		cancel()
+		outboundErr = outbound.Context().Err()
+		return nil, context.Canceled
+	}))
+
+	page, err := p.GetConnections(req.WithContext(ctx), "", 0, 10, "", "", "", nil, nil, nil, "")
+	require.Error(t, err)
+	require.Nil(t, page)
+	require.ErrorIs(t, outboundErr, context.Canceled)
+	require.True(t, outboundDeadline.Equal(deadline), "got deadline %v, want %v", outboundDeadline, deadline)
 }
 
 func TestGetConnections_ErrorHandling(t *testing.T) {
