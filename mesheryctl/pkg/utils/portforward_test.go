@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,10 +9,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
+	log "github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/httpstream"
@@ -176,16 +179,27 @@ func TestPortForwardAddressAndURL(t *testing.T) {
 }
 
 func TestNewPortForwardResolvesMesheryPort(t *testing.T) {
+	named := []corev1.ContainerPort{{Name: "http", Protocol: corev1.ProtocolTCP, ContainerPort: 7070}}
+	configPort := corev1.EnvVar{Name: "PORT", ValueFrom: &corev1.EnvVarSource{ConfigMapKeyRef: &corev1.ConfigMapKeySelector{Key: "port"}}}
+	secretPort := corev1.EnvVar{Name: "PORT", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{Key: "port"}}}
+	earlier := corev1.EnvVar{Name: "PORT", Value: "9090"}
 	for _, tc := range []struct {
 		name     string
 		env      []corev1.EnvVar
 		ports    []corev1.ContainerPort
 		explicit int
+		warn     bool
 		want     int
 	}{
 		{name: "named HTTP listener", ports: []corev1.ContainerPort{{Name: "http", Protocol: corev1.ProtocolTCP, ContainerPort: 9090}}, want: 9090},
 		{name: "unnamed listener configured by PORT", env: []corev1.EnvVar{{Name: "PORT", Value: "9090"}}, ports: []corev1.ContainerPort{{Protocol: corev1.ProtocolTCP, ContainerPort: 9090}}, want: 9090},
 		{name: "PORT overrides the named declaration", env: []corev1.EnvVar{{Name: "PORT", Value: "9090"}}, ports: []corev1.ContainerPort{{Name: "http", Protocol: corev1.ProtocolTCP, ContainerPort: 8080}}, want: 9090},
+		{name: "last PORT wins", env: []corev1.EnvVar{earlier, {Name: "PORT", Value: "8080"}}, ports: named, want: 8080},
+		{name: "invalid final PORT", env: []corev1.EnvVar{earlier, {Name: "PORT", Value: "invalid"}}, ports: named, want: 7070},
+		{name: "final ConfigMap reference", env: []corev1.EnvVar{earlier, configPort}, ports: named, want: 7070, warn: true},
+		{name: "Secret reference without declared port", env: []corev1.EnvVar{secretPort}, want: 8080, warn: true},
+		{name: "superseded reference", env: []corev1.EnvVar{configPort, earlier}, want: 9090},
+		{name: "explicit target with reference", env: []corev1.EnvVar{configPort}, explicit: 8888, want: 8888},
 		{name: "legacy listener", want: 8080},
 		{name: "UDP is not HTTP", ports: []corev1.ContainerPort{{Name: "http", Protocol: corev1.ProtocolUDP, ContainerPort: 9090}}, want: 8080},
 		{name: "explicit remote port", env: []corev1.EnvVar{{Name: "PORT", Value: "9090"}}, explicit: 8888, want: 8888},
@@ -215,9 +229,16 @@ func TestNewPortForwardResolvesMesheryPort(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var diagnostic bytes.Buffer
+			savedOutput := log.StandardLogger().Out
+			log.SetOutput(&diagnostic)
+			t.Cleanup(func() { log.SetOutput(savedOutput) })
 			pf, err := NewPortForward(t.Context(), &meshkitkube.Client{KubeClient: cs, RestConfig: cfg}, "meshery", "meshery", "localhost", 9081, tc.explicit, false)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if warned := strings.Contains(diagnostic.String(), "PORT is set via valueFrom"); warned != tc.warn || (tc.warn && !strings.Contains(diagnostic.String(), fmt.Sprintf("Forwarding to %d as a fallback", tc.want))) {
+				t.Fatalf("unexpected diagnostic: %q", diagnostic.String())
 			}
 			if pf.RemotePort() != tc.want {
 				t.Fatalf("remote port = %d, want %d", pf.RemotePort(), tc.want)

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,7 +70,11 @@ func NewPortForward(
 			if deployName == GetCleanPodName(pod.Name) {
 				podName = pod.Name
 				if remotePort == 0 {
-					remotePort = mesheryHTTPPort(pod.Spec.Containers)
+					var fromReference bool
+					remotePort, fromReference = mesheryHTTPPort(pod.Spec.Containers)
+					if fromReference {
+						log.Warnf("Meshery PORT is set via valueFrom in pod %s/%s. Forwarding to %d as a fallback; verify that the server listens on this port.", namespace, pod.Name, remotePort)
+					}
 				}
 				break
 			}
@@ -83,25 +88,28 @@ func NewPortForward(
 	return newPortForward(client, namespace, podName, host, localPort, remotePort, emitLogs)
 }
 
-func mesheryHTTPPort(containers []corev1.Container) int {
+func mesheryHTTPPort(containers []corev1.Container) (port int, fromReference bool) {
 	for _, container := range containers {
 		if container.Name != "meshery" {
 			continue
 		}
-		for _, env := range container.Env {
+		// Kubernetes applies environment entries in order; only the final PORT is effective.
+		for _, env := range slices.Backward(container.Env) {
 			if env.Name == "PORT" {
-				if port, err := strconv.Atoi(env.Value); err == nil && port > 0 && port <= 65535 {
-					return port
+				fromReference = env.ValueFrom != nil
+				if port, err := strconv.Atoi(env.Value); !fromReference && err == nil && port > 0 && port <= 65535 {
+					return port, false
 				}
+				break
 			}
 		}
 		for _, port := range container.Ports {
 			if port.Name == "http" && port.Protocol == corev1.ProtocolTCP {
-				return int(port.ContainerPort)
+				return int(port.ContainerPort), fromReference
 			}
 		}
 	}
-	return 8080
+	return 8080, fromReference
 }
 
 func newPortForward(

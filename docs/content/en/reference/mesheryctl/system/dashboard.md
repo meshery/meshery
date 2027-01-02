@@ -47,7 +47,7 @@ mesheryctl system dashboard --port-forward
 </div>
 </pre> 
 
-Require local port 9081. For either invocation, the target in the selected Meshery container is its literal numeric PORT value (1–65535), its TCP port named http if no valid literal PORT is set, or 8080 if neither is available.
+Require local port 9081. For either invocation, the target in the selected Meshery container is its literal numeric PORT value (1–65535), its TCP port named http if no valid literal PORT is set, or 8080 if neither is available. The last PORT entry takes precedence. If it uses valueFrom, the CLI warns and prints the fallback target.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
