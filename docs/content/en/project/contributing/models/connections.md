@@ -278,7 +278,7 @@ Credentials use the existing Meshery Credential resource and the provider's `cre
 
 The definition must make this distinction visible in `credentialSchema`: mark authentication fields `required` for providers that always require them; keep them optional for providers that can run anonymously; omit the credential schema only when that provider cannot accept credentials. A self-hosted endpoint that requires authentication follows the same Credential path as a cloud endpoint.
 
-An anonymous registration must leave the Connection's credential association empty and must not create a blank Credential record. Optional fields in `credentialSchema` alone do not make the current wizard flow credential-free: the wizard and registration action must skip both credential creation and association when the user chooses anonymous access. When credentials are supplied, create and associate the normal Credential.
+An anonymous registration must leave the Connection's credential association empty and must not create a blank Credential record. When every field in `credentialSchema` is optional and the user leaves the form empty, the wizard sends an empty `credentialSecret`, so a new registration neither creates nor associates a Credential. When credentials are supplied, create and associate the normal Credential.
 
 Raw keys and tokens are write-only inputs. After save, credential responses must omit secret values, and logs, error messages, prompts, model context, generated Designs, and Connection metadata must not contain them. AI request code must resolve credentials through the existing credential-secret helpers, not index the persisted `secret` map directly.
 
