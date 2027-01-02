@@ -15,7 +15,15 @@ import {
 import { DashboardSection } from '../style';
 import { Keys } from '@meshery/schemas/permissions';
 import { useRouter } from 'next/router';
-import { Grid2, InfoOutlinedIcon, Typography, useHasPermission, useTheme } from '@sistent/sistent';
+import {
+  Button,
+  CircularProgress,
+  Grid2,
+  InfoOutlinedIcon,
+  Typography,
+  useHasPermission,
+  useTheme,
+} from '@sistent/sistent';
 
 /**
  * Renders a Next.js Link only when `enabled` is true so denied users cannot focus or activate it via keyboard.
@@ -101,13 +109,41 @@ function MeshModelContructs() {
     [data, theme, canViewRegistry, router],
   );
 
+  const queries = [modelsQuery, componentsQuery, relationshipsQuery, registrantsQuery];
+  const pending = queries.filter((query) => query.isFetching);
+  const failed = queries.filter((query) => query.isError && query.data === undefined);
+  if (canViewRegistry && pending.some((query) => query.data === undefined)) {
+    return (
+      <DashboardSection>
+        <CircularProgress aria-label="Loading registry counts" />
+      </DashboardSection>
+    );
+  }
+
+  const title = (
+    <Typography variant="h6" gutterBottom>
+      Registry
+      {canViewRegistry && pending.length > 0 && (
+        <CircularProgress size={16} aria-label="Loading registry counts" />
+      )}
+    </Typography>
+  );
+
+  if (canViewRegistry && failed.length > 0) {
+    return (
+      <DashboardSection>
+        {title}
+        <div role="alert">Could not load registry counts.</div>
+        <Button onClick={() => failed.forEach((query) => query.refetch())}>Retry</Button>
+      </DashboardSection>
+    );
+  }
+
   return (
     <OptionalRegistryLink enabled={canViewRegistry} href="/settings?settingsCategory=Registry">
       <DashboardSection>
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <Typography variant="h6" gutterBottom>
-            Registry
-          </Typography>
+          {title}
 
           <div onClick={(e) => e.stopPropagation()}>
             <CustomTextTooltip

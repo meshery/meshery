@@ -53,20 +53,16 @@ vi.mock('@/components/meshery-mesh-interface/PatternService/CustomTextTooltip', 
 
 vi.mock('@/rtk-query/meshModel', () => ({
   useGetMeshModelsQuery: (...args: unknown[]) => {
-    getMeshModelsSpy(...args);
-    return { data: { totalCount: modelsCount } };
+    return getMeshModelsSpy(...args) ?? { data: { totalCount: modelsCount } };
   },
   useGetComponentsQuery: (...args: unknown[]) => {
-    getComponentsSpy(...args);
-    return { data: { totalCount: componentsCount } };
+    return getComponentsSpy(...args) ?? { data: { totalCount: componentsCount } };
   },
   useGetRelationshipsQuery: (...args: unknown[]) => {
-    getRelationshipsSpy(...args);
-    return { data: { totalCount: relationshipsCount } };
+    return getRelationshipsSpy(...args) ?? { data: { totalCount: relationshipsCount } };
   },
   useGetRegistrantsQuery: (...args: unknown[]) => {
-    getRegistrantsSpy(...args);
-    return { data: { totalCount: registrantsCount } };
+    return getRegistrantsSpy(...args) ?? { data: { totalCount: registrantsCount } };
   },
   useGetCategoriesSummary: (...args: unknown[]) => {
     getCategoriesSummarySpy(...args);
@@ -81,6 +77,8 @@ vi.mock('../style', () => ({
 }));
 
 vi.mock('@sistent/sistent', () => ({
+  Button: 'button',
+  CircularProgress: 'progress',
   Grid2: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   InfoOutlinedIcon: () => <svg data-testid="info-icon" />,
   Typography: ({ children }: { children?: React.ReactNode }) => <p>{children}</p>,
@@ -111,6 +109,86 @@ describe('DashboardMeshModelGraph', () => {
     categorySummary = { Networking: 5, Security: 3 };
   });
 
+  it('shows loading while retrying a missing count', async () => {
+    const data = undefined;
+    const refetch = vi.fn();
+    getMeshModelsSpy.mockReturnValueOnce({ data, isError: true, error: { status: 503 }, refetch });
+    const { rerender } = render(<MeshModelGraph />);
+    expect(bbChartSpy).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ columns: expect.arrayContaining([['Models', 0]]) }),
+      }),
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load registry counts');
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledOnce();
+
+    getMeshModelsSpy.mockReturnValueOnce({
+      data,
+      isFetching: true,
+      isLoading: false,
+      isError: false,
+    });
+    rerender(<MeshModelGraph />);
+    expect(screen.getByLabelText('Loading registry counts')).toBeInTheDocument();
+    expect(screen.getAllByTestId('bb-chart')).toHaveLength(1);
+
+    rerender(<MeshModelGraph />);
+    expect(screen.queryByLabelText('Loading registry counts')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(bbChartSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ columns: expect.arrayContaining([['Models', 1]]) }),
+      }),
+    );
+  });
+
+  it('keeps cached counts visible during a refresh and after it fails', () => {
+    const data = { totalCount: 7 };
+    const cachedChart = expect.objectContaining({
+      data: expect.objectContaining({ columns: expect.arrayContaining([['Models', 7]]) }),
+    });
+    getMeshModelsSpy.mockReturnValueOnce({ data, isFetching: true });
+    const { rerender } = render(<MeshModelGraph />);
+    expect(screen.getByLabelText('Loading registry counts')).toBeVisible();
+    expect(screen.getAllByTestId('bb-chart')).toHaveLength(2);
+    expect(bbChartSpy).toHaveBeenCalledWith(cachedChart);
+
+    bbChartSpy.mockClear();
+    getMeshModelsSpy.mockReturnValueOnce({ data, isError: true });
+    rerender(<MeshModelGraph />);
+    expect(screen.queryByLabelText('Loading registry counts')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(bbChartSpy).toHaveBeenCalledWith(cachedChart);
+  });
+
+  it('retries exactly the two failed requests', async () => {
+    const models = vi.fn();
+    const components = vi.fn();
+    const relationships = vi.fn();
+    const registrants = vi.fn();
+    getMeshModelsSpy.mockReturnValueOnce({ isError: true, refetch: models });
+    getComponentsSpy.mockReturnValueOnce({ data: { totalCount: 2 }, refetch: components });
+    getRelationshipsSpy.mockReturnValueOnce({ isError: true, refetch: relationships });
+    getRegistrantsSpy.mockReturnValueOnce({ data: { totalCount: 4 }, refetch: registrants });
+
+    render(<MeshModelGraph />);
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(models).toHaveBeenCalledOnce();
+    expect(relationships).toHaveBeenCalledOnce();
+    expect(components).not.toHaveBeenCalled();
+    expect(registrants).not.toHaveBeenCalled();
+  });
+  it('waits for the models count and accepts a successful zero', () => {
+    getMeshModelsSpy.mockReturnValueOnce({ isFetching: true });
+    const { rerender } = render(<MeshModelGraph />);
+    expect(screen.getByLabelText('Loading registry counts')).toBeInTheDocument();
+    modelsCount = 0;
+    rerender(<MeshModelGraph />);
+    expect(screen.queryByLabelText('Loading registry counts')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('bb-chart')).toHaveLength(2);
+  });
   it('authorizes the Registry link against MesherySystemViewRegistry', () => {
     render(<MeshModelGraph />);
     expect(canSpy).toHaveBeenCalledWith(Keys.MesherySystemViewRegistry);
