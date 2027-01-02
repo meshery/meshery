@@ -173,22 +173,8 @@ probe:
 
 ### Startup Probes (Kubernetes 1.18+)
 
-For better handling of slow-starting containers, consider adding a startup probe:
+The chart includes a startup probe for slow-starting containers. It is disabled by default. Enable it with `--set probe.startupProbe.enabled=true`, or in `values.yaml`:
 
-```yaml
-# Add to deployment.yaml template
-{{- if .Values.probe.startupProbe.enabled }}
-startupProbe:
-  httpGet:
-    path: /healthz/live
-    port: http
-  initialDelaySeconds: {{ .Values.probe.startupProbe.initialDelaySeconds }}
-  periodSeconds: {{ .Values.probe.startupProbe.periodSeconds }}
-  failureThreshold: {{ .Values.probe.startupProbe.failureThreshold }}
-{{- end }}
-```
-
-And in `values.yaml`:
 ```yaml
 probe:
   startupProbe:
@@ -196,6 +182,7 @@ probe:
     initialDelaySeconds: 0
     periodSeconds: 10
     failureThreshold: 30  # 30 * 10s = 5 minutes max startup time
+    timeoutSeconds: 5
 ```
 
 ## Monitoring and Troubleshooting
