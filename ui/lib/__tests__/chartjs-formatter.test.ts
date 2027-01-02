@@ -351,26 +351,75 @@ describe('makeTitle', () => {
     expect(result).toContain('URL: https://raw');
   });
 
-  it('appends kubernetes node info when present', () => {
+  const currentNode = {
+    allocatableCpu: '4',
+    allocatableMemory: '16Gi',
+    osImage: 'linux',
+    kubeletVersion: 'v1.28.0',
+    containerRuntimeVersion: 'containerd://1.7',
+  };
+  const legacyNode = {
+    allocatable_cpu: '8',
+    allocatable_memory: '32Gi',
+    os_image: 'legacy linux',
+    kubelet_version: 'v1.27.0',
+    container_runtime_version: 'containerd://1.6',
+  };
+
+  it.each([
+    {
+      shape: 'current',
+      fields: currentNode,
+      labels: [
+        'CPU: 4',
+        'Memory: 16Gi',
+        'OS: linux',
+        'Kubelet version: v1.28.0',
+        'Container runtime: containerd://1.7',
+      ],
+    },
+    {
+      shape: 'legacy',
+      fields: legacyNode,
+      labels: [
+        'CPU: 8',
+        'Memory: 32Gi',
+        'OS: legacy linux',
+        'Kubelet version: v1.27.0',
+        'Container runtime: containerd://1.6',
+      ],
+    },
+    {
+      shape: 'mixed',
+      fields: { ...legacyNode, ...currentNode, allocatableCpu: 0, allocatableMemory: null },
+      labels: [
+        'CPU: 0',
+        'Memory: 32Gi',
+        'OS: linux',
+        'Kubelet version: v1.28.0',
+        'Container runtime: containerd://1.7',
+      ],
+    },
+  ])('appends Kubernetes node info with $shape fields', ({ fields, labels }) => {
     const res = makeResult({
       kubernetes: {
         server_version: 'v1.28',
         nodes: [
           {
             hostname: 'node-1',
-            allocatable_cpu: '4',
-            allocatable_memory: '16Gi',
             architecture: 'amd64',
-            os_image: 'linux',
-            kubelet_version: 'v1.28.0',
-            container_runtime_version: 'containerd://1.7',
+            ...fields,
           },
         ],
       },
     });
     const result = makeTitle(null, res);
     expect(result.some((s: string) => s.includes('Kubernetes server version'))).toBe(true);
-    expect(result.some((s: string) => s.includes('Node 1'))).toBe(true);
+    const node = result.find((s: string) => s.startsWith('Node 1 -'));
+    for (const label of labels) {
+      expect(node).toContain(label);
+    }
+    expect(node).not.toContain('undefined');
   });
 });
 
