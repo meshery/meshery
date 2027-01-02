@@ -125,25 +125,6 @@ func SystemTokenError(msg string) string {
 	return formatError(msg, cmdToken)
 }
 
-func SystemLifeCycleError(msg string, cmd string) string {
-	switch cmd {
-	case "stop":
-		return formatError(msg, cmdSystemStop)
-	case "update":
-		return formatError(msg, cmdSystemUpdate)
-	case "reset":
-		return formatError(msg, cmdSystemReset)
-	case "status":
-		return formatError(msg, cmdSystemStatus)
-	case "restart":
-		return formatError(msg, cmdSystemRestart)
-	case "uninstall":
-		return formatError(msg, cmdSystemUninstall)
-	default:
-		return formatError(msg, cmdSystem)
-	}
-}
-
 // SystemContextSubError returns a formatted error message with a link to `context` command usage page
 // in addition to the error message
 func SystemContextSubError(msg string, cmd string) string {
@@ -205,19 +186,6 @@ func SystemModelSubError(msg string, cmd string) string {
 		return formatError(msg, cmdModelImport)
 	default:
 		return formatError(msg, cmdModel)
-	}
-}
-
-func ComponentSubError(msg string, cmd string) string {
-	switch cmd {
-	case "list":
-		return formatError(msg, cmdComponentList)
-	case "view":
-		return formatError(msg, cmdComponentView)
-	case "search":
-		return formatError(msg, cmdComponentSearch)
-	default:
-		return formatError(msg, cmdComponent)
 	}
 }
 
@@ -327,12 +295,6 @@ var cmdUsageURLs = map[cmdType]string{
 	cmdPerf:                     perfUsageURL,
 	cmdMesh:                     meshUsageURL,
 	cmdSystem:                   systemUsageURL,
-	cmdSystemStop:               systemStopURL,
-	cmdSystemUpdate:             systemUpdateURL,
-	cmdSystemReset:              systemResetURL,
-	cmdSystemStatus:             systemStatusURL,
-	cmdSystemRestart:            systemRestartURL,
-	cmdSystemUninstall:          systemUninstallURL,
 	cmdExp:                      expUsageURL,
 	cmdFilter:                   filterUsageURL,
 	cmdFilterImport:             filterImportURL,
@@ -377,10 +339,6 @@ var cmdUsageURLs = map[cmdType]string{
 	cmdRelationshipView:         relationshipViewURL,
 	cmdRelationships:            relationshipUsageURL,
 	cmdRelationshipGenerateDocs: cmdRelationshipGenerateDocsURL,
-	cmdComponent:                componentUsageURL,
-	cmdComponentList:            componentListURL,
-	cmdComponentSearch:          componentSearchURL,
-	cmdComponentView:            componentViewURL,
 	cmdConnection:               connectionUsageURL,
 	cmdConnectionDelete:         connectionDeleteURL,
 	cmdConnectionList:           connectionListURL,

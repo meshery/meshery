@@ -204,3 +204,22 @@ func TestRootErrorsKeepCauseApart(t *testing.T) {
 		assert.True(t, strings.HasPrefix(err.Error(), want), err.Error())
 	}
 }
+
+// Each error must tell the user why it happened and what to do next.
+func TestRootErrorsHaveCauseAndRemedy(t *testing.T) {
+	cause := stderrors.New("boom")
+	for name, err := range map[string]error{
+		"ErrAddingTokenToConfig":     ErrAddingTokenToConfig,
+		"ErrAddingContextToConfig":   ErrAddingContextToConfig,
+		"ErrUnmarshallingConfigFile": ErrUnmarshallingConfigFile,
+		"ErrProcessingConfig":        ErrProcessingConfig(cause),
+		"ErrConnectingToServer":      ErrConnectingToServer(cause),
+		"ErrGettingRequestContext":   ErrGettingRequestContext(cause),
+		"ErrUnmarshallingAPIData":    ErrUnmarshallingAPIData(cause),
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.NotEmpty(t, meshkiterrors.GetCause(err))
+			assert.NotEmpty(t, meshkiterrors.GetRemedy(err))
+		})
+	}
+}
