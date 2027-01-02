@@ -314,8 +314,8 @@ func TestStatusDockerUsesCommandContext(t *testing.T) {
 			case err = <-errCh:
 			case <-time.After(5 * time.Second):
 				releaseOnce.Do(func() { close(release) })
-				<-errCh
-				t.Fatal("statusCmd.RunE did not stop when command context was canceled")
+				runErr := <-errCh
+				t.Fatalf("statusCmd.RunE did not stop when command context was canceled (err after release: %v)", runErr)
 			}
 
 			select {
