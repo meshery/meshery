@@ -18,19 +18,20 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 	if obj.Spec == nil || obj.Status == nil || obj.KubernetesResourceMeta == nil {
 		return nil, nil, false, nil
 	}
-	hasIstioProxy := containsIstioProxyIdentity(obj.Spec.Attribute) || containsIstioProxyIdentity(obj.Status.Attribute)
-
 	objspec := corev1.PodSpec{}
 	objstatus := corev1.PodStatus{}
 
 	// unmarshal resource_specs
-	if err := encoding.Unmarshal([]byte(obj.Spec.Attribute), &objspec); err != nil {
-		return nil, nil, hasIstioProxy, err
-	}
+	specErr := encoding.Unmarshal([]byte(obj.Spec.Attribute), &objspec)
 
 	// unmarshal resource_statuses
-	if err := encoding.Unmarshal([]byte(obj.Status.Attribute), &objstatus); err != nil {
-		return nil, nil, hasIstioProxy, err
+	statusErr := encoding.Unmarshal([]byte(obj.Status.Attribute), &objstatus)
+	hasIstioProxy := hasIstioProxyInSpec(objspec) || hasIstioProxyInStatus(objstatus)
+	if specErr != nil {
+		return nil, nil, hasIstioProxy, specErr
+	}
+	if statusErr != nil {
+		return nil, nil, hasIstioProxy, statusErr
 	}
 
 	var proxies, istioInitProxies []*Container
@@ -73,9 +74,22 @@ func isIstioProxyContainer(name, image string) bool {
 	return name == "istio-proxy" || image == "istio/proxyv2" || strings.HasSuffix(image, "/istio/proxyv2") || image == "istio-proxy" || strings.HasSuffix(image, "/istio-proxy")
 }
 
-func containsIstioProxyIdentity(attribute string) bool {
-	attribute = strings.ToLower(attribute)
-	return strings.Contains(attribute, "istio-proxy") || strings.Contains(attribute, "istio/proxyv2")
+func hasIstioProxyInSpec(spec corev1.PodSpec) bool {
+	for _, container := range append(append([]corev1.Container(nil), spec.Containers...), spec.InitContainers...) {
+		if isIstioProxyContainer(container.Name, container.Image) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasIstioProxyInStatus(status corev1.PodStatus) bool {
+	for _, container := range append(append([]corev1.ContainerStatus(nil), status.ContainerStatuses...), status.InitContainerStatuses...) {
+		if isIstioProxyContainer(container.Name, container.Image) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasIstioProxyContainer(containers []corev1.Container, statuses []corev1.ContainerStatus) bool {
