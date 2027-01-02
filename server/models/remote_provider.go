@@ -4732,7 +4732,11 @@ func (l *RemoteProvider) SavePerformanceProfile(tokenString string, pp *Performa
 		return nil, err
 	}
 
-	l.Log.Debug(fmt.Sprintf("performance profile: %s, size: %d", data, len(data)))
+	if logProfile, sanitizeErr := SanitizePerformanceProfileCertData(data); sanitizeErr == nil {
+		l.Log.Debug(fmt.Sprintf("performance profile: %s, size: %d", logProfile, len(data)))
+	} else {
+		l.Log.Debug(fmt.Sprintf("performance profile size: %d", len(data)))
+	}
 	l.Log.Info("attempting to save performance profile to remote provider")
 	bf := bytes.NewBuffer(data)
 
@@ -4761,11 +4765,14 @@ func (l *RemoteProvider) SavePerformanceProfile(tokenString string, pp *Performa
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
-		l.Log.Info("performance profile sent to remote provider: ", string(bdr))
+		l.Log.Info("performance profile sent to remote provider")
 		return bdr, nil
 	}
 
-	return bdr, withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to send performance profile to remote provider: %s", string(bdr)), string(bdr), resp.StatusCode), resp)
+	if sanitized, sanitizeErr := SanitizePerformanceProfileCertData(bdr); sanitizeErr == nil {
+		return sanitized, withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to send performance profile to remote provider: %s", string(sanitized)), string(sanitized), resp.StatusCode), resp)
+	}
+	return nil, withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to send performance profile to remote provider"), "Perf Profile", resp.StatusCode), resp)
 }
 
 // GetPerformanceProfiles gives the performance profiles stored with the provider
@@ -4815,7 +4822,10 @@ func (l *RemoteProvider) GetPerformanceProfiles(tokenString string, page, pageSi
 		l.Log.Info("performance profiles retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to retrieve performance profile from remote provider"), string(bdr), resp.StatusCode), resp)
+	if sanitized, sanitizeErr := SanitizePerformanceProfileCertData(bdr); sanitizeErr == nil {
+		return nil, withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to retrieve performance profile from remote provider"), string(sanitized), resp.StatusCode), resp)
+	}
+	return nil, withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to retrieve performance profile from remote provider"), "Perf Profile Page", resp.StatusCode), resp)
 }
 
 // GetPerformanceProfile gets performance profile for the given the performanceProfileID
@@ -4857,7 +4867,10 @@ func (l *RemoteProvider) GetPerformanceProfile(req *http.Request, performancePro
 		l.Log.Info("performance profile retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to retrieve performance profile from remote provider"), string(bdr), resp.StatusCode), resp)
+	if sanitized, sanitizeErr := SanitizePerformanceProfileCertData(bdr); sanitizeErr == nil {
+		return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to retrieve performance profile from remote provider"), string(sanitized), resp.StatusCode), resp)
+	}
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to retrieve performance profile from remote provider"), "Perf Profile :"+performanceProfileID, resp.StatusCode), resp)
 }
 
 // DeletePerformanceProfile deletes a performance profile with the given performanceProfileID
@@ -7242,7 +7255,10 @@ func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environm
 		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID + "/connections")
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + url.PathEscape(environmentID) + "/connections")
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
 
 	q := remoteProviderURL.Query()
 	if page != "" {
@@ -7262,13 +7278,21 @@ func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environm
 	}
 	remoteProviderURL.RawQuery = q.Encode()
 
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
@@ -7276,9 +7300,9 @@ func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environm
 		return nil, withRemoteResponseMetadata(ErrFetch(err, "Environment", resp.StatusCode), resp)
 	}
 
-	defer func() {
-		_ = resp.Body.Close()
-	}()
+	if resp == nil || resp.Body == nil {
+		return nil, ErrDataRead(fmt.Errorf("empty response"), "response body")
+	}
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {

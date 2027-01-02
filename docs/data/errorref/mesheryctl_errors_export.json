@@ -72,8 +72,8 @@
         "severity": "Alert",
         "long_description": "Error processing config",
         "short_description": "Error processing config",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "The config file has a value of the wrong type, or was written for an older version of mesheryctl",
+        "suggested_remediation": "Correct the value named in the error. Or run `mesheryctl version`, with the same --config flag if you used one, and accept the prompt, which backs up the config file and creates a new one"
       },
       "1011": {
         "name": "ErrCreatingConfigFileCode",
@@ -90,8 +90,8 @@
         "severity": "Alert",
         "long_description": "Unable to add token to config",
         "short_description": "Unable to add token to config",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "mesheryctl could not read or write the new config file",
+        "suggested_remediation": "Make sure you can write to the config file and its folder. Then rename the newest backup in that folder (its name ends in .bak.yaml, or in a number such as .bak.1.yaml) back to the config file name and run `mesheryctl version` again, with the same --config flag if you used one"
       },
       "1013": {
         "name": "ErrAddingContextToConfigCode",
@@ -99,8 +99,8 @@
         "severity": "Alert",
         "long_description": "Unable to add context to config",
         "short_description": "Unable to add context to config",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "mesheryctl could not read or write the new config file",
+        "suggested_remediation": "Make sure you can write to the config file and its folder. Then rename the newest backup in that folder (its name ends in .bak.yaml, or in a number such as .bak.1.yaml) back to the config file name and run `mesheryctl version` again, with the same --config flag if you used one"
       },
       "1014": {
         "name": "ErrUnmarshallingConfigFileCode",
@@ -108,8 +108,8 @@
         "severity": "Alert",
         "long_description": "Error processing json in config file",
         "short_description": "Error processing json in config file",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "The new config file was changed by another program, or has a value of the wrong type",
+        "suggested_remediation": "Rename the newest backup in the config file's folder (its name ends in .bak.yaml, or in a number such as .bak.1.yaml) back to the config file name, then run `mesheryctl version` again, with the same --config flag if you used one"
       },
       "1015": {
         "name": "ErrGettingRequestContextCode",
@@ -117,8 +117,8 @@
         "severity": "Fatal",
         "long_description": "Unable to get request context",
         "short_description": "Unable to get request context",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "The endpoint of the current context is not a valid URL",
+        "suggested_remediation": "Check the endpoint with `mesheryctl system context view`, with the same --config flag if you used one, and correct it in the config file"
       },
       "1016": {
         "name": "ErrUnmarshallingAPIDataCode",
@@ -126,8 +126,8 @@
         "severity": "Fatal",
         "long_description": "Error processing json API data",
         "short_description": "Error processing json API data",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "The endpoint of the current context did not return Meshery version data. Another service or a proxy may have answered instead",
+        "suggested_remediation": "Check with `mesheryctl system context view`, with the same --config flag if you used one, that the endpoint points to your Meshery server"
       },
       "1017": {
         "name": "ErrConnectingToServerCode",
@@ -135,7 +135,7 @@
         "severity": "Fatal",
         "long_description": "Unable to communicate with Meshery server",
         "short_description": "Unable to communicate with Meshery server",
-        "probable_cause": "",
+        "probable_cause": "Meshery server is not running, or the endpoint of the current context does not point to it",
         "suggested_remediation": "See https://docs.meshery.io for help getting started with Meshery"
       },
       "1018": {
@@ -270,7 +270,7 @@
         "severity": "Fatal",
         "long_description": "SMI conformance tests failed",
         "short_description": "SMI conformance tests failed",
-        "probable_cause": "",
+        "probable_cause": "The adapter reported an error while it ran the SMI conformance tests",
         "suggested_remediation": "Join https://mesheryio.slack.com/archives/C010H0HE2E6"
       },
       "1033": {
@@ -558,8 +558,8 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Error creating directory",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "You do not have permission to write to this path, the disk is full or read-only, or a file with the same name is in the way",
+        "suggested_remediation": "Check the permissions on the path and the free disk space, and move any file that is in the way. Then run the command again"
       },
       "1067": {
         "name": "ErrUnsupportedPlatformCode",
@@ -1467,7 +1467,7 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "",
-        "probable_cause": "",
+        "probable_cause": "The value passed to --type is not a supported connection type",
         "suggested_remediation": ""
       },
       "1183": {
@@ -2603,6 +2603,15 @@
         "short_description": "Meshery failed to start",
         "probable_cause": "Meshery Server exited, for example because of an invalid provider or environment variable in the current context",
         "suggested_remediation": "Check the Meshery logs for the reason. Review the current context with `mesheryctl system context view`, correct it, and run `mesheryctl system start` again"
+      },
+      "1312": {
+        "name": "ErrHTTPSDowngradeRedirectCode",
+        "code": "1312",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Refused redirect downgrade from HTTPS to HTTP",
+        "probable_cause": "The Meshery Server endpoint in the current mesheryctl context redirects from https:// to http://",
+        "suggested_remediation": "Use an https:// endpoint that does not redirect to http://; check the current context with `mesheryctl system context view`"
       }
     }
   }

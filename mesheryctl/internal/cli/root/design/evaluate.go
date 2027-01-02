@@ -16,6 +16,7 @@ package design
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/ghodss/yaml"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
@@ -109,7 +111,7 @@ mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml --explain
 			}
 		}
 
-		evalResponse, err := sendEvaluationRequest(designPayload, evaluateFlags.Explain)
+		evalResponse, err := sendEvaluationRequestWithContext(cmd.Context(), designPayload, evaluateFlags.Explain)
 		if err != nil {
 			return err
 		}
@@ -153,11 +155,29 @@ func readDesignFromFile(filePath string) (pattern.PatternFile, error) {
 	return *bridged, nil
 }
 
-func sendEvaluationRequest(designPayload pattern.PatternFile, explain bool) (*pattern.EvaluationResponse, error) {
-	return postEvaluationRequest(designPayload, explain, true)
+// defaultEvaluateTimeout bounds the end-to-end design evaluation HTTP request
+// (waiting for response headers and reading the response body).
+const defaultEvaluateTimeout = 60 * time.Second
+
+func sendEvaluationRequestWithContext(parentCtx context.Context, designPayload pattern.PatternFile, explain bool) (*pattern.EvaluationResponse, error) {
+	return postEvaluationRequestWithContext(parentCtx, designPayload, explain, true, defaultEvaluateTimeout)
 }
 
 func postEvaluationRequest(designPayload pattern.PatternFile, explain bool, showSpinner bool) (*pattern.EvaluationResponse, error) {
+	return postEvaluationRequestWithContext(context.Background(), designPayload, explain, showSpinner, defaultEvaluateTimeout)
+}
+
+func postEvaluationRequestWithContext(parentCtx context.Context, designPayload pattern.PatternFile, explain bool, showSpinner bool, timeout time.Duration) (*pattern.EvaluationResponse, error) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+
+	if timeout <= 0 {
+		timeout = defaultEvaluateTimeout
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, timeout)
+	defer cancel()
+
 	evalReq := pattern.EvaluationRequest{
 		Design: designPayload,
 	}
@@ -174,10 +194,10 @@ func postEvaluationRequest(designPayload pattern.PatternFile, explain bool, show
 	if showSpinner {
 		s := utils.CreateDefaultSpinner("Evaluating design", "")
 		s.Start()
-		resp, err = api.Add("api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
+		resp, err = api.AddWithContext(ctx, "api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
 		s.Stop()
 	} else {
-		resp, err = api.Add("api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
+		resp, err = api.AddWithContext(ctx, "api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
 	}
 	if err != nil {
 		return nil, err
@@ -186,6 +206,9 @@ func postEvaluationRequest(designPayload pattern.PatternFile, explain bool, show
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, utils.ErrReadFromBody(fmt.Errorf("design evaluation response timed out after %s: %w", timeout, context.DeadlineExceeded))
+		}
 		return nil, utils.ErrReadFromBody(err)
 	}
 

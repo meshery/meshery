@@ -55,16 +55,10 @@ const (
 	MeshsyncURL   = baseConfigURL + "samples/meshery_v1alpha1_meshsync.yaml"
 
 	// Documentation URLs
-	docsBaseURL        = "https://docs.meshery.io/"
-	rootUsageURL       = docsBaseURL + "reference/mesheryctl"
-	perfUsageURL       = docsBaseURL + "reference/mesheryctl/perf"
-	systemUsageURL     = docsBaseURL + "reference/mesheryctl/system"
-	systemStopURL      = docsBaseURL + "reference/mesheryctl/system/stop"
-	systemUpdateURL    = docsBaseURL + "reference/mesheryctl/system/update"
-	systemResetURL     = docsBaseURL + "reference/mesheryctl/system/reset"
-	systemStatusURL    = docsBaseURL + "reference/mesheryctl/system/status"
-	systemRestartURL   = docsBaseURL + "reference/mesheryctl/system/restart"
-	systemUninstallURL = docsBaseURL + "reference/mesheryctl/system/uninstall"
+	docsBaseURL    = "https://docs.meshery.io/"
+	rootUsageURL   = docsBaseURL + "reference/mesheryctl"
+	perfUsageURL   = docsBaseURL + "reference/mesheryctl/perf"
+	systemUsageURL = docsBaseURL + "reference/mesheryctl/system"
 	// No dedicated page exists for `mesheryctl mesh`; point at the command
 	// reference index rather than a 404.
 	meshUsageURL                   = docsBaseURL + "reference/mesheryctl"
@@ -112,10 +106,6 @@ const (
 	environmentDeleteURL           = docsBaseURL + "reference/mesheryctl/environment/delete"
 	environmentListURL             = docsBaseURL + "reference/mesheryctl/environment/list"
 	environmentViewURL             = docsBaseURL + "reference/mesheryctl/environment/view"
-	componentUsageURL              = docsBaseURL + "reference/mesheryctl/component"
-	componentListURL               = docsBaseURL + "reference/mesheryctl/component/list"
-	componentSearchURL             = docsBaseURL + "reference/mesheryctl/component/search"
-	componentViewURL               = docsBaseURL + "reference/mesheryctl/component/view"
 	connectionUsageURL             = docsBaseURL + "reference/mesheryctl/connection"
 	connectionDeleteURL            = docsBaseURL + "reference/mesheryctl/connection/delete"
 	connectionListURL              = docsBaseURL + "reference/mesheryctl/connection/list"
@@ -135,12 +125,6 @@ const (
 	cmdPerf                     cmdType = "perf"
 	cmdMesh                     cmdType = "mesh"
 	cmdSystem                   cmdType = "system"
-	cmdSystemStop               cmdType = "system stop"
-	cmdSystemUpdate             cmdType = "system update"
-	cmdSystemReset              cmdType = "system reset"
-	cmdSystemStatus             cmdType = "system status"
-	cmdSystemRestart            cmdType = "system restart"
-	cmdSystemUninstall          cmdType = "system uninstall"
 	cmdExp                      cmdType = "exp"
 	cmdFilter                   cmdType = "filter"
 	cmdFilterImport             cmdType = "filter import"
@@ -190,10 +174,6 @@ const (
 	cmdEnvironmentDelete        cmdType = "environment delete"
 	cmdEnvironmentList          cmdType = "environment list"
 	cmdEnvironmentView          cmdType = "environment view"
-	cmdComponent                cmdType = "component"
-	cmdComponentList            cmdType = "component list"
-	cmdComponentSearch          cmdType = "component search"
-	cmdComponentView            cmdType = "component view"
 	cmdExpRelationship          cmdType = "exp relationship"
 	cmdExpRelationshipGenerate  cmdType = "exp relationship generate"
 	cmdExpRelationshipView      cmdType = "exp relationship view"
@@ -1589,13 +1569,6 @@ func DisplayCount(component string, count int64) {
 		display = fmt.Sprintf("No %ss found", strings.TrimSuffix(component, "s"))
 	}
 	_, _ = whiteBoardPrinter.Fprintln(os.Stdout, display)
-}
-
-func GetPageQueryParameter(cmd *cobra.Command, page int) string {
-	if !cmd.Flags().Changed("page") {
-		return "pagesize=all"
-	}
-	return fmt.Sprintf("page=%d", page-1)
 }
 
 func IsValidUrl(path string) bool {

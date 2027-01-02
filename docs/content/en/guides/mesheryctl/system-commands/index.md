@@ -17,7 +17,7 @@ This page shows the commands you use most. For every flag, see the [`mesheryctl 
 
 `mesheryctl system start` deploys Meshery to the platform in your current context and opens Meshery UI in your default browser.
 
-On Docker, the command reports that Meshery is running only after Meshery Server answers at the endpoint in your context. If the Meshery container stops during startup, the command prints the Meshery logs and fails with the container's exit code in the error message. If the server is only slow to start, the command prints a warning and exits with code 0. Run `mesheryctl system status` to check on it later.
+On Docker, the command reports that Meshery is running only after Meshery Server answers at the endpoint in your context. If the Meshery container stops during startup, the command prints the Meshery logs and fails with the container's exit code in the error message, unless canceled while reading the logs, in which case it fails with the context error. While starting the containers and waiting for them or the endpoint, pressing Ctrl-C cancels startup and fails the command; a second Ctrl-C terminates immediately. If the server is only slow to start, the command prints a warning and exits with code 0. Run `mesheryctl system status` to check on it later.
 
 <a href="images/start.png"><img class="content-image" alt="mesheryctl system start" src="images/start.png" /></a>
 
@@ -59,7 +59,7 @@ On Kubernetes, `mesheryctl system stop` and `mesheryctl system uninstall` delete
 
 ### delete
 
-`mesheryctl system delete` removes the Meshery containers that Docker Compose created. It applies to Docker deployments only.
+`mesheryctl system delete` stops and removes the Meshery containers that Docker Compose created. It applies to Docker deployments only.
 
 On Docker, `stop`, `delete` and `uninstall` keep the `meshery-config` volume, which holds Meshery's database, including stored credentials. To remove that data, run `mesheryctl system uninstall` and then `docker volume rm meshery_meshery-config`. If you ran the Compose file directly, run `docker compose down` for that project instead of `mesheryctl system uninstall`. The volume name then starts with your Compose project name instead of `meshery`. To find it, run `docker volume ls --filter name=meshery-config`.
 

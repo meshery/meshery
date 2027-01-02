@@ -16,7 +16,7 @@ Run pre-deploy security checks on a design
 
 Run pre-deploy security analysis on a local Meshery design file without connecting to a Kubernetes cluster.
 
-Runs the pre-deploy security rules in server/policies/security (currently SEC-RBAC-001, SEC-NET-001, and SEC-SECRET-001).
+Runs the pre-deploy security rules in server/policies/security (currently SEC-RBAC-001, SEC-NET-001, SEC-SECRET-001, and SEC-POD-001).
 By default, runs offline and analyzes the design file as provided; does not run relationship evaluation or mutators, so unevaluated designs can report clean.
 
 Pass --evaluate to evaluate relationships via Meshery Server in memory before analysis without modifying the local design file; findings from both the original and evaluated designs are merged and deduplicated so evaluation cleanup cannot drop an offline finding.
