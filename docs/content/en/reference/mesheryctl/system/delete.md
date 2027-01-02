@@ -14,7 +14,7 @@ Delete Meshery containers
 
 ## Synopsis
 
-Delete Meshery containers. This command removes all Meshery containers created by docker-compose.
+Delete Meshery containers. This command stops and removes all Meshery containers created by docker-compose.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>
