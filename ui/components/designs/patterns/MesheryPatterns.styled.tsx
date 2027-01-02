@@ -1,5 +1,5 @@
 import { Box, DialogTitle, Typography, styled } from '@sistent/sistent';
-import { AddCircleOutlined as AddIcon } from '@/assets/icons';
+import { AddCircleOutlined as AddIcon, Publish as PublishIcon } from '@/assets/icons';
 
 export const ViewSwitchButton = styled(Box)(() => ({
   justifySelf: 'flex-end',
@@ -13,6 +13,10 @@ export const CreateButton = styled(Box)(() => ({
 }));
 
 export const AddIconStyled = styled(AddIcon)(() => ({
+  paddingRight: '.35rem',
+}));
+
+export const ImportIconStyled = styled(PublishIcon)(() => ({
   paddingRight: '.35rem',
 }));
 

@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const deniedPermissionIds = new Set<string>();
 let capturedMultiSelectProps: any[] = [];
 let capturedChipProps: any[] = [];
+let capturedNameEditorProps: any[] = [];
 
 vi.mock('@sistent/sistent', () => ({
   useHasPermission: (key: { id?: string }) => !deniedPermissionIds.has(key?.id ?? ''),
@@ -55,6 +56,14 @@ vi.mock('./ConnectionChip', () => ({
   TooltipWrappedConnectionChip: (props: any) => {
     capturedChipProps.push(props);
     return <div data-testid="connection-chip" />;
+  },
+}));
+
+vi.mock('./ConnectionNameEditor', () => ({
+  // Surface props so the rename wiring and its permission gate are assertable.
+  ConnectionNameEditor: ({ children, ...props }: any) => {
+    capturedNameEditorProps.push(props);
+    return <div data-testid="connection-name-editor">{children}</div>;
   },
 }));
 
@@ -334,6 +343,33 @@ describe('useConnectionColumns chip ping wiring', () => {
     chip.handlePing();
     expect(ping).toHaveBeenCalledWith('cluster-a', 'https://cluster-a.local', 'conn-3');
     expect(pingMeshery).not.toHaveBeenCalled();
+  });
+
+  // A kubernetes chip shows, and the editor edits, metadata.name.
+  it.each([
+    ['allowed', true, 'connected', 'prometheus', 'metrics', true],
+    ['denied without the edit permission', false, 'connected', 'prometheus', 'metrics', false],
+    ['denied for a deleted connection', true, 'deleted', 'prometheus', 'metrics', false],
+    ['on metadata.name for kubernetes', true, 'connected', 'kubernetes', 'cluster-a', true],
+  ])('wires the rename editor: %s', (_, canEdit, status, kind, name, canRename) => {
+    deniedPermissionIds.clear();
+    if (!canEdit) deniedPermissionIds.add(Keys.LifecycleManagementEditConnection.id);
+    capturedNameEditorProps = [];
+    const handleRenameConnection = vi.fn();
+
+    renderNameCell(
+      renderColumns({ handleRenameConnection }),
+      { id: 'conn-9', kind, status, 'metadata.name': 'cluster-a' },
+      'metrics',
+    );
+
+    expect(capturedNameEditorProps.at(-1)).toMatchObject({
+      connectionId: 'conn-9',
+      name,
+      onRename: handleRenameConnection,
+      canRename,
+    });
+    deniedPermissionIds.clear();
   });
 
   it('attaches no ping handler for kinds without one (github)', () => {

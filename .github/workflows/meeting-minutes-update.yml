@@ -19,6 +19,9 @@ jobs:
         with:
           token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
       
+      - name: Test meeting topic selection
+        run: python3 -m unittest discover -s .github/scripts -p 'meeting_minutes_selection_test.py'
+
       - name: Fetch latest meeting minutes
         env:
           DISCOURSE_URL: ${{ secrets.DISCOURSE_URL }}

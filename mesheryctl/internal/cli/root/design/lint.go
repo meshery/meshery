@@ -121,7 +121,7 @@ mesheryctl design lint design.yaml --models-dir ./models
 		if err != nil {
 			return utils.ErrFileRead(err)
 		}
-		if err := ensureDesignContent(content); err != nil {
+		if err := ensureSingleDesignContent(content); err != nil {
 			return err
 		}
 		pf, err := core.NewPatternFile(content)
@@ -246,7 +246,7 @@ func lintDesign(pf *designv1beta3.PatternFile, registry *lintRegistry) lintRepor
 // server's own Filler stage, and returns the references it cannot resolve.
 func resolveReferences(pf *designv1beta3.PatternFile) error {
 	var resolveErr error
-	stages.Filler(true)(&stages.Data{Pattern: pf}, nil, func(_ *stages.Data, err error) {
+	stages.Filler()(&stages.Data{Pattern: pf}, nil, func(_ *stages.Data, err error) {
 		resolveErr = err
 	})
 	return resolveErr

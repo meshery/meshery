@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/briandowns/spinner"
 	"github.com/eiannone/keyboard"
 	"github.com/fatih/color"
@@ -36,7 +37,6 @@ import (
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v2"
 
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 )
@@ -232,9 +232,6 @@ var (
 	// MesheryDeployment is the name of a Kubernetes manifest file required to setup Meshery
 	// check https://github.com/meshery/meshery/tree/master/install/deployment_yamls/k8s
 	MesheryDeployment = "meshery-deployment.yaml"
-	// MesheryService is the name of a Kubernetes manifest file required to setup Meshery
-	// check https://github.com/meshery/meshery/tree/master/install/deployment_yamls/k8s
-	MesheryService = "meshery-service.yaml"
 	// MesheryOperator is the file for default Meshery operator
 	// check https://github.com/meshery/meshery-operator/blob/master/config/manifests/default.yaml
 	MesheryOperator = "default.yaml"
@@ -244,9 +241,6 @@ var (
 	// MesheryOperatorMeshsync is the file for the Meshery Meshsync Operator
 	// check https://github.com/meshery/meshery-operator/blob/master/config/samples/meshery_v1alpha1_meshsync.yaml
 	MesheryOperatorMeshsync = "meshery_v1alpha1_meshsync.yaml"
-	// ServiceAccount is the name of a Kubernetes manifest file required to setup Meshery
-	// check https://github.com/meshery/meshery/tree/master/install/deployment_yamls/k8s
-	ServiceAccount = "service-account.yaml"
 	// To upload with param name
 	ParamName = "k8sfile"
 	// kubeconfig file name
@@ -505,6 +499,13 @@ func UploadFileWithParams(uri string, params map[string]string, paramName, path 
 	fileContents, err := io.ReadAll(file)
 	if err != nil {
 		return nil, err
+	}
+	// Discovery and registration both send the kubeconfig as "k8sfile".
+	if paramName == ParamName {
+		fileContents, err = withoutNativeEKS(fileContents)
+		if err != nil {
+			return nil, err
+		}
 	}
 	fi, err := file.Stat()
 	if err != nil {
@@ -1342,229 +1343,6 @@ func ContainsStringPrefix(arr []string, str string) bool {
 	return false
 }
 
-// TransformYAML takes in:
-//
-//	yamlByt - YAML Byte slice that needs to be modified
-//	transform - function that will be executed on that value, the returned value will replace the current value
-//	keys - takes in a series of keys which are supposed to be nested, numbers can also be passed to access an array
-func TransformYAML(yamlByt []byte, transform func(interface{}) (interface{}, error), keys ...string) ([]byte, error) {
-	var data map[string]interface{}
-
-	err := yaml.Unmarshal(yamlByt, &data)
-	if err != nil {
-		return nil, err
-	}
-
-	data = RecursiveCastMapStringInterfaceToMapStringInterface(data)
-
-	val, ok := MapGet(data, keys...)
-	if !ok {
-		return nil, fmt.Errorf("invalid path")
-	}
-
-	transformed, err := transform(val)
-	if err != nil {
-		return nil, err
-	}
-
-	MapSet(data, transformed, keys...)
-
-	return yaml.Marshal(data)
-}
-
-// MapGet takes in the map keys - each key goes one level deeper in the map
-func MapGet(mp map[string]interface{}, key ...string) (interface{}, bool) {
-	if mp == nil {
-		return nil, false
-	}
-
-	if len(key) == 0 {
-		return mp, true
-	}
-
-	if len(key) == 1 {
-		val, ok := mp[key[0]]
-		return val, ok
-	}
-
-	val, ok := mp[key[0]]
-	if !ok {
-		return mp, false
-	}
-
-	switch v := val.(type) {
-	case map[string]interface{}:
-		return MapGet(v, key[1:]...)
-	case []interface{}:
-		// Check if we can find key in the nested structure
-		if len(key) < 2 {
-			return mp, false
-		}
-
-		// Check if the key[1] is of type uint, if it is then
-		keyNum, err := strconv.Atoi(key[1])
-		if err != nil {
-			return mp, false
-		}
-
-		if keyNum >= len(v) {
-			return mp, false
-		}
-
-		valMapM, ok := v[keyNum].(map[string]interface{})
-		if !ok {
-			return mp, false
-		}
-
-		return MapGet(valMapM, key[2:]...)
-	case []map[string]interface{}:
-		// Check if we can find key in the nested structure
-		if len(key) < 2 {
-			return mp, false
-		}
-
-		// Check if the key[1] is of type uint, if it is then
-		keyNum, err := strconv.Atoi(key[1])
-		if err != nil {
-			return mp, false
-		}
-
-		if keyNum >= len(v) {
-			return mp, false
-		}
-
-		return MapGet(v[keyNum], key[2:]...)
-	}
-
-	return mp, true
-}
-
-// MapSet takes in the map that needs to be manipulated, the value that needs to
-// be assgined to be assigned and the key - each key goes one level deeper in the map
-func MapSet(mp map[string]interface{}, value interface{}, key ...string) {
-	var _mapSet func(map[string]interface{}, interface{}, ...string) map[string]interface{}
-
-	_mapSet = func(mp map[string]interface{}, value interface{}, key ...string) map[string]interface{} {
-		if mp == nil {
-			return nil
-		}
-
-		if len(key) == 0 {
-			return mp
-		}
-
-		if len(key) == 1 {
-			mp[key[0]] = value
-			return mp
-		}
-
-		val, ok := mp[key[0]]
-		if !ok {
-			return mp
-		}
-
-		switch v := val.(type) {
-		case map[string]interface{}:
-			mp[key[0]] = _mapSet(v, value, key[1:]...)
-			return mp
-		case []interface{}:
-			// Check if we can find key in the nested structure
-			if len(key) < 2 {
-				return mp
-			}
-
-			// Check if the key[1] is of type uint, if it is then
-			keyNum, err := strconv.Atoi(key[1])
-			if err != nil {
-				return mp
-			}
-
-			if keyNum >= len(v) {
-				return mp
-			}
-
-			valMapM, ok := v[keyNum].(map[string]interface{})
-			if !ok {
-				return mp
-			}
-
-			v[keyNum] = _mapSet(valMapM, value, key[2:]...)
-
-			mp[key[0]] = v
-
-			return mp
-		case []map[string]interface{}:
-			// Check if we can find key in the nested structure
-			if len(key) < 2 {
-				return mp
-			}
-
-			// Check if the key[1] is of type uint, if it is then
-			keyNum, err := strconv.Atoi(key[1])
-			if err != nil {
-				return mp
-			}
-
-			if keyNum >= len(v) {
-				return mp
-			}
-
-			v[keyNum] = _mapSet(v[keyNum], value, key[2:]...)
-
-			mp[key[0]] = v
-
-			return mp
-		}
-
-		return mp
-	}
-
-	_mapSet(mp, value, key...)
-}
-
-// RecursiveCastMapStringInterfaceToMapStringInterface will convert a
-// map[string]interface{} recursively => map[string]interface{}
-func RecursiveCastMapStringInterfaceToMapStringInterface(in map[string]interface{}) map[string]interface{} {
-	res := ConvertMapInterfaceMapString(in)
-	out, ok := res.(map[string]interface{})
-	if !ok {
-		fmt.Println("failed to cast")
-	}
-
-	return out
-}
-
-// ConvertMapInterfaceMapString converts map[interface{}]interface{} => map[string]interface{}
-//
-// It will also convert []interface{} => []string
-func ConvertMapInterfaceMapString(v interface{}) interface{} {
-	switch x := v.(type) {
-	case map[interface{}]interface{}:
-		m := map[string]interface{}{}
-		for k, v2 := range x {
-			switch k2 := k.(type) {
-			case string:
-				m[k2] = ConvertMapInterfaceMapString(v2)
-			default:
-				m[fmt.Sprint(k)] = ConvertMapInterfaceMapString(v2)
-			}
-		}
-		v = m
-
-	case []interface{}:
-		for i, v2 := range x {
-			x[i] = ConvertMapInterfaceMapString(v2)
-		}
-
-	case map[string]interface{}:
-		for k, v2 := range x {
-			x[k] = ConvertMapInterfaceMapString(v2)
-		}
-	}
-
-	return v
-}
-
 // SetOverrideValues returns the value overrides based on current context to install/upgrade helm chart
 func SetOverrideValues(ctx *config.Context, mesheryImageVersion, callbackURL, providerURL string) map[string]interface{} {
 	// first initialize all the components' "enabled" field to false
@@ -1594,6 +1372,7 @@ func SetOverrideValues(ctx *config.Context, mesheryImageVersion, callbackURL, pr
 	}
 
 	envOverrides := make(map[string]any)
+	chartQuotesEnv := chartQuotesEnvValues(mesheryImageVersion)
 
 	setToEnvMap := func(key string, value any) {
 		// Ensure the environment variable value is a string.
@@ -1625,8 +1404,10 @@ func SetOverrideValues(ctx *config.Context, mesheryImageVersion, callbackURL, pr
 		}
 
 		// we need this because even if value is a string, but contains numeric or boolean
-		// when pass to helm error described above occurs
-		if shouldQuote(strVal) {
+		// when pass to helm error described above occurs. Charts that quote env values
+		// themselves would quote it a second time, so the pod would get "true" with the
+		// quotes, which the server does not read as true.
+		if !chartQuotesEnv && shouldQuote(strVal) {
 			envOverrides[key] = fmt.Sprintf("\"%s\"", strVal)
 		} else {
 			envOverrides[key] = strVal
@@ -1677,6 +1458,28 @@ func SetOverrideValues(ctx *config.Context, mesheryImageVersion, callbackURL, pr
 	}
 
 	return valueOverrides
+}
+
+// firstChartQuotingEnv is the first Meshery chart version whose Deployment
+// renders each env value with `| quote`. Older charts write the value as is, so a
+// value such as true or 8080 has to arrive already quoted to stay a string. The
+// "-0" prerelease is the lowest v1.0.88 version, so release candidates of
+// v1.0.88, which already carry the quoting template, count as quoting too.
+var firstChartQuotingEnv = semver.MustParse("v1.0.88-0")
+
+// chartQuotesEnvValues reports whether the Meshery chart installed for version
+// quotes env values itself. "latest" and an empty version install the newest chart.
+// A version that is not semver is treated the same way: Helm chart versions are
+// semver, so such a version cannot select an older chart.
+func chartQuotesEnvValues(version string) bool {
+	if version == "" || version == "latest" {
+		return true
+	}
+	v, err := semver.NewVersion(version)
+	if err != nil {
+		return true
+	}
+	return !v.LessThan(firstChartQuotingEnv)
 }
 
 // CheckFileExists checks if the given file exists in system or not

@@ -167,6 +167,9 @@ func importPattern(file string, patternURL string) (*models.MesheryPattern, erro
 		if err != nil {
 			return nil, utils.ErrFileRead(err)
 		}
+		if err := ensureDesignContent(content); err != nil {
+			return nil, err
+		}
 
 		return importDesignFile(patternURL, patternName, fileName, content)
 	}
@@ -271,7 +274,7 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 
 	resp, err := utils.MakeRequest(req)
 	if err != nil {
-		return nil, utils.ErrRequestResponse(err)
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -318,6 +321,9 @@ func readPatternFromFile(filePath string) (*pattern.PatternFile, error) {
 	fileContent, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, utils.ErrFileRead(err)
+	}
+	if err := ensureSingleDesignContent(fileContent); err != nil {
+		return nil, err
 	}
 
 	patternFile, err := parsePatternForDeploy(string(fileContent))

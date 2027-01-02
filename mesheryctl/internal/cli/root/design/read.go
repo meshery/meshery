@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 
@@ -39,25 +40,44 @@ func readDesignFile(path string) ([]byte, error) {
 		}
 		return nil, utils.ErrFileRead(err)
 	}
+	if err := ensureSingleDesignContent(content); err != nil {
+		return nil, err
+	}
 
 	return content, nil
 }
 
-// ensureDesignContent rejects a design file that holds no design: one that is
-// empty, has only whitespace or comments, or is a single null value. Parsing
-// such a file yields a blank design without an error, so commands that read a
-// local design would otherwise report it as valid. Malformed content is left
-// to the caller's parser, which reports the parse error itself.
+// ensureDesignContent rejects a file that holds no design: one that is empty,
+// has only whitespace or comments, or whose YAML documents are all empty or
+// null. Malformed content is left to the caller's parser, which reports the
+// parse error itself.
 func ensureDesignContent(raw []byte) error {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return ErrInvalidDesignFile(errors.New("design file is empty"))
 	}
-	var value any
-	if err := yaml.Unmarshal(raw, &value); err != nil {
-		return nil
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	for {
+		var value any
+		err := decoder.Decode(&value)
+		if errors.Is(err, io.EOF) {
+			return ErrInvalidDesignFile(errors.New("design file is empty"))
+		}
+		if err != nil || value != nil {
+			return nil
+		}
 	}
-	if value == nil {
-		return ErrInvalidDesignFile(errors.New("design file is empty"))
+}
+
+// ensureSingleDesignContent is ensureDesignContent for commands that parse the
+// file as one design. Their parsers read only the first YAML document, so an
+// empty first document yields a blank design even when a later one has content.
+func ensureSingleDesignContent(raw []byte) error {
+	if err := ensureDesignContent(raw); err != nil {
+		return err
+	}
+	var value any
+	if err := yaml.Unmarshal(raw, &value); err == nil && value == nil {
+		return ErrInvalidDesignFile(errors.New("the first YAML document in the design file is empty"))
 	}
 	return nil
 }
