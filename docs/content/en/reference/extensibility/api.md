@@ -57,14 +57,14 @@ There are two ways to get your authentication token:
 
 Using Meshery UI, you can get a copy of your authentication token by following these steps:
 
-1. Log into Meshery by selecting your identity provider of choice (typically found at `http:<meshery-server>:9081/provider`)
-2. Navigate to your user's avatar in the upper lefthand corner and select "Get Token" from the dropdown of profile section.
+1. Log into Meshery by selecting your identity provider of choice (typically found at `http://<meshery-server>:9081/provider`)
+2. Navigate to your user's avatar in the upper righthand corner and select "Get Token" from the dropdown of profile section.
 
 Using Meshery CLI, you can get a copy of your authentication token by executing this command:
 
 {{< code code="mesheryctl system login" >}}
 
-In order to use this command, you must have a web browser available on your system (this command cannot be executed on a headless system).
+With a remote provider, this command opens your web browser so that you can sign in. With the Local provider (`mesheryctl system login -p Local`), it does not need a browser. To use Meshery Cloud on a machine that has no browser, see [Log in from a machine without a browser]({{< ref "guides/mesheryctl/authenticate-with-meshery-via-cli/index.md#log-in-from-a-machine-without-a-browser" >}}).
 
 {{% alert color="dark" title="How to use the token for requests to Meshery Rest API using API clients" %}}
 Download your token from Meshery UI and copy the token value from the downloaded file, this will be used for authentication.
