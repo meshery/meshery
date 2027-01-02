@@ -1094,6 +1094,33 @@ func TestReadK8sConfigFromBody_BoundedUpload(t *testing.T) {
 		}
 	})
 
+	t.Run("removes spilled multipart temp file after reading", func(t *testing.T) {
+		payload := bytes.Repeat([]byte("a"), 2<<20)
+		req := uploadKubeconfigRequest(t, "/api/system/kubernetes", payload)
+		rec := httptest.NewRecorder()
+		got, status, err := readK8sConfigFromBody(rec, req)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, want %d", status, http.StatusOK)
+		}
+		if !bytes.Equal(*got, payload) {
+			t.Fatalf("payload mismatch: got %d bytes, want %d bytes", len(*got), len(payload))
+		}
+		if req.MultipartForm == nil || len(req.MultipartForm.File["k8sfile"]) != 1 {
+			t.Fatalf("expected parsed k8sfile header in MultipartForm")
+		}
+		f, err := req.MultipartForm.File["k8sfile"][0].Open()
+		if err == nil {
+			_ = f.Close()
+			t.Fatal("expected spilled temp file to be removed after readK8sConfigFromBody returned")
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected os.ErrNotExist after RemoveAll, got: %v", err)
+		}
+	})
+
 	t.Run("rejects non-multipart request with 400", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/system/kubernetes", strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")

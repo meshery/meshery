@@ -835,6 +835,11 @@ func readK8sConfigFromBody(w http.ResponseWriter, req *http.Request) (*[]byte, i
 		}
 		return nil, http.StatusBadRequest, ErrFormFile(err)
 	}
+	if req.MultipartForm != nil {
+		defer func() {
+			_ = req.MultipartForm.RemoveAll()
+		}()
+	}
 
 	k8sfile, _, err := req.FormFile("k8sfile")
 	if err != nil {
@@ -844,6 +849,7 @@ func readK8sConfigFromBody(w http.ResponseWriter, req *http.Request) (*[]byte, i
 		_ = k8sfile.Close()
 	}()
 
+	// Defense-in-depth: MaxBytesReader already caps the full multipart request body.
 	k8sConfigBytes, err := io.ReadAll(io.LimitReader(k8sfile, maxK8sConfigPayloadSize+1))
 	if err != nil {
 		return nil, http.StatusBadRequest, ErrReadConfig(err)
