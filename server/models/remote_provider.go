@@ -2670,6 +2670,13 @@ func (l *RemoteProvider) GetEventTypes(token string, userID core.Uuid, sysID cor
 
 }
 
+// providerEventWriteTimeout bounds one event write to the remote provider: the
+// wait for its answer and the drain of the answer's body. These calls run
+// inside request handlers and get no context from them, so a provider that
+// answers and then stalls must not be able to hold a handler open. A variable
+// so tests can shorten it.
+var providerEventWriteTimeout = 30 * time.Second
+
 func (l *RemoteProvider) UpdateEventStatus(token string, eventID core.Uuid, status string) error {
 
 	if !l.supportsFeature(PersistEvents) {
@@ -2689,11 +2696,17 @@ func (l *RemoteProvider) UpdateEventStatus(token string, eventID core.Uuid, stat
 	if err != nil {
 		return ErrMarshal(err, "update event status")
 	}
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bytes.NewBuffer(data))
+	reqCtx, cancelReq := context.WithTimeout(context.Background(), providerEventWriteTimeout)
+	defer cancelReq()
+	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodPut, remoteProviderURL.String(), bytes.NewBuffer(data))
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
 		return ErrUnreachableRemoteProvider(err)
 	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error updating event status with the remote provider"), "event status", resp.StatusCode))
@@ -2723,12 +2736,18 @@ func (l *RemoteProvider) BulkUpdateEventStatus(token string, eventIDs []*core.Uu
 		return ErrMarshal(err, "bulk update event status")
 	}
 	bf := bytes.NewBuffer(data)
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	reqCtx, cancelReq := context.WithTimeout(context.Background(), providerEventWriteTimeout)
+	defer cancelReq()
+	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodPut, remoteProviderURL.String(), bf)
 	cReq.Header.Set("Content-Type", "application/json")
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
 		return ErrUnreachableRemoteProvider(err)
 	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode))
@@ -2794,7 +2813,9 @@ func (l *RemoteProvider) DeleteEvent(token string, eventID core.Uuid) error {
 		return ErrPost(err, "event status", http.StatusInternalServerError)
 	}
 	l.Log.Debug("constructed event deletion url: ", remoteProviderURL.String())
-	cReq, err := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	reqCtx, cancelReq := context.WithTimeout(context.Background(), providerEventWriteTimeout)
+	defer cancelReq()
+	cReq, err := http.NewRequestWithContext(reqCtx, http.MethodDelete, remoteProviderURL.String(), nil)
 	if err != nil {
 		l.Log.Error(ErrPost(err, "event status", http.StatusInternalServerError))
 		return ErrPost(err, "event status", http.StatusInternalServerError)
@@ -2802,6 +2823,7 @@ func (l *RemoteProvider) DeleteEvent(token string, eventID core.Uuid) error {
 	resp, err := l.DoRequest(cReq, token)
 	if resp != nil && resp.Body != nil {
 		defer func() {
+			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
 		}()
 	}
@@ -2835,12 +2857,18 @@ func (l *RemoteProvider) BulkDeleteEvent(token string, eventIDs []*core.Uuid) er
 		return ErrMarshal(err, "bulk delete events")
 	}
 	bf := bytes.NewBuffer(data)
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), bf)
+	reqCtx, cancelReq := context.WithTimeout(context.Background(), providerEventWriteTimeout)
+	defer cancelReq()
+	cReq, _ := http.NewRequestWithContext(reqCtx, http.MethodDelete, remoteProviderURL.String(), bf)
 	cReq.Header.Set("Content-Type", "application/json")
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
 		return ErrUnreachableRemoteProvider(err)
 	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error bulk delete events with the remote provider"), "event status", resp.StatusCode))
