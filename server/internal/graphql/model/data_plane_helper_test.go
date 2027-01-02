@@ -770,3 +770,33 @@ func TestIstioCandidateDoesNotExpandLinkerd(t *testing.T) {
 		})
 	}
 }
+
+func TestRestartableLinkerdNamedIstioImageTransition(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+	always := corev1.ContainerRestartPolicyAlways
+	for _, tc := range []struct{ id, specImage, statusImage string }{
+		{"new", "istio/proxyv2:1.20", "linkerd/proxy"},
+		{"old", "linkerd/proxy", "istio/proxyv2:1.20"},
+	} {
+		seedDataPlanePod(t, db, tc.id, "cluster-1", tc.id, "linkerd-system", corev1.PodSpec{InitContainers: []corev1.Container{{Name: "linkerd-proxy", Image: tc.specImage, RestartPolicy: &always}}}, corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{Name: "linkerd-proxy", Image: tc.statusImage}}})
+	}
+	provider := &mockPersister{dbHandler: db}
+	selectors := []model.MeshType{model.MeshTypeLinkerd, model.MeshTypeIstio, model.MeshTypeAllMesh}
+	direct, err := model.GetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	batch, err := model.BatchGetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	for path, planes := range map[string][]*model.DataPlane{"direct": direct, "batch": batch["cluster-1"]} {
+		t.Run(path, func(t *testing.T) {
+			require.Len(t, planes, 3)
+			for _, plane := range planes {
+				var pods []string
+				for _, proxy := range plane.Proxies {
+					pods = append(pods, proxy.ControlPlaneMemberName)
+				}
+				assert.ElementsMatch(t, []string{"new", "old"}, pods, plane.Name)
+			}
+		})
+	}
+}
