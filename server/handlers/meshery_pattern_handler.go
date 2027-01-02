@@ -452,7 +452,7 @@ func (h *Handler) handlePatternPOST(
 	if h.SystemID != nil {
 		systemID = *h.SystemID
 	}
-	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(systemID).WithCategory("pattern").WithAction(models.Create).WithSeverity(events.Informational).WithDescription("Save design ")
+	eventBuilder := events.NewEvent().FromOwner(userID).FromSystem(systemID).WithCategory("pattern").WithAction(models.Create).ActedUpon(userID).WithSeverity(events.Informational).WithDescription("Save design ")
 
 	requestPayload := &DesignPostPayload{}
 	if err := json.NewDecoder(r.Body).Decode(&requestPayload); err != nil {
@@ -467,7 +467,7 @@ func (h *Handler) handlePatternPOST(
 	}
 
 	// Set the event builder with the pattern ID if available
-	if requestPayload.ID != nil {
+	if requestPayload.ID != nil && *requestPayload.ID != uuid.Nil {
 		eventBuilder = eventBuilder.ActedUpon(*requestPayload.ID)
 	}
 
@@ -2170,7 +2170,7 @@ func (h *Handler) formatPatternOutput(rw http.ResponseWriter, content []byte, fo
 	result := []models.MesheryPattern{}
 	names := []string{}
 	for _, content := range contentMesheryPatternSlice {
-		if content.ID != nil {
+		if content.ID != nil && *content.ID != uuid.Nil {
 			eventBuilder.ActedUpon(*content.ID)
 		}
 
@@ -2332,7 +2332,7 @@ func (h *Handler) handlePatternUpdate(
 	}
 
 	actedUpon := &userID
-	if parsedBody.PatternData.ID != nil {
+	if parsedBody.PatternData.ID != nil && *parsedBody.PatternData.ID != uuid.Nil {
 		actedUpon = parsedBody.PatternData.ID
 	}
 
