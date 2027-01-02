@@ -54,7 +54,7 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 		return nil, ErrDBConnection
 	}
 	// Sanitize the order input
-	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name", "owner"})
 	if order == "" {
 		order = defaultOrderUpdatedAtDesc
 	}
@@ -81,7 +81,14 @@ func (wp *WorkspacePersister) GetWorkspaces(orgID, search, order, page, pageSize
 
 	dynamicKeys := []string{"owner", "organization_id"}
 	query = utils.ApplyFilters(query, filter, dynamicKeys)
-	query = query.Order(order)
+	switch order {
+	case "owner desc":
+		query = query.Order("owner desc nulls last, updated_at desc, id asc")
+	case "owner asc":
+		query = query.Order("owner asc nulls last, updated_at desc, id asc")
+	default:
+		query = query.Order(order)
+	}
 
 	pageUint, err := strconv.ParseUint(page, 10, 32)
 	if err != nil {
