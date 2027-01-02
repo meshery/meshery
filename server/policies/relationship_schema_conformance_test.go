@@ -6,12 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/gofrs/uuid"
 	"github.com/meshery/schemas/models/v1beta1/component"
+	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
 	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
@@ -475,6 +478,189 @@ func TestIngressToServiceEdgeUsesNetworkingV1BackendShape(t *testing.T) {
 	}
 }
 
+// azureBatchVersions are the model version directories of azure-batch that ship
+// the edge. Upstream normalised the Azure seeded directories to the release they
+// were generated from, so v2.13.0 no longer exists as a model version.
+var azureBatchVersions = []string{"v2.14.0"}
+
+// TestAzureBatchStorageReferenceTargetsKubernetesName pins the BatchAccount ->
+// StorageAccount edge (meshery/meshery#21403). BatchAccount's
+// autoStorage.storageAccountReference.name is the Kubernetes name of the
+// resource, so the StorageAccount side (mutatorRef, the value read) must be
+// configuration.metadata.name. The StorageAccount schema defines no spec.name
+// (only spec.azureName, the Azure resource name, a different identifier).
+//
+// The edge is found by selector: exactly one allow selector per azure-batch
+// version directory whose from is azure-batch/BatchAccount and whose to is
+// azure-storage/StorageAccount, in an edge / non-binding / reference
+// definition. Its roles are pinned in order because patchMutatorsAction pairs
+// mutatorRefs[i] with mutatedRefs[i].
+func TestAzureBatchStorageReferenceTargetsKubernetesName(t *testing.T) {
+	root := repoRoot(t)
+
+	wantTarget := []string{"configuration", "spec", "autoStorage", "storageAccountReference", "name"}
+	wantSource := []string{"configuration", "metadata", "name"}
+
+	isItem := func(item relationship.SelectorItem, model, kind string) bool {
+		return item.Kind != nil && *item.Kind == kind && item.Model != nil && item.Model.Name == model
+	}
+
+	for _, version := range azureBatchVersions {
+		modelDir := filepath.Join(root, "models", "azure-batch", version, "v1.0.0")
+		files, err := filepath.Glob(filepath.Join(modelDir, "relationships", "*.json"))
+		if err != nil {
+			t.Fatalf("globbing relationships in %s: %v", modelDir, err)
+		}
+
+		matches := 0
+		for _, file := range files {
+			definition, err := loadRelationshipDefinition(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if definition.Selectors == nil {
+				continue
+			}
+
+			for _, selector := range *definition.Selectors {
+				if len(selector.Allow.From) != 1 || len(selector.Allow.To) != 1 {
+					continue
+				}
+				from, to := selector.Allow.From[0], selector.Allow.To[0]
+				if !isItem(from, "azure-batch", "BatchAccount") || !isItem(to, "azure-storage", "StorageAccount") {
+					continue
+				}
+				matches++
+				label := fmt.Sprintf("%s (%s)", version, filepath.Base(file))
+
+				if definition.Model.Model.Version != version {
+					t.Errorf("%s: declared model version %q does not match its directory %q", label, definition.Model.Model.Version, version)
+				}
+				if definition.Kind != relationship.Edge || string(definition.RelationshipType) != "non-binding" || string(definition.SubType) != "reference" {
+					t.Errorf("%s: relationship is %v/%v/%v, want edge/non-binding/reference", label, definition.Kind, definition.RelationshipType, definition.SubType)
+				}
+
+				sources := mutatorPaths(to)
+				names := 0
+				for i, target := range mutatedPaths(from) {
+					if slices.Equal(target, wantTarget) {
+						names++
+						if i >= len(sources) || !slices.Equal(sources[i], wantSource) {
+							t.Errorf("%s: expected StorageAccount %v at index %d, got sources %v", label, wantSource, i, sources)
+						}
+					}
+				}
+				if names != 1 {
+					t.Errorf("%s: found %d BatchAccount reference name targets, want exactly 1", label, names)
+				}
+				assertPathsInOrder(t, label, "BatchAccount mutatorRef", mutatorPaths(from), nil)
+				assertPathsInOrder(t, label, "StorageAccount mutatedRef", mutatedPaths(to), nil)
+			}
+		}
+
+		if matches != 1 {
+			t.Errorf("%s: found %d azure-batch BatchAccount -> azure-storage StorageAccount selectors, want exactly 1", version, matches)
+		}
+	}
+}
+
+// TestAzureBatchStorageReferenceSchemaConformance decides the BatchAccount ->
+// StorageAccount edge against the component schemas the model ships
+// (meshery/meshery#21403). The shared conformance test above holds only the
+// kubernetes-family models to their schemas, so the Azure edge is decided here,
+// against the schemas that share its own model version directory.
+//
+// Two things are pinned. First the premise: the StorageAccount schema defines
+// spec.azureName (the Azure resource name) and no spec.name, so metadata.name is
+// the only identifier the edge can read as the Kubernetes name. Second the
+// consequence: every configuration-rooted mutation path the edge declares
+// resolves in the schema of the component it names.
+func TestAzureBatchStorageReferenceSchemaConformance(t *testing.T) {
+	root := repoRoot(t)
+	loader := newComponentSchemaLoader(root)
+
+	batchDir, err := loader.newestVersionDir("azure-batch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batchDir == "" {
+		t.Fatal("azure-batch ships no version directories")
+	}
+	storageDir, err := loader.newestVersionDir("azure-storage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storageDir == "" {
+		t.Fatal("azure-storage ships no version directories")
+	}
+
+	batchSchema, ok, err := loader.schema(batchDir, "BatchAccount")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Fatalf("azure-batch ships no BatchAccount component schema in %s", batchDir)
+	}
+	storageSchema, ok, err := loader.schema(storageDir, "StorageAccount")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Fatalf("azure-storage ships no StorageAccount component schema in %s", storageDir)
+	}
+
+	storageVersion := filepath.Base(filepath.Dir(storageDir))
+	if !resolveSchemaPath(storageSchema, []string{"spec", "azureName"}) {
+		t.Errorf("StorageAccount schema in %s no longer defines spec.azureName", storageVersion)
+	}
+	if resolveSchemaPath(storageSchema, []string{"spec", "name"}) {
+		t.Errorf("StorageAccount schema in %s now defines spec.name, so the metadata.name mapping must be re-checked", storageVersion)
+	}
+
+	schemaOf := map[string]map[string]any{
+		"azure-batch":   batchSchema,
+		"azure-storage": storageSchema,
+	}
+
+	checked := 0
+	for _, version := range azureBatchVersions {
+		file := filepath.Join(root, "models", "azure-batch", version, "v1.0.0", "relationships", "edge-non-binding-reference-btstr.json")
+		definition, err := loadRelationshipDefinition(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range selectorItems(definition) {
+			if item.Model == nil {
+				continue
+			}
+			schema, known := schemaOf[item.Model.Name]
+			if !known {
+				continue
+			}
+			for _, path := range mutationPaths(item) {
+				segments, checkable := schemaCheckedSegments(path)
+				if !checkable {
+					continue
+				}
+				// The API group of an Azure reference is read from the component
+				// identity, which no component schema carries as a field: the engine
+				// copies mutator values verbatim, so this write stays unresolved until
+				// the identity exposes its own API group (meshery/meshery#26177).
+				if len(segments) == 1 && segments[0] == "group" {
+					continue
+				}
+				checked++
+				if !resolveSchemaPath(schema, segments) {
+					t.Errorf("%s: %s mutates %q, which the %s component schema does not define", version, item.Model.Name, strings.Join(path, "."), item.Model.Name)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no mutation paths were checked - the edge no longer declares any the schemas can decide")
+	}
+}
+
 // TestResolveSchemaPath covers the resolver semantics the corpus does not
 // currently exercise, so the gate cannot start rejecting valid paths.
 func TestResolveSchemaPath(t *testing.T) {
@@ -536,5 +722,94 @@ func assertPathsInOrder(t *testing.T, version, side string, got, want [][]string
 			t.Errorf("kubernetes %s: %s path %d is %q, want %q",
 				version, side, i, strings.Join(got[i], "."), strings.Join(path, "."))
 		}
+	}
+}
+
+// TestAzureBatchStorageReferenceEvaluatesToKubernetesName runs the shipped
+// BatchAccount -> StorageAccount edge through the policy evaluator
+// (meshery/meshery#21403). It proves the evaluator takes the value from the
+// StorageAccount's configuration.metadata.name (not spec.name or
+// spec.azureName) and writes it to the BatchAccount's
+// autoStorage.storageAccountReference.name. It does not load the component
+// schemas; those are covered by the schema-conformance tests above.
+func TestAzureBatchStorageReferenceEvaluatesToKubernetesName(t *testing.T) {
+	root := repoRoot(t)
+
+	batchID := uuid.Must(uuid.FromString("00000000-0000-0000-0000-0000000000b1"))
+	storageID := uuid.Must(uuid.FromString("00000000-0000-0000-0000-0000000000b2"))
+	wantPath := "configuration.spec.autoStorage.storageAccountReference.name"
+	wantKindPath := "configuration.spec.autoStorage.storageAccountReference.kind"
+	// The reference also carries a group, and ASO rejects a reference that is
+	// missing it. Nothing in the stored component identity holds the API group
+	// on its own: component.version is "storage.azure.com/v1api20210401", and
+	// the engine copies values verbatim with no transform, so no mutatorRef can
+	// produce "storage.azure.com". The group write therefore stays unresolved
+	// until the engine can transform a mutator value or the generated component
+	// identity carries the API group as its own field. This test pins what does
+	// resolve today, and nothing more.
+
+	evaluate := func(t *testing.T, definition *relationship.RelationshipDefinition) []PolicyAction {
+		t.Helper()
+		batch := &component.ComponentDefinition{
+			Component:      component.Component{Kind: "BatchAccount"},
+			ModelReference: modelv1beta1.ModelReference{Name: "azure-batch"},
+			Configuration:  map[string]interface{}{},
+		}
+		batch.ID = batchID
+		storage := &component.ComponentDefinition{
+			Component:      component.Component{Kind: "StorageAccount"},
+			ModelReference: modelv1beta1.ModelReference{Name: "azure-storage"},
+			Configuration: map[string]interface{}{
+				"metadata": map[string]interface{}{"name": "mystorage"},
+				"spec":     map[string]interface{}{"azureName": "azurestorage123", "name": "wrong-name"},
+			},
+		}
+		storage.ID = storageID
+		design := makePatternFile([]*component.ComponentDefinition{batch, storage}, nil)
+
+		for _, set := range *definition.Selectors {
+			for i := range set.Allow.From {
+				if set.Allow.From[i].Kind != nil && *set.Allow.From[i].Kind == "BatchAccount" {
+					set.Allow.From[i].ID = &batchID
+				}
+			}
+			for i := range set.Allow.To {
+				if set.Allow.To[i].Kind != nil && *set.Allow.To[i].Kind == "StorageAccount" {
+					set.Allow.To[i].ID = &storageID
+				}
+			}
+		}
+		return patchMutatorsAction(definition, design)
+	}
+
+	for _, version := range azureBatchVersions {
+		file := filepath.Join(root, "models", "azure-batch", version, "v1.0.0", "relationships", "edge-non-binding-reference-btstr.json")
+
+		t.Run(version, func(t *testing.T) {
+			definition, err := loadRelationshipDefinition(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var named []PolicyAction
+			for _, action := range evaluate(t, definition) {
+				if strings.Join(action.UpdatePath, ".") == wantPath {
+					named = append(named, action)
+				}
+			}
+			if len(named) != 1 || named[0].UpdateValue != "mystorage" || named[0].ID != batchID.String() {
+				t.Fatalf("%s: want exactly one update of %s on the BatchAccount to %q, got %+v", version, wantPath, "mystorage", named)
+			}
+
+			var kinded []PolicyAction
+			for _, action := range evaluate(t, definition) {
+				if strings.Join(action.UpdatePath, ".") == wantKindPath {
+					kinded = append(kinded, action)
+				}
+			}
+			if len(kinded) != 1 || kinded[0].UpdateValue != "StorageAccount" || kinded[0].ID != batchID.String() {
+				t.Fatalf("%s: want exactly one update of %s on the BatchAccount to %q, got %+v", version, wantKindPath, "StorageAccount", kinded)
+			}
+		})
 	}
 }
