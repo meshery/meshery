@@ -72,7 +72,7 @@ This page describes MeshSync's architecture and the mechanics of individual sett
 
 ### Subscribing to events and changes
 
-MeshSync registers a Kubernetes informer per watched resource type and listens for `ADDED`, `MODIFIED`, and `DELETED` events. On a `MODIFIED` event, MeshSync suppresses no-op updates by comparing the object's `resourceVersion` before republishing. Which resource types are watched, and which event types are published for each, is controlled by the `watch-list` on the `MeshSync` custom resource (see [FAQs](#meshsync-faqs)).
+MeshSync registers a Kubernetes informer per watched resource type and listens for `ADDED`, `MODIFIED`, and `DELETED` events. On a `MODIFIED` event, MeshSync suppresses no-op updates by comparing the object's `resourceVersion` before republishing. Which resource types are watched, and whether changes to each are published, is controlled by the `watch-list` on the `MeshSync` custom resource (see [FAQs](#meshsync-faqs)).
 
 MeshSync also watches the cluster's `CustomResourceDefinition` set: when a CRD is added or removed, MeshSync updates its pipeline and re-runs discovery so that newly installed custom resources begin to be tracked.
 
@@ -209,14 +209,19 @@ spec:
 ```
 
 Alternatively, a whitelist inverts the behavior - only the listed resources
-(and event types) are watched. Only one of whitelist or blacklist may be set:
+are watched. Only one of whitelist or blacklist may be set:
 
 ```yaml
 spec:
   watch-list:
     data:
-      whitelist: '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"pods.v1.","Events":["MODIFIED"]}]'
+      whitelist: '[{"Resource":"namespaces.v1.","Events":["ADDED","MODIFIED","DELETED"]},{"Resource":"pods.v1.","Events":["ADDED","DELETED"]}]'
 ```
+
+This example reports pods as they come and go, but not changes to them. Include
+both `ADDED` and `DELETED` in every `Events` list, and add `MODIFIED` if you also
+want changes. See [Scoping discovery with the watch-list]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#scoping-discovery-with-the-watch-list" >}})
+for how MeshSync releases differ.
 
 Restart MeshSync (`kubectl -n meshery rollout restart deploy/meshery-meshsync`)
 for the new filter to take effect.
