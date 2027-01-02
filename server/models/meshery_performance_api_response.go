@@ -49,7 +49,7 @@ type PerformanceTestParameters struct {
 
 type PerformanceProfilesAPIResponse = PerformanceProfilePage
 
-// PerformanceResultsAPIResponse response retruned by performance endpoint on meshery server
+// PerformanceResultsAPIResponse response returned by performance endpoint on meshery server
 type PerformanceResultsAPIResponse struct {
 	Page       uint                `json:"page"`
 	PageSize   uint                `json:"pageSize"`

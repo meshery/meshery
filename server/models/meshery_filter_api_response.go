@@ -1,6 +1,6 @@
 package models
 
-// FiltersAPIResponse response retruned by filterfile endpoint on meshery server
+// FiltersAPIResponse response returned by filterfile endpoint on meshery server
 type FiltersAPIResponse struct {
 	Page       uint            `json:"page"`
 	PageSize   uint            `json:"pageSize"`
