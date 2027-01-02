@@ -7,7 +7,8 @@
 #
 # The path comes from the first argument, else $CLAUDE_FILE_PATH, else
 # .tool_input.file_path in hook JSON on stdin (Claude Code's PreToolUse input;
-# needs jq). Without any of them the edit is allowed.
+# read with jq, or with sed when jq is not installed). Without any of them the
+# edit is allowed.
 #
 # Exits 2 with the reason on stderr (blocks the edit) if the file is a lock file.
 # Exits 0 (allows the edit) otherwise.
@@ -23,7 +24,8 @@ if [[ -z "$FILE" && ! -t 0 ]]; then
   if command -v jq &>/dev/null; then
     FILE="$(jq -r '.tool_input.file_path // empty' 2>/dev/null || true)"
   else
-    echo "block-lockfiles.sh: jq not found; cannot read hook input, lock-file guard skipped." >&2
+    # Without jq, take the file_path string directly; only its basename matters here.
+    FILE="$(sed -nE 's/.*"file_path"[[:space:]]*:[[:space:]]*"([^"\\]*)".*/\1/p' | head -n 1 || true)"
   fi
 fi
 
