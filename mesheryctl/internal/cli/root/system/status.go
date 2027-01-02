@@ -131,14 +131,9 @@ mesheryctl system status --verbose
 		switch currPlatform {
 		case platformDocker:
 			// List the running Meshery containers using compose library
-			composeClient, err := utils.NewComposeClient()
+			outputString, err := dockerPsOutput(cmd.Context())
 			if err != nil {
-				return errors.Wrap(err, utils.SystemError("failed to create compose client"))
-			}
-
-			outputString, err := composeClient.GetPsOutput(context.Background(), utils.DockerComposeFile)
-			if err != nil {
-				return errors.Wrap(err, utils.SystemError("failed to get Meshery status"))
+				return err
 			}
 
 			if strings.Contains(outputString, "meshery") {
@@ -258,4 +253,39 @@ func resolveDisplayEndpoint(configuredEndpoint string, endpoint *meshkitutils.En
 
 func init() {
 	statusCmd.Flags().BoolVarP(&systemStatusFlags.Verbose, "verbose", "v", false, "(optional) Extra data in status table")
+}
+
+// psOutputClient is the subset of utils.ComposeClient used to list the Meshery
+// containers. Tests replace it with a fake.
+type psOutputClient interface {
+	GetPsOutput(ctx context.Context, composefile string) (string, error)
+}
+
+// newPsOutputClient creates the compose client of system status. Tests replace
+// it to avoid requiring Docker.
+var newPsOutputClient = func() (psOutputClient, error) {
+	client, err := utils.NewComposeClient()
+	if err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+// dockerPsOutput lists the Meshery containers of the Docker deployment with the
+// context of the command, so that canceling it stops the request.
+func dockerPsOutput(ctx context.Context) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	client, err := newPsOutputClient()
+	if err != nil {
+		return "", errors.Wrap(err, utils.SystemError("failed to create compose client"))
+	}
+
+	output, err := client.GetPsOutput(ctx, utils.DockerComposeFile)
+	if err != nil {
+		return "", errors.Wrap(err, utils.SystemError("failed to get Meshery status"))
+	}
+	return output, nil
 }

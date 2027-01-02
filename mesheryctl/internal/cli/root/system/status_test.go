@@ -15,6 +15,8 @@
 package system
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -160,6 +162,114 @@ func TestResolveDisplayEndpoint(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := resolveDisplayEndpoint(configured, tt.endpoint); got != tt.want {
 				t.Errorf("resolveDisplayEndpoint() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+type fakePsOutputClient struct {
+	output string
+	err    error
+	ctx    context.Context
+	file   string
+	calls  int
+}
+
+func (f *fakePsOutputClient) GetPsOutput(ctx context.Context, composefile string) (string, error) {
+	f.calls++
+	f.ctx = ctx
+	f.file = composefile
+	return f.output, f.err
+}
+
+func stubPsOutputClient(t *testing.T, client psOutputClient, err error) {
+	t.Helper()
+	original := newPsOutputClient
+	newPsOutputClient = func() (psOutputClient, error) { return client, err }
+	t.Cleanup(func() { newPsOutputClient = original })
+}
+
+type statusCtxKey struct{}
+
+// TestDockerPsOutputUsesCommandContext validates that the context of the command
+// reaches the compose client, so that canceling the command stops the request.
+func TestDockerPsOutputUsesCommandContext(t *testing.T) {
+	ctx := context.WithValue(context.Background(), statusCtxKey{}, "command")
+	client := &fakePsOutputClient{output: "meshery-meshery-1 running"}
+	stubPsOutputClient(t, client, nil)
+
+	got, err := dockerPsOutput(ctx)
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if got != client.output {
+		t.Errorf("dockerPsOutput() = %q, want %q", got, client.output)
+	}
+	if client.calls != 1 {
+		t.Fatalf("GetPsOutput called %d times, want 1", client.calls)
+	}
+	if client.ctx != ctx {
+		t.Error("GetPsOutput did not get the context of the command")
+	}
+	if client.file != utils.DockerComposeFile {
+		t.Errorf("GetPsOutput compose file = %q, want %q", client.file, utils.DockerComposeFile)
+	}
+}
+
+func TestDockerPsOutputKeepsCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	client := &fakePsOutputClient{err: context.Canceled}
+	stubPsOutputClient(t, client, nil)
+
+	_, err := dockerPsOutput(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got: %v", err)
+	}
+	if client.ctx == nil || client.ctx.Err() == nil {
+		t.Error("GetPsOutput did not get the canceled context")
+	}
+}
+
+func TestDockerPsOutputWithoutContext(t *testing.T) {
+	client := &fakePsOutputClient{}
+	stubPsOutputClient(t, client, nil)
+
+	// A command that was run without a context has a nil one.
+	var ctx context.Context
+	if _, err := dockerPsOutput(ctx); err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if client.ctx == nil {
+		t.Error("GetPsOutput got a nil context")
+	}
+}
+
+func TestDockerPsOutputErrors(t *testing.T) {
+	createErr := errors.New("cannot reach docker")
+	psErr := errors.New("ps failed")
+
+	tests := []struct {
+		name      string
+		newClient error
+		psErr     error
+		want      error
+	}{
+		{name: "client cannot be created", newClient: createErr, want: createErr},
+		{name: "listing the containers fails", psErr: psErr, want: psErr},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var client psOutputClient
+			if tt.newClient == nil {
+				client = &fakePsOutputClient{err: tt.psErr}
+			}
+			stubPsOutputClient(t, client, tt.newClient)
+
+			_, err := dockerPsOutput(context.Background())
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("expected error caused by %v, got: %v", tt.want, err)
 			}
 		})
 	}
