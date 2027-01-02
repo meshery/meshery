@@ -35,6 +35,10 @@ type Finding struct {
 	Path         []string `json:"path,omitempty"`
 	BlastRadius  int      `json:"blastRadius"`
 	Remediation  string   `json:"remediation"`
+	// TargetID is the UUID of the component the finding is about. Consumers
+	// deduplicating findings across evaluations must key on it instead of the
+	// display label in Path, which can collide for same-named components.
+	TargetID string `json:"-"`
 }
 
 // Report holds all findings produced for one Design.
@@ -183,6 +187,7 @@ func buildRBACFinding(role *component.ComponentDefinition, reason string, comps 
 		Path:         bestPath,
 		BlastRadius:  blast,
 		Remediation:  "Replace wildcard '*' verbs, resources, apiGroups, or nonResourceURLs with the minimum explicit set required.",
+		TargetID:     roleID,
 	}
 }
 
