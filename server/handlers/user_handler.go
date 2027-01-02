@@ -13,6 +13,7 @@ import (
 	pkgerrors "github.com/pkg/errors"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 )
 
 // UserHandler returns info about the logged in user
@@ -54,7 +55,7 @@ func (h *Handler) GetUserByIDHandler(w http.ResponseWriter, r *http.Request, _ *
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		handlerErr := ErrGetUser(err)
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrGetUser(err), err)
 		h.logErr(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
@@ -88,7 +89,7 @@ func (h *Handler) GetUsers(w http.ResponseWriter, req *http.Request, _ *models.P
 
 	resp, err := provider.GetUsers(token, q.Get("page"), q.Get("pagesize"), q.Get("search"), q.Get("order"), q.Get("filter"))
 	if err != nil {
-		handlerErr := ErrGetUsers(err)
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrGetUsers(err), err)
 		h.logErr(handlerErr)
 		writeMeshkitError(w, handlerErr, providerStatus(err))
 		return
