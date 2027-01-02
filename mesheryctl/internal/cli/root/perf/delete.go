@@ -59,14 +59,12 @@ mesheryctl perf delete test-3 --yes
 		if utils.IsUUID(profileName) {
 			p, err := fetchPerformanceProfile(baseURL, profileName)
 			if err != nil {
-				utils.Log.Error(err)
 				return err
 			}
 			profile = *p
 		} else {
 			profiles, err := fetchAllPerformanceProfiles(baseURL, profileName)
 			if err != nil {
-				utils.Log.Error(err)
 				return err
 			}
 
