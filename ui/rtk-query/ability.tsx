@@ -13,7 +13,7 @@ import {
   // useUpdateUserPrefMutation,
 } from './user';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 const SLOW_SESSION_BOOTSTRAP_WARNING_MS = 10000;
 const SLOW_SESSION_BOOTSTRAP_LOG_INTERVAL_MS = 15000;
@@ -60,14 +60,19 @@ export const useGetUserAbilities = (org, skip) => {
     },
   );
 
-  const abilities =
-    data?.keys?.map((key) => ({
-      action: key.id,
-      subject: _.lowerCase(key.function),
-    })) || [];
+  const hasLoadedKeys = Array.isArray(data?.keys);
+  const abilities = useMemo(
+    () =>
+      data?.keys?.map((key) => ({
+        action: key.id,
+        subject: _.lowerCase(key.function),
+      })) || [],
+    [data?.keys],
+  );
 
   return {
     ...res,
+    hasLoadedKeys,
     abilities,
   };
 };
@@ -75,9 +80,19 @@ export const useGetUserAbilities = (org, skip) => {
 export const useGetCurrentAbilities = (org) => {
   const shouldSkip = !org || !org.id;
   const res = useGetUserAbilities(org, shouldSkip);
+  const appliedOrgIdRef = useRef(null);
 
-  if (res?.abilities) {
+  if (!shouldSkip && !res.isLoading && !res.isFetching && !res.isError && res.hasLoadedKeys) {
     ability.update(res.abilities);
+    appliedOrgIdRef.current = org.id;
+  } else if (
+    appliedOrgIdRef.current !== null &&
+    (shouldSkip || org.id !== appliedOrgIdRef.current)
+  ) {
+    // Clear the previous org's permissions when switching orgs or losing the org context,
+    // while keeping them intact during refetches/transient errors for the same org.
+    ability.update([]);
+    appliedOrgIdRef.current = null;
   }
 
   return res;

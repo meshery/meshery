@@ -7,7 +7,10 @@ import { TooltipWrappedConnectionChip } from '../../../connections/ConnectionChi
 import { ResizableCell } from '../../../../utils/utils';
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
+import { getPodRestarts } from './pod-restarts';
+import { getPodSummary } from './pod-status';
 import { FormatId } from '@/components/data-formatter';
+import ConsoleActionsCell from '@/components/console/ConsoleActionsCell';
 
 export const buildPodColumns = ({
   switchView,
@@ -16,23 +19,8 @@ export const buildPodColumns = ({
   connectionMetadataState,
   workloadType,
   ping,
-}) => ({
-  name: 'Pod',
-  colViews: [
-    ['id', 'na'],
-    ['metadata.name', 'xs'],
-    ['apiVersion', 'na'],
-    ['status.attribute', 's'],
-    ['status.attribute', 's'],
-    ['status.attribute', 'm'],
-    ['metadata.namespace', 'm'],
-    ['spec.attribute', 'm'],
-    ['cluster_id', 'xs'],
-    ['metadata.creationTimestamp', 'l'],
-    ['status.attribute', 'm'],
-    ['spec.attribute', 'm'],
-  ],
-  columns: [
+}) => {
+  const columns = [
     {
       name: 'id',
       label: 'ID',
@@ -71,8 +59,48 @@ export const buildPodColumns = ({
         sortThirdClickReset: true,
         setCellProps: () => ({ style: { paddingRight: '0px', width: '0%' } }),
         setCellHeaderProps: () => ({ style: { paddingRight: '0px' } }),
+        customHeadRender: function CustomHead({ index, ...column }, sortColumn, columnMeta) {
+          return (
+            <SortableTableCell
+              index={index}
+              columnData={column}
+              columnMeta={columnMeta}
+              onSort={() => sortColumn(index)}
+            />
+          );
+        },
+      },
+    },
+    {
+      name: 'status.attribute',
+      label: 'Ready',
+      options: {
+        sort: false,
         customHeadRender: function CustomHead({ ...column }) {
           return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(value, tableMeta) {
+          return <>{getPodSummary(tableMeta.rowData[specColumnIndex], value).ready}</>;
+        },
+      },
+    },
+    {
+      // The table can keep these columns while its rows change, so the timestamp has to
+      // come from the row, not from meshSyncResources.
+      name: 'metadata.deletionTimestamp',
+      label: 'Status',
+      options: {
+        sort: false,
+        customHeadRender: function CustomHead({ ...column }) {
+          return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(deletionTimestamp, { rowData }) {
+          const { status } = getPodSummary(
+            rowData[specColumnIndex],
+            rowData[statusColumnIndex],
+            deletionTimestamp,
+          );
+          return <>{status}</>;
         },
       },
     },
@@ -124,13 +152,8 @@ export const buildPodColumns = ({
         customHeadRender: function CustomHead({ ...column }) {
           return <DefaultTableCell columnData={column} />;
         },
-        customBodyRender: function CustomBody(value) {
-          const parsedStatus = JSON.parse(value);
-          const totalRestarts = parsedStatus?.containerStatuses?.reduce(
-            (sum, container) => sum + (container.restartCount || 0),
-            0,
-          );
-          return <>{totalRestarts || 0}</>;
+        customBodyRender: function CustomBody(value, tableMeta): number {
+          return getPodRestarts(value, tableMeta.rowData[specColumnIndex]);
         },
       },
     },
@@ -216,5 +239,47 @@ export const buildPodColumns = ({
         },
       },
     },
-  ],
-});
+    {
+      name: 'console',
+      label: 'Actions',
+      options: {
+        sort: false,
+        filter: false,
+        customHeadRender: function CustomHead({ ...column }) {
+          return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(_value, tableMeta) {
+          return (
+            <ConsoleActionsCell
+              resource={meshSyncResources[tableMeta.rowIndex]}
+              k8sConfig={k8sConfig}
+            />
+          );
+        },
+      },
+    },
+  ];
+  const specColumnIndex = columns.findIndex((column) => column.name === 'spec.attribute');
+  const statusColumnIndex = columns.findIndex((column) => column.name === 'status.attribute');
+
+  return {
+    name: 'Pod',
+    colViews: [
+      ['id', 'na'],
+      ['metadata.name', 'xs'],
+      ['apiVersion', 'na'],
+      ['status.attribute', 's'],
+      ['metadata.deletionTimestamp', 's'],
+      ['status.attribute', 's'],
+      ['status.attribute', 's'],
+      ['metadata.namespace', 'm'],
+      ['status.attribute', 'm'],
+      ['spec.attribute', 'm'],
+      ['spec.attribute', 'm'],
+      ['cluster_id', 'xs'],
+      ['metadata.creationTimestamp', 'l'],
+      ['console', 'xs'],
+    ],
+    columns,
+  };
+};

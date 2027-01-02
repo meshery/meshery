@@ -21,13 +21,13 @@ import {
 } from '@/assets/icons';
 import { NoSsr } from '@sistent/sistent';
 import { iconMedium } from '../../../../css/icons.styles';
-import { useMeshModelComponents } from '../../../../utils/hooks/useMeshModelComponents';
+import { useMeshModelComponents, WILDCARD_V } from '../../../../utils/hooks/useMeshModelComponents';
 import { getWebAdress } from '../../../../utils/webApis';
 import CodeEditor from '../CodeEditor';
 import LazyComponentForm from './LazyComponentForm';
 import useDesignLifecycle from './hooks/useDesignLifecycle';
 import { useRouter } from 'next/router';
-
+import { useTheme } from '@sistent/sistent';
 import { Keys } from '@meshery/schemas/permissions';
 
 const ScrollContainer = styled('div')({
@@ -37,10 +37,14 @@ const ScrollContainer = styled('div')({
 });
 
 export default function DesignConfigurator() {
-  const [selectedCategory, setSelectedCategory] = useState(null);
-  const [selectedModel, setSelectedModel] = useState(null);
+  const [selectedCategory, setSelectedCategory] = useState('');
+  const [selectedModel, setSelectedModel] = useState('');
   const { models, meshmodelComponents, getModelFromCategory, getComponentsFromModel, categories } =
     useMeshModelComponents();
+
+  const selectedModelGroup = meshmodelComponents?.[selectedModel]?.[0];
+  const theme = useTheme();
+
   const {
     onSettingsChange,
     designSave,
@@ -67,9 +71,16 @@ export default function DesignConfigurator() {
     [design_id],
   );
 
-  function handleCategoryChange(event) {
-    setSelectedCategory(event.target.value);
-    getModelFromCategory(event.target.value);
+  function handleCategoryChange(event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) {
+    const nextCategory = event.target.value;
+    if (nextCategory === selectedCategory) {
+      return;
+    }
+    setSelectedCategory(nextCategory);
+    setSelectedModel('');
+    if (nextCategory) {
+      getModelFromCategory(nextCategory);
+    }
   }
 
   function handleModelChange(event) {
@@ -90,10 +101,11 @@ export default function DesignConfigurator() {
         <Toolbar>
           <div style={{ flexGrow: 1 }}>
             {/* Category Selector */}
-            <FormControl>
+            <FormControl sx={{ mr: 2 }}>
               <TextField
                 select={true}
                 SelectProps={{
+                  renderValue: (selected) => removeHyphenAndCapitalise(selected),
                   MenuProps: {
                     anchorOrigin: {
                       vertical: 'bottom',
@@ -101,23 +113,16 @@ export default function DesignConfigurator() {
                     },
                     getContentAnchorEl: null,
                   },
-                  renderValue: (selected) => {
-                    if (!selected || selected.length === 0) {
-                      return <em>Select Category</em>;
-                    }
-
-                    return selected;
-                  },
-                  displayEmpty: true,
                 }}
                 InputProps={{ disableUnderline: true }}
-                labelId="category-selector"
                 id="category-selector"
                 data-testid="category-selector"
+                label="Select Category"
                 value={selectedCategory}
                 onChange={handleCategoryChange}
                 fullWidth
                 variant="standard"
+                sx={{ minWidth: 160 }}
               >
                 {categories.map((cat) => (
                   <MenuItem data-testid={cat.name} key={cat.name} value={cat.name}>
@@ -131,7 +136,6 @@ export default function DesignConfigurator() {
             {selectedCategory && (
               <FormControl>
                 <TextField
-                  placeholder="select Model"
                   select={true}
                   SelectProps={{
                     MenuProps: {
@@ -141,23 +145,17 @@ export default function DesignConfigurator() {
                       },
                       getContentAnchorEl: null,
                     },
-                    renderValue: (selected) => {
-                      if (!selected || selected.length === 0) {
-                        return <em>Select Model</em>;
-                      }
-
-                      return removeHyphenAndCapitalise(selected);
-                    },
-                    displayEmpty: true,
+                    renderValue: (selected) => removeHyphenAndCapitalise(selected),
                   }}
                   InputProps={{ disableUnderline: true }}
-                  labelId="model-selector"
                   id="model-selector"
                   data-testid="model-selector"
+                  label="Select Model"
                   value={selectedModel}
                   onChange={handleModelChange}
                   fullWidth
                   variant="standard"
+                  sx={{ minWidth: 160 }}
                 >
                   {models?.[selectedCategory] ? (
                     models[selectedCategory].map(function renderModels(model, idx) {
@@ -195,7 +193,7 @@ export default function DesignConfigurator() {
                 onClick={designSave}
                 permissionKey={Keys.CatalogManagementCreateNewDesign}
               >
-                <SaveAsIcon style={iconMedium} />
+                <SaveAsIcon style={{ ...iconMedium, fill: theme.palette.icon.default }} />
               </IconButton>
             </div>
           </CustomTooltip>
@@ -240,13 +238,15 @@ export default function DesignConfigurator() {
             }}
           >
             <ScrollContainer>
-              {meshmodelComponents[selectedModel]?.[0]?.components?.map(
+              {selectedModelGroup?.components?.map(
                 function ShowRjsfComponentsLazily(trimmedComponent, idx) {
                   const hasInvalidSchema = !!trimmedComponent.metadata?.hasInvalidSchema;
                   return (
                     <LazyComponentForm
                       key={`${trimmedComponent.component.kind}-${idx}`}
                       component={trimmedComponent}
+                      versions={selectedModelGroup.versionsFor(trimmedComponent)}
+                      wildcard={selectedModelGroup.version === WILDCARD_V}
                       onSettingsChange={onSettingsChange(trimmedComponent, formReference)}
                       reference={formReference}
                       disabled={hasInvalidSchema}
@@ -282,7 +282,7 @@ export default function DesignConfigurator() {
             >
               {Object.values(designJson.services).map(
                 function renderAvatarFromServices(service, idx) {
-                  const metadata = service.traits?.['meshmodel-metadata'];
+                  const metadata = service?.traits?.['meshmodel-metadata'];
                   if (metadata) {
                     const { primaryColor, svgWhite } = metadata;
                     return (

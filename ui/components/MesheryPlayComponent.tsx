@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Button,
   Divider,
@@ -8,7 +8,6 @@ import {
   Grid2,
   Typography,
   styled,
-  useTheme,
   gray,
   charcoal,
   NoSsr,
@@ -38,14 +37,11 @@ const PlayRoot = styled('div')(({ theme }) => ({
   marginBottom: theme.spacing(2),
 }));
 
-export const PaneSection = styled('div')(() => {
-  const theme = useTheme();
-  return {
-    backgroundColor: theme.palette.mode === 'dark' ? gray[20] : charcoal[90],
-    padding: theme.spacing(2.5),
-    borderRadius: 4,
-  };
-});
+export const PaneSection = styled('div')(({ theme }) => ({
+  backgroundColor: theme.palette.mode === 'dark' ? gray[20] : charcoal[90],
+  padding: theme.spacing(2.5),
+  borderRadius: 4,
+}));
 
 const AlreadyConfigured = styled('div')({
   textAlign: 'center',
@@ -71,7 +67,10 @@ const MesheryPlayComponent = () => {
     return {};
   });
 
-  const handleRouteChange = () => {
+  const prevAdaptersLengthRef = useRef<number | undefined>(undefined);
+
+  // Only `?adapter=` query navigations are supported (not hash-only deep links).
+  const handleRouteChange = useCallback(() => {
     const queryParam = router?.query?.adapter;
     if (queryParam) {
       const selectedAdapter = meshAdapters.find(
@@ -79,11 +78,14 @@ const MesheryPlayComponent = () => {
       );
       if (selectedAdapter) {
         setAdapterState(selectedAdapter);
+        return;
       }
-    } else if (meshAdapters.length > 0) {
+    }
+
+    if (meshAdapters && meshAdapters.length > 0) {
       setAdapterState(meshAdapters[0]);
     }
-  };
+  }, [router?.query?.adapter, meshAdapters]);
 
   useEffect(() => {
     router.events.on('routeChangeComplete', handleRouteChange);
@@ -91,13 +93,18 @@ const MesheryPlayComponent = () => {
     return () => {
       router.events.off('routeChangeComplete', handleRouteChange);
     };
-  }, [router.events]);
+  }, [router.events, handleRouteChange]);
 
   useEffect(() => {
-    if (meshAdapters?.length > 0) {
+    const currentLength = meshAdapters?.length;
+    if (prevAdaptersLengthRef.current === currentLength) {
+      return;
+    }
+    prevAdaptersLengthRef.current = currentLength;
+    if (currentLength > 0) {
       handleRouteChange();
     }
-  }, [meshAdapters?.length]);
+  }, [meshAdapters?.length, handleRouteChange]);
 
   const handleConfigure = () => {
     router.push('/settings?settingsCategory=Adapters');
@@ -116,34 +123,31 @@ const MesheryPlayComponent = () => {
   const handleAdapterChange = () => {
     return (event) => {
       if (event.target.value !== '') {
-        const selectedAdapter = meshAdapters.filter(
+        const selectedAdapter = meshAdapters.find(
           ({ adapterLocation }) => adapterLocation === event.target.value,
         );
-        if (selectedAdapter && selectedAdapter.size === 1) {
-          setAdapterState(selectedAdapter[0]);
-          dispatch(setAdapter({ selectedAdapter: selectedAdapter[0].name }));
+        if (selectedAdapter) {
+          setAdapterState(selectedAdapter);
+          dispatch(setAdapter({ selectedAdapter: selectedAdapter.name }));
         }
       }
     };
   };
 
   const renderIndividualAdapter = () => {
+    const queryParam = router?.query?.adapter;
+    if (!queryParam) return '';
     let adapCount = 0;
-    let adapter;
-    meshAdapters.forEach((adap) => {
-      if (adap.adapterLocation === adapter) {
-        adapter = adap;
-        meshAdapters.forEach((ad) => {
-          if (ad.name == adap.name) adapCount += 1;
-        });
-      }
-    });
-    if (adapter) {
-      const imageIcon = pickImage(adapter);
+    const targetAdapter = meshAdapters.find((adap) => adap.adapterLocation === queryParam);
+    if (targetAdapter) {
+      meshAdapters.forEach((ad) => {
+        if (ad.name === targetAdapter.name) adapCount += 1;
+      });
+      const imageIcon = pickImage(targetAdapter);
       return (
         <>
           <MesheryAdapterPlayComponent
-            adapter={adapter}
+            adapter={targetAdapter}
             adapCount={adapCount}
             adapter_icon={imageIcon}
           />
@@ -181,7 +185,7 @@ const MesheryPlayComponent = () => {
     );
   }
 
-  if (adapter && adapter !== '') {
+  if (router?.query?.adapter) {
     const indContent = renderIndividualAdapter();
     if (indContent !== '') {
       return indContent;
@@ -226,7 +230,7 @@ const MesheryPlayComponent = () => {
                 >
                   {meshAdapters.map((ada) => (
                     <MenuItem
-                      key={`${ada.adapterLocation}_${new Date().getTime()}`}
+                      key={ada.adapterLocation}
                       value={ada.adapterLocation}
                       sx={{
                         display: 'flex',

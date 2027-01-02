@@ -89,14 +89,17 @@ vi.mock('@sistent/sistent', () => ({
   ArrowUpwardIcon: () => <svg data-testid="arrow-up" />,
   CustomTooltip: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
   ErrorBoundary: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  // Forwards aria-label to the DOM button, as the real IconButton does.
   IconButton: ({
     children,
     onClick,
+    'aria-label': ariaLabel,
   }: {
     children?: React.ReactNode;
     onClick?: React.MouseEventHandler;
+    'aria-label'?: string;
   }) => (
-    <button data-testid="icon-button" type="button" onClick={onClick}>
+    <button data-testid="icon-button" type="button" onClick={onClick} aria-label={ariaLabel}>
       {children}
     </button>
   ),
@@ -107,13 +110,16 @@ vi.mock('@sistent/sistent', () => ({
     children,
     value,
     onChange,
+    inputProps,
   }: {
     children?: React.ReactNode;
     value?: string;
     onChange?: (event: { target: { value: string } }) => void;
+    inputProps?: { 'aria-label'?: string };
   }) => (
     <select
       data-testid="group-select"
+      aria-label={inputProps?.['aria-label']}
       value={value}
       onChange={(e) => onChange?.({ target: { value: e.target.value } } as never)}
     >
@@ -174,9 +180,21 @@ describe('HoneycombComponent', () => {
     expect(screen.getByTestId('arrow-up')).toBeInTheDocument();
   });
 
+  it('names the sort button after its current direction', async () => {
+    render(<HoneycombComponent kinds={[{ kind: 'Pod', count: 5 }]} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Sort by count' }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sort by count, currently ascending' }),
+    );
+    expect(
+      screen.getByRole('button', { name: 'Sort by count, currently descending' }),
+    ).toBeInTheDocument();
+  });
+
   it('renders the group-by select with the documented options', () => {
     render(<HoneycombComponent kinds={[{ kind: 'Pod', count: 1 }]} />);
     expect(screen.getByTestId('group-select')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Group by' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'All Resources' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Workload' })).toBeInTheDocument();
   });

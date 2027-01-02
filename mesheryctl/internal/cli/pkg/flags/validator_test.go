@@ -1,11 +1,14 @@
 package mesheryctlflags
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/go-playground/validator/v10"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -66,6 +69,9 @@ func TestValidateSemver(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if got := IsSemver(tt.version); got != !tt.wantErr {
+				t.Errorf("IsSemver(%q) = %v, want %v", tt.version, got, !tt.wantErr)
+			}
 			type testStruct struct {
 				Version string `validate:"semver"`
 			}
@@ -112,6 +118,82 @@ func TestValidateBoolean(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 			}
+		})
+	}
+}
+
+func TestValidateNotBlank(t *testing.T) {
+	flagValidator := GetFlagValidator()
+
+	tests := []struct {
+		name    string
+		value   string
+		wantErr bool
+	}{
+		{
+			name:    "given a regular value when notblank then returns no error",
+			value:   "my-name",
+			wantErr: false,
+		},
+		{
+			name:    "given a value with inner spaces when notblank then returns no error",
+			value:   "my name",
+			wantErr: false,
+		},
+		{
+			name:    "given a value with surrounding spaces when notblank then returns no error",
+			value:   "  my-name  ",
+			wantErr: false,
+		},
+		{
+			name:    "given an empty value when required,notblank then returns error",
+			value:   "",
+			wantErr: true,
+		},
+		{
+			name:    "given a spaces-only value when required,notblank then returns error",
+			value:   "   ",
+			wantErr: true,
+		},
+		{
+			name:    "given a tabs and newlines only value when required,notblank then returns error",
+			value:   "\t\n ",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			type testStruct struct {
+				Name string `json:"name" validate:"required,notblank"`
+			}
+			err := flagValidator.Validate(testStruct{Name: tt.value})
+			if tt.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestValidateNotBlankNonString(t *testing.T) {
+	flagValidator := GetFlagValidator()
+
+	tests := []struct {
+		name  string
+		value interface{}
+	}{
+		{name: "integer", value: 42},
+		{name: "boolean", value: true},
+		{name: "slice", value: []string{"name"}},
+		{name: "map", value: map[string]string{"name": "value"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := flagValidator.Validator.Var(tt.value, "notblank")
+			assert.Error(t, err)
 		})
 	}
 }
@@ -322,13 +404,14 @@ func TestReadValidationErrorMessages_Direct(t *testing.T) {
 	})
 
 	t.Run("given relpath validation error then formats relpath error", func(t *testing.T) {
+		absPath := filepath.Join(os.TempDir(), "not-a-real-path")
 		verrs := getValidationErrors(t, struct {
 			Path string `json:"path" validate:"relpath"`
-		}{Path: "/not-a-real-path"})
+		}{Path: absPath})
 
 		err := fv.ReadValidationErrorMessages(verrs)
 		assert.Error(t, err)
-		assert.Equal(t, "Invalid value for --path '/not-a-real-path': path must be a relative path", err.Error())
+		assert.Equal(t, fmt.Sprintf("Invalid value for --path '%s': path must be a relative path", absPath), err.Error())
 	})
 
 	t.Run("given abspath validation error then formats abspath error", func(t *testing.T) {
@@ -574,4 +657,67 @@ func TestValidateAbsolutePath(t *testing.T) {
 			assert.NoError(t, err)
 		})
 	}
+}
+
+func TestInitValidatorsPreservesCommandContext(t *testing.T) {
+	t.Run("preserves existing cancellable context", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cmd := &cobra.Command{Use: "test"}
+		cmd.SetContext(ctx)
+
+		InitValidators(cmd)
+
+		if _, ok := cmd.Context().Value(FlagValidatorKey).(*FlagValidator); !ok {
+			t.Fatal("expected FlagValidatorKey to be attached to command context")
+		}
+		cancel()
+		select {
+		case <-cmd.Context().Done():
+		default:
+			t.Fatal("expected cancelling parent context to cancel command context")
+		}
+	})
+
+	t.Run("returns without panicking when command is nil", func(t *testing.T) {
+		assert.NotPanics(t, func() {
+			InitValidators(nil)
+		})
+	})
+
+	t.Run("falls back to background context when command context is nil", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "test"}
+
+		InitValidators(cmd)
+
+		if cmd.Context() == nil {
+			t.Fatal("expected non-nil command context")
+		}
+		if _, ok := cmd.Context().Value(FlagValidatorKey).(*FlagValidator); !ok {
+			t.Fatal("expected FlagValidatorKey to be attached to command context")
+		}
+	})
+}
+
+func TestValidateCmdFlagsMissingCommandContext(t *testing.T) {
+	var flags struct{}
+
+	t.Run("returns an error when command is nil", func(t *testing.T) {
+		var cmd *cobra.Command
+		var err error
+		assert.NotPanics(t, func() {
+			err = ValidateCmdFlags(cmd, &flags)
+		})
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), string(FlagValidatorKey))
+	})
+
+	t.Run("returns an error when command context is nil", func(t *testing.T) {
+		cmd := &cobra.Command{Use: "test"}
+		var err error
+		assert.NotPanics(t, func() {
+			err = ValidateCmdFlags(cmd, &flags)
+		})
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), string(FlagValidatorKey))
+	})
 }

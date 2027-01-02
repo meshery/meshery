@@ -1,6 +1,5 @@
 import React from 'react';
 import { CustomColumnVisibilityControl, SearchBar, UniversalFilter } from '@sistent/sistent';
-import { Publish as PublishIcon } from '@/assets/icons';
 import ViewSwitch from '../../general/ViewSwitch';
 import { Keys } from '@meshery/schemas/permissions';
 import TooltipButton from '@/utils/TooltipButton';
@@ -9,6 +8,7 @@ import {
   ViewSwitchButton,
   CreateButton,
   AddIconStyled,
+  ImportIconStyled,
   SearchWrapper,
   BtnText,
 } from './MesheryPatterns.styled';
@@ -48,8 +48,8 @@ function MesheryPatternsToolbar({
           {!selectedPattern.show && (patterns.length >= 0 || viewType === 'table') && (
             <div>
               {disableCreateImportDesignButton ? null : (
-                <div style={{ display: 'flex', order: '1' }}>
-                  <div style={{ display: 'flex', marginRight: '2rem' }}>
+                <div style={{ display: 'flex', order: '1', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex' }}>
                     <TooltipButton
                       title="Create Design"
                       data-testid="meshery-patterns-create-design-btn"
@@ -66,7 +66,7 @@ function MesheryPatternsToolbar({
                       <BtnText> Create Design </BtnText>
                     </TooltipButton>
                   </div>
-                  <div style={{ display: 'flex', marginRight: '2rem', marginLeft: '-0.6rem' }}>
+                  <div style={{ display: 'flex' }}>
                     <TooltipButton
                       title="Import Design"
                       data-testid="meshery-patterns-import-design-btn"
@@ -79,9 +79,7 @@ function MesheryPatternsToolbar({
                       style={{ display: 'flex' }}
                       permissionKey={Keys.CatalogManagementImportDesign}
                     >
-                      <AddIconStyled>
-                        <PublishIcon />
-                      </AddIconStyled>
+                      <ImportIconStyled />
                       <BtnText> Import Design </BtnText>
                     </TooltipButton>
                   </div>

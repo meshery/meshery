@@ -21,8 +21,12 @@ import {
 } from '@/rtk-query/user';
 import { useUpdateViewVisibilityMutation } from '@/rtk-query/view';
 import { useNotification } from '@/utils/hooks/useNotification';
-import { getShareableResourceRoute } from './SpacesSwitcher/hooks';
-import { JsonParse } from '@/utils/utils';
+import { useGuardedDesignSave } from '@/utils/hooks/useGuardedDesignSave';
+import {
+  getShareableResourceRoute,
+  handleUpdatePatternVisibility,
+  handleUpdateViewVisibility,
+} from './SpacesSwitcher/hooks';
 import { MESHERY_CLOUD_PROD } from '@/constants/endpoints';
 import { RESOURCE_TYPE } from '@/utils/Enum';
 
@@ -33,6 +37,13 @@ type Resource = {
   catalogData?: unknown;
   patternFile?: string;
 };
+
+/**
+ * Sistent's `ShareModal` declares the error as a string, but reads the message
+ * it shows from `error.error`.
+ */
+const toShareModalResult = (message?: string) =>
+  ({ error: message ? { error: message } : undefined }) as unknown as { error: string };
 
 type ShareWorkspaceModalInternalProps = {
   selectedResource: Resource | Resource[];
@@ -56,17 +67,21 @@ export const ShareWorkspaceModal_: FC<ShareWorkspaceModalInternalProps> = ({
   );
 
   const { data: accessActorsInfoOfResource, isSuccess: accessActorsFetched } =
-    useGetAccessActorsInfoOfResourceQuery({
-      resourceId: firstSelectedResource?.id,
-      resourceType: resourceType,
-      actorType: 'users',
-    });
+    useGetAccessActorsInfoOfResourceQuery(
+      {
+        resourceId: firstSelectedResource?.id,
+        resourceType: resourceType,
+        actorType: 'users',
+      },
+      { skip: !firstSelectedResource?.id },
+    );
 
   const { notify } = useNotification();
   const { data: currentUser } = useGetLoggedInUserQuery();
   const [updatePatterns] = useUpdatePatternFileMutation();
   const [handleResourceShare] = useCreateAndRevokeResourceAccessRecordMutation();
   const [updateView] = useUpdateViewVisibilityMutation();
+  const { guardedSave } = useGuardedDesignSave(firstSelectedResource);
 
   const fetchAccessActors = () => {
     if (accessActorsFetched && isOwnerDataFetched) {
@@ -81,41 +96,29 @@ export const ShareWorkspaceModal_: FC<ShareWorkspaceModalInternalProps> = ({
     firstSelectedResource?.name,
   );
 
-  const handleUpdatePatternVisibility = async (value: string) => {
-    const res = await updatePatterns({
-      body: {
-        id: firstSelectedResource?.id,
-        name: firstSelectedResource?.name,
-        catalogData: firstSelectedResource?.catalogData,
-        designFile: JsonParse(firstSelectedResource?.patternFile),
-        visibility: value,
-      },
-    });
-    return {
-      error: res?.error?.error,
-    };
-  };
-
-  const handleUpdateViewVisibilityCall = async (value: string) => {
-    const res = await updateView({
-      id: firstSelectedResource?.id,
-      body: {
-        visibility: value,
-      },
-    });
-    return {
-      error: res.error?.error,
-    };
-  };
-
-  const handleUpdateVisibility = (updatedVisibility: string) => {
+  const handleUpdateVisibility = async (value: string) => {
+    if (!firstSelectedResource) {
+      return toShareModalResult('No resource selected');
+    }
     if (dataName === RESOURCE_TYPE.DESIGN) {
-      return handleUpdatePatternVisibility(updatedVisibility);
+      const { error } = await guardedSave((expectedUpdatedAt) =>
+        handleUpdatePatternVisibility({
+          value,
+          updatePatterns,
+          selectedResource: { ...firstSelectedResource, updatedAt: expectedUpdatedAt },
+        }),
+      );
+      return toShareModalResult(error);
     }
     if (dataName === RESOURCE_TYPE.VIEW) {
-      return handleUpdateViewVisibilityCall(updatedVisibility);
+      const { error } = await handleUpdateViewVisibility({
+        value,
+        updateView,
+        selectedResource: firstSelectedResource,
+      });
+      return toShareModalResult(error);
     }
-    return Promise.resolve({ error: undefined });
+    return toShareModalResult();
   };
 
   return (
