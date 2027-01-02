@@ -336,14 +336,15 @@ func referenceKey(path []string) (string, bool) {
 }
 
 // repointedReferences returns the keys of the references in which at least one
-// mutated field holds a value the mutator didn't write. Fields that are empty on
-// either side don't count, because they don't point to another resource.
+// mutated field holds a value the mutator didn't write. Fields that are empty, an
+// object or a list on either side don't count: editing a copied template, for
+// example, doesn't point it to another resource.
 func repointedReferences(mutatorRefs, mutatedRefs [][]string, mutatorComp, mutatedComp *component.ComponentDefinition, design *pattern.PatternFile) map[string]bool {
 	repointed := make(map[string]bool)
 	for i, mutatorRef := range mutatorRefs {
 		mutatorPaths := resolveComponentPaths(mutatorRef, mutatorComp, design)
 		hasValue := slices.ContainsFunc(mutatorPaths, func(path []string) bool {
-			return !isBlankValue(configurationForComponentAtPath(path, mutatorComp, design))
+			return isReferenceValue(configurationForComponentAtPath(path, mutatorComp, design))
 		})
 		if !hasValue {
 			continue
@@ -354,7 +355,7 @@ func repointedReferences(mutatorRefs, mutatedRefs [][]string, mutatorComp, mutat
 				continue
 			}
 			value := configurationForComponentAtPath(mutatedPath, mutatedComp, design)
-			if !isBlankValue(value) && !matchesAnyMutatorValue(value, mutatorPaths, mutatorComp, design) {
+			if isReferenceValue(value) && !matchesAnyMutatorValue(value, mutatorPaths, mutatorComp, design) {
 				repointed[key] = true
 			}
 		}
@@ -362,8 +363,13 @@ func repointedReferences(mutatorRefs, mutatedRefs [][]string, mutatorComp, mutat
 	return repointed
 }
 
-func isBlankValue(value interface{}) bool {
-	return value == nil || value == ""
+// isReferenceValue reports whether value can identify a resource, such as a name or kind.
+func isReferenceValue(value interface{}) bool {
+	switch value.(type) {
+	case nil, map[string]interface{}, []interface{}:
+		return false
+	}
+	return value != ""
 }
 
 // resolveComponentPaths resolves wildcards ("_") in a path against a component's effective data.

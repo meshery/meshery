@@ -211,6 +211,35 @@ func TestDeletedEdgeClearsOnlyItsOwnFields(t *testing.T) {
 			},
 			want: []string{"configuration.secretRef.name"},
 		},
+		{
+			// A Pod copied into a ReplicaSet template, whose image was changed later.
+			name: "edited template",
+			source: map[string]interface{}{
+				"metadata": map[string]interface{}{"labels": map[string]interface{}{"app": "web"}},
+				"spec":     map[string]interface{}{"containers": []interface{}{map[string]interface{}{"image": "nginx:1"}}},
+			},
+			target: map[string]interface{}{"spec": map[string]interface{}{"template": map[string]interface{}{
+				"metadata": map[string]interface{}{"labels": map[string]interface{}{"app": "web"}},
+				"spec":     map[string]interface{}{"containers": []interface{}{map[string]interface{}{"image": "nginx:2"}}},
+			}}},
+			mutatorRef: relationship.MutatorRef{{"configuration", "metadata"}, {"configuration", "spec"}},
+			mutatedRef: relationship.MutatedRef{
+				{"configuration", "spec", "template", "metadata"}, {"configuration", "spec", "template", "spec"},
+			},
+			want: []string{"configuration.spec.template.metadata"},
+		},
+		{
+			name:   "changed list next to a name",
+			source: map[string]interface{}{"name": "a", "keys": []interface{}{"x"}},
+			target: map[string]interface{}{"secretRef": map[string]interface{}{
+				"name": "a", "keys": []interface{}{"y"},
+			}},
+			mutatorRef: relationship.MutatorRef{{"configuration", "name"}, {"configuration", "keys"}},
+			mutatedRef: relationship.MutatedRef{
+				{"configuration", "secretRef", "name"}, {"configuration", "secretRef", "keys"},
+			},
+			want: []string{"configuration.secretRef.name"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
