@@ -332,7 +332,7 @@ func TestValidateIstioVetWatch(t *testing.T) {
 		{name: "vetters succeed", body: vetEvents},
 		{
 			name:     "vetter reports an error",
-			body:     vetEvents + `data: {"event_type":2,"summary":"Vetter: serviceportprefix reported error","details":"failed to list services"}` + "\n\n",
+			body:     vetEvents + `data: {"operation_id":"my-op","event_type":2,"summary":"Vetter: serviceportprefix reported error","details":"failed to list services"}` + "\n\n",
 			wantCode: ErrWaitValidateResponseCode,
 		},
 	}

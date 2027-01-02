@@ -265,6 +265,14 @@ func isOperationEvent(data utils.EventData, operationID string) bool {
 	return operationID == "" || data.OperationID == "" || data.OperationID == operationID
 }
 
+// isVetEvent reports whether an event is a result of the istio-vet run. The
+// stream also carries core events and events of every configured adapter, many
+// without an operation ID, so once the server has returned an ID only events
+// tagged with it count. Without one, every event may be a vet result.
+func isVetEvent(data utils.EventData, operationID string) bool {
+	return operationID == "" || data.OperationID == operationID
+}
+
 // checkEventStream returns an error unless res is an open event stream, so a
 // response that can never carry a result fails right away.
 func checkEventStream(res *http.Response) error {
@@ -371,15 +379,18 @@ func waitForValidateResponse(mctlCfg *config.MesheryCtlConfig, spec, operationID
 			if !ok {
 				return "", ErrCreatingValidateResponseStream(errEventStreamClosed)
 			}
-			if !isOperationEvent(item.Data, operationID) {
-				continue
-			}
 			if spec == "istio-vet" {
+				if !isVetEvent(item.Data, operationID) {
+					continue
+				}
 				utils.Log.Infof("%s\n%s", item.Data.Summary, item.Data.Details)
 				if item.Data.EventType == int(meshes.EventType_ERROR) {
 					return "", ErrIstioVetFailed(item.Data.Summary)
 				}
 				vetDone = time.After(vetIdleTimeout)
+				continue
+			}
+			if !isOperationEvent(item.Data, operationID) {
 				continue
 			}
 			if strings.Contains(item.Data.Summary, "Smi conformance test") {

@@ -175,7 +175,7 @@ func ErrWaitValidateResponse(err error) error {
 // ErrIstioVetFailed is returned when istio-vet reports an error event.
 func ErrIstioVetFailed(summary string) error {
 	return errors.New(ErrIstioVetFailedCode, errors.Fatal,
-		[]string{"istio-vet reported an error"},
+		[]string{"Istio vet reported an error"},
 		[]string{summary},
 		[]string{"A vetter found a problem in the Istio configuration, or could not run against the cluster"},
 		[]string{"Fix the reported problem and run the validation again. Check the Istio adapter logs for details."})
