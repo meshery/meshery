@@ -137,8 +137,8 @@ func init() {
 	locationErr := utils.SetFileLocation()
 
 	cobra.OnInitialize(func() {
-		// Exec plugins must work without a meshconfig and reserve stdout for client-go.
-		if cmd, _, _ := RootCmd.Find(os.Args[1:]); cmd == eksGetTokenCmd {
+		// Exec plugins and completion must work without a meshconfig or home directory.
+		if cmd, _, err := RootCmd.Find(os.Args[1:]); err == nil && (cmd == eksGetTokenCmd || cmd == completionCmd) {
 			return
 		}
 		if locationErr != nil {

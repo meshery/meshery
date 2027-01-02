@@ -48,7 +48,7 @@ A context configures a Meshery deployment (Meshery Server, its adapters, and its
 
 ### What does a meshconfig look like?
 
-Here is an example meshconfig. Most fields are optional.
+`mesheryctl` creates `~/.meshery/config.yaml` the first time you run it, except when running `completion` or `eks get-token`, which skip configuration initialization. Here is an example meshconfig. Most fields are optional.
 
 ```yaml
 contexts:
