@@ -73,7 +73,11 @@ func (h *Handler) SavePerformanceProfileHandler(
 	}
 
 	if h != nil && h.log != nil {
-		j, _ := json.Marshal(parsedBody)
+		loggedProfile := *parsedBody
+		if sanitizedMeta, changed := models.RedactPerformanceProfileCertMetadata(parsedBody.Metadata); changed {
+			loggedProfile.Metadata = sanitizedMeta
+		}
+		j, _ := json.Marshal(&loggedProfile)
 		h.log.Info("performance profile is ", string(j))
 	}
 
@@ -102,6 +106,16 @@ func (h *Handler) SavePerformanceProfileHandler(
 		return
 	}
 
+	resp, err = models.SanitizePerformanceProfileCertData(resp)
+	if err != nil {
+		sanitizeErr := ErrFailToSave(err, "performance profile")
+		if h != nil && h.log != nil {
+			h.log.Error(sanitizeErr)
+		}
+		writeMeshkitError(rw, sanitizeErr, http.StatusInternalServerError)
+		return
+	}
+
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
 		if h != nil && h.log != nil {
@@ -110,8 +124,9 @@ func (h *Handler) SavePerformanceProfileHandler(
 	}
 }
 
-// GetPerformanceProfilesHandler returns the list of all the performance profiles saved by the current user
-// TODO: make sure cert data is not passed along and used only when test are run add a flag to control this
+// GetPerformanceProfilesHandler returns the list of all the performance profiles
+// saved by the current user. Certificate file data (`metadata.ca_certificate.file`)
+// is always stripped from the response; the load test handler reads it directly.
 func (h *Handler) GetPerformanceProfilesHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -145,6 +160,16 @@ func (h *Handler) GetPerformanceProfilesHandler(
 			h.log.Error(fetchErr)
 		}
 		writeMeshkitError(rw, fetchErr, providerStatusOrInternal(err))
+		return
+	}
+
+	resp, err = models.SanitizePerformanceProfileCertData(resp)
+	if err != nil {
+		fetchErr := ErrFetchProfiles(err)
+		if h != nil && h.log != nil {
+			h.log.Error(fetchErr)
+		}
+		writeMeshkitError(rw, fetchErr, http.StatusInternalServerError)
 		return
 	}
 
@@ -206,6 +231,16 @@ func (h *Handler) DeletePerformanceProfileHandler(
 		return
 	}
 
+	resp, err = models.SanitizePerformanceProfileCertData(resp)
+	if err != nil {
+		deleteErr := ErrFailToDelete(err, "performance profile")
+		if h != nil && h.log != nil {
+			h.log.Error(deleteErr)
+		}
+		writeMeshkitError(rw, deleteErr, http.StatusInternalServerError)
+		return
+	}
+
 	rw.Header().Set("Content-Type", "application/json")
 	if _, err := fmt.Fprint(rw, string(resp)); err != nil {
 		if h != nil && h.log != nil {
@@ -214,7 +249,9 @@ func (h *Handler) DeletePerformanceProfileHandler(
 	}
 }
 
-// GetPerformanceProfileHandler fetches a performance profile with the given id from the current provider
+// GetPerformanceProfileHandler fetches a performance profile with the given id from
+// the current provider. Certificate file data (`metadata.ca_certificate.file`) is
+// always stripped from the response; the load test handler reads it directly.
 func (h *Handler) GetPerformanceProfileHandler(
 	rw http.ResponseWriter,
 	r *http.Request,
@@ -258,6 +295,16 @@ func (h *Handler) GetPerformanceProfileHandler(
 			h.log.Error(fetchErr)
 		}
 		writeMeshkitError(rw, fetchErr, providerStatusOrInternal(err))
+		return
+	}
+
+	resp, err = models.SanitizePerformanceProfileCertData(resp)
+	if err != nil {
+		fetchErr := ErrFetchProfile(err)
+		if h != nil && h.log != nil {
+			h.log.Error(fetchErr)
+		}
+		writeMeshkitError(rw, fetchErr, http.StatusInternalServerError)
 		return
 	}
 
