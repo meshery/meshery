@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -636,8 +637,10 @@ func TestDefaultShellCommandFallsBack(t *testing.T) {
 			if err != nil {
 				t.Fatalf("running default shell command: %v, output %q", err, out)
 			}
-			if got := strings.TrimSpace(string(out)); got != tc.want {
-				t.Errorf("output = %q, want %q", got, tc.want)
+			// The announced ID must be the process that the shell ends up running as.
+			want := fmt.Sprintf("\x1b_meshery-shell=%d\x1b\\%s", cmd.Process.Pid, tc.want)
+			if got := strings.TrimSpace(string(out)); got != want {
+				t.Errorf("output = %q, want %q", got, want)
 			}
 		})
 	}
