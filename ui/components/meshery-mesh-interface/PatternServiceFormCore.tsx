@@ -10,6 +10,8 @@ import {
 import React, { useEffect, useState } from 'react';
 import { scrollToTop } from '../../utils/utils';
 import { generateUUID } from '../performance/helper';
+import { useNotification } from '../../utils/hooks/useNotification';
+import { EVENT_TYPES } from '../../lib/event-types';
 
 function getPayloadSchema(workloadSchema) {
   return {
@@ -55,6 +57,7 @@ function PatternServiceFormCore_({
   );
   const [update, forceUpdate] = useState(0);
   const [rjsfReferenceKey] = useState(generateUUID());
+  const { notify } = useNotification();
 
   useEffect(() => {
     if (schemaSet.type !== 'addon') {
@@ -78,7 +81,8 @@ function PatternServiceFormCore_({
         ),
       );
     } catch (e) {
-      console.log('error while submitting form-data', e);
+      console.error('error while submitting form-data', e);
+      notify({ message: 'Failed to submit the form', event_type: EVENT_TYPES.ERROR });
     }
   };
 

@@ -1,9 +1,14 @@
 import React from 'react';
 import { act, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const useStateCBMock = vi.fn();
 const patternServiceProps = vi.hoisted(() => ({ current: null as any }));
+const { notify } = vi.hoisted(() => ({ notify: vi.fn() }));
+
+vi.mock('../../utils/hooks/useNotification', () => ({
+  useNotification: () => ({ notify }),
+}));
 
 vi.mock('../../utils/hooks/useStateCB', () => ({
   default: (...args: any[]) => useStateCBMock(...args),
@@ -46,6 +51,7 @@ vi.mock('../performance/helper', () => ({
 
 import PatternServiceFormCore from './PatternServiceFormCore';
 import { sanitizeNumericArrayItems } from './helpers';
+import { EVENT_TYPES } from '../../lib/event-types';
 
 const workloadSchema = {
   _internal: { patternAttributeName: 'attr-name' },
@@ -73,6 +79,11 @@ describe('PatternServiceFormCore', () => {
     vi.mocked(sanitizeNumericArrayItems).mockClear();
     // useStateCB returns [state, setState, getValueRef]
     useStateCBMock.mockReturnValue([{}, vi.fn(), vi.fn(() => ({}))]);
+  });
+
+  afterEach(() => {
+    notify.mockClear();
+    vi.restoreAllMocks();
   });
 
   it('caches the rendered child for workload types', () => {
@@ -464,5 +475,35 @@ describe('PatternServiceFormCore', () => {
       patternServiceProps.current.onDelete();
     });
     expectPayload(onDelete);
+  });
+
+  it('logs and notifies when submitting throws', () => {
+    const failure = new Error('boom');
+    const onSubmit = vi.fn(() => {
+      throw failure;
+    });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const reference: any = { current: null };
+
+    render(
+      <PatternServiceFormCore
+        schemaSet={{ workload: { properties: {} }, type: 'workload' }}
+        onSubmit={onSubmit}
+        onDelete={vi.fn()}
+        namespace="ns"
+        reference={reference}
+      >
+        {() => <div />}
+      </PatternServiceFormCore>,
+    );
+
+    expect(() => reference.current.submit((settings: any) => ({ settings }))).not.toThrow();
+    expect(consoleError).toHaveBeenCalledWith('error while submitting form-data', failure);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Failed to submit the form',
+        event_type: EVENT_TYPES.ERROR,
+      }),
+    );
   });
 });
