@@ -64,7 +64,8 @@ func NewRequest(method string, url string, body io.Reader) (*http.Request, error
 
 	// Grab token from the flag --token
 	tokenPath := TokenFlag
-	if tokenPath == "" { // token was not passed with the flag
+	explicitToken := tokenPath != "" && tokenPath != "Not Set"
+	if !explicitToken { // token was not passed with the flag
 		tokenPath, err = GetCurrentAuthToken()
 		if err != nil {
 			return nil, ErrAttachAuthToken(err)
@@ -75,6 +76,13 @@ func NewRequest(method string, url string, body io.Reader) (*http.Request, error
 	// make sure if token-file exists
 	exist, err := CheckFileExists(tokenPath)
 	if err != nil || !exist {
+		if explicitToken {
+			if err == nil {
+				err = fmt.Errorf("token file %q does not exist", tokenPath)
+			} else {
+				err = fmt.Errorf("token file %q: %w", tokenPath, err)
+			}
+		}
 		return nil, ErrAttachAuthToken(err)
 	}
 
