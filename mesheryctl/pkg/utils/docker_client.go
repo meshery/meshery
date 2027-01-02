@@ -28,13 +28,17 @@ import (
 // would use: DOCKER_HOST, then DOCKER_CONTEXT, then the current context in the
 // docker config file, then the default socket.
 func NewDockerAPIClient() (client.APIClient, error) {
-	// The docker CLI reads DOCKER_TLS_VERIFY and DOCKER_CERT_PATH as the defaults
-	// of its flags, so without installing the flags a TLS DOCKER_HOST, such as the
-	// one set by `minikube docker-env`, is contacted over plain HTTP.
+	return command.NewAPIClientFromFlags(dockerClientOptions(), dockerconfig.LoadDefaultConfigFile(os.Stderr))
+}
+
+// dockerClientOptions applies the Docker CLI's TLS defaults for both the
+// preflight check and Compose. Using cliflags.NewClientOptions() alone in
+// NewComposeClient skips the DOCKER_TLS_VERIFY and DOCKER_CERT_PATH flag
+// defaults, so Compose sends plain HTTP to a TLS-enabled DOCKER_HOST.
+func dockerClientOptions() *cliflags.ClientOptions {
 	opts := cliflags.NewClientOptions()
 	flags := pflag.NewFlagSet("docker", pflag.ContinueOnError)
 	opts.InstallFlags(flags)
 	opts.SetDefaultOptions(flags)
-
-	return command.NewAPIClientFromFlags(opts, dockerconfig.LoadDefaultConfigFile(os.Stderr))
+	return opts
 }

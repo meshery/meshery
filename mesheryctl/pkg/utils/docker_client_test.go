@@ -81,22 +81,39 @@ func TestNewDockerAPIClient(t *testing.T) {
 	}
 }
 
-// The docker CLI reads the TLS variables when the process starts, so the client is
-// created in a child process that has them set from the beginning.
-func TestNewDockerAPIClientUsesTLSFromEnv(t *testing.T) {
+// The Docker CLI reads TLS settings at startup. Run both clients in a child
+// process so they pick up the test environment from the start.
+func TestDockerClientsUseTLSFromEnv(t *testing.T) {
 	if os.Getenv("TEST_DOCKER_TLS_CHILD") == "1" {
 		cli, err := NewDockerAPIClient()
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer func() { _ = cli.Close() }()
 		if _, err := cli.Ping(t.Context()); err != nil {
 			t.Fatal(err)
+		}
+
+		// system status uses a separate Compose client after the health check.
+		// It must be able to list containers on the same Docker endpoint.
+		compose, err := NewComposeClient()
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(t.TempDir(), "compose.yaml")
+		writeDockerFile(t, file, "services:\n  meshery:\n    image: meshery/meshery:stable-latest\n")
+		if _, err := compose.Ps(t.Context(), file); err != nil {
+			t.Fatalf("Docker ping succeeded but Compose Ps failed: %v", err)
 		}
 		return
 	}
 
-	daemon := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	daemon := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Api-Version", "1.44")
+		if strings.HasSuffix(r.URL.Path, "/containers/json") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, "[]")
+		}
 	}))
 	t.Cleanup(daemon.Close)
 
@@ -104,9 +121,11 @@ func TestNewDockerAPIClientUsesTLSFromEnv(t *testing.T) {
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: daemon.Certificate().Raw})
 	writeDockerFile(t, filepath.Join(dir, "ca.pem"), string(ca))
 
-	child := exec.Command(os.Args[0], "-test.run=^TestNewDockerAPIClientUsesTLSFromEnv$")
+	child := exec.Command(os.Args[0], "-test.run=^TestDockerClientsUseTLSFromEnv$")
 	child.Env = append(os.Environ(),
 		"TEST_DOCKER_TLS_CHILD=1",
+		"DOCKER_CONTEXT=",
+		"NO_PROXY=127.0.0.1,localhost",
 		"DOCKER_CONFIG="+dir,
 		"DOCKER_HOST="+strings.Replace(daemon.URL, "https://", "tcp://", 1),
 		"DOCKER_TLS_VERIFY=1",

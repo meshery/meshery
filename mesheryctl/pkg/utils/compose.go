@@ -28,7 +28,6 @@ import (
 	"github.com/compose-spec/compose-go/v2/cli"
 	"github.com/compose-spec/compose-go/v2/types"
 	dockerCmd "github.com/docker/cli/cli/command"
-	cliflags "github.com/docker/cli/cli/flags"
 	"github.com/docker/compose/v2/pkg/api"
 	"github.com/docker/compose/v2/pkg/compose"
 	"github.com/docker/docker/api/types/container"
@@ -52,9 +51,7 @@ func NewComposeClient() (*ComposeClient, error) {
 		return nil, fmt.Errorf("failed to create docker cli: %w", err)
 	}
 
-	// Initialize the Docker CLI with default options
-	clientOpts := cliflags.NewClientOptions()
-	err = dockerCli.Initialize(clientOpts)
+	err = dockerCli.Initialize(dockerClientOptions())
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize docker cli: %w", err)
 	}
