@@ -98,6 +98,7 @@ var (
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
 	ErrVerifyTokenFileACLCode         = "mesheryctl-1283"
 	ErrGenerateModelDocsCode          = "mesheryctl-1304"
+	ErrAuthTimeoutCode                = "mesheryctl-1312"
 )
 
 // RootError returns a formatted error message with a link to 'root' command usage page at
@@ -1218,5 +1219,18 @@ func ErrVerifyTokenFileACL(path string, actualMask, expectedMask uint32, err err
 		[]string{details},
 		[]string{"The token file access control list may have been modified by another process", "The token file may inherit insecure permissions from its parent directory"},
 		[]string{"Retry the operation", "Ensure the directory containing the token file is secure", "Run `mesheryctl system login` to re-authenticate"})
+	return &meshkitWrappedError{meshErr: meshErr, cause: err}
+}
+
+// ErrAuthTimeout is returned when waiting for the remote provider authentication
+// callback times out or is cancelled before a token is received.
+func ErrAuthTimeout(err error) error {
+	meshErr := errors.New(
+		ErrAuthTimeoutCode,
+		errors.Alert,
+		[]string{"Authentication timed out waiting for browser login"},
+		[]string{"Timed out or cancelled while waiting for the remote provider authentication callback."},
+		[]string{"The browser login flow was closed, abandoned, or cancelled before completion", " The remote provider failed to redirect back to localhost"},
+		[]string{"Run `mesheryctl system login` again and complete authentication in your browser"})
 	return &meshkitWrappedError{meshErr: meshErr, cause: err}
 }

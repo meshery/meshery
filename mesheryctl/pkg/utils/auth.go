@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -664,12 +665,26 @@ func initiateLocalProviderAuth(_ Provider) (string, error) {
 	return "", nil
 }
 
-// initiateRemoteProviderAuth intiates login process for the remote provider
+const (
+	remoteAuthTimeout         = 5 * time.Minute
+	authServerShutdownTimeout = 5 * time.Second
+)
+
+// newTempAuthServer constructs the temporary callback server used during remote
+// provider login; swapped in tests to observe server lifecycle without changing callers.
+var newTempAuthServer = CreateTempAuthServer
+
+// initiateRemoteProviderAuth initiates the login process for the remote provider.
 func initiateRemoteProviderAuth(provider Provider) (string, error) {
+	return initiateRemoteProviderAuthWithContext(context.Background(), provider, remoteAuthTimeout)
+}
+
+func initiateRemoteProviderAuthWithContext(ctx context.Context, provider Provider, timeout time.Duration) (string, error) {
 	tokenChan := make(chan string, 1)
+	var tokenOnce sync.Once
 
 	// Create temporary server
-	srv, port, err := CreateTempAuthServer(func(rw http.ResponseWriter, r *http.Request) {
+	srv, port, err := newTempAuthServer(func(rw http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
 		if token == "" {
 			_, _ = fmt.Fprintf(rw, "token not found")
@@ -677,11 +692,32 @@ func initiateRemoteProviderAuth(provider Provider) (string, error) {
 		}
 
 		_, _ = fmt.Fprint(rw, "you have logged in, you can close this window now")
-		tokenChan <- token
+		tokenOnce.Do(func() {
+			select {
+			case tokenChan <- token:
+			default:
+			}
+		})
 	})
 	if err != nil {
 		return "", err
 	}
+
+	shutdownServer := func() error {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), authServerShutdownTimeout)
+		defer shutdownCancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			_ = srv.Close()
+			return err
+		}
+		return nil
+	}
+	cleanedUp := false
+	defer func() {
+		if !cleanedUp {
+			_ = shutdownServer()
+		}
+	}()
 
 	// Create provider URI
 	uri, err := createProviderURI(provider, "http://localhost", port)
@@ -694,17 +730,29 @@ func initiateRemoteProviderAuth(provider Provider) (string, error) {
 		return "", err
 	}
 
-	// Pause until we get the response on the channel
-	token := <-tokenChan
+	waitCtx := ctx
+	var cancelWait context.CancelFunc
+	if timeout > 0 {
+		waitCtx, cancelWait = context.WithTimeout(ctx, timeout)
+		defer cancelWait()
+	}
 
-	// Add timeout context for server shutdown
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	// Wait for the browser callback or timeout/cancellation.
+	var token string
+	select {
+	case token = <-tokenChan:
+		if err := waitCtx.Err(); err != nil {
+			return "", ErrAuthTimeout(err)
+		}
+	case <-waitCtx.Done():
+		return "", ErrAuthTimeout(waitCtx.Err())
+	}
 
-	// Shut down the server with timeout
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := shutdownServer(); err != nil {
+		cleanedUp = true
 		return token, err
 	}
+	cleanedUp = true
 
 	return token, nil
 }
