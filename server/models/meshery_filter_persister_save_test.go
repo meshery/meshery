@@ -3,6 +3,7 @@ package models
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -37,10 +38,18 @@ func newFilterPersisterTestDB(t *testing.T) (*gorm.DB, *MesheryFilterPersister) 
 	return db, &MesheryFilterPersister{DB: &database.Handler{DB: db}}
 }
 
-// localFilterLocation is the location POST /api/filter assigns when a request
-// carries none.
+// localFilterLocation is the default for uploads without a source.
 func localFilterLocation() isql.Map {
 	return isql.Map{"host": "", "path": "", "type": "local", "branch": ""}
+}
+
+func githubFilterLocation() isql.Map {
+	return isql.Map{
+		"host":   "github.com/example/filters",
+		"path":   "dist/limit.yaml",
+		"type":   "github",
+		"branch": "main",
+	}
 }
 
 // seedPublishedFilter stores a filter as an upload followed by publishing
@@ -66,9 +75,9 @@ func seedPublishedFilter(t *testing.T, db *gorm.DB) uuid.UUID {
 }
 
 // renameRequest is the record POST /api/filter builds when the UI renames a
-// filter: the ID, the new name, empty catalog data and the default location.
+// filter: the ID, the new name, empty catalog data and no location.
 func renameRequest(id uuid.UUID, name string) *MesheryFilter {
-	return &MesheryFilter{ID: &id, Name: name, CatalogData: isql.Map{}, Location: localFilterLocation()}
+	return &MesheryFilter{ID: &id, Name: name, CatalogData: isql.Map{}}
 }
 
 func loadFilter(t *testing.T, db *gorm.DB, id uuid.UUID) MesheryFilter {
@@ -215,8 +224,8 @@ func TestSaveMesheryFilterConcurrentFirstSaveKeepsWinnerFields(t *testing.T) {
 		}
 		fired = true
 		tx.Session(&gorm.Session{NewDB: true}).Exec(
-			"INSERT INTO meshery_filters (id, name, filter_file, visibility, created_at) VALUES (?, ?, ?, ?, ?)",
-			id, "winner", filterTestFile, Published, filterTestCreatedAt)
+			"INSERT INTO meshery_filters (id, name, filter_file, visibility, created_at, location) VALUES (?, ?, ?, ?, ?, ?)",
+			id, "winner", filterTestFile, Published, filterTestCreatedAt, githubFilterLocation())
 	}); err != nil {
 		t.Fatalf("register callback: %v", err)
 	}
@@ -229,6 +238,9 @@ func TestSaveMesheryFilterConcurrentFirstSaveKeepsWinnerFields(t *testing.T) {
 	}
 
 	got := loadFilter(t, db, id)
+	if !reflect.DeepEqual(got.Location, githubFilterLocation()) {
+		t.Errorf("location = %v, want the winner's GitHub source", got.Location)
+	}
 	if got.Name != "renamed" {
 		t.Errorf("name = %q, want the losing save's name applied", got.Name)
 	}
@@ -464,5 +476,59 @@ func TestCloneMesheryFilterExisting(t *testing.T) {
 	}
 	if n := countFilters(t, db); n != 2 {
 		t.Errorf("rows = %d, want 2 (source + clone)", n)
+	}
+}
+
+// TestSaveMesheryFilterUpdateKeepsStoredLocation checks that a configuration
+// save from the UI, which omits filterData.location, keeps the filter's
+// existing GitHub source instead of resetting it to local.
+func TestSaveMesheryFilterUpdateKeepsStoredLocation(t *testing.T) {
+	db, mfp := newFilterPersisterTestDB(t)
+	id := seedPublishedFilter(t, db)
+	githubLocation := githubFilterLocation()
+	if err := db.Model(&MesheryFilter{}).Where("id = ?", id).Update("location", githubLocation).Error; err != nil {
+		t.Fatalf("store github location: %v", err)
+	}
+
+	record := &MesheryFilter{ID: &id, Name: "stored", FilterFile: []byte("ratelimit: 50"), CatalogData: isql.Map{}}
+	if _, err := mfp.SaveMesheryFilter(record); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	got := loadFilter(t, db, id)
+	if !reflect.DeepEqual(got.Location, githubLocation) {
+		t.Errorf("location = %v, want the stored GitHub source to survive the save", got.Location)
+	}
+	if !bytes.Equal(got.FilterFile, []byte("ratelimit: 50")) {
+		t.Errorf("filter_file = %q, want the new configuration", got.FilterFile)
+	}
+}
+
+// TestSaveMesheryFilterNewUploadDefaultsToLocal checks that a new filter that
+// carries no location is still stored as a local upload.
+func TestSaveMesheryFilterNewUploadDefaultsToLocal(t *testing.T) {
+	db, mfp := newFilterPersisterTestDB(t)
+	id := uuid.Must(uuid.NewV4())
+
+	if _, err := mfp.SaveMesheryFilter(&MesheryFilter{ID: &id, Name: "upload", FilterFile: filterTestFile}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	got := loadFilter(t, db, id)
+	if !reflect.DeepEqual(got.Location, localFilterLocation()) {
+		t.Errorf("location = %v, want a local upload", got.Location)
+	}
+}
+
+func TestSaveMesheryFilterEmptyLocationKeepsSource(t *testing.T) {
+	db, mfp := newFilterPersisterTestDB(t)
+	id := seedPublishedFilter(t, db)
+	for _, loc := range []isql.Map{githubFilterLocation(), {}} {
+		if _, err := mfp.SaveMesheryFilter(&MesheryFilter{ID: &id, Location: loc, Name: "renamed"}); err != nil {
+			t.Fatalf("save: %v", err)
+		}
+		if got := loadFilter(t, db, id); !reflect.DeepEqual(got.Location, githubFilterLocation()) {
+			t.Fatalf("after sending %v, location = %v, want the full GitHub source", loc, got.Location)
+		}
 	}
 }

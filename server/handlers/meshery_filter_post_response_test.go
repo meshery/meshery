@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	serverutils "github.com/meshery/meshery/server/helpers/utils"
+	isql "github.com/meshery/meshery/server/internal/sql"
 	"github.com/meshery/meshery/server/meshes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshkit/database"
@@ -82,6 +83,7 @@ func TestFilterPOSTResponseCarriesSavedFilter(t *testing.T) {
 	require.NoError(t, db.Where("id = ?", *saved[0].ID).First(&stored).Error,
 		"the returned id must be the stored row's id")
 	assert.Equal(t, "rate-limit", stored.Name)
+	assert.Equal(t, isql.Map{"type": "local", "host": "", "path": "", "branch": ""}, stored.Location)
 
 	var eventCount int64
 	require.NoError(t, db.Model(&events.Event{}).Where("description = ?", "Filter rate-limit saved").Count(&eventCount).Error)
@@ -343,4 +345,46 @@ func TestFilterPOSTResponseUndecodableProviderResponse(t *testing.T) {
 	var eventCount int64
 	require.NoError(t, db.Model(&events.Event{}).Where("description = ?", "Filter rate-limit saved").Count(&eventCount).Error)
 	assert.Equal(t, int64(1), eventCount, "fallback description must be persisted even if decoding fails")
+}
+
+func TestFilterPOSTUpdateKeepsStoredSource(t *testing.T) {
+	h, provider, db := newFilterPOSTFixture(t)
+	provider.ProviderType = models.LocalProviderType
+	id := uuid.Must(uuid.NewV4())
+	source := isql.Map{"type": "github", "host": "github.com/example/filters", "path": "dist/limit.yaml", "branch": "main"}
+	require.NoError(t, db.Create(&models.MesheryFilter{ID: &id, Name: "original", Location: source}).Error)
+	rec := postFilter(t, h, provider, models.MesheryFilterRequestBody{
+		Save:       true,
+		FilterData: &models.MesheryFilterPayload{ID: &id, Name: "renamed"},
+	})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var stored models.MesheryFilter
+	require.NoError(t, db.Where("id = ?", id).First(&stored).Error)
+	assert.Equal(t, "renamed", stored.Name)
+	assert.Equal(t, source, stored.Location)
+}
+
+func TestFilterPOSTRemoteCallerChosenIDKeepsUploadDefault(t *testing.T) {
+	h, _, db := newFilterPOSTFixture(t)
+	id := uuid.Must(uuid.NewV4())
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		var body models.MesheryFilterRequestBody
+		if assert.NoError(t, json.NewDecoder(r.Body).Decode(&body)) && assert.NotNil(t, body.FilterData) {
+			assert.Equal(t, &id, body.FilterData.ID)
+			assert.Equal(t, isql.Map{"type": "local", "host": "", "path": "", "branch": ""}, body.FilterData.Location)
+		}
+		_ = json.NewEncoder(w).Encode([]models.MesheryFilter{{ID: &id, Name: "upload"}})
+	}))
+	t.Cleanup(cloud.Close)
+	provider := &models.RemoteProvider{
+		ProviderProperties: models.ProviderProperties{ProviderType: models.RemoteProviderType,
+			Capabilities: models.Capabilities{{Feature: models.PersistMesheryFilters, Endpoint: "/api/content/filters"}}},
+		RemoteProviderURL: cloud.URL, Log: h.log, EventsPersister: &models.EventsPersister{DB: &db},
+	}
+	rec := postFilter(t, h, provider, models.MesheryFilterRequestBody{
+		Save:       true,
+		FilterData: &models.MesheryFilterPayload{ID: &id, Name: "upload", FilterFile: []byte("wasm"), Visibility: models.Private},
+	})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }
