@@ -216,9 +216,9 @@ make ui-build            # Build and export UI
 make ui                  # Run UI development server (port 3000)
 
 # CLI (mesheryctl)
-cd mesheryctl && make    # Build mesheryctl binary
-go test --short ./...    # Run unit tests
-go test -run Integration ./...  # Run integration tests
+(cd mesheryctl && make)                     # Build mesheryctl binary
+go test --short ./mesheryctl/...            # Run unit tests
+go test -run Integration ./mesheryctl/...   # Run integration tests
 
 # Docker
 make docker-build        # Build Docker container
@@ -336,6 +336,7 @@ if err != nil {
 # Fork the repository on GitHub
 # Clone your fork
 git clone https://github.com/YOUR_USERNAME/meshery.git
+cd meshery
 
 # Create a feature branch
 git checkout -b feature/my-contribution
@@ -343,10 +344,13 @@ git checkout -b feature/my-contribution
 # Make changes and test thoroughly
 make build-server
 make ui-build
-cd mesheryctl && make
+(cd mesheryctl && make)
 
 # Commit with sign-off (DCO)
 git commit -s -m "[Component] Description"
+
+# Run CI's required Go checks on your commits (gofmt, lint, short tests, DCO)
+make verify
 
 # Push and create PR
 git push origin feature/my-contribution
@@ -373,16 +377,20 @@ git push origin feature/my-contribution
 
 ```bash
 # Go linting
-make lint-server
-cd mesheryctl && make lint
+make golangci
+(cd mesheryctl && make lint)
+(cd server/tools && golangci-lint run --config=../../.github/.golangci.yml --timeout=10m)
 
 # UI linting
-cd ui && npm run lint
+(cd ui && npm run lint)
 
 # Run tests
-make test-server
-cd mesheryctl && go test --short ./...
-cd ui && npm test
+# server/ and mesheryctl/ share the root go.mod, so Go tests run from the root (as in CI).
+# server/tools has its own go.mod, so ./server/... does not reach it.
+go test --short ./server/...
+(cd server/tools && go test --short -count=1 ./...)
+go test --short ./mesheryctl/...
+(cd ui && npm test)
 ```
 
 ## Common Development Tasks
@@ -554,22 +562,24 @@ Escalate to a human operator **ONLY** when:
 ```bash
 make server              # Run Meshery Server (port 9081)
 make ui                  # Run UI dev server (port 3000)
-cd mesheryctl && make    # Build CLI
+(cd mesheryctl && make)  # Build CLI
 make docker-build        # Build container
 ```
 
 ### Test Commands
 ```bash
-make test-server                    # Server tests
-cd mesheryctl && go test ./...      # CLI tests
-cd ui && npm test                   # UI tests
+go test --short ./server/...                          # Server tests
+(cd server/tools && go test --short -count=1 ./...)   # server/tools tests (separate module)
+go test --short ./mesheryctl/...                      # CLI tests
+(cd ui && npm test)                                   # UI tests
 ```
 
 ### Lint Commands
 ```bash
-make lint-server                    # Go linting
-cd mesheryctl && make lint          # CLI linting
-cd ui && npm run lint               # UI linting
+make golangci                       # Go linting
+(cd mesheryctl && make lint)        # CLI linting
+(cd ui && npm run lint)             # UI linting
+make verify                         # All required Go checks, after committing
 ```
 
 ### Important URLs
