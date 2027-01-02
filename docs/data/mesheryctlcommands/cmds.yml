@@ -32,6 +32,12 @@ global:
       name: version
       description: Displays the version of the Meshery Client (mesheryctl) and the SHA of the release binary.
       usage: mesheryctl version
+      flags:
+        output-format:
+          name: --output-format, -o
+          description: (optional) output format, one of table, json or yaml (default table).
+          usage: mesheryctl version --output-format [table|json|yaml]
+          example: mesheryctl version --output-format json
 
     completion:
       name: completion
@@ -57,6 +63,11 @@ system:
 
         # Resets the given context
         mesheryctl system reset -c docker-edge
+    yes:
+      name: --yes, -y
+      description: (optional) assume yes for user interactive prompts.
+      usage: mesheryctl system [command] --yes
+      example: mesheryctl system delete --yes
 
   subcommands:
     start:
@@ -85,6 +96,11 @@ system:
           name: --platform, -p
           description: platform to deploy Meshery to.
           usage: mesheryctl system start -p kubernetes
+        provider:
+          name: --provider
+          description: (optional) provider to use with the Meshery server. Defaults to the provider specified in the current context.
+          usage: mesheryctl system start --provider [provider name]
+          example: mesheryctl system start --provider Meshery
 
     stop:
       name: stop
@@ -167,6 +183,11 @@ system:
           name: --skip-update
           description: (optional) skip checking for new updates available in Meshery.
           usage: mesheryctl system restart --skip-update
+        provider:
+          name: --provider
+          description: (optional) provider to use with the Meshery server.
+          usage: mesheryctl system restart --provider [provider name]
+          example: mesheryctl system restart --provider Meshery
 
     status:
       name: status
@@ -194,6 +215,11 @@ system:
           description: (optional) skip opening of MesheryUI in browser.
           usage: mesheryctl system dashboard --skip-browser
           example: mesheryctl system dashboard --skip-browser
+        port:
+          name: --port, -p
+          description: (optional) local port to forward to the Meshery server in the Pod (default 9081). If the default port is in use and --port is not set, a free port is chosen.
+          usage: mesheryctl system dashboard --port-forward --port [port]
+          example: mesheryctl system dashboard --port-forward --port 9090
 
     login:
       name: login
@@ -240,6 +266,11 @@ system:
         platform:
           name: --platform, -p
           description: Select Docker or Kubernetes checks for this run.
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in text, json or yaml (default text).
+          usage: mesheryctl system doctor --output-format [text|json|yaml]
+          example: mesheryctl system doctor --output-format json
 
     check:
       name: check
@@ -327,9 +358,9 @@ system-context:
       flags:
         adapters:
           name: --components, -a
-          description: create a new context in config.yaml file- specify the list of adapters to be added
-          usage: mesheryctl system context create [context name] --adapters [list of adapters]
-          example: mesheryctl system context create k8s-sample --adapters "meshery-linkerd:10001", "meshery-istio:10000"
+          description: create a new context in config.yaml file- add a component to the context. Repeat the flag to add more than one.
+          usage: mesheryctl system context create [context name] --components [component name]
+          example: mesheryctl system context create k8s-sample --components meshery-istio --components meshery-linkerd
         set:
           name: --set, -s
           description: create a new context in config.yaml file- set as current context
@@ -337,13 +368,18 @@ system-context:
           example: mesheryctl system context create k8s-sample --set
         url:
           name: --url, -u
-          description: create a new context in config.yaml file- set Meshery server URL. Defaults to "https://localhost:9081"
+          description: create a new context in config.yaml file- set Meshery server URL. Defaults to "http://localhost:9081"
           usage: mesheryctl system context create [context name] --url [URL]
           example: mesheryctl system context create k8s-sample --url "https://localhost:9990"
         platform:
           name: --platform, -p
           description: Platform to deploy Meshery
           usage: mesheryctl system context create context-name --platform docker
+        provider:
+          name: --provider
+          description: Provider to use with the Meshery server (run 'mesheryctl system provider list' to see options)
+          usage: mesheryctl system context create [context name] --provider [provider name]
+          example: mesheryctl system context create k8s-sample --provider Meshery
     delete:
       name: delete
       description: delete an existing context from Meshery config file
@@ -351,6 +387,12 @@ system-context:
       example: |
         mesheryctl system context delete k8s-sample
           mesheryctl system context delete docker-edge
+      flags:
+        set:
+          name: --set, -s
+          description: (optional) context to make current after deleting the current context. Ignored when the deleted context is not the current one.
+          usage: mesheryctl system context delete [context name] --set [new context name]
+          example: mesheryctl system context delete k8s-sample --set docker-edge
     switch:
       name: switch
       description: Configure mesheryctl to switch between different contexts
@@ -571,10 +613,15 @@ perf:
       example:
         mesheryctl perf --token "~/Downloads/auth.json" --output-format json
     token:
-      name: --token
+      name: --token, -t
       description: (required) Path to Meshery user's access token.
       usage: mesheryctl perf --token [path to access token]
       example: mesheryctl perf --token "~/Downloads/auth.json"
+    yes:
+      name: --yes, -y
+      description: (optional) assume yes for user interactive prompts.
+      usage: mesheryctl perf [command] --yes
+      example: mesheryctl perf delete test-3 --yes
 
   subcommands:
     apply:
@@ -671,6 +718,18 @@ perf:
           arg: apply
           description: (optional) Do not use certificate present in the profile
           usage: mesheryctl perf apply [profile-name] --url "https://google.com" --disable-cert
+        body:
+          name: --body, -b
+          arg: apply
+          description: (optional) load test body, as a string or a path to a file.
+          usage: mesheryctl perf apply [profile-name] --url [URL] --body [body or path to file]
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --content-type application/json --body body.json
+        options:
+          name: --options
+          arg: apply
+          description: (optional) additional options for the load generator, as a JSON string or a path to a JSON file.
+          usage: mesheryctl perf apply [profile-name] --url [URL] --options [JSON or path to file]
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --options options.json
     profile:
       name: profile
       description: List all the available performance profiles
@@ -697,6 +756,11 @@ perf:
           description: "(optional) View more information of the performance profile."
           usage: mesheryctl perf profile --view
           example: mesheryctl perf profile --view
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of performance profiles per page (default 25).
+          usage: mesheryctl perf profile --pagesize [number]
+          example: mesheryctl perf profile --pagesize 10
 
     result:
       name: result
@@ -721,6 +785,11 @@ perf:
           description: "(optional) View more information of the performance test results."
           usage: mesheryctl perf result --view
           example: mesheryctl perf result --view
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of performance results per page (default 25).
+          usage: mesheryctl perf result [profile-name] --pagesize [number]
+          example: mesheryctl perf result soak-test --pagesize 10
 
     delete:
       name: delete
@@ -870,6 +939,11 @@ design:
           description: (optional) format to display in [table|json|yaml] (default "table")
           usage: mesheryctl design analyze --file [path to design file] --output-format [table|json|yaml]
           example: mesheryctl design analyze -f ./my-design.yaml --output-format json
+        evaluate:
+          name: --evaluate
+          description: (optional) evaluate relationships through Meshery Server, in memory, before the analysis. The file is not changed.
+          usage: mesheryctl design analyze --file [path to design file] --evaluate
+          example: mesheryctl design analyze -f ./my-design.yaml --evaluate
     apply:
       name: apply
       description: apply design file will trigger deploy of the design file
