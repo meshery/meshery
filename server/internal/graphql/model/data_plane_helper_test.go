@@ -722,3 +722,26 @@ func TestLinkerdPartialStatusPreservesExistingBehavior(t *testing.T) {
 	assert.Empty(t, direct[0].Proxies)
 	assert.Empty(t, batch["cluster-1"][0].Proxies)
 }
+
+func TestLinkerdDoesNotIncludeIstioExtractionChanges(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+	seedDataPlanePod(t, db, "partial-istio", "cluster-1", "partial", "linkerd-system", corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "nginx"}, {Name: "istio-proxy", Image: "istio/proxyv2"}}}, corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "istio-proxy", Image: "istio/proxyv2"}}})
+	seedDataPlanePod(t, db, "image", "cluster-1", "image", "linkerd-system", corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "example/proxy-app"}, {Name: "linkerd-proxy", Image: "linkerd/proxy"}}}, corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", Image: "nginx"}, {Name: "linkerd-proxy", Image: "linkerd/proxy"}}})
+	provider := &mockPersister{dbHandler: db}
+	selectors := []model.MeshType{model.MeshTypeLinkerd, model.MeshTypeIstio, model.MeshTypeAllMesh}
+	direct, err := model.GetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	batch, err := model.BatchGetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	for path, planes := range map[string][]*model.DataPlane{"direct": direct, "batch": batch["cluster-1"]} {
+		t.Run(path, func(t *testing.T) {
+			for _, plane := range planes {
+				if plane.Name == "linkerd" {
+					require.Len(t, plane.Proxies, 1)
+					assert.Equal(t, "linkerd-proxy", plane.Proxies[0].ContainerName)
+				}
+			}
+		})
+	}
+}
