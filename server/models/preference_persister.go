@@ -8,6 +8,7 @@ import (
 
 	"github.com/meshery/meshkit/database"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SessionPreferencePersister assists with persisting session in store.
@@ -71,40 +72,49 @@ func (s *SessionPreferencePersister) writePreferences(userID string, data *Prefe
 		return ErrNilConfigData
 	}
 
-	var u UserPreference
-	err := s.DB.Model(&UserPreference{}).Where("id = ?", userID).First(&u).Error
-	if err == nil {
-		if stampUpdatedAt {
-			data.UpdatedAt = time.Now()
-		}
-		p, err := json.Marshal(data)
-		if err != nil {
-			return ErrMarshal(err, "User Config Data")
-		}
-		if err := s.DB.Model(&UserPreference{}).Where("id = ?", userID).Update("preference_bytes", p).Error; err != nil {
-			return ErrDBPut(err)
-		}
-		return nil
-	}
-
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return ErrDBRead(err)
-	}
-
-	dataB, err := json.Marshal(data)
+	insertBytes, err := json.Marshal(data)
 	if err != nil {
 		return ErrMarshal(err, "User Config Data")
 	}
 
-	var p = UserPreference{
-		PreferenceBytes: dataB,
-		ID:              userID,
-	}
+	return withSerializedWriteTransaction(s.DB, func(tx *gorm.DB) error {
+		const maxAttempts = 2
+		for attempt := 0; attempt < maxAttempts; attempt++ {
+			p := UserPreference{
+				ID:              userID,
+				PreferenceBytes: insertBytes,
+			}
+			res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&p)
+			if res.Error != nil {
+				return ErrDBCreate(res.Error)
+			}
+			if res.RowsAffected > 0 {
+				return nil
+			}
 
-	if err := s.DB.Model(&UserPreference{}).Create(&p).Error; err != nil {
-		return ErrDBCreate(err)
-	}
-	return nil
+			updateBytes := insertBytes
+			if stampUpdatedAt {
+				data.UpdatedAt = time.Now()
+				var marshalErr error
+				updateBytes, marshalErr = json.Marshal(data)
+				if marshalErr != nil {
+					return ErrMarshal(marshalErr, "User Config Data")
+				}
+			}
+
+			updateRes := tx.Model(&UserPreference{}).
+				Where("id = ?", userID).
+				Update("preference_bytes", updateBytes)
+			if updateRes.Error != nil {
+				return ErrDBPut(updateRes.Error)
+			}
+			if updateRes.RowsAffected > 0 {
+				return nil
+			}
+		}
+
+		return ErrDBPut(fmt.Errorf("user preference for user %s was deleted concurrently during update", userID))
+	})
 }
 
 // DeleteFromPersister removes the session for the user
