@@ -34,6 +34,7 @@ jobs:
        github.event.workflow_run.conclusion == 'timed_out' ||
        github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       # workflow_run does not list fork pull requests, so look the pull request up
       # by head owner and branch. Requiring its current head to be the commit that

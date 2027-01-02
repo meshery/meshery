@@ -12,13 +12,21 @@ export const sockets: {
   handlers: ConsoleSocketHandlers;
   close: ReturnType<typeof vi.fn>;
   send: ReturnType<typeof vi.fn>;
+  resize: ReturnType<typeof vi.fn>;
 }[] = [];
 vi.mock('lib/console/consoleSocket', () => ({
   ConsoleSocket: class {
     close = vi.fn();
     send = vi.fn();
+    resize = vi.fn();
     constructor(url: string, handlers: ConsoleSocketHandlers) {
-      sockets.push({ url: new URL(url), handlers, close: this.close, send: this.send });
+      sockets.push({
+        url: new URL(url),
+        handlers,
+        close: this.close,
+        send: this.send,
+        resize: this.resize,
+      });
     }
   },
 }));
@@ -32,7 +40,7 @@ const write = (bytes: Uint8Array) => {
 };
 const clear = () => terminal.clear();
 const fit = vi.fn();
-const getGeometry = () => null;
+const getGeometry = () => (ready ? { cols: terminal.cols, rows: terminal.rows } : null);
 vi.mock('../useXTerm', () => ({
   useXTerm: (options: { onInput?: (data: string) => void }) => {
     onShellInput = options.onInput;

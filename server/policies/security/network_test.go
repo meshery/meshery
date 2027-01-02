@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"testing"
 
@@ -64,9 +65,10 @@ func TestAnalyze_NetworkExposureAndPolicyTypes(t *testing.T) {
 	np2ID := "00000000-0000-4000-8000-000000000105"
 
 	cases := []struct {
-		name     string
-		comps    []*component.ComponentDefinition
-		wantPath []string
+		name         string
+		comps        []*component.ComponentDefinition
+		wantPath     []string
+		wantTargetID string
 	}{
 		{
 			name:  "internal ClusterIP without Ingress is not exposed",
@@ -203,6 +205,103 @@ func TestAnalyze_NetworkExposureAndPolicyTypes(t *testing.T) {
 			wantPath: []string{"Service/web-svc", "Deployment/web"},
 		},
 		{
+			name: "IPv4 allow-all ipBlock does not restrict ingress",
+			comps: []*component.ComponentDefinition{
+				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp(npID, "NetworkPolicy", "open-ipv4", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "open-ipv4", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+						"policyTypes": []interface{}{"Ingress"},
+						"ingress": []interface{}{map[string]interface{}{
+							"from": []interface{}{map[string]interface{}{
+								"ipBlock": map[string]interface{}{"cidr": "0.0.0.0/0"},
+							}},
+						}},
+					},
+				}, false),
+			},
+			wantPath: []string{"Service/web-svc", "Deployment/web"},
+		},
+		{
+			name: "IPv6 allow-all ipBlock does not restrict ingress",
+			comps: []*component.ComponentDefinition{
+				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp(npID, "NetworkPolicy", "open-ipv6", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "open-ipv6", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+						"policyTypes": []interface{}{"Ingress"},
+						"ingress": []interface{}{map[string]interface{}{
+							"from": []interface{}{map[string]interface{}{
+								"ipBlock": map[string]interface{}{"cidr": "::/0"},
+							}},
+						}},
+					},
+				}, false),
+			},
+			wantPath: []string{"Service/web-svc", "Deployment/web"},
+		},
+		{
+			name: "ipBlock allow-all peer alongside limited peer does not restrict ingress",
+			comps: []*component.ComponentDefinition{
+				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp(npID, "NetworkPolicy", "open-mixed", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "open-mixed", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+						"policyTypes": []interface{}{"Ingress"},
+						"ingress": []interface{}{map[string]interface{}{
+							"from": []interface{}{
+								map[string]interface{}{"ipBlock": map[string]interface{}{"cidr": "203.0.113.0/24"}},
+								map[string]interface{}{"ipBlock": map[string]interface{}{"cidr": "0.0.0.0/0"}},
+							},
+						}},
+					},
+				}, false),
+			},
+			wantPath: []string{"Service/web-svc", "Deployment/web"},
+		},
+		{
+			name: "limited ipBlock range restricts ingress",
+			comps: []*component.ComponentDefinition{
+				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp(npID, "NetworkPolicy", "limited-range", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "limited-range", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+						"policyTypes": []interface{}{"Ingress"},
+						"ingress": []interface{}{map[string]interface{}{
+							"from": []interface{}{map[string]interface{}{
+								"ipBlock": map[string]interface{}{"cidr": "203.0.113.0/24"},
+							}},
+						}},
+					},
+				}, false),
+			},
+		},
+		{
+			name: "ipBlock allow-all with except range restricts ingress",
+			comps: []*component.ComponentDefinition{
+				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
+				makeComp(npID, "NetworkPolicy", "except-range", map[string]interface{}{
+					"metadata": map[string]interface{}{"name": "except-range", "namespace": "prod"},
+					"spec": map[string]interface{}{
+						"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+						"policyTypes": []interface{}{"Ingress"},
+						"ingress": []interface{}{map[string]interface{}{
+							"from": []interface{}{map[string]interface{}{
+								"ipBlock": map[string]interface{}{
+									"cidr":   "0.0.0.0/0",
+									"except": []interface{}{"203.0.113.0/24"},
+								},
+							}},
+						}},
+					},
+				}, false),
+			},
+		},
+		{
 			name: "matchExpressions protects matching workload and flags non-matching workload",
 			comps: []*component.ComponentDefinition{
 				webWorkload(wID, "prod"), webService(sID, "prod", "LoadBalancer"),
@@ -233,7 +332,8 @@ func TestAnalyze_NetworkExposureAndPolicyTypes(t *testing.T) {
 					},
 				}, false),
 			},
-			wantPath: []string{"Service/backend-svc", "Deployment/backend"},
+			wantPath:     []string{"Service/backend-svc", "Deployment/backend"},
+			wantTargetID: "00000000-0000-4000-8000-000000000106",
 		},
 		{
 			name: "annotation-only Ingress is ignored",
@@ -253,8 +353,61 @@ func TestAnalyze_NetworkExposureAndPolicyTypes(t *testing.T) {
 				}
 				return
 			}
-			if len(got.Findings) != 1 || got.Findings[0].RuleID != RuleNetUnrestrictedIngress || got.Findings[0].Severity != SeverityHigh || !reflect.DeepEqual(got.Findings[0].Path, tc.wantPath) {
-				t.Fatalf("got %+v, want rule=%s severity=%s path=%v", got.Findings, RuleNetUnrestrictedIngress, SeverityHigh, tc.wantPath)
+			wantTargetID := tc.wantTargetID
+			if wantTargetID == "" {
+				wantTargetID = wID
+			}
+			if len(got.Findings) != 1 || got.Findings[0].RuleID != RuleNetUnrestrictedIngress || got.Findings[0].Severity != SeverityHigh || got.Findings[0].TargetID != wantTargetID || !reflect.DeepEqual(got.Findings[0].Path, tc.wantPath) {
+				t.Fatalf("got %+v, want rule=%s severity=%s target=%s path=%v", got.Findings, RuleNetUnrestrictedIngress, SeverityHigh, wantTargetID, tc.wantPath)
+			}
+		})
+	}
+}
+
+// Deploy leaves out ignored components, such as a Helm chart's disabled
+// NetworkPolicy, so they must neither protect a workload nor be reported.
+func TestAnalyze_SkipsIgnoredComponents(t *testing.T) {
+	exposed := []*component.ComponentDefinition{
+		webWorkload("00000000-0000-4000-8000-000000000101", "prod"),
+		webService("00000000-0000-4000-8000-000000000102", "prod", "LoadBalancer"),
+	}
+	policy := makeComp("00000000-0000-4000-8000-000000000103", "NetworkPolicy", "web-np", map[string]interface{}{
+		"metadata": map[string]interface{}{"name": "web-np", "namespace": "prod"},
+		"spec": map[string]interface{}{
+			"podSelector": map[string]interface{}{"matchLabels": map[string]interface{}{"app": "web"}},
+			"policyTypes": []interface{}{"Ingress"},
+			"ingress": []interface{}{map[string]interface{}{
+				"from": []interface{}{map[string]interface{}{"podSelector": map[string]interface{}{}}},
+			}},
+		},
+	}, false)
+	role := makeComp("00000000-0000-4000-8000-000000000104", "ClusterRole", "admin", map[string]interface{}{
+		"rules": []interface{}{map[string]interface{}{
+			"apiGroups": []interface{}{"*"}, "resources": []interface{}{"*"}, "verbs": []interface{}{"*"},
+		}},
+	}, false)
+
+	for _, tc := range []struct {
+		name      string
+		component *component.ComponentDefinition
+		status    component.ComponentDefinitionStatus
+		wantRules []string
+	}{
+		{"enabled policy protects the workload", policy, component.Enabled, nil},
+		{"ignored policy does not", policy, component.Ignored, []string{RuleNetUnrestrictedIngress}},
+		{"enabled wildcard role is reported", role, component.Enabled, []string{RuleNetUnrestrictedIngress, RuleRBACWildcard}},
+		{"ignored wildcard role is not", role, component.Ignored, []string{RuleNetUnrestrictedIngress}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.component.Status = &tc.status
+			report := Analyze(design.PatternFile{Components: append(slices.Clone(exposed), tc.component)})
+			var rules []string
+			for _, f := range report.Findings {
+				rules = append(rules, f.RuleID)
+			}
+			slices.Sort(rules)
+			if !slices.Equal(rules, tc.wantRules) {
+				t.Errorf("rules = %v, want %v", rules, tc.wantRules)
 			}
 		})
 	}

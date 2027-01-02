@@ -165,6 +165,13 @@ func TestTagSetsFollowLabelChanges(t *testing.T) {
 			want:       []string{"approved app: a,b"},
 		},
 		{
+			name:       "all members replace the label key",
+			before:     configs{"a": appLabel("web"), "b": appLabel("web")},
+			after:      configs{"a": labelsConfig(map[string]interface{}{"tier": "api"}), "b": labelsConfig(map[string]interface{}{"tier": "api"})},
+			wantBefore: []string{"approved app: a,b"},
+			want:       []string{"approved tier: a,b"},
+		},
+		{
 			name:       "all members moved into an existing group",
 			before:     configs{"a": appLabel("web"), "b": appLabel("web"), "c": appLabel("api"), "d": appLabel("api")},
 			after:      configs{"a": appLabel("api"), "b": appLabel("api"), "c": appLabel("api"), "d": appLabel("api")},
@@ -261,6 +268,29 @@ func TestTagSetsFollowLabelChanges(t *testing.T) {
 			assertTagSets(t, "evaluated again", again.Design, tt.want)
 		})
 	}
+}
+
+// TestDeletedTagSetDoesNotCoverSameKeyDifferentValue checks that a deleted
+// app=web TagSet does not suppress rediscovery after both members move to app=api.
+func TestDeletedTagSetDoesNotCoverSameKeyDifferentValue(t *testing.T) {
+	relDef := loadTagSetsDefinition(t)
+	first := evaluateTagSets(t, tagSetDesign(map[string]map[string]interface{}{
+		"a": appLabel("web"),
+		"b": appLabel("web"),
+	}), relDef).Design
+	assertTagSets(t, "before the edit", first, []string{"approved app: a,b"})
+
+	edited := tagSetDesign(map[string]map[string]interface{}{
+		"a": appLabel("api"),
+		"b": appLabel("api"),
+	})
+	edited.Relationships = first.Relationships
+	for _, rel := range edited.Relationships {
+		setRelStatus(rel, StatusDeleted)
+	}
+
+	second := evaluateEditedTagSets(t, edited, relDef).Design
+	assertTagSets(t, "after the value change", second, []string{"approved app: a,b"})
 }
 
 // Identification stops at maxMatchLabels groups, so an edit can push a valid

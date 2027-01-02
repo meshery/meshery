@@ -493,10 +493,11 @@ func (l *RemoteProvider) readCapabilitiesResponse(resp *http.Response, err error
 	}()
 	if err != nil || resp.StatusCode != http.StatusOK {
 		if err == nil {
-			err = ErrStatusCode(resp.StatusCode)
+			err = withRemoteResponseMetadata(ErrStatusCode(resp.StatusCode), resp)
 		}
-		l.Log.Warn(ErrFetch(err, "Capabilities", http.StatusInternalServerError))
-		return providerProperties, ErrFetch(err, "Capabilities", http.StatusInternalServerError)
+		err = httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Capabilities", resp.StatusCode), err)
+		l.Log.Warn(err)
+		return providerProperties, err
 	}
 
 	decoder := json.NewDecoder(resp.Body)
@@ -506,6 +507,21 @@ func (l *RemoteProvider) readCapabilitiesResponse(resp *http.Response, err error
 		return providerProperties, err
 	}
 	return providerProperties, nil
+}
+
+// writeCapabilitiesError answers a failed capabilities load with the remote
+// provider's status and, for a 429, its Retry-After. A failure with no provider
+// status answers 500.
+func writeCapabilitiesError(w http.ResponseWriter, err error) {
+	status := httputil.StatusForProviderError(err, http.StatusInternalServerError)
+	if status == http.StatusTooManyRequests {
+		retryAfter, ok := httputil.ProviderRetryAfterSeconds(err)
+		if !ok {
+			retryAfter = "1"
+		}
+		w.Header().Set("Retry-After", retryAfter)
+	}
+	httputil.WriteMeshkitError(w, ErrRemoteProviderCapabilities(err), status)
 }
 
 // DownloadProviderExtensionPackage will download the remote provider extensions
@@ -757,13 +773,30 @@ func (l *RemoteProvider) setProviderPropertiesAndReconcile(props ProviderPropert
 
 // GetProviderCapabilities returns all of the provider properties
 func (l *RemoteProvider) GetProviderCapabilities(w http.ResponseWriter, req *http.Request, userID string) {
-	tokenString := req.Context().Value(TokenCtxKey).(string)
+	if req == nil {
+		err := ErrGetToken(fmt.Errorf("missing request context"))
+		if l.Log != nil {
+			l.Log.Error(err)
+		}
+		httputil.WriteMeshkitError(w, err, http.StatusUnauthorized)
+		return
+	}
+	tokenString, ok := req.Context().Value(TokenCtxKey).(string)
+	tokenString = strings.TrimSpace(tokenString)
+	if !ok || tokenString == "" {
+		err := ErrGetToken(fmt.Errorf("missing or invalid authentication token in request context"))
+		if l.Log != nil {
+			l.Log.Error(err)
+		}
+		httputil.WriteMeshkitError(w, err, http.StatusUnauthorized)
+		return
+	}
 
 	providerProperties, err := l.loadCapabilities(tokenString)
 
 	if err != nil {
 		l.Log.Error(fmt.Errorf("[RemoteProvider.GetProviderCapabilities] failed to load capabilities from remote provider: %v", err))
-		httputil.WriteMeshkitError(w, ErrRemoteProviderCapabilities(err), http.StatusInternalServerError)
+		writeCapabilitiesError(w, err)
 		return
 	}
 
@@ -896,7 +929,7 @@ func (l *RemoteProvider) executePrefSync(ctx context.Context, tokenString string
 		return false
 	}
 	if resp.StatusCode != http.StatusCreated {
-		err = ErrPost(fmt.Errorf("status code: %d. ", resp.StatusCode), "user preference data", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrPost(fmt.Errorf("status code: %d. ", resp.StatusCode), "user preference data", resp.StatusCode), resp)
 		l.Log.Error(err)
 		return false
 	}
@@ -1292,7 +1325,7 @@ func (l *RemoteProvider) GetUserDetails(req *http.Request) (*User, error) {
 	}()
 	bd, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "User Data")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "User Data"), resp)
 	}
 
 	up := &UserPref{
@@ -1387,7 +1420,7 @@ func (l *RemoteProvider) GetUserByID(req *http.Request, userID string) ([]byte, 
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "User Profile", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "User Profile", resp.StatusCode), resp)
 	}
 
 	defer func() {
@@ -1396,15 +1429,16 @@ func (l *RemoteProvider) GetUserByID(req *http.Request, userID string) ([]byte, 
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("User profile retrieved from remote provider.")
 		return bdr, nil
 	}
-	err = ErrFetch(fmt.Errorf("error retrieving user with ID: %s", userID), "User Profile", resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("error retrieving user with ID: %s", userID), "User Profile", resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -1452,14 +1486,14 @@ func (l *RemoteProvider) GetUsers(token, page, pageSize, search, order, filter s
 
 	bd, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Users Data")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Users Data"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("user data retrieved from remote provider")
 		return bd, nil
 	}
-	err = ErrFetch(err, "Users Data", resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(err, "Users Data", resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -1510,13 +1544,13 @@ func (l *RemoteProvider) GetUsersKeys(token, page, pageSize, search, order, filt
 	}()
 	bd, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Users Keys")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Users Keys"), resp)
 	}
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("user keys retrieved from remote provider")
 		return bd, nil
 	}
-	err = ErrFetch(fmt.Errorf("unable to fetch keys for the org id %s", orgID), "Users Keys", resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("unable to fetch keys for the org id %s", orgID), "Users Keys", resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -1591,11 +1625,21 @@ func (l *RemoteProvider) GetProviderToken(req *http.Request) (string, error) {
 // It is assumed that every remote provider will support this feature
 func (l *RemoteProvider) Logout(w http.ResponseWriter, req *http.Request) error {
 	// construct remote provider logout url
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, "/logout"))
+	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s%s", l.RemoteProviderURL, "/logout"))
+	if err != nil {
+		err = ErrLogout(err)
+		l.Log.Error(err)
+		return err
+	}
 	l.Log.Debug("constructed url: ", remoteProviderURL.String())
 
 	// make http.Request type variable with the constructed URL
-	cReq, _ := http.NewRequest(req.Method, remoteProviderURL.String(), req.Body)
+	cReq, err := http.NewRequestWithContext(req.Context(), req.Method, remoteProviderURL.String(), req.Body)
+	if err != nil {
+		err = ErrLogout(err)
+		l.Log.Error(err)
+		return err
+	}
 	tokenString, err := l.GetToken(req)
 	if err != nil {
 		err = ErrLogout(err)
@@ -1815,7 +1859,7 @@ func (l *RemoteProvider) GetK8sContexts(token, page, pageSize, search, order str
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrFetch(err, "Kubernetes Contexts", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrFetch(err, "Kubernetes Contexts", resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -1824,8 +1868,9 @@ func (l *RemoteProvider) GetK8sContexts(token, page, pageSize, search, order str
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -1868,7 +1913,7 @@ func (l *RemoteProvider) GetK8sContexts(token, page, pageSize, search, order str
 		l.Log.Info("kubernetes contexts retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(fmt.Errorf("unable to fetch kubernetes contexts"), "Kubernetes Contexts", resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("unable to fetch kubernetes contexts"), "Kubernetes Contexts", resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -1910,12 +1955,12 @@ func (l *RemoteProvider) GetK8sContext(token, connectionID string) (K8sContext, 
 
 	connID := uuid.FromStringOrNil(connectionID)
 	if connID == uuid.Nil {
-		return K8sContext{}, fmt.Errorf("invalid connection id: %s", connectionID)
+		return K8sContext{}, httputil.WithProviderStatus(fmt.Errorf("invalid connection id: %s", connectionID), http.StatusBadRequest)
 	}
 
 	conn, status, err := l.GetConnectionByID(token, connID)
 	if err != nil {
-		return K8sContext{}, ErrFetch(err, "Kubernetes Context", status)
+		return K8sContext{}, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Kubernetes Context", status), err)
 	}
 	if conn == nil {
 		return K8sContext{}, ErrFetch(fmt.Errorf("connection not found"), "Kubernetes Context", status)
@@ -1968,21 +2013,21 @@ func (l *RemoteProvider) FetchResults(tokenVal string, page, pageSize, search, o
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Perf Results", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Perf Results", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Perf Result")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Perf Result"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Retrieved results from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(err, string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(err, string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -2027,21 +2072,21 @@ func (l *RemoteProvider) FetchAllResults(tokenString string, page, pageSize, sea
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "All Perf results", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "All Perf results", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "All Perf results")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "All Perf results"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Retrieved results from remote provider.")
 		return bdr, nil
 	}
-	err = ErrFetch(err, string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(err, string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -2082,7 +2127,7 @@ func (l *RemoteProvider) FetchSmiResults(req *http.Request, page, pageSize, sear
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "SMI Result", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "SMI Result", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -2090,13 +2135,13 @@ func (l *RemoteProvider) FetchSmiResults(req *http.Request, page, pageSize, sear
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "SMI Result")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "SMI Result"), resp)
 	}
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("results retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(err, "SMI Result", resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(err, "SMI Result", resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -2137,7 +2182,7 @@ func (l *RemoteProvider) FetchSmiResult(req *http.Request, page, pageSize, searc
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "SMI Result", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "SMI Result", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -2145,13 +2190,13 @@ func (l *RemoteProvider) FetchSmiResult(req *http.Request, page, pageSize, searc
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "SMI Result")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "SMI Result"), resp)
 	}
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Retrieved result from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(err, "SMI Result", resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(err, "SMI Result", resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -2179,7 +2224,7 @@ func (l *RemoteProvider) GetResult(tokenVal string, resultID core.Uuid) (*Mesher
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrFetch(err, "Perf Result "+resultID.String(), resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrFetch(err, "Perf Result "+resultID.String(), resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -2188,7 +2233,7 @@ func (l *RemoteProvider) GetResult(tokenVal string, resultID core.Uuid) (*Mesher
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Perf Result "+resultID.String())
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Perf Result "+resultID.String()), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -2202,7 +2247,7 @@ func (l *RemoteProvider) GetResult(tokenVal string, resultID core.Uuid) (*Mesher
 		}
 		return res, nil
 	}
-	err = ErrFetch(err, string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(err, string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -2237,7 +2282,7 @@ func (l *RemoteProvider) PublishResults(req *http.Request, result *MesheryResult
 		if resp == nil {
 			return "", ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrPost(err, "Perf Results", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrPost(err, "Perf Results", resp.StatusCode), resp)
 		l.Log.Error(err)
 		return "", err
 	}
@@ -2248,7 +2293,7 @@ func (l *RemoteProvider) PublishResults(req *http.Request, result *MesheryResult
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
 		l.Log.Error(ErrDataRead(err, "response body"))
-		return "", ErrDataRead(err, "Perf Result")
+		return "", withRemoteResponseMetadata(ErrDataRead(err, "Perf Result"), resp)
 	}
 	if resp.StatusCode == http.StatusCreated {
 		l.Log.Info("Published results to remote provider.")
@@ -2262,7 +2307,7 @@ func (l *RemoteProvider) PublishResults(req *http.Request, result *MesheryResult
 		}
 		return "", nil
 	}
-	err = ErrPost(err, string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrPost(err, string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return "", err
 }
@@ -2303,7 +2348,7 @@ func (l *RemoteProvider) PublishSmiResults(tokenVal string, result *SmiResult) (
 		if resp == nil {
 			return "", httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
-		return "", ErrPost(err, "SMI Result", resp.StatusCode)
+		return "", withRemoteResponseMetadata(ErrPost(err, "SMI Result", resp.StatusCode), resp)
 	}
 	if resp == nil {
 		return "", ErrUnreachableRemoteProvider(fmt.Errorf("remote provider returned an empty response"))
@@ -2314,7 +2359,7 @@ func (l *RemoteProvider) PublishSmiResults(tokenVal string, result *SmiResult) (
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", ErrDataRead(err, "SMI Result")
+		return "", withRemoteResponseMetadata(ErrDataRead(err, "SMI Result"), resp)
 	}
 	if resp.StatusCode == http.StatusCreated {
 		l.Log.Info("results published to remote provider")
@@ -2328,7 +2373,7 @@ func (l *RemoteProvider) PublishSmiResults(tokenVal string, result *SmiResult) (
 		}
 		return "", nil
 	}
-	return "", ErrPost(fmt.Errorf("unexpected status code %d", resp.StatusCode), string(bdr), resp.StatusCode)
+	return "", withRemoteResponseMetadata(ErrPost(fmt.Errorf("unexpected status code %d", resp.StatusCode), string(bdr), resp.StatusCode), resp)
 }
 
 // PersistEvent persists a user-initiated event to the remote provider.
@@ -2500,18 +2545,18 @@ func (l *RemoteProvider) GetEvents(token string, eventsFilter *events.EventsFilt
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Events", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Events", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Events")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Events"), resp)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		err = ErrFetch(fmt.Errorf("unable to fetch events"), fmt.Sprint(string(bdr)), resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("unable to fetch events"), fmt.Sprint(string(bdr)), resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -2574,7 +2619,7 @@ func (l *RemoteProvider) GetEventTypes(token string, userID core.Uuid, sysID cor
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return eventTypes, ErrFetch(err, "Events", statusOf(resp))
+		return eventTypes, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Events", statusOf(resp)), err)
 	}
 
 	defer func() {
@@ -2583,11 +2628,11 @@ func (l *RemoteProvider) GetEventTypes(token string, userID core.Uuid, sysID cor
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return eventTypes, ErrDataRead(err, "Events")
+		return eventTypes, withRemoteResponseMetadata(ErrDataRead(err, "Events"), resp)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		err = ErrFetch(fmt.Errorf("unable to fetch event types"), fmt.Sprint(string(bdr)), resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("unable to fetch event types"), fmt.Sprint(string(bdr)), resp.StatusCode), resp)
 		l.Log.Error(err)
 		return eventTypes, err
 	}
@@ -2645,7 +2690,7 @@ func (l *RemoteProvider) UpdateEventStatus(token string, eventID core.Uuid, stat
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error updating event status with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error updating event status with the remote provider"), "event status", resp.StatusCode)
+		return withRemoteResponseMetadata(ErrPost(fmt.Errorf("error updating event status with the remote provider"), "event status", resp.StatusCode), resp)
 	}
 
 	l.Log.Info("Event status updated successfully in remote provider.")
@@ -2680,7 +2725,7 @@ func (l *RemoteProvider) BulkUpdateEventStatus(token string, eventIDs []*core.Uu
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode)
+		return withRemoteResponseMetadata(ErrPost(fmt.Errorf("error bulk updating event status with the remote provider"), "event status", resp.StatusCode), resp)
 	}
 
 	l.Log.Info("Bulk event status updated successfully in remote provider.")
@@ -2736,17 +2781,30 @@ func (l *RemoteProvider) DeleteEvent(token string, eventID core.Uuid) error {
 	}
 
 	l.Log.Info("attempting to delete event in remote provider for event ID: ", eventID)
-	remoteProviderURL, _ := url.Parse(fmt.Sprintf("%s/api/events/%s", l.RemoteProviderURL, eventID.String()))
+	remoteProviderURL, err := url.Parse(fmt.Sprintf("%s/api/events/%s", l.RemoteProviderURL, eventID.String()))
+	if err != nil {
+		l.Log.Error(ErrPost(err, "event status", http.StatusInternalServerError))
+		return ErrPost(err, "event status", http.StatusInternalServerError)
+	}
 	l.Log.Debug("constructed event deletion url: ", remoteProviderURL.String())
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	cReq, err := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		l.Log.Error(ErrPost(err, "event status", http.StatusInternalServerError))
+		return ErrPost(err, "event status", http.StatusInternalServerError)
+	}
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		return ErrUnreachableRemoteProvider(err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error deleting event with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error deleting event status with the remote provider"), "event status", resp.StatusCode)
+		return withRemoteResponseMetadata(ErrPost(fmt.Errorf("error deleting event status with the remote provider"), "event status", resp.StatusCode), resp)
 	}
 
 	l.Log.Info("Event deleted in remote provider.")
@@ -2779,7 +2837,7 @@ func (l *RemoteProvider) BulkDeleteEvent(token string, eventIDs []*core.Uuid) er
 
 	if resp.StatusCode != http.StatusOK {
 		l.Log.Error(ErrPost(fmt.Errorf("error bulk delete events with the remote provider"), "event status", resp.StatusCode))
-		return ErrPost(fmt.Errorf("error bulk deleting events with the remote provider"), "event status", resp.StatusCode)
+		return withRemoteResponseMetadata(ErrPost(fmt.Errorf("error bulk deleting events with the remote provider"), "event status", resp.StatusCode), resp)
 	}
 
 	l.Log.Info("Bulk events deleted successfully in remote provider.")
@@ -2812,7 +2870,7 @@ func (l *RemoteProvider) PublishMetrics(tokenString string, result *MesheryResul
 			return ErrUnreachableRemoteProvider(err)
 		}
 		l.Log.Error(ErrPost(err, "metrics", resp.StatusCode))
-		return ErrPost(err, "metrics", resp.StatusCode)
+		return withRemoteResponseMetadata(ErrPost(err, "metrics", resp.StatusCode), resp)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -2825,10 +2883,10 @@ func (l *RemoteProvider) PublishMetrics(tokenString string, result *MesheryResul
 	}
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return ErrDataRead(err, "metrics Data")
+		return withRemoteResponseMetadata(ErrDataRead(err, "metrics Data"), resp)
 	}
 	l.Log.Error(ErrPost(err, string(bdr), resp.StatusCode))
-	return ErrPost(err, string(bdr), resp.StatusCode)
+	return withRemoteResponseMetadata(ErrPost(err, string(bdr), resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) SaveMesheryPatternResource(token string, resource *PatternResource) (*PatternResource, error) {
@@ -2857,7 +2915,7 @@ func (l *RemoteProvider) SaveMesheryPatternResource(token string, resource *Patt
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrPost(err, "design", cReq.Response.StatusCode)
+		err = withRemoteResponseMetadata(ErrPost(err, "design", cReq.Response.StatusCode), cReq.Response)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -2876,7 +2934,7 @@ func (l *RemoteProvider) SaveMesheryPatternResource(token string, resource *Patt
 		return &pr, nil
 	}
 
-	return nil, ErrPost(err, fmt.Sprint(resp.Body), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrPost(err, fmt.Sprint(resp.Body), resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) GetMesheryPatternResource(token, resourceID string) (*PatternResource, error) {
@@ -2897,7 +2955,7 @@ func (l *RemoteProvider) GetMesheryPatternResource(token, resourceID string) (*P
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Design resource", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Design resource", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -2915,9 +2973,9 @@ func (l *RemoteProvider) GetMesheryPatternResource(token, resourceID string) (*P
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Design resource")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Design resource"), resp)
 	}
-	err = ErrFetch(err, string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(err, string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -2977,7 +3035,7 @@ func (l *RemoteProvider) GetMesheryPatternResources(
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrFetch(err, "design Page Resource", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrFetch(err, "design Page Resource", resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -2999,9 +3057,9 @@ func (l *RemoteProvider) GetMesheryPatternResources(
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "design Page Resource")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "design Page Resource"), resp)
 	}
-	err = ErrFetch(fmt.Errorf("failed to fetch design: %s", bdr), string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to fetch design: %s", bdr), string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -3023,7 +3081,7 @@ func (l *RemoteProvider) DeleteMesheryPatternResource(token, resourceID string) 
 		if resp == nil {
 			return ErrUnreachableRemoteProvider(err)
 		}
-		return ErrDelete(err, "design: "+resourceID, resp.StatusCode)
+		return withRemoteResponseMetadata(ErrDelete(err, "design: "+resourceID, resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -3033,7 +3091,7 @@ func (l *RemoteProvider) DeleteMesheryPatternResource(token, resourceID string) 
 		l.Log.Info("Deleted design from remote provider.")
 		return nil
 	}
-	err = ErrDelete(fmt.Errorf("error while deleting design"), "design: "+resourceID, resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrDelete(fmt.Errorf("error while deleting design"), "design: "+resourceID, resp.StatusCode), resp)
 	l.Log.Error(err)
 	return err
 }
@@ -3054,7 +3112,7 @@ func (l *RemoteProvider) SaveMesheryPatternSourceContent(tokenString string, pat
 		if resp == nil {
 			return ErrUnreachableRemoteProvider(err)
 		}
-		return ErrPost(err, "Pattern Source Content", resp.StatusCode)
+		return withRemoteResponseMetadata(ErrPost(err, "Pattern Source Content", resp.StatusCode), resp)
 	}
 
 	defer func() {
@@ -3066,7 +3124,7 @@ func (l *RemoteProvider) SaveMesheryPatternSourceContent(tokenString string, pat
 		return nil
 	}
 
-	return ErrPost(fmt.Errorf("failed to upload pattern source to remote provider"), "", resp.StatusCode)
+	return withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to upload pattern source to remote provider"), "", resp.StatusCode), resp)
 }
 
 // SaveMesheryPattern saves given pattern with the provider
@@ -3152,17 +3210,17 @@ func (l *RemoteProvider) fetchExistingVisibility(tokenString, endpoint, id strin
 		if resp == nil {
 			return "", ErrUnreachableRemoteProvider(err)
 		}
-		return "", ErrFetch(err, "existing visibility for "+id, resp.StatusCode)
+		return "", withRemoteResponseMetadata(ErrFetch(err, "existing visibility for "+id, resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", ErrDataRead(err, "existing visibility for "+id)
+		return "", withRemoteResponseMetadata(ErrDataRead(err, "existing visibility for "+id), resp)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", ErrFetch(fmt.Errorf("could not fetch existing object %s", id), "existing visibility", resp.StatusCode)
+		return "", withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not fetch existing object %s", id), "existing visibility", resp.StatusCode), resp)
 	}
 	var single struct {
 		Visibility string `json:"visibility"`
@@ -3238,8 +3296,9 @@ func (l *RemoteProvider) SaveMesheryPattern(tokenString string, pattern *Meshery
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -3249,16 +3308,16 @@ func (l *RemoteProvider) SaveMesheryPattern(tokenString string, pattern *Meshery
 
 	switch resp.StatusCode {
 	case http.StatusRequestEntityTooLarge:
-		err = ErrPost(fmt.Errorf("failed to send design %s to remote provider %s: Design file is too large to upload. Reduce the file size and try again", pattern.Name, l.Name()), "", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to send design %s to remote provider %s: Design file is too large to upload. Reduce the file size and try again", pattern.Name, l.Name()), "", resp.StatusCode), resp)
 		return bdr, err
 	case http.StatusUnauthorized:
-		err = ErrPost(fmt.Errorf("failed to send design %s to remote provider %s: Unauthorized access. Check your permissions", pattern.Name, l.Name()), "", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to send design %s to remote provider %s: Unauthorized access. Check your permissions", pattern.Name, l.Name()), "", resp.StatusCode), resp)
 		return bdr, err
 	case http.StatusBadRequest:
-		err = ErrPost(fmt.Errorf("failed to send design %s to remote provider %s: Bad request. The design might be corrupt", pattern.Name, l.Name()), "", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to send design %s to remote provider %s: Bad request. The design might be corrupt", pattern.Name, l.Name()), "", resp.StatusCode), resp)
 		return bdr, err
 	default:
-		err = ErrPost(fmt.Errorf("failed to send design %s to remote provider %s. Check if the design is valid or undo recent changes", pattern.Name, l.Name()), "", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to send design %s to remote provider %s. Check if the design is valid or undo recent changes", pattern.Name, l.Name()), "", resp.StatusCode), resp)
 		return bdr, err
 	}
 }
@@ -3313,7 +3372,7 @@ func (l *RemoteProvider) GetMesheryPatterns(tokenString string, page, pageSize, 
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrFetch(err, "designs", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrFetch(err, "designs", resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -3322,15 +3381,16 @@ func (l *RemoteProvider) GetMesheryPatterns(tokenString string, page, pageSize, 
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("designs retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(fmt.Errorf("unable to fetch designs"), "designs", resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("unable to fetch designs"), "designs", resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -3411,21 +3471,21 @@ func (l *RemoteProvider) GetCatalogMesheryPatterns(tokenString string, page, pag
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "design Page - Catalog", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "design Page - Catalog", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "design Page - Catalog")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "design Page - Catalog"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("catalog design retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(fmt.Errorf("error while fetching catalog design: %s", bdr), "design page - Catalog", resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("error while fetching catalog design: %s", bdr), "design page - Catalog", resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -3457,9 +3517,11 @@ func (l *RemoteProvider) GetMesheryPattern(req *http.Request, patternID string, 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			// Keep the status and Retry-After DoRequest kept, such as a
+			// failed token refresh's 429.
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
-		err = ErrFetch(err, "design:"+patternID, resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrFetch(err, "design:"+patternID, resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -3470,7 +3532,7 @@ func (l *RemoteProvider) GetMesheryPattern(req *http.Request, patternID string, 
 
 	if err != nil {
 		l.Log.Error(ErrDataRead(err, "response body"))
-		return bdr, ErrDataRead(err, "design:"+patternID)
+		return bdr, withRemoteResponseMetadata(ErrDataRead(err, "design:"+patternID), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -3522,7 +3584,7 @@ func (l *RemoteProvider) DeleteMesheryPattern(req *http.Request, patternID strin
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrDelete(err, "design:"+patternID, resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrDelete(err, "design:"+patternID, resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -3531,15 +3593,16 @@ func (l *RemoteProvider) DeleteMesheryPattern(req *http.Request, patternID strin
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("design retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrDelete(fmt.Errorf("could not retrieve design from remote provider"), string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrDelete(fmt.Errorf("could not retrieve design from remote provider"), string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -3577,9 +3640,11 @@ func (l *RemoteProvider) CloneMesheryPattern(req *http.Request, patternID string
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			// DoRequest answers every error with a nil response, so this is
+			// the path a failed token refresh takes: keep its metadata.
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
-		err = ErrClone(err, "design")
+		err = withRemoteResponseMetadata(ErrClone(err, "design"), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -3588,15 +3653,17 @@ func (l *RemoteProvider) CloneMesheryPattern(req *http.Request, patternID string
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		// A truncated error body still has the backend's status and delay.
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("design cloned from remote provider")
 		return bdr, nil
 	}
-	err = ErrClone(fmt.Errorf("error while cloning design file with id %s: %s", patternID, bdr), "design")
+	err = withRemoteResponseMetadata(ErrClone(fmt.Errorf("error while cloning design file with id %s: %s", patternID, bdr), "design"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -3631,7 +3698,7 @@ func (l *RemoteProvider) PublishCatalogPattern(req *http.Request, publishPattern
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrPublish(err, "design")
 		l.Log.Error(err)
@@ -3642,15 +3709,16 @@ func (l *RemoteProvider) PublishCatalogPattern(req *http.Request, publishPattern
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("design published to catalog")
 		return bdr, nil
 	}
-	err = ErrPublish(fmt.Errorf("error while publishing design file to catalog with id %s: %s", publishPatternRequest.ID, bdr), "design")
+	err = withRemoteResponseMetadata(ErrPublish(fmt.Errorf("error while publishing design file to catalog with id %s: %s", publishPatternRequest.ID, bdr), "design"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -3685,7 +3753,7 @@ func (l *RemoteProvider) UnPublishCatalogPattern(req *http.Request, publishPatte
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrPublish(err, "design")
 		l.Log.Error(err)
@@ -3696,15 +3764,16 @@ func (l *RemoteProvider) UnPublishCatalogPattern(req *http.Request, publishPatte
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("design unpublished from catalog")
 		return bdr, nil
 	}
-	err = ErrPublish(fmt.Errorf("error while unpublishing design file from catalog with id %s: %s", publishPatternRequest.ID, bdr), "design")
+	err = withRemoteResponseMetadata(ErrPublish(fmt.Errorf("error while unpublishing design file from catalog with id %s: %s", publishPatternRequest.ID, bdr), "design"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -3751,15 +3820,16 @@ func (l *RemoteProvider) DeleteMesheryPatterns(req *http.Request, patterns Meshe
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("design retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(fmt.Errorf("could not retrieve design from remote provider"), string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not retrieve design from remote provider"), string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -3804,7 +3874,7 @@ func (l *RemoteProvider) RemotePatternFile(req *http.Request, resourceURL, path 
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrPost(err, "design File", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrPost(err, "design File", resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -3814,7 +3884,7 @@ func (l *RemoteProvider) RemotePatternFile(req *http.Request, resourceURL, path 
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "design File")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "design File"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -3822,7 +3892,7 @@ func (l *RemoteProvider) RemotePatternFile(req *http.Request, resourceURL, path 
 		return bdr, nil
 	}
 
-	return bdr, ErrPost(fmt.Errorf("could not send design to remote provider: %s", string(bdr)), string(bdr), resp.StatusCode)
+	return bdr, withRemoteResponseMetadata(ErrPost(fmt.Errorf("could not send design to remote provider: %s", string(bdr)), string(bdr), resp.StatusCode), resp)
 }
 
 // SaveMesheryFilter saves given filter with the provider
@@ -3863,7 +3933,7 @@ func (l *RemoteProvider) SaveMesheryFilter(tokenString string, filter *MesheryFi
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrPost(err, "Filters", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrPost(err, "Filters", resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -3873,7 +3943,7 @@ func (l *RemoteProvider) SaveMesheryFilter(tokenString string, filter *MesheryFi
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Filters")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Filters"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -3881,7 +3951,7 @@ func (l *RemoteProvider) SaveMesheryFilter(tokenString string, filter *MesheryFi
 		return bdr, nil
 	}
 
-	return bdr, ErrPost(fmt.Errorf("could not send filter to remote provider: %s", string(bdr)), string(bdr), resp.StatusCode)
+	return bdr, withRemoteResponseMetadata(ErrPost(fmt.Errorf("could not send filter to remote provider: %s", string(bdr)), string(bdr), resp.StatusCode), resp)
 }
 
 // GetMesheryFilters gives the filters stored with the provider
@@ -3924,21 +3994,21 @@ func (l *RemoteProvider) GetMesheryFilters(tokenString string, page, pageSize, s
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Filter Page", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Filter Page", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Filter Page")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Filter Page"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filters retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(fmt.Errorf("error while fetching filters: %s", bdr), "Filters page", resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("error while fetching filters: %s", bdr), "Filters page", resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -3976,21 +4046,21 @@ func (l *RemoteProvider) GetCatalogMesheryFilters(tokenString string, page, page
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Filter Page - Catalog", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Filter Page - Catalog", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Filter Page - Catalog")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Filter Page - Catalog"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("catalog filters retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(fmt.Errorf("error while fetching catalog filters: %s", bdr), "Filters page - Catalog", resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("error while fetching catalog filters: %s", bdr), "Filters page - Catalog", resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4018,7 +4088,7 @@ func (l *RemoteProvider) GetMesheryFilterFile(req *http.Request, filterID string
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrFetch(err, "Filter File: "+filterID, resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrFetch(err, "Filter File: "+filterID, resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -4027,14 +4097,14 @@ func (l *RemoteProvider) GetMesheryFilterFile(req *http.Request, filterID string
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Filter File: "+filterID)
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Filter File: "+filterID), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filter retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("could not retrieve filter from remote provider"), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not retrieve filter from remote provider"), string(bdr), resp.StatusCode), resp)
 }
 
 // GetMesheryFilter gets filter for the given filterID
@@ -4060,21 +4130,21 @@ func (l *RemoteProvider) GetMesheryFilter(req *http.Request, filterID string) ([
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Filter:"+filterID, resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Filter:"+filterID, resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Filter:"+filterID)
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Filter:"+filterID), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filter retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("could not retrieve filter from remote provider"), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not retrieve filter from remote provider"), string(bdr), resp.StatusCode), resp)
 }
 
 // DeleteMesheryFilter deletes a meshery filter with the given id
@@ -4100,7 +4170,7 @@ func (l *RemoteProvider) DeleteMesheryFilter(req *http.Request, filterID string)
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrDelete(err, "Filter: "+filterID, resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrDelete(err, "Filter: "+filterID, resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -4109,14 +4179,14 @@ func (l *RemoteProvider) DeleteMesheryFilter(req *http.Request, filterID string)
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Filter: "+filterID)
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Filter: "+filterID), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filter retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrDelete(fmt.Errorf("error while fetching filter: %s", bdr), string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrDelete(fmt.Errorf("error while fetching filter: %s", bdr), string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4153,7 +4223,7 @@ func (l *RemoteProvider) CloneMesheryFilter(req *http.Request, filterID string, 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = httputil.WithProviderStatus(ErrClone(err, "filter"), resp.StatusCode)
 		l.Log.Error(err)
@@ -4164,15 +4234,16 @@ func (l *RemoteProvider) CloneMesheryFilter(req *http.Request, filterID string, 
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filter cloned from remote provider")
 		return bdr, nil
 	}
-	err = httputil.WithProviderStatus(ErrClone(fmt.Errorf("error while cloning filter with id %s: %s", filterID, bdr), "filter"), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrClone(fmt.Errorf("error while cloning filter with id %s: %s", filterID, bdr), "filter"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4207,7 +4278,7 @@ func (l *RemoteProvider) PublishCatalogFilter(req *http.Request, publishFilterRe
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrPublish(err, "filter")
 		l.Log.Error(err)
@@ -4218,15 +4289,16 @@ func (l *RemoteProvider) PublishCatalogFilter(req *http.Request, publishFilterRe
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filter published to catalog")
 		return bdr, nil
 	}
-	err = ErrPublish(fmt.Errorf("error while publishing filter file to catalog with id %s: %s", publishFilterRequest.ID, bdr), "filter")
+	err = withRemoteResponseMetadata(ErrPublish(fmt.Errorf("error while publishing filter file to catalog with id %s: %s", publishFilterRequest.ID, bdr), "filter"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4261,7 +4333,7 @@ func (l *RemoteProvider) UnPublishCatalogFilter(req *http.Request, publishFilter
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
 		if resp == nil {
-			return nil, ErrUnreachableRemoteProvider(err)
+			return nil, httputil.PreserveProviderResponseMetadata(ErrUnreachableRemoteProvider(err), err)
 		}
 		err = ErrUnpPublish(err, "filter")
 		l.Log.Error(err)
@@ -4272,15 +4344,16 @@ func (l *RemoteProvider) UnPublishCatalogFilter(req *http.Request, publishFilter
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("filter unpublished from catalog")
 		return bdr, nil
 	}
-	err = ErrUnpPublish(fmt.Errorf("error while unpublishing filter file from catalog with id %s: %s", publishFilterRequest.ID, bdr), "filter")
+	err = withRemoteResponseMetadata(ErrUnpPublish(fmt.Errorf("error while unpublishing filter file from catalog with id %s: %s", publishFilterRequest.ID, bdr), "filter"), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4328,7 +4401,7 @@ func (l *RemoteProvider) RemoteFilterFile(req *http.Request, resourceURL, path s
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrPost(err, "Filter File", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrPost(err, "Filter File", resp.StatusCode), resp)
 	}
 
 	defer func() {
@@ -4336,7 +4409,7 @@ func (l *RemoteProvider) RemoteFilterFile(req *http.Request, resourceURL, path s
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Filter file")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Filter file"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -4344,7 +4417,7 @@ func (l *RemoteProvider) RemoteFilterFile(req *http.Request, resourceURL, path s
 		return bdr, nil
 	}
 
-	return bdr, ErrPost(fmt.Errorf("could not send filter to remote provider: %s", string(bdr)), string(bdr), resp.StatusCode)
+	return bdr, withRemoteResponseMetadata(ErrPost(fmt.Errorf("could not send filter to remote provider: %s", string(bdr)), string(bdr), resp.StatusCode), resp)
 }
 
 // GetApplicationSourceContent returns application source-content from provider
@@ -4366,7 +4439,7 @@ func (l *RemoteProvider) GetApplicationSourceContent(req *http.Request, applicat
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrFetch(err, "Application source content", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrFetch(err, "Application source content", resp.StatusCode), resp)
 		l.Log.Error((err))
 		return nil, err
 	}
@@ -4377,14 +4450,14 @@ func (l *RemoteProvider) GetApplicationSourceContent(req *http.Request, applicat
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
 		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, ErrDataRead(err, "Application")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Application"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("applications retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(fmt.Errorf("error while fetching applications: %s", bdr), string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("error while fetching applications: %s", bdr), string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4408,7 +4481,7 @@ func (l *RemoteProvider) GetDesignSourceContent(token, designID string) ([]byte,
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrFetch(err, "Design source content", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrFetch(err, "Design source content", resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -4419,14 +4492,14 @@ func (l *RemoteProvider) GetDesignSourceContent(token, designID string) ([]byte,
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
 		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, ErrDataRead(err, "Pattern")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Pattern"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("design source content retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(fmt.Errorf("error while fetching designs: %s", bdr), string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("error while fetching designs: %s", bdr), string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 
 	return nil, err
@@ -4468,7 +4541,7 @@ func (l *RemoteProvider) GetMesheryApplications(tokenString string, page, pageSi
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrFetch(err, "Application", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrFetch(err, "Application", resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -4478,14 +4551,14 @@ func (l *RemoteProvider) GetMesheryApplications(tokenString string, page, pageSi
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
 		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, ErrDataRead(err, "Application")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Application"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("applications retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(fmt.Errorf("error while fetching applications: %s", bdr), string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("error while fetching applications: %s", bdr), string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4513,21 +4586,21 @@ func (l *RemoteProvider) GetMesheryApplication(req *http.Request, applicationID 
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Application: "+applicationID, resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Application: "+applicationID, resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Application: "+applicationID)
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Application: "+applicationID), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("application retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to retrieve application from remote provider"), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to retrieve application from remote provider"), string(bdr), resp.StatusCode), resp)
 }
 
 // DeleteMesheryApplication deletes a meshery application with the given id
@@ -4553,21 +4626,21 @@ func (l *RemoteProvider) DeleteMesheryApplication(req *http.Request, application
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrDelete(err, "Application :"+applicationID, resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrDelete(err, "Application :"+applicationID, resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Application :"+applicationID)
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Application :"+applicationID), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("application retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrDelete(fmt.Errorf("could not retrieve application from remote provider"), "Application :"+applicationID, resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrDelete(fmt.Errorf("could not retrieve application from remote provider"), "Application :"+applicationID, resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) ShareDesign(req *http.Request) (int, error) {
@@ -4676,7 +4749,7 @@ func (l *RemoteProvider) SavePerformanceProfile(tokenString string, pp *Performa
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrPost(err, "Perf Profile", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrPost(err, "Perf Profile", resp.StatusCode), resp)
 	}
 
 	defer func() {
@@ -4684,7 +4757,7 @@ func (l *RemoteProvider) SavePerformanceProfile(tokenString string, pp *Performa
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Perf Profile")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Perf Profile"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
@@ -4692,7 +4765,7 @@ func (l *RemoteProvider) SavePerformanceProfile(tokenString string, pp *Performa
 		return bdr, nil
 	}
 
-	return bdr, ErrPost(fmt.Errorf("failed to send performance profile to remote provider: %s", string(bdr)), string(bdr), resp.StatusCode)
+	return bdr, withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to send performance profile to remote provider: %s", string(bdr)), string(bdr), resp.StatusCode), resp)
 }
 
 // GetPerformanceProfiles gives the performance profiles stored with the provider
@@ -4728,21 +4801,21 @@ func (l *RemoteProvider) GetPerformanceProfiles(tokenString string, page, pageSi
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Perf Profile Page", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Perf Profile Page", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Perf Profile Page")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Perf Profile Page"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("performance profiles retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrPost(fmt.Errorf("failed to retrieve performance profile from remote provider"), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to retrieve performance profile from remote provider"), string(bdr), resp.StatusCode), resp)
 }
 
 // GetPerformanceProfile gets performance profile for the given the performanceProfileID
@@ -4768,7 +4841,7 @@ func (l *RemoteProvider) GetPerformanceProfile(req *http.Request, performancePro
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrFetch(err, "Perf Profile :"+performanceProfileID, resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrFetch(err, "Perf Profile :"+performanceProfileID, resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -4777,14 +4850,14 @@ func (l *RemoteProvider) GetPerformanceProfile(req *http.Request, performancePro
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Perf Profile :"+performanceProfileID)
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Perf Profile :"+performanceProfileID), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("performance profile retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to retrieve performance profile from remote provider"), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to retrieve performance profile from remote provider"), string(bdr), resp.StatusCode), resp)
 }
 
 // DeletePerformanceProfile deletes a performance profile with the given performanceProfileID
@@ -4810,21 +4883,21 @@ func (l *RemoteProvider) DeletePerformanceProfile(req *http.Request, performance
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrDelete(err, "Perf Profile :"+performanceProfileID, resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrDelete(err, "Perf Profile :"+performanceProfileID, resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Perf Profile :"+performanceProfileID)
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Perf Profile :"+performanceProfileID), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("performance profile retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrDelete(fmt.Errorf("failed to retrieve performance profile from remote provider"), "Perf Profile :"+performanceProfileID, resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrDelete(fmt.Errorf("failed to retrieve performance profile from remote provider"), "Perf Profile :"+performanceProfileID, resp.StatusCode), resp)
 }
 
 // SaveSchedule saves a SaveSchedule into the remote provider
@@ -4857,7 +4930,7 @@ func (l *RemoteProvider) SaveSchedule(tokenString string, s *Schedule) ([]byte, 
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrPost(err, "Perf Schedule", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrPost(err, "Perf Schedule", resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -4867,7 +4940,7 @@ func (l *RemoteProvider) SaveSchedule(tokenString string, s *Schedule) ([]byte, 
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Perf Schedule")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Perf Schedule"), resp)
 	}
 
 	if resp.StatusCode == http.StatusCreated {
@@ -4875,7 +4948,7 @@ func (l *RemoteProvider) SaveSchedule(tokenString string, s *Schedule) ([]byte, 
 		return bdr, nil
 	}
 
-	return bdr, ErrPost(fmt.Errorf("failed to send schedule to remote provider: %s", string(bdr)), string(bdr), resp.StatusCode)
+	return bdr, withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to send schedule to remote provider: %s", string(bdr)), string(bdr), resp.StatusCode), resp)
 }
 
 // GetSchedules gives the schedules stored with the provider
@@ -4913,21 +4986,21 @@ func (l *RemoteProvider) GetSchedules(req *http.Request, page, pageSize, order s
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Perf Schedule Page", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Perf Schedule Page", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Perf Schedule Page")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Perf Schedule Page"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("schedules retrieved from remote provider")
 		return bdr, nil
 	}
-	err = ErrFetch(fmt.Errorf("error while fetching schedules: %s", bdr), string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrFetch(fmt.Errorf("error while fetching schedules: %s", bdr), string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -4955,21 +5028,21 @@ func (l *RemoteProvider) GetSchedule(req *http.Request, scheduleID string) ([]by
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Perf Schedule :"+scheduleID, resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Perf Schedule :"+scheduleID, resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Perf Schedule :"+scheduleID)
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Perf Schedule :"+scheduleID), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("schedule retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("could not retrieve schedule from remote provider"), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not retrieve schedule from remote provider"), string(bdr), resp.StatusCode), resp)
 }
 
 // DeleteSchedule deletes a schedule with the given scheduleID
@@ -4995,7 +5068,7 @@ func (l *RemoteProvider) DeleteSchedule(req *http.Request, scheduleID string) ([
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrDelete(err, "Perf Schedule :"+scheduleID, resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrDelete(err, "Perf Schedule :"+scheduleID, resp.StatusCode), resp)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -5004,14 +5077,14 @@ func (l *RemoteProvider) DeleteSchedule(req *http.Request, scheduleID string) ([
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Perf Schedule :"+scheduleID)
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Perf Schedule :"+scheduleID), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("schedule retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrDelete(fmt.Errorf("could not retrieve schedule from remote provider"), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrDelete(fmt.Errorf("could not retrieve schedule from remote provider"), string(bdr), resp.StatusCode), resp)
 }
 
 // PreferenceSavedButRemoteSyncNotQueuedError indicates that preferences
@@ -5151,7 +5224,7 @@ func (l *RemoteProvider) TokenHandler(w http.ResponseWriter, r *http.Request, _ 
 	// error out if capabilities could not be fetched
 	if err != nil {
 		l.Log.Error(fmt.Errorf("[TokenHandler] error loading capabilities from remote provider: %v", err))
-		httputil.WriteMeshkitError(w, ErrRemoteProviderCapabilities(err), http.StatusInternalServerError)
+		writeCapabilitiesError(w, err)
 		return
 	}
 
@@ -5348,7 +5421,7 @@ func (l *RemoteProvider) SMPTestConfigStore(req *http.Request, perfConfig *perfp
 		if resp == nil {
 			return "", ErrUnreachableRemoteProvider(err)
 		}
-		err = ErrPost(err, "Perf Test Config", resp.StatusCode)
+		err = withRemoteResponseMetadata(ErrPost(err, "Perf Test Config", resp.StatusCode), resp)
 		l.Log.Error(err)
 
 		return "", err
@@ -5358,10 +5431,13 @@ func (l *RemoteProvider) SMPTestConfigStore(req *http.Request, perfConfig *perfp
 	}()
 
 	bdr, err := io.ReadAll(resp.Body)
-	if resp.StatusCode == http.StatusCreated || err != nil {
-		return string(bdr), err
+	if err != nil {
+		return "", withRemoteResponseMetadata(ErrDataRead(err, "response body"), resp)
 	}
-	return "", ErrPost(fmt.Errorf("could not send test profile details to remote provider: %d", resp.StatusCode), string(bdr), resp.StatusCode)
+	if resp.StatusCode == http.StatusCreated {
+		return string(bdr), nil
+	}
+	return "", withRemoteResponseMetadata(ErrPost(fmt.Errorf("could not send test profile details to remote provider: %d", resp.StatusCode), string(bdr), resp.StatusCode), resp)
 }
 
 // SMPTestConfigGet - retrieve a single test profile details
@@ -5387,7 +5463,7 @@ func (l *RemoteProvider) SMPTestConfigGet(req *http.Request, testUUID string) (*
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Perf Test Config: "+testUUID, resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Perf Test Config: "+testUUID, resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -5395,7 +5471,7 @@ func (l *RemoteProvider) SMPTestConfigGet(req *http.Request, testUUID string) (*
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Perf Test Config :"+testUUID)
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Perf Test Config :"+testUUID), resp)
 	}
 	l.Log.Debug(string(bdr))
 	if resp.StatusCode == http.StatusOK {
@@ -5406,7 +5482,7 @@ func (l *RemoteProvider) SMPTestConfigGet(req *http.Request, testUUID string) (*
 		}
 		return &testConfig, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("could not retrieve test profile details: %d", resp.StatusCode), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not retrieve test profile details: %d", resp.StatusCode), string(bdr), resp.StatusCode), resp)
 }
 
 // SMPTestConfigFetch - retrieve list of test profiles
@@ -5436,18 +5512,21 @@ func (l *RemoteProvider) SMPTestConfigFetch(req *http.Request, page, pageSize, s
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Perf Test Config Page", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Perf Test Config Page", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 
 	bdr, err := io.ReadAll(resp.Body)
-	if resp.StatusCode == http.StatusOK || err != nil {
-		return bdr, err
+	if err != nil {
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "response body"), resp)
+	}
+	if resp.StatusCode == http.StatusOK {
+		return bdr, nil
 	}
 
-	return nil, ErrFetch(fmt.Errorf("could not retrieve list of test profiles: %d", resp.StatusCode), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not retrieve list of test profiles: %d", resp.StatusCode), string(bdr), resp.StatusCode), resp)
 }
 
 // SMPTestConfigDelete - tombstone a given test profile
@@ -5472,7 +5551,7 @@ func (l *RemoteProvider) SMPTestConfigDelete(req *http.Request, testUUID string)
 		if resp == nil {
 			return ErrUnreachableRemoteProvider(err)
 		}
-		return ErrDelete(err, "Perf Test Config :"+testUUID, resp.StatusCode)
+		return withRemoteResponseMetadata(ErrDelete(err, "Perf Test Config :"+testUUID, resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -5482,7 +5561,7 @@ func (l *RemoteProvider) SMPTestConfigDelete(req *http.Request, testUUID string)
 		return nil
 	}
 
-	return ErrDelete(fmt.Errorf("could not delete the test profile: %d", resp.StatusCode), "Perf Test Config :"+testUUID, resp.StatusCode)
+	return withRemoteResponseMetadata(ErrDelete(fmt.Errorf("could not delete the test profile: %d", resp.StatusCode), "Perf Test Config :"+testUUID, resp.StatusCode), resp)
 }
 
 // ExtensionProxy - proxy requests to the remote provider which are specific to user_account extension
@@ -5577,14 +5656,14 @@ func (l *RemoteProvider) SaveConnection(conn *connections.ConnectionPayload, tok
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Save Connection", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Save Connection", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Save Connection")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Save Connection"), resp)
 	}
 	l.Log.Debugf("RemoteProvider::SaveConnection: bdr value is [%s]", string(bdr))
 
@@ -5595,7 +5674,7 @@ func (l *RemoteProvider) SaveConnection(conn *connections.ConnectionPayload, tok
 		decoded, decErr := decodeRemoteProviderConnection(bdr)
 		if decErr != nil {
 			if errors.Is(decErr, errRemoteProviderConnectionMissing) {
-				return nil, ErrPost(fmt.Errorf("failed to save the connection"), string(bdr), resp.StatusCode)
+				return nil, withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to save the connection"), string(bdr), resp.StatusCode), resp)
 			}
 			return nil, ErrUnmarshal(decErr, "Connection \"%s\" of type \"%s\" with status \"%s\" from the remote provider")
 		}
@@ -5605,7 +5684,7 @@ func (l *RemoteProvider) SaveConnection(conn *connections.ConnectionPayload, tok
 		return decoded, nil
 	}
 
-	return nil, ErrPost(fmt.Errorf("failed to save the connection \"%s\" of type \"%s\" with status \"%s\"", conn.Name, conn.Kind, conn.Status), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to save the connection \"%s\" of type \"%s\" with status \"%s\"", conn.Name, conn.Kind, conn.Status), string(bdr), resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, pageSize int, search, order string, filter string, status []string, kind []string, connType []string, name string) (*connections.ConnectionPage, error) {
@@ -5656,7 +5735,7 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
-		return nil, ErrFetch(err, "Connections Page", statusOf(resp))
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Connections Page", statusOf(resp)), err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -5667,12 +5746,12 @@ func (l *RemoteProvider) GetConnections(req *http.Request, userID string, page, 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
 		if resp.StatusCode != http.StatusOK {
-			return nil, ErrFetch(fmt.Errorf("could not retrieve list of connections: %d: %w", resp.StatusCode, err), string(bdr), resp.StatusCode)
+			return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not retrieve list of connections: %d: %w", resp.StatusCode, err), string(bdr), resp.StatusCode), resp)
 		}
-		return nil, ErrDataRead(err, "Connections Page")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Connections Page"), resp)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, ErrFetch(fmt.Errorf("could not retrieve list of connections: %d", resp.StatusCode), string(bdr), resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not retrieve list of connections: %d", resp.StatusCode), string(bdr), resp.StatusCode), resp)
 	}
 
 	var cp connections.ConnectionPage
@@ -5708,8 +5787,8 @@ func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid)
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
 		l.Log.Error(err)
-		statusCode := http.StatusInternalServerError
-		return nil, statusCode, ErrFetch(err, "connection", statusCode)
+		statusCode := httputil.StatusForProviderError(err, http.StatusInternalServerError)
+		return nil, statusCode, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "connection", statusCode), err)
 	}
 	// Close the body on every path once DoRequest has handed us a response.
 	// This defer previously lived inside the 200 branch, leaking the
@@ -5722,12 +5801,12 @@ func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid)
 	if resp.StatusCode == http.StatusOK {
 		if err != nil {
 			l.Log.Errorf("unable to read response body for connection with id %s: %v, resp body: %s", connectionID, err, string(bdr))
-			return nil, resp.StatusCode, ErrFetch(fmt.Errorf("unable to retrieve connection with id %s, err body %s", connectionID, string(bdr)), "connection", resp.StatusCode)
+			return nil, resp.StatusCode, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("unable to retrieve connection with id %s, err body %s", connectionID, string(bdr)), "connection", resp.StatusCode), resp)
 		}
 		var conn connections.Connection
 		if err = json.Unmarshal(bdr, &conn); err != nil {
 			l.Log.Error(ErrUnmarshal(err, "connection"))
-			return nil, http.StatusInternalServerError, ErrFetch(fmt.Errorf("unable to retrieve connection with id %s", connectionID), "connection", resp.StatusCode)
+			return nil, http.StatusInternalServerError, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("unable to retrieve connection with id %s", connectionID), "connection", resp.StatusCode), resp)
 		}
 		return &conn, resp.StatusCode, nil
 	}
@@ -5737,7 +5816,7 @@ func (l *RemoteProvider) GetConnectionByID(token string, connectionID core.Uuid)
 	} else {
 		l.Log.Errorf("failed to retrieve connection with id %s: unexpected status %d, resp body: %s", connectionID, resp.StatusCode, string(bdr))
 	}
-	return nil, resp.StatusCode, ErrFetch(fmt.Errorf("unable to retrieve connection with id %s", connectionID), "connection", resp.StatusCode)
+	return nil, resp.StatusCode, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("unable to retrieve connection with id %s", connectionID), "connection", resp.StatusCode), resp)
 }
 
 // putConnection is the only place a connection is PUT by its id. It applies
@@ -5880,7 +5959,7 @@ func (l *RemoteProvider) UpdateConnection(req *http.Request, connection *connect
 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
-		return nil, ErrFetch(err, "Update Connection", statusOf(resp))
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Update Connection", statusOf(resp)), err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -5890,7 +5969,7 @@ func (l *RemoteProvider) UpdateConnection(req *http.Request, connection *connect
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Update Connection")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Update Connection"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -5901,7 +5980,7 @@ func (l *RemoteProvider) UpdateConnection(req *http.Request, connection *connect
 		return &conn, nil
 	}
 
-	return nil, ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to update the connection"), string(bdr), resp.StatusCode), resp)
 }
 
 // UpdateConnectionMetadataFieldIfConnected sets or removes one metadata field
@@ -5992,7 +6071,7 @@ func (l *RemoteProvider) DeleteConnection(req *http.Request, connectionID core.U
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
-		err = ErrDelete(err, "Connection: "+connectionID.String(), statusOf(resp))
+		err = httputil.PreserveProviderResponseMetadata(ErrDelete(err, "Connection: "+connectionID.String(), statusOf(resp)), err)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -6004,7 +6083,7 @@ func (l *RemoteProvider) DeleteConnection(req *http.Request, connectionID core.U
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Connection: "+connectionID.String())
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Connection: "+connectionID.String()), resp)
 	}
 
 	// deleteConnection is moving from 200 with a Connection body to 204 with
@@ -6015,7 +6094,7 @@ func (l *RemoteProvider) DeleteConnection(req *http.Request, connectionID core.U
 		l.Log.Info("connection deleted from remote provider")
 		return connectionFromRemoteDelete(bdr, resp.StatusCode, connectionID)
 	}
-	err = ErrDelete(fmt.Errorf("error while deleting connection: %s", bdr), string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrDelete(fmt.Errorf("error while deleting connection: %s", bdr), string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -6044,7 +6123,7 @@ func (l *RemoteProvider) DeleteMesheryConnection() error {
 		if resp == nil {
 			return ErrUnreachableRemoteProvider(err)
 		}
-		return ErrDelete(err, "Meshery Connection", resp.StatusCode)
+		return withRemoteResponseMetadata(ErrDelete(err, "Meshery Connection", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -6057,7 +6136,7 @@ func (l *RemoteProvider) DeleteMesheryConnection() error {
 		return nil
 	}
 
-	return ErrDelete(fmt.Errorf("could not delete meshery connection"), " Meshery Connection", resp.StatusCode)
+	return withRemoteResponseMetadata(ErrDelete(fmt.Errorf("could not delete meshery connection"), " Meshery Connection", resp.StatusCode), resp)
 }
 
 // setMostRecentToken records the most recent valid user token. Used so that
@@ -6471,7 +6550,7 @@ func (l *RemoteProvider) SaveUserCredential(token string, credential *Credential
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return nil, ErrFetch(err, "Save Credential", http.StatusInternalServerError)
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Save Credential", statusOf(resp)), err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -6481,7 +6560,7 @@ func (l *RemoteProvider) SaveUserCredential(token string, credential *Credential
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Save Credential")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Save Credential"), resp)
 	}
 
 	if resp.StatusCode == http.StatusCreated {
@@ -6492,7 +6571,7 @@ func (l *RemoteProvider) SaveUserCredential(token string, credential *Credential
 		return &createdCredential, nil
 	}
 
-	return nil, ErrFetch(fmt.Errorf("failed to save the credential"), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to save the credential"), string(bdr), resp.StatusCode), resp)
 }
 
 // GetUserCredentials - to get saved credentials
@@ -6525,7 +6604,7 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
-		return nil, ErrFetch(err, "Credentials Page", statusOf(resp))
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Credentials Page", statusOf(resp)), err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -6536,9 +6615,9 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 	bdr, err := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		if err != nil {
-			return nil, ErrFetch(fmt.Errorf("could not retrieve list of credentials: %d (body read error: %w)", resp.StatusCode, err), "", resp.StatusCode)
+			return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not retrieve list of credentials: %d (body read error: %w)", resp.StatusCode, err), "", resp.StatusCode), resp)
 		}
-		return nil, ErrFetch(fmt.Errorf("could not retrieve list of credentials: %d", resp.StatusCode), string(bdr), resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not retrieve list of credentials: %d", resp.StatusCode), string(bdr), resp.StatusCode), resp)
 	}
 	if err != nil {
 		return nil, ErrDataRead(err, "Credentials Page")
@@ -6546,7 +6625,7 @@ func (l *RemoteProvider) GetUserCredentials(req *http.Request, _ string, page, p
 
 	var cp CredentialsPage
 	if err = json.Unmarshal(bdr, &cp); err != nil {
-		return nil, ErrFetch(err, "Unmarshal Credentials Page", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Unmarshal Credentials Page", resp.StatusCode), resp)
 	}
 	return &cp, nil
 }
@@ -6574,11 +6653,7 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		statusCode := http.StatusInternalServerError
-		if resp != nil {
-			statusCode = resp.StatusCode
-		}
-		return nil, statusCode, ErrFetch(err, "Credentials Page", statusOf(resp))
+		return nil, httputil.StatusForProviderError(err, http.StatusInternalServerError), httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Credentials Page", statusOf(resp)), err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -6589,9 +6664,9 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 	bdr, err := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		if err != nil {
-			return nil, resp.StatusCode, ErrFetch(fmt.Errorf("could not retrieve credential with id %s (body read error: %w)", credentialID, err), "", resp.StatusCode)
+			return nil, resp.StatusCode, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not retrieve credential with id %s (body read error: %w)", credentialID, err), "", resp.StatusCode), resp)
 		}
-		return nil, resp.StatusCode, ErrFetch(fmt.Errorf("could not retrieve credential with id %s", credentialID), string(bdr), resp.StatusCode)
+		return nil, resp.StatusCode, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("could not retrieve credential with id %s", credentialID), string(bdr), resp.StatusCode), resp)
 	}
 	if err != nil {
 		return nil, http.StatusInternalServerError, ErrDataRead(err, "Credential")
@@ -6599,7 +6674,7 @@ func (l *RemoteProvider) GetCredentialByID(token string, credentialID core.Uuid)
 
 	var cp Credential
 	if err = json.Unmarshal(bdr, &cp); err != nil {
-		return nil, http.StatusInternalServerError, ErrFetch(err, "Unmarshal Credentials Page", resp.StatusCode)
+		return nil, http.StatusInternalServerError, withRemoteResponseMetadata(ErrFetch(err, "Unmarshal Credentials Page", resp.StatusCode), resp)
 	}
 	return &cp, resp.StatusCode, nil
 }
@@ -6626,7 +6701,7 @@ func (l *RemoteProvider) UpdateUserCredential(req *http.Request, credential *Cre
 
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
-		return nil, ErrFetch(err, "Update Credential", http.StatusInternalServerError)
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Update Credential", statusOf(resp)), err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -6636,7 +6711,7 @@ func (l *RemoteProvider) UpdateUserCredential(req *http.Request, credential *Cre
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Update Credential")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Update Credential"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -6647,7 +6722,7 @@ func (l *RemoteProvider) UpdateUserCredential(req *http.Request, credential *Cre
 		return &cred, nil
 	}
 
-	return nil, ErrFetch(fmt.Errorf("failed to update the credential"), string(bdr), resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to update the credential"), string(bdr), resp.StatusCode), resp)
 }
 
 // DeleteUserCredential - to delete a saved credential
@@ -6673,7 +6748,7 @@ func (l *RemoteProvider) DeleteUserCredential(req *http.Request, credentialID co
 	}
 	resp, err := l.DoRequest(cReq, tokenString)
 	if err != nil {
-		err = ErrDelete(err, "Credential: "+credentialID.String(), statusOf(resp))
+		err = httputil.PreserveProviderResponseMetadata(ErrDelete(err, "Credential: "+credentialID.String(), statusOf(resp)), err)
 		l.Log.Error(err)
 		return nil, err
 	}
@@ -6685,14 +6760,14 @@ func (l *RemoteProvider) DeleteUserCredential(req *http.Request, credentialID co
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Credential: "+credentialID.String())
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Credential: "+credentialID.String()), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("credential deleted from remote provider")
 		return nil, nil
 	}
-	err = ErrDelete(fmt.Errorf("error while deleting credential: %s", bdr), string(bdr), resp.StatusCode)
+	err = withRemoteResponseMetadata(ErrDelete(fmt.Errorf("error while deleting credential: %s", bdr), string(bdr), resp.StatusCode), resp)
 	l.Log.Error(err)
 	return nil, err
 }
@@ -6818,14 +6893,42 @@ func (l *RemoteProvider) GetEnvironments(token, page, pageSize, search, order, f
 
 	bd, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Environments")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Environments"), resp)
 	}
 
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		l.Log.Info("No environments returned from remote provider")
+		return emptyCollectionPageResponse(page, "environments")
+	}
+
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Environments data retrieved from remote provider")
 		return bd, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to get environments"), "Environments", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get environments"), "Environments", resp.StatusCode), resp)
+}
+
+// emptyCollectionPageResponse stands in for a 204 from the remote provider.
+// EnvironmentPage omits page 0 and an empty list, so the fields are written out.
+func emptyCollectionPageResponse(page, collection string) ([]byte, error) {
+	pageNumber := 0
+	if page != "" {
+		parsedPage, err := strconv.Atoi(page)
+		if err != nil {
+			return nil, ErrPageNumber(err)
+		}
+		if parsedPage < 0 {
+			return nil, ErrPageNumber(fmt.Errorf("page must not be negative: %d", parsedPage))
+		}
+		pageNumber = parsedPage
+	}
+
+	return json.Marshal(map[string]any{
+		"page":       pageNumber,
+		"pageSize":   0,
+		"totalCount": 0,
+		collection:   []any{},
+	})
 }
 
 func (l *RemoteProvider) GetEnvironmentByID(req *http.Request, environmentID, orgID string) ([]byte, error) {
@@ -6854,7 +6957,7 @@ func (l *RemoteProvider) GetEnvironmentByID(req *http.Request, environmentID, or
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Environment", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Environment", resp.StatusCode), resp)
 	}
 
 	defer func() {
@@ -6863,15 +6966,16 @@ func (l *RemoteProvider) GetEnvironmentByID(req *http.Request, environmentID, or
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Environment retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to get environment by ID"), "Environment", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get environment by ID"), "Environment", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) SaveEnvironment(req *http.Request, env *environment.EnvironmentPayload, token string, skipTokenCheck bool) ([]byte, error) {
@@ -6904,21 +7008,21 @@ func (l *RemoteProvider) SaveEnvironment(req *http.Request, env *environment.Env
 		if resp == nil {
 			return []byte{}, ErrUnreachableRemoteProvider(err)
 		}
-		return []byte{}, ErrFetch(err, "Save Environment", resp.StatusCode)
+		return []byte{}, withRemoteResponseMetadata(ErrFetch(err, "Save Environment", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	respBf, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return []byte{}, ErrDataRead(err, "Save Environment")
+		return []byte{}, withRemoteResponseMetadata(ErrDataRead(err, "Save Environment"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
 		return respBf, nil
 	}
 
-	return []byte{}, ErrPost(fmt.Errorf("failed to save the environment"), "Environment", resp.StatusCode)
+	return []byte{}, withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to save the environment"), "Environment", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) DeleteEnvironment(req *http.Request, environmentID string) ([]byte, error) {
@@ -6929,36 +7033,44 @@ func (l *RemoteProvider) DeleteEnvironment(req *http.Request, environmentID stri
 		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID)
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID)
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Environment", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Environment", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Environment deleted from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to delete environment"), "Environment", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to delete environment"), "Environment", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) UpdateEnvironment(req *http.Request, env *environment.EnvironmentPayload, environmentID string) (*environment.Environment, error) {
@@ -6975,28 +7087,39 @@ func (l *RemoteProvider) UpdateEnvironment(req *http.Request, env *environment.E
 	}
 	bf := bytes.NewBuffer(_env)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID)
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID)
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodPut, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Environment", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Environment", resp.StatusCode), resp)
 	}
 
-	defer func() {
-		_ = resp.Body.Close()
-	}()
+	if resp == nil || resp.Body == nil {
+		return nil, ErrDataRead(fmt.Errorf("empty response"), "Update Environment")
+	}
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Update Environment")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Update Environment"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -7007,7 +7130,7 @@ func (l *RemoteProvider) UpdateEnvironment(req *http.Request, env *environment.E
 		return &environment, nil
 	}
 
-	return nil, ErrFetch(fmt.Errorf("failed to update the environment"), "Environment", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to update the environment"), "Environment", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) AddConnectionToEnvironment(req *http.Request, environmentID string, connectionID string) ([]byte, error) {
@@ -7018,36 +7141,44 @@ func (l *RemoteProvider) AddConnectionToEnvironment(req *http.Request, environme
 		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID + "/connections/" + connectionID)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + url.PathEscape(environmentID) + "/connections/" + url.PathEscape(connectionID))
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodPost, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Environment", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Environment", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Connection added to environment")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to get environments"), "Environment", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get environments"), "Environment", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) RemoveConnectionFromEnvironment(req *http.Request, environmentID string, connectionID string) ([]byte, error) {
@@ -7058,29 +7189,41 @@ func (l *RemoteProvider) RemoveConnectionFromEnvironment(req *http.Request, envi
 		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID + "/connections/" + connectionID)
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + url.PathEscape(environmentID) + "/connections/" + url.PathEscape(connectionID))
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Environment", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Environment", resp.StatusCode), resp)
 	}
 
-	defer func() {
-		_ = resp.Body.Close()
-	}()
+	if resp == nil || resp.Body == nil {
+		return nil, ErrDataRead(fmt.Errorf("empty response"), "response body")
+	}
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
@@ -7088,7 +7231,7 @@ func (l *RemoteProvider) RemoveConnectionFromEnvironment(req *http.Request, envi
 		return bdr, nil
 	}
 
-	return nil, ErrFetch(fmt.Errorf("failed to unassign connection from environment"), "Environment", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to unassign connection from environment"), "Environment", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environmentID, page, pageSize, search, order, filter string) ([]byte, error) {
@@ -7099,7 +7242,10 @@ func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environm
 		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID + "/connections")
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + url.PathEscape(environmentID) + "/connections")
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
 
 	q := remoteProviderURL.Query()
 	if page != "" {
@@ -7119,35 +7265,49 @@ func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environm
 	}
 	remoteProviderURL.RawQuery = q.Encode()
 
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Environment", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Environment", resp.StatusCode), resp)
 	}
 
-	defer func() {
-		_ = resp.Body.Close()
-	}()
+	if resp == nil || resp.Body == nil {
+		return nil, ErrDataRead(fmt.Errorf("empty response"), "response body")
+	}
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		l.Log.Info("No connections returned for environment")
+		return emptyCollectionPageResponse(page, "connections")
+	}
+
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Connections retrieved from environment")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to get environments"), "Environment", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get environments"), "Environment", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) GetOrganizations(token, page, pageSize, search, order, filter string) ([]byte, error) {
@@ -7193,7 +7353,7 @@ func (l *RemoteProvider) GetOrganizations(token, page, pageSize, search, order, 
 
 	bd, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Organization")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Organization"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -7201,7 +7361,7 @@ func (l *RemoteProvider) GetOrganizations(token, page, pageSize, search, order, 
 		return bd, nil
 	}
 
-	return nil, ErrFetch(fmt.Errorf("failed to get organizations"), "Organization", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get organizations"), "Organization", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) GetWorkspaces(token, page, pageSize, search, order, filter, orgID string) ([]byte, error) {
@@ -7250,7 +7410,7 @@ func (l *RemoteProvider) GetWorkspaces(token, page, pageSize, search, order, fil
 
 	bd, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Workspaces")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Workspaces"), resp)
 	}
 
 	if resp.StatusCode == http.StatusNoContent {
@@ -7262,7 +7422,7 @@ func (l *RemoteProvider) GetWorkspaces(token, page, pageSize, search, order, fil
 		l.Log.Info("Workspaces data retrieved from remote provider")
 		return bd, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to get workspaces"), "Workspaces", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get workspaces"), "Workspaces", resp.StatusCode), resp)
 }
 
 func emptyWorkspacePageResponse(page string) ([]byte, error) {
@@ -7309,7 +7469,7 @@ func (l *RemoteProvider) GetWorkspaceByID(req *http.Request, workspaceID, orgID 
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Workspace", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
 
 	defer func() {
@@ -7318,15 +7478,16 @@ func (l *RemoteProvider) GetWorkspaceByID(req *http.Request, workspaceID, orgID 
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Workspace retrieved from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to get workspace by ID"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get workspace by ID"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) SaveWorkspace(req *http.Request, env *workspace.WorkspacePayload, token string, skipTokenCheck bool) ([]byte, error) {
@@ -7359,21 +7520,21 @@ func (l *RemoteProvider) SaveWorkspace(req *http.Request, env *workspace.Workspa
 		if resp == nil {
 			return []byte(""), ErrUnreachableRemoteProvider(err)
 		}
-		return []byte(""), ErrFetch(err, "Save Workspace", resp.StatusCode)
+		return []byte(""), withRemoteResponseMetadata(ErrFetch(err, "Save Workspace", resp.StatusCode), resp)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bfResp, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return []byte(""), ErrDataRead(err, "Save Workspace")
+		return []byte(""), withRemoteResponseMetadata(ErrDataRead(err, "Save Workspace"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
 		return bfResp, nil
 	}
 
-	return []byte(""), ErrPost(fmt.Errorf("failed to save the workspace"), "Workspace", resp.StatusCode)
+	return []byte(""), withRemoteResponseMetadata(ErrPost(fmt.Errorf("failed to save the workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) DeleteWorkspace(req *http.Request, workspaceID string) ([]byte, error) {
@@ -7384,36 +7545,44 @@ func (l *RemoteProvider) DeleteWorkspace(req *http.Request, workspaceID string) 
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID)
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Workspace", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Workspace deleted from remote provider")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to delete workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to delete workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) UpdateWorkspace(req *http.Request, env *workspace.WorkspaceUpdatePayload, workspaceID string) (*workspace.Workspace, error) {
@@ -7430,28 +7599,35 @@ func (l *RemoteProvider) UpdateWorkspace(req *http.Request, env *workspace.Works
 	}
 	bf := bytes.NewBuffer(_env)
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID)
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodPut, remoteProviderURL.String(), bf)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Workspace", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, ErrDataRead(err, "Update Workspace")
+		return nil, withRemoteResponseMetadata(ErrDataRead(err, "Update Workspace"), resp)
 	}
 
 	if resp.StatusCode == http.StatusOK {
@@ -7462,7 +7638,7 @@ func (l *RemoteProvider) UpdateWorkspace(req *http.Request, env *workspace.Works
 		return &workspace, nil
 	}
 
-	return nil, ErrFetch(fmt.Errorf("failed to update the workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to update the workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) AddEnvironmentToWorkspace(req *http.Request, workspaceID string, environmentID string) ([]byte, error) {
@@ -7473,36 +7649,44 @@ func (l *RemoteProvider) AddEnvironmentToWorkspace(req *http.Request, workspaceI
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/environments/" + environmentID)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/environments/" + environmentID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodPost, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Workspace", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Environment added to workspace")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to get workspaces"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to add environment to workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) RemoveEnvironmentFromWorkspace(req *http.Request, workspaceID string, environmentID string) ([]byte, error) {
@@ -7513,36 +7697,44 @@ func (l *RemoteProvider) RemoveEnvironmentFromWorkspace(req *http.Request, works
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/environments/" + environmentID)
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/environments/" + environmentID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Workspace", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Environment removed from workspace")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to unassign environment from workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to unassign environment from workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) GetEnvironmentsOfWorkspace(req *http.Request, workspaceID, page, pageSize, search, order, filter string) ([]byte, error) {
@@ -7581,7 +7773,7 @@ func (l *RemoteProvider) GetEnvironmentsOfWorkspace(req *http.Request, workspace
 
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return nil, ErrFetch(err, "Workspace", statusOf(resp))
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Workspace", statusOf(resp)), err)
 	}
 
 	defer func() {
@@ -7590,14 +7782,15 @@ func (l *RemoteProvider) GetEnvironmentsOfWorkspace(req *http.Request, workspace
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Environments retrieved from workspace")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to get environments of workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get environments of workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) AddDesignToWorkspace(req *http.Request, workspaceID string, designId string) ([]byte, error) {
@@ -7616,21 +7809,22 @@ func (l *RemoteProvider) AddDesignToWorkspace(req *http.Request, workspaceID str
 	}
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return nil, ErrFetch(err, "Workspace", statusOf(resp))
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Workspace", statusOf(resp)), err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Design added to workspace")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to add design to workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to add design to workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) GetDesignsOfWorkspace(req *http.Request, workspaceID, page, pageSize, search, order, filter string, visibility []string) ([]byte, error) {
@@ -7673,21 +7867,22 @@ func (l *RemoteProvider) GetDesignsOfWorkspace(req *http.Request, workspaceID, p
 	}
 	resp, err := l.DoRequest(cReq, token)
 	if err != nil {
-		return nil, ErrFetch(err, "Workspace", statusOf(resp))
+		return nil, httputil.PreserveProviderResponseMetadata(ErrFetch(err, "Workspace", statusOf(resp)), err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Designs retrieved from workspace")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to get designs of workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get designs of workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) RemoveDesignFromWorkspace(req *http.Request, workspaceID string, designID string) ([]byte, error) {
@@ -7698,36 +7893,44 @@ func (l *RemoteProvider) RemoveDesignFromWorkspace(req *http.Request, workspaceI
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/designs/" + designID)
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/designs/" + designID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Workspace", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Design removed from workspace")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to remove design from workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to remove design from workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) GetViewsOfWorkspace(req *http.Request, workspaceID, page, pageSize, search, order, filter string) ([]byte, error) {
@@ -7769,7 +7972,7 @@ func (l *RemoteProvider) GetViewsOfWorkspace(req *http.Request, workspaceID, pag
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Workspace", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
 
 	defer func() {
@@ -7778,14 +7981,15 @@ func (l *RemoteProvider) GetViewsOfWorkspace(req *http.Request, workspaceID, pag
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Views retrieved from workspace")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to get views of workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get views of workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) AddViewToWorkspace(req *http.Request, workspaceID string, viewID string) ([]byte, error) {
@@ -7796,36 +8000,44 @@ func (l *RemoteProvider) AddViewToWorkspace(req *http.Request, workspaceID strin
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/views/" + viewID)
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/views/" + viewID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodPost, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Workspace", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("View added to workspace")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to add view to workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to add view to workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) RemoveViewFromWorkspace(req *http.Request, workspaceID string, viewID string) ([]byte, error) {
@@ -7836,36 +8048,44 @@ func (l *RemoteProvider) RemoveViewFromWorkspace(req *http.Request, workspaceID 
 		return []byte{}, ErrInvalidCapability("Workspace", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/views/" + viewID)
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + workspaceID + "/views/" + viewID)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Workspace", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Workspace", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
-
-	defer func() {
-		_ = resp.Body.Close()
-	}()
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("View removed from workspace")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to remove view from workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to remove view from workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) GetTeamsOfWorkspace(req *http.Request, workspaceID, page, pageSize, search, order, filter string) ([]byte, error) {
@@ -7907,7 +8127,7 @@ func (l *RemoteProvider) GetTeamsOfWorkspace(req *http.Request, workspaceID, pag
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Workspace", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
 
 	defer func() {
@@ -7916,14 +8136,15 @@ func (l *RemoteProvider) GetTeamsOfWorkspace(req *http.Request, workspaceID, pag
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Teams retrieved from workspace")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to get teams of workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to get teams of workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) AddTeamToWorkspace(req *http.Request, workspaceID string, teamID string) ([]byte, error) {
@@ -7946,7 +8167,7 @@ func (l *RemoteProvider) AddTeamToWorkspace(req *http.Request, workspaceID strin
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Workspace", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
 
 	defer func() {
@@ -7955,15 +8176,16 @@ func (l *RemoteProvider) AddTeamToWorkspace(req *http.Request, workspaceID strin
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Team added to workspace")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to add team to workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to add team to workspace"), "Workspace", resp.StatusCode), resp)
 }
 
 func (l *RemoteProvider) RemoveTeamFromWorkspace(req *http.Request, workspaceID string, teamID string) ([]byte, error) {
@@ -7986,7 +8208,7 @@ func (l *RemoteProvider) RemoveTeamFromWorkspace(req *http.Request, workspaceID 
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
 		}
-		return nil, ErrFetch(err, "Workspace", resp.StatusCode)
+		return nil, withRemoteResponseMetadata(ErrFetch(err, "Workspace", resp.StatusCode), resp)
 	}
 
 	defer func() {
@@ -7995,13 +8217,14 @@ func (l *RemoteProvider) RemoveTeamFromWorkspace(req *http.Request, workspaceID 
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
-		l.Log.Error(ErrDataRead(err, "response body"))
-		return nil, err
+		readErr := ErrDataRead(err, "response body")
+		l.Log.Error(readErr)
+		return nil, withRemoteResponseMetadata(readErr, resp)
 	}
 
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
 		l.Log.Info("Team removed from workspace")
 		return bdr, nil
 	}
-	return nil, ErrFetch(fmt.Errorf("failed to remove team from workspace"), "Workspace", resp.StatusCode)
+	return nil, withRemoteResponseMetadata(ErrFetch(fmt.Errorf("failed to remove team from workspace"), "Workspace", resp.StatusCode), resp)
 }

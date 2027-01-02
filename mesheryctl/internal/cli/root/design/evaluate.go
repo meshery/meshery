@@ -16,6 +16,7 @@ package design
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/ghodss/yaml"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
@@ -43,6 +45,7 @@ type evaluateDesignFlag struct {
 	File         string `json:"file"          validate:"omitempty,filepath"`
 	OutputFile   string `json:"output"        validate:"required"`
 	OutputFormat string `json:"output-format" validate:"required,oneof=json yaml"`
+	Explain      bool   `json:"explain"       validate:"boolean"`
 }
 
 var evaluateFlags = &evaluateDesignFlag{}
@@ -52,7 +55,8 @@ var evaluateCmd = &cobra.Command{
 	Short: "Evaluate a design",
 	Long: `Evaluate a design by running relationship evaluation policies.
 The evaluated design is saved to the specified output file while an overview
-of evaluation actions is printed to the terminal.`,
+of evaluation actions is printed to the terminal. Use --explain to also print
+why relationships were removed or not matched.`,
 	Example: `
 // Evaluate a design from a file and save the result
 mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml
@@ -62,6 +66,9 @@ mesheryctl design evaluate 12345678-abcd-efgh-ijkl-123456789012 -o result.yaml
 
 // Evaluate and save as JSON
 mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-design.json
+
+// Show why relationships were removed or not matched
+mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml --explain
 	`,
 	Args: cobra.MaximumNArgs(1),
 	PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -104,7 +111,7 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 			}
 		}
 
-		evalResponse, err := sendEvaluationRequest(designPayload)
+		evalResponse, err := sendEvaluationRequestWithContext(cmd.Context(), designPayload, evaluateFlags.Explain)
 		if err != nil {
 			return err
 		}
@@ -114,6 +121,9 @@ mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-desi
 		}
 
 		printActionsOverview(evalResponse)
+		if evaluateFlags.Explain {
+			printRelationshipReasons(evalResponse.Trace.PolicyActions)
+		}
 
 		return nil
 	},
@@ -123,6 +133,9 @@ func readDesignFromFile(filePath string) (pattern.PatternFile, error) {
 	content, err := os.ReadFile(filePath)
 	if err != nil {
 		return pattern.PatternFile{}, utils.ErrFileRead(err)
+	}
+	if err := ensureSingleDesignContent(content); err != nil {
+		return pattern.PatternFile{}, err
 	}
 
 	pf, err := core.NewPatternFile(content)
@@ -142,9 +155,34 @@ func readDesignFromFile(filePath string) (pattern.PatternFile, error) {
 	return *bridged, nil
 }
 
-func sendEvaluationRequest(designPayload pattern.PatternFile) (*pattern.EvaluationResponse, error) {
+// defaultEvaluateTimeout bounds the end-to-end design evaluation HTTP request
+// (waiting for response headers and reading the response body).
+const defaultEvaluateTimeout = 60 * time.Second
+
+func sendEvaluationRequestWithContext(parentCtx context.Context, designPayload pattern.PatternFile, explain bool) (*pattern.EvaluationResponse, error) {
+	return postEvaluationRequestWithContext(parentCtx, designPayload, explain, true, defaultEvaluateTimeout)
+}
+
+func postEvaluationRequest(designPayload pattern.PatternFile, explain bool, showSpinner bool) (*pattern.EvaluationResponse, error) {
+	return postEvaluationRequestWithContext(context.Background(), designPayload, explain, showSpinner, defaultEvaluateTimeout)
+}
+
+func postEvaluationRequestWithContext(parentCtx context.Context, designPayload pattern.PatternFile, explain bool, showSpinner bool, timeout time.Duration) (*pattern.EvaluationResponse, error) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+
+	if timeout <= 0 {
+		timeout = defaultEvaluateTimeout
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, timeout)
+	defer cancel()
+
 	evalReq := pattern.EvaluationRequest{
 		Design: designPayload,
+	}
+	if explain {
+		evalReq.Options = &pattern.Options{EnableTrace: &explain}
 	}
 
 	payloadBytes, err := json.Marshal(evalReq)
@@ -152,10 +190,15 @@ func sendEvaluationRequest(designPayload pattern.PatternFile) (*pattern.Evaluati
 		return nil, utils.ErrMarshal(err)
 	}
 
-	s := utils.CreateDefaultSpinner("Evaluating design", "")
-	s.Start()
-	resp, err := api.Add("api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
-	s.Stop()
+	var resp *http.Response
+	if showSpinner {
+		s := utils.CreateDefaultSpinner("Evaluating design", "")
+		s.Start()
+		resp, err = api.AddWithContext(ctx, "api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
+		s.Stop()
+	} else {
+		resp, err = api.AddWithContext(ctx, "api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -163,6 +206,9 @@ func sendEvaluationRequest(designPayload pattern.PatternFile) (*pattern.Evaluati
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, utils.ErrReadFromBody(fmt.Errorf("design evaluation response timed out after %s: %w", timeout, context.DeadlineExceeded))
+		}
 		return nil, utils.ErrReadFromBody(err)
 	}
 
@@ -262,6 +308,21 @@ func printActionsOverview(evalResponse *pattern.EvaluationResponse) {
 			printActionGroup(op, op, actions)
 		}
 	}
+}
+
+// printRelationshipReasons prints why relationships were removed or not
+// matched, one line each, as worded by the server.
+func printRelationshipReasons(reasons []string) {
+	if len(reasons) == 0 {
+		utils.Log.Info("The server reported no removed or unmatched relationships.")
+		return
+	}
+	fmt.Printf("Relationship Reasons (%d)\n", len(reasons))
+	fmt.Println(strings.Repeat("-", 40))
+	for _, reason := range reasons {
+		fmt.Printf("  %s\n", reason)
+	}
+	fmt.Println()
 }
 
 func groupActionsByOp(actions []pattern.Action) map[string][]pattern.Action {
@@ -506,4 +567,5 @@ func init() {
 	evaluateCmd.Flags().StringVarP(&evaluateFlags.File, "file", "f", "", "Path to design file")
 	evaluateCmd.Flags().StringVarP(&evaluateFlags.OutputFile, "output", "o", "", "Path to save the evaluated design")
 	evaluateCmd.Flags().StringVar(&evaluateFlags.OutputFormat, "output-format", "yaml", "Output format for the evaluated design [json|yaml]")
+	evaluateCmd.Flags().BoolVar(&evaluateFlags.Explain, "explain", false, "Print why relationships were removed or not matched")
 }
