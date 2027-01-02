@@ -1,5 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { notify, importDesign, assignDesignToWorkspace, getAllUsers } = vi.hoisted(() => ({
@@ -149,7 +150,13 @@ const renderAuthorSearch = () =>
   );
 
 const userResult = (
-  users: Array<{ id: string; firstName?: string; lastName?: string; email: string }>,
+  users: Array<{
+    id: string;
+    firstName?: string;
+    lastName?: string;
+    email: string;
+    deletedAt?: string | null;
+  }>,
 ) => ({
   data: { data: users },
   isSuccess: true,
@@ -317,5 +324,33 @@ describe('UserSearchAutoComplete', () => {
 
     expect(consoleErrorSpy).not.toHaveBeenCalled();
     consoleErrorSpy.mockRestore();
+  });
+
+  it.each([
+    [
+      'an ISO timestamp string',
+      '2026-01-15T12:00:00Z',
+      'ada@example.com (deleted)',
+      'Ada Lovelace',
+    ],
+    ['null', null, 'Ada Lovelace', 'ada@example.com (deleted)'],
+  ])('shows the matching label when deletedAt is %s', async (_name, deletedAt, shown, hidden) => {
+    getAllUsers.mockResolvedValue(
+      userResult([
+        {
+          id: 'user-1',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          email: 'ada@example.com',
+          deletedAt,
+        },
+      ]),
+    );
+
+    renderAuthorSearch();
+    await userEvent.type(screen.getByRole('combobox', { name: 'Author' }), 'ada');
+
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText(hidden)).not.toBeInTheDocument();
   });
 });
