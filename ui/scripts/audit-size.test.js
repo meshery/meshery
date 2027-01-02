@@ -308,7 +308,7 @@ test('continues auditing other files when one source file cannot be read', (t) =
 const fs = require('node:fs');
 const original = fs.readFileSync;
 fs.readFileSync = function (file, ...args) {
-  if (String(file).endsWith('/unreadable.js')) {
+  if (/[\\\\/]unreadable\\.js$/.test(String(file))) {
     throw new Error('injected read failure');
   }
   return original.call(this, file, ...args);
@@ -322,4 +322,70 @@ fs.readFileSync = function (file, ...args) {
   assert.match(execution.stderr, /unable to read.*unreadable.js/);
   assert.deepEqual(result.files, [{ file: 'components/readable.js', lines: 605 }]);
   assert.equal(result.over_warn, 1);
+});
+
+test('reports forward-slash paths in results and warnings when the platform separator is a backslash', (t) => {
+  const fixture = createFixture(t);
+  const lines = Array.from({ length: 605 }, (_, i) => `const value${i} = ${i};`);
+
+  writeFile(fixture, 'ui/components/nested/windows.js', `${lines.join('\n')}\n`);
+  writeFile(fixture, 'ui/components/nested/unreadable.js', `${lines.join('\n')}\n`);
+  writeFile(fixture, 'ui/components/nested/parser-fallback.js', `${lines.join('\n')}\n`);
+  writeFile(
+    fixture,
+    'simulate-windows-paths.cjs',
+    `
+// Make path.relative() and path.sep behave as they do on Windows, and fail
+// to read one nested file and to parse another so that both WARN lines
+// report a nested path.
+const fs = require('node:fs');
+const Module = require('node:module');
+const path = require('node:path');
+
+const originalRelative = path.relative;
+path.sep = '\\\\';
+path.relative = function (...args) {
+  return originalRelative.apply(this, args).split('/').join('\\\\');
+};
+
+const originalReadFileSync = fs.readFileSync;
+fs.readFileSync = function (file, ...args) {
+  if (/[\\\\/]unreadable\\.js$/.test(String(file))) {
+    throw new Error('injected read failure');
+  }
+  return originalReadFileSync.call(this, file, ...args);
+};
+
+const originalLoad = Module._load;
+Module._load = function (request, parent, isMain) {
+  const loaded = originalLoad.call(this, request, parent, isMain);
+  if (request !== 'typescript') return loaded;
+
+  return new Proxy(loaded, {
+    get(target, property, receiver) {
+      if (property === 'createSourceFile') {
+        return function (file, ...args) {
+          if (String(file).endsWith('parser-fallback.js')) {
+            throw new Error('injected parser failure');
+          }
+          return Reflect.get(target, property, receiver).apply(target, [file, ...args]);
+        };
+      }
+      return Reflect.get(target, property, receiver);
+    },
+  });
+};
+`,
+  );
+
+  const execution = runAudit(fixture, path.join(fixture, 'simulate-windows-paths.cjs'));
+  const result = JSON.parse(execution.stdout);
+
+  assert.deepEqual(result.files, [
+    { file: 'components/nested/parser-fallback.js', lines: 605 },
+    { file: 'components/nested/windows.js', lines: 605 },
+  ]);
+  assert.match(execution.stderr, /unable to read components\/nested\/unreadable\.js/);
+  assert.match(execution.stderr, /parser failed for components\/nested\/parser-fallback\.js/);
+  assert.doesNotMatch(execution.stderr, /\\/);
 });
