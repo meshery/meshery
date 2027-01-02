@@ -554,6 +554,11 @@ describe('MeshAdapterConfigComponent - Adapter Deployment', () => {
       [{ message: 'adapter image not found' }],
       'Unable to deploy adapter: adapter image not found',
     ],
+    [
+      'every reason from a Relay error array',
+      [{ message: 'adapter image not found' }, {}, { message: 'port 10000 is in use' }],
+      'Unable to deploy adapter: adapter image not found; port 10000 is in use',
+    ],
     ['no reason when the error has none', [{}], 'Unable to deploy adapter'],
   ])('shows %s when a deploy fails', async (_name, errors, message) => {
     changeAdapterState.mockImplementation((onComplete) => onComplete(null, errors));

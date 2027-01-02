@@ -450,7 +450,12 @@ const MeshAdapterConfigComponent = () => {
   const handleError = (msg) => (error) => {
     updateProgress({ showProgress: false });
     // Relay mutations report an array of errors.
-    const reason = Array.isArray(error) ? error[0] : error;
+    const reason = Array.isArray(error)
+      ? error
+          .map((entry) => entry?.message)
+          .filter(Boolean)
+          .join('; ') || error[0]
+      : error;
     notify({ message: formatApiErrorWithContext(reason, msg), event_type: EVENT_TYPES.ERROR });
   };
 
