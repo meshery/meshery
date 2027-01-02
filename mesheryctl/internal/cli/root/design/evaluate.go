@@ -156,18 +156,22 @@ func readDesignFromFile(filePath string) (pattern.PatternFile, error) {
 }
 
 // defaultEvaluateTimeout bounds the end-to-end design evaluation HTTP request
-// (waiting for response headers and reading the response body). Tests override
-// evaluateRequestTimeout to verify timeout handling quickly.
+// (waiting for response headers and reading the response body).
 const defaultEvaluateTimeout = 60 * time.Second
 
-var evaluateRequestTimeout = defaultEvaluateTimeout
-
 func sendEvaluationRequestWithContext(parentCtx context.Context, designPayload pattern.PatternFile, explain bool) (*pattern.EvaluationResponse, error) {
+	return postEvaluationRequestWithContext(parentCtx, designPayload, explain, true, defaultEvaluateTimeout)
+}
+
+func postEvaluationRequest(designPayload pattern.PatternFile, explain bool, showSpinner bool) (*pattern.EvaluationResponse, error) {
+	return postEvaluationRequestWithContext(context.Background(), designPayload, explain, showSpinner, defaultEvaluateTimeout)
+}
+
+func postEvaluationRequestWithContext(parentCtx context.Context, designPayload pattern.PatternFile, explain bool, showSpinner bool, timeout time.Duration) (*pattern.EvaluationResponse, error) {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
 
-	timeout := evaluateRequestTimeout
 	if timeout <= 0 {
 		timeout = defaultEvaluateTimeout
 	}
@@ -186,10 +190,15 @@ func sendEvaluationRequestWithContext(parentCtx context.Context, designPayload p
 		return nil, utils.ErrMarshal(err)
 	}
 
-	s := utils.CreateDefaultSpinner("Evaluating design", "")
-	s.Start()
-	resp, err := api.AddWithContext(ctx, "api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
-	s.Stop()
+	var resp *http.Response
+	if showSpinner {
+		s := utils.CreateDefaultSpinner("Evaluating design", "")
+		s.Start()
+		resp, err = api.AddWithContext(ctx, "api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
+		s.Stop()
+	} else {
+		resp, err = api.AddWithContext(ctx, "api/registry/relationships/evaluate", bytes.NewBuffer(payloadBytes), nil)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -367,7 +367,9 @@ func TestReadDesignFromFileRejectsAFileWithNoDesign(t *testing.T) {
 
 func setupEvaluateEndpoint(t *testing.T, baseURL string) {
 	t.Helper()
+	origTransport := http.DefaultTransport
 	httpmock.Deactivate()
+	t.Cleanup(func() { http.DefaultTransport = origTransport })
 
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	cfg := fmt.Sprintf(`contexts:
@@ -388,11 +390,8 @@ tokens:
 }
 
 func TestEvaluateDesign_TimeoutOnStalledServer(t *testing.T) {
-	require.Equal(t, 60*time.Second, evaluateRequestTimeout, "default evaluation timeout should be 60s")
-
-	origTimeout := evaluateRequestTimeout
-	evaluateRequestTimeout = 120 * time.Millisecond
-	t.Cleanup(func() { evaluateRequestTimeout = origTimeout })
+	require.Equal(t, 60*time.Second, defaultEvaluateTimeout, "default evaluation timeout should be 60s")
+	const testTimeout = 120 * time.Millisecond
 
 	t.Run("stalled before response headers", func(t *testing.T) {
 		unblock := make(chan struct{})
@@ -410,7 +409,7 @@ func TestEvaluateDesign_TimeoutOnStalledServer(t *testing.T) {
 		setupEvaluateEndpoint(t, server.URL)
 
 		start := time.Now()
-		_, err := sendEvaluationRequestWithContext(context.Background(), pattern.PatternFile{Name: "timeout-test"}, false)
+		_, err := postEvaluationRequestWithContext(context.Background(), pattern.PatternFile{Name: "timeout-test"}, false, true, testTimeout)
 		elapsed := time.Since(start)
 
 		require.Error(t, err)
@@ -440,11 +439,35 @@ func TestEvaluateDesign_TimeoutOnStalledServer(t *testing.T) {
 		setupEvaluateEndpoint(t, server.URL)
 
 		start := time.Now()
-		_, err := sendEvaluationRequestWithContext(context.Background(), pattern.PatternFile{Name: "body-timeout-test"}, false)
+		_, err := postEvaluationRequestWithContext(context.Background(), pattern.PatternFile{Name: "body-timeout-test"}, false, true, testTimeout)
 		elapsed := time.Since(start)
 
 		require.Error(t, err)
 		require.Less(t, elapsed, 3*time.Second, "expected evaluation body read to time out promptly")
+		require.Contains(t, strings.ToLower(err.Error()), "timed out")
+	})
+
+	t.Run("postEvaluationRequest without spinner (analyze --evaluate path) times out", func(t *testing.T) {
+		unblock := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-unblock:
+			case <-r.Context().Done():
+			}
+		}))
+		t.Cleanup(func() {
+			close(unblock)
+			server.Close()
+		})
+
+		setupEvaluateEndpoint(t, server.URL)
+
+		start := time.Now()
+		_, err := postEvaluationRequestWithContext(context.Background(), pattern.PatternFile{Name: "analyze-timeout-test"}, false, false, testTimeout)
+		elapsed := time.Since(start)
+
+		require.Error(t, err)
+		require.Less(t, elapsed, 3*time.Second, "expected postEvaluationRequest to time out promptly")
 		require.Contains(t, strings.ToLower(err.Error()), "timed out")
 	})
 }

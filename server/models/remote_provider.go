@@ -7141,7 +7141,7 @@ func (l *RemoteProvider) AddConnectionToEnvironment(req *http.Request, environme
 		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID + "/connections/" + connectionID)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + url.PathEscape(environmentID) + "/connections/" + url.PathEscape(connectionID))
 	if err != nil {
 		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
 	}
@@ -7189,14 +7189,25 @@ func (l *RemoteProvider) RemoveConnectionFromEnvironment(req *http.Request, envi
 		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID + "/connections/" + connectionID)
-	cReq, _ := http.NewRequest(http.MethodDelete, remoteProviderURL.String(), nil)
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + url.PathEscape(environmentID) + "/connections/" + url.PathEscape(connectionID))
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodDelete, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
@@ -7204,9 +7215,9 @@ func (l *RemoteProvider) RemoveConnectionFromEnvironment(req *http.Request, envi
 		return nil, withRemoteResponseMetadata(ErrFetch(err, "Environment", resp.StatusCode), resp)
 	}
 
-	defer func() {
-		_ = resp.Body.Close()
-	}()
+	if resp == nil || resp.Body == nil {
+		return nil, ErrDataRead(fmt.Errorf("empty response"), "response body")
+	}
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -7231,7 +7242,10 @@ func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environm
 		return []byte{}, ErrInvalidCapability("Environment", l.Name())
 	}
 
-	remoteProviderURL, _ := url.Parse(l.RemoteProviderURL + ep + "/" + environmentID + "/connections")
+	remoteProviderURL, err := url.Parse(l.RemoteProviderURL + ep + "/" + url.PathEscape(environmentID) + "/connections")
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
 
 	q := remoteProviderURL.Query()
 	if page != "" {
@@ -7251,13 +7265,21 @@ func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environm
 	}
 	remoteProviderURL.RawQuery = q.Encode()
 
-	cReq, _ := http.NewRequest(http.MethodGet, remoteProviderURL.String(), nil)
+	cReq, err := http.NewRequestWithContext(req.Context(), http.MethodGet, remoteProviderURL.String(), nil)
+	if err != nil {
+		return nil, ErrFetch(err, "Environment", http.StatusInternalServerError)
+	}
 	token, err := l.GetToken(req)
 	if err != nil {
 		return nil, err
 	}
 
 	resp, err := l.DoRequest(cReq, token)
+	if resp != nil && resp.Body != nil {
+		defer func() {
+			_ = resp.Body.Close()
+		}()
+	}
 	if err != nil {
 		if resp == nil {
 			return nil, ErrUnreachableRemoteProvider(err)
@@ -7265,9 +7287,9 @@ func (l *RemoteProvider) GetConnectionsOfEnvironment(req *http.Request, environm
 		return nil, withRemoteResponseMetadata(ErrFetch(err, "Environment", resp.StatusCode), resp)
 	}
 
-	defer func() {
-		_ = resp.Body.Close()
-	}()
+	if resp == nil || resp.Body == nil {
+		return nil, ErrDataRead(fmt.Errorf("empty response"), "response body")
+	}
 
 	bdr, err := io.ReadAll(resp.Body)
 	if err != nil {

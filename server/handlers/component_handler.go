@@ -1096,7 +1096,7 @@ func (h *Handler) RegisterMeshmodels(rw http.ResponseWriter, r *http.Request, _ 
 	}
 
 	//Here the codes handles to decode and store the data from the payload
-	const maxRegisterMeshmodelsPayloadSize = 4 << 20 // 4 MiB
+	const maxRegisterMeshmodelsPayloadSize = 36 << 20 // 36 MiB
 	r.Body = http.MaxBytesReader(rw, r.Body, maxRegisterMeshmodelsPayloadSize)
 
 	var importRequest schemav1beta1.ImportRequest
