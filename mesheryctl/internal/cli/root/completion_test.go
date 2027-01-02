@@ -2,8 +2,11 @@ package root
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/spf13/viper"
 )
 
 func TestCompletionArgs(t *testing.T) {
@@ -55,6 +58,61 @@ func TestCompletionWritesToCommandOutput(t *testing.T) {
 			}
 			if !strings.Contains(out.String(), tt.marker) {
 				t.Fatalf("expected %s script containing %q in the command output writer, got %d bytes", tt.shell, tt.marker, out.Len())
+			}
+		})
+	}
+}
+
+func TestCompletionWritesToConfiguredWriter(t *testing.T) {
+	// Each case asserts the first and the last line cobra emits for that
+	// shell. A shared "mesheryctl" substring appears in the first few lines of
+	// every script, so it would also pass on a truncated one.
+	for _, tt := range []struct {
+		shell      string
+		openMarker string
+		endMarker  string
+	}{
+		{"bash", "# bash completion for mesheryctl                           -*- shell-script -*-", "# ex: ts=4 sw=4 et filetype=sh"},
+		{"zsh", "#compdef mesheryctl", "    _mesheryctl\nfi"},
+		{"fish", "# fish completion for mesheryctl                           -*- shell-script -*-", "complete -k -c mesheryctl -n '__mesheryctl_requires_order_preservation && __mesheryctl_prepare_completions' -f -a '$__mesheryctl_comp_results'"},
+	} {
+		t.Run(tt.shell, func(t *testing.T) {
+			resetFlags()
+			viper.Reset()
+
+			var out, errOut strings.Builder
+			RootCmd.SetOut(&out)
+			RootCmd.SetErr(&errOut)
+			// Point --config at a file that does not exist so initConfig never
+			// reads or writes the developer's real meshconfig.
+			configPath := filepath.Join(t.TempDir(), "config.yaml")
+			RootCmd.SetArgs([]string{"completion", tt.shell, "--config", configPath})
+			t.Cleanup(func() {
+				RootCmd.SetOut(nil)
+				RootCmd.SetErr(nil)
+				RootCmd.SetArgs(nil)
+				resetFlags()
+				viper.Reset()
+			})
+
+			// Run through the root command so the writer has to propagate the
+			// way it does for `mesheryctl completion <shell>`, not just when
+			// RunE is invoked directly.
+			if err := RootCmd.Execute(); err != nil {
+				t.Fatalf("unexpected error: %v; stderr: %s", err, errOut.String())
+			}
+
+			script := out.String()
+			lines := strings.Split(strings.TrimSuffix(script, "\n"), "\n")
+			if lines[0] != tt.openMarker {
+				t.Fatalf("%s script: expected first line %q, wrote %d bytes", tt.shell, tt.openMarker, len(script))
+			}
+			endLines := len(strings.Split(tt.endMarker, "\n"))
+			if len(lines) < endLines || strings.Join(lines[len(lines)-endLines:], "\n") != tt.endMarker {
+				t.Fatalf("%s script: expected ending %q, wrote %d bytes", tt.shell, tt.endMarker, len(script))
+			}
+			if errOut.Len() != 0 {
+				t.Fatalf("completion script leaked to the error stream: %s", errOut.String())
 			}
 		})
 	}
