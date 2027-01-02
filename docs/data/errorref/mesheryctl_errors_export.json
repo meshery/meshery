@@ -2603,6 +2603,15 @@
         "short_description": "Meshery failed to start",
         "probable_cause": "Meshery Server exited, for example because of an invalid provider or environment variable in the current context",
         "suggested_remediation": "Check the Meshery logs for the reason. Review the current context with `mesheryctl system context view`, correct it, and run `mesheryctl system start` again"
+      },
+      "1312": {
+        "name": "ErrHTTPSDowngradeRedirectCode",
+        "code": "1312",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Refused redirect downgrade from HTTPS to HTTP",
+        "probable_cause": "The Meshery Server endpoint in the current mesheryctl context redirects from https:// to http://",
+        "suggested_remediation": "Use an https:// endpoint that does not redirect to http://; check the current context with `mesheryctl system context view`"
       }
     }
   }

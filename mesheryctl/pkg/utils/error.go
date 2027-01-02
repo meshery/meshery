@@ -94,6 +94,7 @@ var (
 	ErrIDLookupIncompleteCode         = "mesheryctl-1261"
 	ErrIDLookupPageLimitCode          = "mesheryctl-1262"
 	ErrRedirectChangesMethodCode      = "mesheryctl-1263"
+	ErrHTTPSDowngradeRedirectCode     = "mesheryctl-1312"
 	ErrAcquireTokenFileLockCode       = "mesheryctl-1266"
 	ErrReplaceTokenFileCode           = "mesheryctl-1267"
 	ErrVerifyTokenFileACLCode         = "mesheryctl-1283"
@@ -1078,6 +1079,18 @@ func ErrRedirectChangesMethod(method, from string, statusCode int, to string) er
 		[]string{fmt.Sprintf("The server answered %s %s with %d %s, redirecting to %s. Following it would re-send the request as a GET without its body, so it was not followed.", method, from, statusCode, http.StatusText(statusCode), to)},
 		[]string{"The current context's endpoint is not the address Meshery Server answers on directly (for example an http:// endpoint behind a proxy that redirects to https), or the request path is not in the form the server routes (for example it contains a doubled slash)"},
 		[]string{"Set the current context's endpoint to the Meshery server base URL (scheme, host, and port), not the redirected resource path; check it with `mesheryctl system context view`"})
+}
+
+// ErrHTTPSDowngradeRedirect is returned when the server redirects an HTTPS
+// request to a non-HTTPS URL. Following the redirect would send credentials and
+// the request body over plaintext, so it is refused instead of being reported
+// as a connection failure.
+func ErrHTTPSDowngradeRedirect(from, to string) error {
+	return errors.New(ErrHTTPSDowngradeRedirectCode, errors.Alert,
+		[]string{"Refused redirect downgrade from HTTPS to HTTP"},
+		[]string{fmt.Sprintf("The server at %s redirected to %s. Following the redirect would send the request body and auth credentials over plaintext, so the redirect was refused.", from, to)},
+		[]string{"The Meshery Server endpoint in the current mesheryctl context redirects from https:// to http://"},
+		[]string{"Use an https:// endpoint that does not redirect to http://; check the current context with `mesheryctl system context view`"})
 }
 
 // ErrGenerateModelDocs is returned when generating the Markdown docs of a model fails
