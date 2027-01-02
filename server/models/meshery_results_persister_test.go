@@ -331,7 +331,7 @@ func TestGetResultsAndGetAllResultsSearchAndSort(t *testing.T) {
 			require.Equal(t, len(tc.want), page.TotalCount, "search %q", tc.search)
 			require.Equal(t, tc.want, namesOf(page), "search %q", tc.search)
 
-			rawAll, err := escapePersister.GetAllResults(0, 10, tc.search, "name asc", nil)
+			rawAll, err := escapePersister.GetAllResults(0, 10, tc.search, "name asc", "", "", nil)
 			allPage := fetch(t, rawAll, err)
 			require.Equal(t, len(tc.want), allPage.TotalCount, "GetAllResults search %q", tc.search)
 			require.Equal(t, tc.want, namesOf(allPage), "GetAllResults search %q", tc.search)
@@ -412,11 +412,64 @@ func TestGetResultsAndGetAllResultsSearchAndSort(t *testing.T) {
 			require.Len(t, page.Results, 1, "GetResults search %q", tc.search)
 			require.Equal(t, tc.want, page.Results[0].Name, "GetResults search %q", tc.search)
 
-			rawAll, err := unicodePersister.GetAllResults(0, 10, tc.search, "name asc", nil)
+			rawAll, err := unicodePersister.GetAllResults(0, 10, tc.search, "name asc", "", "", nil)
 			allPage := fetch(t, rawAll, err)
 			require.Equal(t, 1, allPage.TotalCount, "GetAllResults search %q", tc.search)
 			require.Len(t, allPage.Results, 1, "GetAllResults search %q", tc.search)
 			require.Equal(t, tc.want, allPage.Results[0].Name, "GetAllResults search %q", tc.search)
+		}
+	})
+
+	t.Run("sort by test_start_time is chronological across timezone offsets with nulls last", func(t *testing.T) {
+		tzPersister := newMesheryResultsPersisterForTest(t)
+		profileID := core.Uuid(uuid.Must(uuid.NewV4()))
+
+		earlier := time.Date(2026, time.December, 31, 23, 30, 0, 0, time.FixedZone("UTC+7", 7*60*60)) // 2026-12-31T16:30:00Z
+		later := time.Date(2026, time.December, 31, 20, 0, 0, 0, time.FixedZone("UTC-5", -5*60*60))   // 2027-01-01T01:00:00Z
+		middle := time.Date(2026, time.December, 31, 20, 0, 0, 0, time.UTC)                           // 2026-12-31T20:00:00Z
+
+		for _, r := range []MesheryResult{
+			{Name: "earlier-plus07", Mesh: "Istio", PerformanceProfile: &profileID, TestStartTime: &earlier, Result: map[string]interface{}{"ActualQPS": 1.0}},
+			{Name: "later-minus05", Mesh: "Istio", PerformanceProfile: &profileID, TestStartTime: &later, Result: map[string]interface{}{"ActualQPS": 2.0}},
+			{Name: "middle-utc", Mesh: "Istio", PerformanceProfile: &profileID, TestStartTime: &middle, Result: map[string]interface{}{"ActualQPS": 3.0}},
+		} {
+			data, err := json.Marshal(&r)
+			require.NoError(t, err)
+			require.NoError(t, tzPersister.WriteResult(core.Uuid(uuid.Must(uuid.NewV4())), data))
+		}
+
+		// WriteResult fills nil TestStartTime with time.Now(), so insert NULL directly.
+		require.NoError(t, tzPersister.DB.Table("meshery_results").Create(&localMesheryResultDBRepresentation{
+			ID:                 core.Uuid(uuid.Must(uuid.NewV4())),
+			Name:               "missing-start-time",
+			Mesh:               "Istio",
+			PerformanceProfile: &profileID,
+			Result:             []byte(`{}`),
+			TestStartTime:      nil,
+		}).Error)
+
+		cases := []struct {
+			name   string
+			search string
+			order  string
+			want   []string
+		}{
+			{name: "default desc", order: "", want: []string{"later-minus05", "middle-utc", "earlier-plus07", "missing-start-time"}},
+			{name: "explicit desc", order: "testStartTime desc", want: []string{"later-minus05", "middle-utc", "earlier-plus07", "missing-start-time"}},
+			{name: "explicit asc", order: "testStartTime asc", want: []string{"earlier-plus07", "middle-utc", "later-minus05", "missing-start-time"}},
+			{name: "searched desc", search: "istio", order: "testStartTime desc", want: []string{"later-minus05", "middle-utc", "earlier-plus07", "missing-start-time"}},
+			{name: "searched asc", search: "istio", order: "testStartTime asc", want: []string{"earlier-plus07", "middle-utc", "later-minus05", "missing-start-time"}},
+		}
+		for _, tc := range cases {
+			raw, err := tzPersister.GetResults(0, 10, tc.search, tc.order, profileID.String(), nil)
+			page := fetch(t, raw, err)
+			require.Equal(t, 4, page.TotalCount, tc.name)
+			require.Equal(t, tc.want, namesOf(page), tc.name)
+
+			rawAll, err := tzPersister.GetAllResults(0, 10, tc.search, tc.order, "", "", nil)
+			allPage := fetch(t, rawAll, err)
+			require.Equal(t, 4, allPage.TotalCount, "GetAllResults %s", tc.name)
+			require.Equal(t, tc.want, namesOf(allPage), "GetAllResults %s", tc.name)
 		}
 	})
 }
@@ -494,7 +547,7 @@ func TestGetResultsSearchExceedingSQLiteVariableLimit(t *testing.T) {
 		{
 			name: "GetAllResults",
 			fetch: func() ([]byte, error) {
-				return persister.GetAllResults(0, totalRows, "load-", "name asc", nil)
+				return persister.GetAllResults(0, totalRows, "load-", "name asc", "", "", nil)
 			},
 		},
 	} {

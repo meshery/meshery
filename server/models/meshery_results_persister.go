@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	defaultOrderTestStartTimeDesc = "julianday(test_start_time) desc"
+	defaultOrderTestStartTimeDesc = "julianday(test_start_time) desc nulls last"
 	mesheryResultsLookupBatchSize = 900
 )
 
@@ -61,7 +61,7 @@ func (mrp *MesheryResultsPersister) GetAllResults(page, pageSize uint64, search,
 func (mrp *MesheryResultsPersister) fetchResultsPage(query *gorm.DB, page, pageSize uint64, search, order, from, to string, log logger.Handler) ([]byte, error) {
 	switch SanitizeOrderInput(order, []string{"test_start_time", "name", "mesh"}) {
 	case "test_start_time asc":
-		order = "test_start_time asc"
+		order = "julianday(test_start_time) asc nulls last"
 	case "test_start_time desc":
 		order = defaultOrderTestStartTimeDesc
 	case "name asc":
