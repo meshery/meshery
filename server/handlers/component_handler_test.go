@@ -1052,6 +1052,43 @@ func TestDeleteModel_ConnectionDefinitions(t *testing.T) {
 	}
 }
 
+// TestUpdateEntityStatus_RejectsWhatItCannotUpdate verifies that the status
+// endpoint no longer reports success for an entity type, status or model it
+// cannot update.
+func TestUpdateEntityStatus_RejectsWhatItCannotUpdate(t *testing.T) {
+	h := &Handler{
+		config:    &models.HandlerConfig{},
+		log:       newTestLogger(t),
+		dbHandler: newComponentModelTestDB(t),
+	}
+	modelID := uuid.Must(uuid.NewV4())
+	require.NoError(t, h.dbHandler.Create(&model.ModelDefinition{ID: modelID, Name: "test-model", Status: model.Ignored}).Error)
+
+	for _, tc := range []struct {
+		name, entityType, id, status string
+		want                         int
+	}{
+		{"unsupported entity type", "widgets", modelID.String(), "enabled", http.StatusBadRequest},
+		{"unsupported status", "models", modelID.String(), "banana", http.StatusBadRequest},
+		{"unknown model", "models", uuid.Must(uuid.NewV4()).String(), "enabled", http.StatusNotFound},
+		{"invalid model id", "models", "not-a-uuid", "enabled", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"id":%q,"status":%q,"displayName":"test-model"}`, tc.id, tc.status)
+			req := httptest.NewRequest(http.MethodPost, "/api/registry/"+tc.entityType+"/status", strings.NewReader(body))
+			req = mux.SetURLVars(req, map[string]string{"entityType": tc.entityType})
+			rw := httptest.NewRecorder()
+
+			h.UpdateEntityStatus(rw, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, &nilGuardTestProvider{})
+
+			assert.Equal(t, tc.want, rw.Code, rw.Body.String())
+			var got model.ModelDefinition
+			require.NoError(t, h.dbHandler.First(&got, "id = ?", modelID).Error)
+			assert.Equal(t, model.Ignored, got.Status)
+		})
+	}
+}
+
 // TestDeleteModel_ConnectionDefinitionsSharedByHosts verifies that connection
 // definitions survive until the last copy of their model is deleted, when two
 // hosts of the same kind have each registered that model.

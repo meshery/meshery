@@ -1029,6 +1029,32 @@ func (h *Handler) UpdateEntityStatus(rw http.ResponseWriter, r *http.Request, _ 
 		updateData.DisplayName = updateData.DisplayNameLegacy
 	}
 
+	// The registry only updates model status; for anything else it does
+	// nothing and returns nil, so reject it here instead of reporting success.
+	if entityType != "models" {
+		writeMeshkitError(rw, ErrInvalidRequestObject(fmt.Sprintf("status updates are supported only for models, not %q", entityType)), http.StatusBadRequest)
+		return
+	}
+	switch entity.EntityStatus(updateData.Status) {
+	case entity.Enabled, entity.Ignored, entity.Duplicate:
+	default:
+		writeMeshkitError(rw, ErrInvalidRequestObject(fmt.Sprintf("unsupported status %q", updateData.Status)), http.StatusBadRequest)
+		return
+	}
+	modelUUID, err := uuid.FromString(updateData.ID)
+	if err != nil {
+		writeMeshkitError(rw, models.ErrInvalidUUID(err), http.StatusBadRequest)
+		return
+	}
+	if err := h.dbHandler.First(&_model.ModelDefinition{}, "id = ?", modelUUID).Error; err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			status = http.StatusNotFound
+		}
+		writeMeshkitError(rw, ErrUpdateEntityStatus(err), status)
+		return
+	}
+
 	eventBuilder := events.NewEvent().ActedUpon(userID).FromOwner(userID).FromSystem(*h.SystemID).WithCategory(entityType).WithAction("update")
 	err = h.registryManager.UpdateEntityStatus(updateData.ID, updateData.Status, entityType)
 	if err != nil {
