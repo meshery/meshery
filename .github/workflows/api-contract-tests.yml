@@ -38,7 +38,7 @@ jobs:
       - name: Check out repository code
         uses: actions/checkout@v6
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Run API contract tests
