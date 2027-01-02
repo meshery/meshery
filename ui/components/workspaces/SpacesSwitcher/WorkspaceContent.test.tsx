@@ -77,13 +77,17 @@ vi.mock('@/rtk-query/workspace', () => ({
 
 vi.mock('./hooks', () => ({
   getDefaultFilterType: () => 'design',
+  getVisibleFilterType: (type: string) => type,
   useContentDelete: () => ({ handleDelete: vi.fn() }),
   useContentDownload: () => ({ handleDesignDownload: vi.fn(), handleViewDownload: vi.fn() }),
 }));
 
 vi.mock('../../designs/export/ExportDesignModal', () => ({ default: () => null }));
 vi.mock('@/utils/context/WorkspaceModalContextProvider', () => ({
-  WorkspaceModalContext: React.createContext({ setSelectedWorkspace: vi.fn() }),
+  WorkspaceModalContext: React.createContext({
+    setSelectedWorkspace: vi.fn(),
+    setMultiSelectedContent: vi.fn(),
+  }),
 }));
 vi.mock('next/router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('react-redux', () => ({
