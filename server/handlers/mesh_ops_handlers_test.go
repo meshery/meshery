@@ -288,6 +288,10 @@ type testMeshServiceServer struct {
 	gitSha  string
 }
 
+func (s *testMeshServiceServer) MeshName(context.Context, *meshes.MeshNameRequest) (*meshes.MeshNameResponse, error) {
+	return &meshes.MeshNameResponse{Name: s.name}, nil
+}
+
 func (s *testMeshServiceServer) SupportedOperations(context.Context, *meshes.SupportedOperationsRequest) (*meshes.SupportedOperationsResponse, error) {
 	return &meshes.SupportedOperationsResponse{
 		Ops: []*meshes.SupportedOperation{
@@ -587,5 +591,184 @@ func TestMeshOpsHandler_DoesNotWriteGlobalViperOptToken(t *testing.T) {
 
 	if got := viper.GetString("opt-token"); got != sentinel {
 		t.Fatalf("final global viper opt-token = %q, want %q", got, sentinel)
+	}
+}
+
+func TestAdapterPingHandlerNormalizesAdapterLocation(t *testing.T) {
+	adapterAddr := startTestMeshAdapterServer(t, "meshery-istio", "v1.0.0", "abc123")
+	host, port, err := net.SplitHostPort(adapterAddr)
+	if err != nil {
+		t.Fatalf("SplitHostPort(%q): %v", adapterAddr, err)
+	}
+	rawLeadingZero := "  " + host + ":0" + port + "  "
+
+	tests := []struct {
+		name           string
+		storedLocation string
+		queryAdapter   string
+		wantStatus     int
+		wantErrCode    string
+	}{
+		{
+			name:           "canonical stored matches http-prefixed query",
+			storedLocation: adapterAddr,
+			queryAdapter:   "http://" + adapterAddr,
+			wantStatus:     http.StatusOK,
+		},
+		{
+			name:           "canonical stored matches padded leading-zero port query",
+			storedLocation: adapterAddr,
+			queryAdapter:   rawLeadingZero,
+			wantStatus:     http.StatusOK,
+		},
+		{
+			name:           "http-prefixed stored matches canonical query",
+			storedLocation: "http://" + adapterAddr,
+			queryAdapter:   adapterAddr,
+			// Lookup matches (not 400 ErrValidAdapter); gRPC dial fails on stored http:// scheme.
+			wantStatus:  http.StatusInternalServerError,
+			wantErrCode: ErrMeshClientCode,
+		},
+		{
+			name:           "unknown adapter returns ErrValidAdapter",
+			storedLocation: adapterAddr,
+			queryAdapter:   "localhost:9999",
+			wantStatus:     http.StatusBadRequest,
+			wantErrCode:    ErrValidAdapterCode,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &Handler{
+				config: &models.HandlerConfig{},
+				log:    newTestLogger(t),
+			}
+			pref := &models.Preference{
+				MeshAdapters: []*models.Adapter{{Location: tt.storedLocation, Name: "meshery-istio"}},
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/system/adapters?adapter="+url.QueryEscape(tt.queryAdapter), nil)
+			rec := httptest.NewRecorder()
+
+			h.AdapterPingHandler(rec, req, pref, &models.User{}, &models.DefaultLocalProvider{})
+
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tt.wantStatus, rec.Body.String())
+			}
+			if tt.wantErrCode != "" && !strings.Contains(rec.Body.String(), tt.wantErrCode) {
+				t.Fatalf("body = %q, want error code %q", rec.Body.String(), tt.wantErrCode)
+			}
+		})
+	}
+}
+
+func TestMeshOpsHandlerNormalizesAdapterLocation(t *testing.T) {
+	const adapterAddr = "127.0.0.1:10000"
+	const rawLeadingZero = "  127.0.0.1:010000  "
+
+	tests := []struct {
+		name           string
+		storedLocation string
+		formAdapter    string
+		wantErrCode    string
+	}{
+		{
+			name:           "canonical stored matches http-prefixed form value",
+			storedLocation: adapterAddr,
+			formAdapter:    "http://" + adapterAddr,
+			wantErrCode:    ErrInvalidK8SConfigNilCode,
+		},
+		{
+			name:           "canonical stored matches padded leading-zero port form value",
+			storedLocation: adapterAddr,
+			formAdapter:    rawLeadingZero,
+			wantErrCode:    ErrInvalidK8SConfigNilCode,
+		},
+		{
+			name:           "http-prefixed stored matches canonical form value",
+			storedLocation: "http://" + adapterAddr,
+			formAdapter:    adapterAddr,
+			wantErrCode:    ErrInvalidK8SConfigNilCode,
+		},
+		{
+			name:           "unknown adapter returns ErrValidAdapter",
+			storedLocation: adapterAddr,
+			formAdapter:    "localhost:9999",
+			wantErrCode:    ErrValidAdapterCode,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &Handler{
+				config: &models.HandlerConfig{},
+				log:    newTestLogger(t),
+			}
+			pref := &models.Preference{
+				MeshAdapters: []*models.Adapter{{Location: tt.storedLocation, Name: "meshery-istio"}},
+			}
+			form := url.Values{}
+			form.Set("adapter", tt.formAdapter)
+			form.Set("query", "test-op")
+			req := httptest.NewRequest(http.MethodPost, "/api/system/adapter/operation", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+
+			h.MeshOpsHandler(rec, req, pref, &models.User{}, &models.DefaultLocalProvider{})
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tt.wantErrCode) {
+				t.Fatalf("body = %q, want error code %q", rec.Body.String(), tt.wantErrCode)
+			}
+		})
+	}
+}
+
+func TestFindAdapterIndex(t *testing.T) {
+	adapters := []*models.Adapter{
+		{Location: "localhost:10000", Name: "canonical"},
+		{Location: "http://localhost:10000", Name: "prefixed"},
+	}
+
+	tests := []struct {
+		name   string
+		list   []*models.Adapter
+		rawLoc string
+		want   int
+	}{
+		{
+			name:   "exact match wins over later normalized match",
+			list:   adapters,
+			rawLoc: "localhost:10000",
+			want:   0,
+		},
+		{
+			name:   "exact prefixed match wins over earlier canonical match",
+			list:   adapters,
+			rawLoc: "http://localhost:10000",
+			want:   1,
+		},
+		{
+			name:   "first normalized match wins when no exact match exists",
+			list:   adapters,
+			rawLoc: "  localhost:010000  ",
+			want:   0,
+		},
+		{
+			name:   "unknown adapter returns -1",
+			list:   adapters,
+			rawLoc: "localhost:9999",
+			want:   -1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := findAdapterIndex(tt.list, tt.rawLoc); got != tt.want {
+				t.Fatalf("findAdapterIndex(%q) = %d, want %d", tt.rawLoc, got, tt.want)
+			}
+		})
 	}
 }

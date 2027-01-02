@@ -118,6 +118,12 @@ func getComponentById(design pattern.PatternFile, id legacycoremodel.Uuid) *comp
 }
 
 func ResolveAlias(nonResolvedAlias coremodelv1beta2.NonResolvedAlias, currentNonResolved coremodelv1beta2.NonResolvedAlias, path []string, design pattern.PatternFile) coremodelv1beta2.ResolvedAlias {
+	return resolveAlias(nonResolvedAlias, currentNonResolved, path, design, make(map[legacycoremodel.Uuid]struct{}))
+}
+
+func resolveAlias(nonResolvedAlias coremodelv1beta2.NonResolvedAlias, currentNonResolved coremodelv1beta2.NonResolvedAlias, path []string, design pattern.PatternFile, visited map[legacycoremodel.Uuid]struct{}) coremodelv1beta2.ResolvedAlias {
+	visited[currentNonResolved.AliasComponentId] = struct{}{}
+
 	parentComponent := getComponentById(design, currentNonResolved.ImmediateParentId)
 	if parentComponent == nil {
 		return coremodelv1beta2.ResolvedAliasFromNonResolved(nonResolvedAlias, currentNonResolved.ImmediateParentId, path)
@@ -131,10 +137,14 @@ func ResolveAlias(nonResolvedAlias coremodelv1beta2.NonResolvedAlias, currentNon
 
 	}
 
+	if _, seen := visited[parentAlias.AliasComponentId]; seen {
+		return coremodelv1beta2.ResolvedAliasFromNonResolved(nonResolvedAlias, currentNonResolved.ImmediateParentId, path)
+	}
+
 	// slicing from 1 to remove "configuration" prefix when building the resolved ref
 	// so we dont get something like configuration,spec,configuration , containers , _
 	// appending to aprentAlias.ImmediateReffiled , than path , because this a recursive function it will otherwise build the path in reverse
-	return ResolveAlias(nonResolvedAlias, parentAlias, append(parentAlias.ImmediateRefFieldPath, path[1:]...), design)
+	return resolveAlias(nonResolvedAlias, parentAlias, append(parentAlias.ImmediateRefFieldPath, path[1:]...), design, visited)
 }
 
 func ResolveAliasesInDesign(design pattern.PatternFile) map[string]coremodelv1beta2.ResolvedAlias {

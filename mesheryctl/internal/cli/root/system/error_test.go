@@ -37,6 +37,13 @@ func TestErrorSentencesAreNotSplit(t *testing.T) {
 	assert.Equal(t, "Error occurred while creating Docker client from config file. Cause: boom", errors.GetLDescription(clientErr))
 }
 
+func TestErrMesheryContainerStoppedNamesTheExitCode(t *testing.T) {
+	err := ErrMesheryContainerStopped(137)
+
+	assert.Equal(t, ErrMesheryContainerStoppedCode, errors.GetCode(err))
+	assert.Equal(t, "The Meshery container stopped while starting. Exit code: 137", errors.GetLDescription(err))
+}
+
 // The port-forward errors put the cause after their description, and their
 // causes and remediations do not run together.
 func TestPortForwardErrorsKeepPartsApart(t *testing.T) {

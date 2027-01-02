@@ -1,0 +1,15 @@
+{{- /* Return the published URL of a model icon.
+
+Hugo drops characters such as parentheses from a page's path, so the path in the
+front matter can differ from the published one. Look the icon up in its page, and
+use the model's own icon when it is not set or has no file. */ -}}
+{{- $page := .page -}}
+{{- $dir := printf "%s/" (path.Clean $page.File.Dir) -}}
+{{- $url := "" -}}
+{{- range slice .icon $page.Params.image -}}
+  {{- with $page.Resources.Get (strings.TrimPrefix $dir (strings.TrimPrefix "/" .)) -}}
+    {{- $url = .RelPermalink -}}
+    {{- break -}}
+  {{- end -}}
+{{- end -}}
+{{- return $url -}}

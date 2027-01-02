@@ -87,6 +87,7 @@ func findSecretFindings(comps []*component.ComponentDefinition) []Finding {
 			Path:         path,
 			BlastRadius:  len(apps),
 			Remediation:  "Give each application its own Secret or scoped secret path instead of sharing one Secret across unrelated workloads.",
+			TargetID:     secret.ID.String(),
 		})
 	}
 	return findings

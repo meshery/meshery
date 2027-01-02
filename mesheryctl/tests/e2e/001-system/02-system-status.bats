@@ -10,8 +10,10 @@ setup() {
     run $MESHERYCTL_BIN system status -y
     assert_success
 
-    assert_line --regexp "meshery(|-(broker|meshsync|operator))"
-    assert_line --regexp "Running"
+    assert_line --regexp "meshery-operator.*[[:space:]]Running"
+
+    run kubectl rollout status deployment/meshery-operator -n meshery --timeout=60s
+    assert_success
 }
 
 @test "mesheryctl system status rejects extra arguments" {

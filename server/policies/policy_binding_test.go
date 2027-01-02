@@ -431,6 +431,42 @@ func TestIdentifyBindingRelationshipsAbsentOrEmptySelectorModel(t *testing.T) {
 	}
 }
 
+func TestIdentifyBindingRelationshipsFallsBackToModelName(t *testing.T) {
+	tests := []struct {
+		name           string
+		modelReference string
+		modelName      string
+		want           int
+	}{
+		{"empty reference uses model name", "", "kubernetes", 1},
+		{"reference name takes precedence over model name", "istio", "kubernetes", 0},
+		{"foreign fallback model is rejected", "", "istio", 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+			selectorSet := (*relDef.Selectors)[0]
+			selectorSet.Allow.From[0].Model = &modelv1beta1.ModelReference{Name: "kubernetes"}
+			selectorSet.Allow.To[0].Model = &modelv1beta1.ModelReference{Name: "kubernetes"}
+			(*relDef.Selectors)[0] = selectorSet
+
+			for _, comp := range design.Components {
+				comp.ModelReference = modelv1beta1.ModelReference{Name: "kubernetes"}
+				if comp.Component.Kind == "RoleBinding" {
+					comp.ModelReference = modelv1beta1.ModelReference{Name: tt.modelReference}
+					comp.Model = &modelv1beta1.ModelDefinition{Name: tt.modelName}
+				}
+			}
+
+			got := identifyBindingRelationships(relDef, design)
+			if len(got) != tt.want {
+				t.Fatalf("identified %d relationships, want %d", len(got), tt.want)
+			}
+		})
+	}
+}
+
 func TestIdentifyBindingRelationshipsIgnoresWildcardMatchKinds(t *testing.T) {
 	t.Run("wildcards on both sides identify nothing", func(t *testing.T) {
 		design, relDef := buildWildcardBindingFixture(1, map[string]int{})

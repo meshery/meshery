@@ -12,7 +12,9 @@ under the test's profile in the [Cloud Native Performance](https://smp-spec.io/)
 
 Open **Performance → Profiles**, open a profile, and select a result. The chart
 shows the latency distribution as a histogram, with the percentiles (such as
-p50, p90, and p99) and the achieved queries per second.
+p50, p90, and p99) and the achieved queries per second. The details above the
+chart also show the number of connections the test used, when the result
+includes it. Check this value when you compare runs with different concurrency.
 
 The **Performance** dashboard calendar uses the clock time in each saved run's
 timestamp. For example, a run recorded at `19:12:58.295+05:30` has a calendar

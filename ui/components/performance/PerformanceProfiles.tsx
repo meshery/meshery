@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useRef } from 'react';
-import Moment from 'react-moment';
 import {
   AddCircleIcon as AddIcon,
   Button,
@@ -8,6 +7,7 @@ import {
   DataTableToolbar,
   DeleteIcon,
   EditIcon,
+  FormattedTime,
   IconButton,
   Modal,
   Paper,
@@ -48,6 +48,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { updateProgressAction } from '@/store/slices/mesheryUi';
 import type { GetPerformanceProfilesApiResponse } from '@meshery/schemas/mesheryApi';
 import { clampPageToTotal } from './performance-helpers';
+import { useTableColumnsForRows } from '@/utils/hooks/useTableColumnsForRows';
 
 /**
  * Type Definition for View Type
@@ -188,6 +189,10 @@ function PerformanceProfile() {
     ['Actions', 'xs'],
   ];
 
+  // Matches the renderer ResponsiveDataTable adds to date columns, which it does
+  // only when column visibility changes and not when the rows do.
+  const renderDate = (value?: string | null) => (value ? <FormattedTime date={value} /> : null);
+
   const columns = [
     {
       name: 'name',
@@ -244,9 +249,7 @@ function PerformanceProfile() {
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
-        },
+        customBodyRender: renderDate,
       },
     },
     {
@@ -266,9 +269,7 @@ function PerformanceProfile() {
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
-        },
+        customBodyRender: renderDate,
       },
     },
     {
@@ -288,9 +289,7 @@ function PerformanceProfile() {
             />
           );
         },
-        customBodyRender: function CustomBody(value) {
-          return <Moment format="LLLL">{value}</Moment>;
-        },
+        customBodyRender: renderDate,
       },
     },
     {
@@ -358,8 +357,6 @@ function PerformanceProfile() {
     }
   });
 
-  const [tableCols, updateCols] = useState(columns);
-
   const [columnVisibility, setColumnVisibility] = useState(() => {
     let showCols = updateVisibleColumns(colViews, width);
     const initialVisibility = {};
@@ -368,6 +365,8 @@ function PerformanceProfile() {
     });
     return initialVisibility;
   });
+
+  const [tableCols, updateCols] = useTableColumnsForRows(columns, columnVisibility, testProfiles);
 
   const options = {
     filter: false,
