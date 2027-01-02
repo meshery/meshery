@@ -57,6 +57,11 @@ system:
 
         # Resets the given context
         mesheryctl system reset -c docker-edge
+    yes:
+      name: --yes, -y
+      description: (optional) assume yes for user interactive prompts.
+      usage: mesheryctl system [command] --yes
+      example: mesheryctl system delete --yes
 
   subcommands:
     start:
@@ -85,6 +90,11 @@ system:
           name: --platform, -p
           description: platform to deploy Meshery to.
           usage: mesheryctl system start -p kubernetes
+        provider:
+          name: --provider
+          description: (optional) provider to use with the Meshery server. Defaults to the provider specified in the current context.
+          usage: mesheryctl system start --provider [provider name]
+          example: mesheryctl system start --provider Meshery
 
     stop:
       name: stop
@@ -167,6 +177,11 @@ system:
           name: --skip-update
           description: (optional) skip checking for new updates available in Meshery.
           usage: mesheryctl system restart --skip-update
+        provider:
+          name: --provider
+          description: (optional) provider to use with the Meshery server.
+          usage: mesheryctl system restart --provider [provider name]
+          example: mesheryctl system restart --provider Meshery
 
     status:
       name: status
@@ -194,6 +209,11 @@ system:
           description: (optional) skip opening of MesheryUI in browser.
           usage: mesheryctl system dashboard --skip-browser
           example: mesheryctl system dashboard --skip-browser
+        port:
+          name: --port, -p
+          description: (optional) local port to forward to the Meshery server in the Pod (default 9081). If the default port is in use and --port is not set, a free port is chosen.
+          usage: mesheryctl system dashboard --port-forward --port [port]
+          example: mesheryctl system dashboard --port-forward --port 9090
 
     login:
       name: login
@@ -240,6 +260,11 @@ system:
         platform:
           name: --platform, -p
           description: Select Docker or Kubernetes checks for this run.
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in text, json or yaml (default text).
+          usage: mesheryctl system doctor --output-format [text|json|yaml]
+          example: mesheryctl system doctor --output-format json
 
     check:
       name: check
@@ -344,6 +369,11 @@ system-context:
           name: --platform, -p
           description: Platform to deploy Meshery
           usage: mesheryctl system context create context-name --platform docker
+        provider:
+          name: --provider
+          description: Provider to use with the Meshery server (run 'mesheryctl system provider list' to see options)
+          usage: mesheryctl system context create [context name] --provider [provider name]
+          example: mesheryctl system context create k8s-sample --provider Meshery
     delete:
       name: delete
       description: delete an existing context from Meshery config file
@@ -351,6 +381,12 @@ system-context:
       example: |
         mesheryctl system context delete k8s-sample
           mesheryctl system context delete docker-edge
+      flags:
+        set:
+          name: --set, -s
+          description: (optional) context to make current after deleting the current context. Ignored when the deleted context is not the current one.
+          usage: mesheryctl system context delete [context name] --set [new context name]
+          example: mesheryctl system context delete k8s-sample --set docker-edge
     switch:
       name: switch
       description: Configure mesheryctl to switch between different contexts
