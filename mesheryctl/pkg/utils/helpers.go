@@ -1606,6 +1606,61 @@ func IsValidUrl(path string) bool {
 	return u.Scheme != "" && u.Host != ""
 }
 
+// IsRemoteURL reports whether path is an absolute HTTP(S) URL.
+//
+// Unlike IsValidUrl, which accepts any scheme that carries a host, this helper
+// distinguishes an unsupported scheme from a local path, so callers can report
+// a clear error instead of handing the value to the server as a fetchable URL or
+// reading it from disk as a file.
+//
+// A URL scheme only marks a remote value when it is followed by "//": without
+// that, the colon is part of a local file name such as model:v1.tar. The
+// exception is http and https, which always name a URL, so a value without a
+// host is an error rather than a local path. A single-letter scheme is treated
+// as a Windows drive letter, not a scheme.
+func IsRemoteURL(path string) (bool, error) {
+	u, err := url.Parse(path)
+	if err != nil {
+		scheme, rest, hasScheme := strings.Cut(path, ":")
+		if hasScheme {
+			if strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
+				return false, ErrParsingUrl(err)
+			}
+			if len(scheme) > 1 && strings.HasPrefix(rest, "//") {
+				return false, ErrParsingUrl(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", scheme))
+			}
+		}
+		return false, nil
+	}
+	if u.Scheme == "" {
+		return false, nil
+	}
+
+	// Windows drive letter, e.g. C:\designs\app.yaml or C:/designs/app.yaml.
+	if len(u.Scheme) == 1 {
+		return false, nil
+	}
+
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		// An HTTP(S) value always names a URL, with or without "//", so a
+		// missing host is an error rather than a local path.
+		if u.Hostname() == "" {
+			return false, ErrParsingUrl(fmt.Errorf("URL %q has no host: use a remote address such as https://example.com/model", path))
+		}
+		return true, nil
+	}
+
+	// Any other scheme only marks a URL when "//" immediately follows its colon;
+	// otherwise the colon belongs to a local file name such as backup:2026.tar.
+	schemeEnd := strings.IndexByte(path, ':')
+	if schemeEnd < 0 || !strings.HasPrefix(path[schemeEnd+1:], "//") {
+		return false, nil
+	}
+
+	return false, ErrParsingUrl(fmt.Errorf("unsupported URL scheme %q: only http and https are supported", u.Scheme))
+}
+
 // GetCurrentK8sContext gets current k8s context
 func GetCurrentK8sContext(client *meshkitkube.Client) (string, error) {
 	if client == nil {

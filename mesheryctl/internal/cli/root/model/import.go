@@ -33,7 +33,7 @@ var modelImportFlags cmdModelImportFlags
 var importModelCmd = &cobra.Command{
 	Use:   "import",
 	Short: "Import models",
-	Long: `Import models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name
+	Long: `Import models from a directory, file, or HTTP(S) URL. A remote source must use http:// or https://, include a host, and point at the model file itself.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/import`,
 	Example: `
 // Import model
@@ -89,7 +89,11 @@ mesheryctl model import --file [path-to-csv-directory]
 			path = strings.TrimSpace(args[0])
 		}
 
-		if utils.IsValidUrl(path) {
+		isRemote, err := utils.IsRemoteURL(path)
+		if err != nil {
+			return err
+		}
+		if isRemote {
 			return registerModel(nil, nil, nil, "", "urlImport", path, "", true)
 		}
 
