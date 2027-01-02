@@ -48,17 +48,20 @@ func extractProxyContainers(obj meshsyncmodel.KubernetesResource) ([]*Container,
 			}
 		}
 	}
+	hasIstioInitProxy := false
 	for _, container := range objspec.InitContainers {
 		if container.RestartPolicy == nil || *container.RestartPolicy != corev1.ContainerRestartPolicyAlways {
 			continue
 		}
+		isIstio := hasIstioProxyContainer([]corev1.Container{container}, objstatus.InitContainerStatuses)
+		hasIstioInitProxy = hasIstioInitProxy || isIstio
 		if container.Name == "linkerd-proxy" {
 			proxies = appendProxyContainers(proxies, podName, []corev1.Container{container}, objstatus.InitContainerStatuses, false)
-		} else if hasIstioProxyContainer([]corev1.Container{container}, objstatus.InitContainerStatuses) {
+		} else if isIstio {
 			istioInitProxies = appendProxyContainers(istioInitProxies, podName, []corev1.Container{container}, objstatus.InitContainerStatuses, true)
 		}
 	}
-	hasIstioProxy = hasIstioProxyContainer(objspec.Containers, objstatus.ContainerStatuses) || len(istioInitProxies) > 0
+	hasIstioProxy = hasIstioProxyContainer(objspec.Containers, objstatus.ContainerStatuses) || hasIstioInitProxy
 	return proxies, istioInitProxies, hasIstioProxy, nil
 }
 
