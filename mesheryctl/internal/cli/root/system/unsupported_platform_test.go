@@ -89,6 +89,7 @@ func TestUpdateRejectsUnsupportedPlatformBeforePinnedVersion(t *testing.T) {
 
 	buf := utils.SetupMeshkitLoggerTesting(t, false)
 	err := updateCmd.RunE(&cobra.Command{}, nil)
+	require.Error(t, err)
 	assert.Equal(t, ErrUnsupportedPlatformCode, meshkiterrors.GetCode(err))
 	assert.NotContains(t, buf.String(), "pinned version")
 	assert.NotContains(t, buf.String(), "up-to-date")
