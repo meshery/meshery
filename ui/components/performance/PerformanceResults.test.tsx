@@ -184,7 +184,9 @@ describe('PerformanceResults', () => {
     mockResults(0, [100, 0.25], [200, 0.0004]);
 
     render(<ShareResults />);
-    const [firstShare, secondShare] = await screen.findAllByRole('button', { name: 'Share' });
+    const [firstShare, secondShare] = await screen.findAllByRole('button', {
+      name: 'Share performance results',
+    });
 
     fireEvent.click(firstShare);
     expectShareMessage('I achieved 100.0 RPS running my service at a P99.9 of 250 ms');
@@ -196,7 +198,7 @@ describe('PerformanceResults', () => {
     act(() => tableProps.current.options.onTableChange('changePage', { page: 1 }));
     expect(screen.queryByRole('button', { name: 'Share on X' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Share' })[1]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Share performance results' })[1]);
     expectShareMessage('I achieved 400.0 RPS running my service at a P99.9 of 750 ms');
   });
 
@@ -206,7 +208,7 @@ describe('PerformanceResults', () => {
     mockResults(0, [100, 0.25]);
 
     const { rerender } = render(<ShareResults />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Share performance results' }));
     const facebook = openShareUrl('Share on Facebook');
     expect(facebook.hostname).toBe('www.facebook.com');
     expect(facebook.searchParams.get('u')).toBe('https://meshery.io');
@@ -214,13 +216,15 @@ describe('PerformanceResults', () => {
 
     tableProps.renderShare = false;
     rerender(<ShareResults />);
-    expect(screen.queryByRole('button', { name: 'Share' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Share performance results' }),
+    ).not.toBeInTheDocument();
 
     tableProps.renderShare = true;
     rerender(<ShareResults />);
     expect(screen.queryByRole('button', { name: 'Share on X' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Share performance results' }));
     expectShareMessage('I achieved 100.0 RPS running my service at a P99.9 of 250 ms');
   });
 
@@ -234,8 +238,67 @@ describe('PerformanceResults', () => {
     mockResults(0, [qps, seconds]);
     render(<ShareResults />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Share performance results' }));
     expectShareMessage(claim);
+  });
+
+  it('uses the trimmed result name in the share button accessible name when present', async () => {
+    vi.useRealTimers();
+    tableProps.renderShare = true;
+    useGetPerformanceProfileResultsQuery.mockReturnValue({
+      data: {
+        page: 0,
+        totalCount: 3,
+        pageSize: 10,
+        results: [
+          {
+            name: '  Load test A  ',
+            runnerResults: {
+              ActualQPS: 100,
+              DurationHistogram: {
+                Percentiles: [
+                  { Percentile: 50, Value: 0.1 },
+                  { Percentile: 99.9, Value: 0.25 },
+                ],
+              },
+            },
+          },
+          {
+            name: '   ',
+            runnerResults: {
+              ActualQPS: 200,
+              DurationHistogram: {
+                Percentiles: [
+                  { Percentile: 50, Value: 0.1 },
+                  { Percentile: 99.9, Value: 0.5 },
+                ],
+              },
+            },
+          },
+          {
+            runnerResults: {
+              ActualQPS: 300,
+              DurationHistogram: {
+                Percentiles: [
+                  { Percentile: 50, Value: 0.1 },
+                  { Percentile: 99.9, Value: 0.75 },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      isFetching: false,
+      isError: false,
+      error: undefined,
+    });
+
+    render(<ShareResults />);
+
+    expect(
+      await screen.findByRole('button', { name: 'Share Load test A results' }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Share performance results' })).toHaveLength(2);
   });
 
   it('resets the range anchor when a sorted response reorders the runs', () => {
