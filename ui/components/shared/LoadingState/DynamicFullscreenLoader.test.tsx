@@ -109,6 +109,7 @@ describe('DynamicFullScreenLoader', () => {
     );
 
     expect(setMessage).toHaveBeenCalledWith('Step 2');
+    expect(resetMessage).not.toHaveBeenCalled();
     expect(hide).not.toHaveBeenCalled();
   });
 
@@ -133,6 +134,89 @@ describe('DynamicFullScreenLoader', () => {
 
     expect(hide).not.toHaveBeenCalled();
     expect(resetMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps loader visible when one of two concurrent loaders unmounts, and hides when the second unmounts', () => {
+    const first = render(
+      <DynamicFullScreenLoader isLoading={true} message="First">
+        <div>first</div>
+      </DynamicFullScreenLoader>,
+    );
+    const second = render(
+      <DynamicFullScreenLoader isLoading={true} message="Second">
+        <div>second</div>
+      </DynamicFullScreenLoader>,
+    );
+
+    hide.mockClear();
+    resetMessage.mockClear();
+
+    first.unmount();
+    expect(hide).not.toHaveBeenCalled();
+    expect(resetMessage).not.toHaveBeenCalled();
+
+    second.unmount();
+    expect(resetMessage).toHaveBeenCalledTimes(1);
+    expect(hide).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps loader visible when one of two concurrent loaders finishes, and hides when the second finishes', () => {
+    const first = render(
+      <DynamicFullScreenLoader isLoading={true} message="First">
+        <div>first</div>
+      </DynamicFullScreenLoader>,
+    );
+    const second = render(
+      <DynamicFullScreenLoader isLoading={true} message="Second">
+        <div>second</div>
+      </DynamicFullScreenLoader>,
+    );
+
+    hide.mockClear();
+    resetMessage.mockClear();
+
+    first.rerender(
+      <DynamicFullScreenLoader isLoading={false}>
+        <div>first</div>
+      </DynamicFullScreenLoader>,
+    );
+    expect(hide).not.toHaveBeenCalled();
+    expect(resetMessage).not.toHaveBeenCalled();
+
+    second.rerender(
+      <DynamicFullScreenLoader isLoading={false}>
+        <div>second</div>
+      </DynamicFullScreenLoader>,
+    );
+    expect(resetMessage).toHaveBeenCalledTimes(1);
+    expect(hide).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not hide an active loader when a sibling instance mounts with isLoading={false}', () => {
+    const active = render(
+      <DynamicFullScreenLoader isLoading={true} message="Loading">
+        <div>active</div>
+      </DynamicFullScreenLoader>,
+    );
+
+    hide.mockClear();
+    resetMessage.mockClear();
+
+    const idle = render(
+      <DynamicFullScreenLoader isLoading={false}>
+        <div>idle</div>
+      </DynamicFullScreenLoader>,
+    );
+
+    expect(hide).not.toHaveBeenCalled();
+    expect(resetMessage).not.toHaveBeenCalled();
+
+    idle.unmount();
+    expect(hide).not.toHaveBeenCalled();
+
+    active.unmount();
+    expect(resetMessage).toHaveBeenCalledTimes(1);
+    expect(hide).toHaveBeenCalledTimes(1);
   });
 
   it('handles missing window.Loader gracefully', () => {

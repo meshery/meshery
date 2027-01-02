@@ -19,6 +19,22 @@ type DynamicFullScreenLoaderProps = {
   message?: string;
 };
 
+// Track active references per Loader instance so overlapping/nested mounts
+// (e.g. _app.tsx, AbilityProvider, NavigatorExtension, extension page) do not
+// hide or reset the shared window.Loader while another instance is still loading.
+const activeLoaderCounts = new WeakMap<Loader, number>();
+
+const releaseLoader = (loader: Loader) => {
+  const nextCount = Math.max(0, (activeLoaderCounts.get(loader) ?? 0) - 1);
+  if (nextCount === 0) {
+    activeLoaderCounts.delete(loader);
+    loader.resetMessage?.();
+    loader.hide?.();
+    return;
+  }
+  activeLoaderCounts.set(loader, nextCount);
+};
+
 export const DynamicFullScreenLoader = ({
   children,
   isLoading,
@@ -28,14 +44,25 @@ export const DynamicFullScreenLoader = ({
 
   useEffect(() => {
     const loader = window.Loader;
+    const previousLoader = activeLoaderRef.current;
+
     if (!loader) {
-      activeLoaderRef.current = null;
+      if (previousLoader) {
+        activeLoaderRef.current = null;
+        releaseLoader(previousLoader);
+      }
       return;
     }
 
     if (isLoading) {
+      if (previousLoader !== loader) {
+        if (previousLoader) {
+          releaseLoader(previousLoader);
+        }
+        activeLoaderCounts.set(loader, (activeLoaderCounts.get(loader) ?? 0) + 1);
+        activeLoaderRef.current = loader;
+      }
       loader.show?.();
-      activeLoaderRef.current = loader;
       if (message) {
         loader.setMessage?.(message);
       } else {
@@ -44,9 +71,20 @@ export const DynamicFullScreenLoader = ({
       return;
     }
 
-    activeLoaderRef.current = null;
-    loader.resetMessage?.();
-    loader.hide?.();
+    if (previousLoader) {
+      activeLoaderRef.current = null;
+      releaseLoader(previousLoader);
+      if (previousLoader !== loader && (activeLoaderCounts.get(loader) ?? 0) === 0) {
+        loader.resetMessage?.();
+        loader.hide?.();
+      }
+      return;
+    }
+
+    if ((activeLoaderCounts.get(loader) ?? 0) === 0) {
+      loader.resetMessage?.();
+      loader.hide?.();
+    }
   }, [isLoading, message]);
 
   useEffect(() => {
@@ -56,8 +94,7 @@ export const DynamicFullScreenLoader = ({
         return;
       }
       activeLoaderRef.current = null;
-      loader.resetMessage?.();
-      loader.hide?.();
+      releaseLoader(loader);
     };
   }, []);
 
