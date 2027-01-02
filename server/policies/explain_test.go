@@ -729,3 +729,248 @@ func TestReasonsLeaveOutConfigurationValues(t *testing.T) {
 		assert.False(t, strings.Contains(line, secret), "leaks a configuration value: %s", line)
 	}
 }
+
+func TestExplainUnmatchedCertManagerReasons(t *testing.T) {
+	cmModel := modelv1beta1.ModelReference{Name: "cert-manager"}
+	k8sModel := modelv1beta1.ModelReference{Name: "kubernetes"}
+
+	issuerIngressDef := func() *relationship.RelationshipDefinition {
+		fromKind, toKind := "Issuer", "Ingress"
+		mutatorRef := relationship.MutatorRef{{"displayName"}}
+		mutatedRef := relationship.MutatedRef{{"configuration", "metadata", "annotations", "cert-manager.io/issuer"}}
+		return &relationship.RelationshipDefinition{
+			Kind:             relationship.Edge,
+			RelationshipType: "non-binding",
+			SubType:          "reference",
+			Model:            cmModel,
+			Selectors: &relationship.SelectorSet{{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{
+						Kind:  &fromKind,
+						Model: &cmModel,
+						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+							MutatorRef: &mutatorRef,
+						},
+					}},
+					To: []relationship.SelectorItem{{
+						Kind:  &toKind,
+						Model: &k8sModel,
+						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+							MutatedRef: &mutatedRef,
+						},
+					}},
+				},
+			}},
+		}
+	}
+
+	certIngressDef := func() *relationship.RelationshipDefinition {
+		fromKind, toKind := "Certificate", "Ingress"
+		mutatorRef := relationship.MutatorRef{{"configuration", "spec", "secretName"}}
+		mutatedRef := relationship.MutatedRef{{"configuration", "spec", "tls", "0", "secretName"}}
+		return &relationship.RelationshipDefinition{
+			Kind:             relationship.Edge,
+			RelationshipType: "non-binding",
+			SubType:          "reference",
+			Model:            cmModel,
+			Selectors: &relationship.SelectorSet{{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{
+						Kind:  &fromKind,
+						Model: &cmModel,
+						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+							MutatorRef: &mutatorRef,
+						},
+					}},
+					To: []relationship.SelectorItem{{
+						Kind:  &toKind,
+						Model: &k8sModel,
+						RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+							MutatedRef: &mutatedRef,
+						},
+					}},
+				},
+			}},
+		}
+	}
+
+	issuerCertDef := func(fromKind, toKind string, kindFirst bool) *relationship.RelationshipDefinition {
+		mutatorRef := relationship.MutatorRef{{"displayName"}, {"component", "kind"}}
+		mutatedRef := relationship.MutatedRef{
+			{"configuration", "spec", "issuerRef", "name"},
+			{"configuration", "spec", "issuerRef", "kind"},
+		}
+		if kindFirst {
+			mutatorRef = relationship.MutatorRef{{"component", "kind"}, {"displayName"}}
+			mutatedRef = relationship.MutatedRef{
+				{"configuration", "spec", "issuerRef", "kind"},
+				{"configuration", "spec", "issuerRef", "name"},
+			}
+		}
+		fromPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatorRef: &mutatorRef}
+		toPatch := &relationship.RelationshipDefinitionSelectorsPatch{MutatedRef: &mutatedRef}
+		if fromKind == "Certificate" {
+			fromPatch, toPatch = toPatch, fromPatch
+		}
+		return &relationship.RelationshipDefinition{
+			Kind:             relationship.Edge,
+			RelationshipType: "non-binding",
+			SubType:          "reference",
+			Model:            cmModel,
+			Selectors: &relationship.SelectorSet{{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{
+						Kind:                                 &fromKind,
+						Model:                                &cmModel,
+						RelationshipDefinitionSelectorsPatch: fromPatch,
+					}},
+					To: []relationship.SelectorItem{{
+						Kind:                                 &toKind,
+						Model:                                &cmModel,
+						RelationshipDefinitionSelectorsPatch: toPatch,
+					}},
+				},
+			}},
+		}
+	}
+
+	tests := []struct {
+		name   string
+		comps  []*component.ComponentDefinition
+		relDef *relationship.RelationshipDefinition
+		want   []string
+	}{
+		{
+			name: "issuer to ingress in different namespaces",
+			comps: []*component.ComponentDefinition{
+				inModel(inNamespace(explainComp("Issuer", "ca", nil), "team-a"), "cert-manager"),
+				inNamespace(explainComp("Ingress", "web", nil), "team-b"),
+			},
+			relDef: issuerIngressDef(),
+			want: []string{
+				"not matched edge/non-binding/reference from Issuer/ca to Ingress/web: they are not in the same namespace",
+			},
+		},
+		{
+			name: "certificate to ingress in different namespaces",
+			comps: []*component.ComponentDefinition{
+				inModel(inNamespace(explainComp("Certificate", "tls", map[string]interface{}{"secretName": "tls-secret"}), "team-a"), "cert-manager"),
+				inNamespace(explainComp("Ingress", "web", map[string]interface{}{"tls": []interface{}{map[string]interface{}{"secretName": "tls-secret"}}}), "team-b"),
+			},
+			relDef: certIngressDef(),
+			want: []string{
+				"not matched edge/non-binding/reference from Certificate/tls to Ingress/web: they are not in the same namespace",
+			},
+		},
+		{
+			name: "issuer to certificate in different namespaces",
+			comps: []*component.ComponentDefinition{
+				inModel(inNamespace(explainComp("Issuer", "ca", nil), "team-a"), "cert-manager"),
+				inModel(inNamespace(explainComp("Certificate", "tls", map[string]interface{}{
+					"issuerRef": map[string]interface{}{"name": "ca", "kind": "Issuer"},
+				}), "team-b"), "cert-manager"),
+			},
+			relDef: issuerCertDef("Issuer", "Certificate", false),
+			want: []string{
+				"not matched edge/non-binding/reference from Issuer/ca to Certificate/tls: they are not in the same namespace",
+			},
+		},
+		{
+			name: "malformed namespace",
+			comps: func() []*component.ComponentDefinition {
+				issuer := inModel(explainComp("Issuer", "ca", nil), "cert-manager")
+				issuer.Configuration["metadata"] = map[string]interface{}{"namespace": 123}
+				ingress := explainComp("Ingress", "web", nil)
+				return []*component.ComponentDefinition{issuer, ingress}
+			}(),
+			relDef: issuerIngressDef(),
+			want: []string{
+				"not matched edge/non-binding/reference from Issuer/ca to Ingress/web: configuration.metadata.namespace on Issuer/ca must be a string",
+			},
+		},
+		{
+			name: "clusterissuer to certificate wrong issuerRef group",
+			comps: []*component.ComponentDefinition{
+				inModel(explainComp("ClusterIssuer", "ca", nil), "cert-manager"),
+				inModel(explainComp("Certificate", "tls", map[string]interface{}{
+					"issuerRef": map[string]interface{}{"name": "ca", "kind": "ClusterIssuer", "group": "custom.example.com"},
+				}), "cert-manager"),
+			},
+			relDef: issuerCertDef("ClusterIssuer", "Certificate", false),
+			want: []string{
+				`not matched edge/non-binding/reference from ClusterIssuer/ca to Certificate/tls: configuration.spec.issuerRef.group on Certificate/tls must be "cert-manager.io"`,
+			},
+		},
+		{
+			name: "certificate to clusterissuer non-string issuerRef group",
+			comps: []*component.ComponentDefinition{
+				inModel(explainComp("Certificate", "tls", map[string]interface{}{
+					"issuerRef": map[string]interface{}{"name": "ca", "kind": "ClusterIssuer", "group": 42},
+				}), "cert-manager"),
+				inModel(explainComp("ClusterIssuer", "ca", nil), "cert-manager"),
+			},
+			relDef: issuerCertDef("Certificate", "ClusterIssuer", false),
+			want: []string{
+				"not matched edge/non-binding/reference from Certificate/tls to ClusterIssuer/ca: configuration.spec.issuerRef.group on Certificate/tls must be a string",
+			},
+		},
+		{
+			name: "clusterissuer to certificate omitted issuerRef kind",
+			comps: []*component.ComponentDefinition{
+				inModel(explainComp("ClusterIssuer", "ca", nil), "cert-manager"),
+				inModel(explainComp("Certificate", "tls", map[string]interface{}{
+					"issuerRef": map[string]interface{}{"name": "ca"},
+				}), "cert-manager"),
+			},
+			relDef: issuerCertDef("ClusterIssuer", "Certificate", false),
+			want: []string{
+				`not matched edge/non-binding/reference from ClusterIssuer/ca to Certificate/tls: configuration.spec.issuerRef.kind on Certificate/tls must be "ClusterIssuer"`,
+			},
+		},
+		{
+			name: "certificate to issuer non-string issuerRef kind",
+			comps: []*component.ComponentDefinition{
+				inModel(explainComp("Certificate", "tls", map[string]interface{}{
+					"issuerRef": map[string]interface{}{"name": "ca", "kind": 99},
+				}), "cert-manager"),
+				inModel(explainComp("Issuer", "ca", nil), "cert-manager"),
+			},
+			relDef: issuerCertDef("Certificate", "Issuer", false),
+			want: []string{
+				"not matched edge/non-binding/reference from Certificate/tls to Issuer/ca: configuration.spec.issuerRef.kind on Certificate/tls must be a string",
+			},
+		},
+		{
+			name: "kind-first selector normalizes omitted issuerRef kind and reports failing name",
+			comps: []*component.ComponentDefinition{
+				inModel(explainComp("Issuer", "ca", nil), "cert-manager"),
+				inModel(explainComp("Certificate", "tls", map[string]interface{}{
+					"issuerRef": map[string]interface{}{"name": "other"},
+				}), "cert-manager"),
+			},
+			relDef: issuerCertDef("Issuer", "Certificate", true),
+			want: []string{
+				"not matched edge/non-binding/reference from Issuer/ca to Certificate/tls: displayName on Issuer/ca does not match configuration.spec.issuerRef.name on Certificate/tls",
+			},
+		},
+		{
+			name: "kind-first selector normalizes empty issuerRef kind and reports unset name",
+			comps: []*component.ComponentDefinition{
+				inModel(explainComp("Issuer", "ca", nil), "cert-manager"),
+				inModel(explainComp("Certificate", "tls", map[string]interface{}{
+					"issuerRef": map[string]interface{}{"kind": ""},
+				}), "cert-manager"),
+			},
+			relDef: issuerCertDef("Issuer", "Certificate", true),
+			want: []string{
+				"not matched edge/non-binding/reference from Issuer/ca to Certificate/tls: configuration.spec.issuerRef.name is not set on Certificate/tls",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, explainEvaluated(t, tt.comps, tt.relDef))
+		})
+	}
+}

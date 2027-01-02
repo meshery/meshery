@@ -19,6 +19,9 @@ const (
 	// noRefsMismatch means the selectors declare no fields to compare.
 	noRefsMismatch
 	valueMismatch
+	invalidNamespaceMismatch
+	issuerRefGroupMismatch
+	issuerRefKindMismatch
 )
 
 // isRelationshipFeasible checks if a selector matches a component (kind + model name).

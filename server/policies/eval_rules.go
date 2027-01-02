@@ -257,7 +257,7 @@ func patchMutatorsActionWithHandled(rel *relationship.RelationshipDefinition, de
 			allowUnsetIssuerRefKind := !reverse && getRelStatus(rel) == StatusPending
 			if !matchSelectorKind(fromComp.Component.Kind, selectorItemKind(fromSel)) ||
 				!matchSelectorKind(toComp.Component.Kind, selectorItemKind(toSel)) ||
-				!certManagerComponentsMatchWithOptions(fromComp, toComp, rel, design, allowUnsetIssuerRefKind) {
+				certManagerComponentsMismatch(fromComp, toComp, rel, design, allowUnsetIssuerRefKind) != noMismatch {
 				continue
 			}
 
@@ -964,20 +964,20 @@ func certManagerComponentsMatch(
 	relDef *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
 ) bool {
-	return certManagerComponentsMatchWithOptions(compFrom, compTo, relDef, design, false)
+	return certManagerComponentsMismatch(compFrom, compTo, relDef, design, false) == noMismatch
 }
 
-func certManagerComponentsMatchWithOptions(
+func certManagerComponentsMismatch(
 	compFrom, compTo *component.ComponentDefinition,
 	relDef *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
 	allowUnsetIssuerRefKind bool,
-) bool {
+) mismatch {
 	if relDef == nil || relDef.Model.Name != "cert-manager" {
-		return true
+		return noMismatch
 	}
 	if compFrom == nil || compTo == nil {
-		return false
+		return kindMismatch
 	}
 
 	// Namespaced components must belong to the same namespace.
@@ -988,8 +988,11 @@ func certManagerComponentsMatchWithOptions(
 		toNamespace, toOK := stringConfigOrDefault(
 			[]string{"configuration", "metadata", "namespace"}, compTo, design, "default",
 		)
-		if !fromOK || !toOK || fromNamespace != toNamespace {
-			return false
+		if !fromOK || !toOK {
+			return invalidNamespaceMismatch
+		}
+		if fromNamespace != toNamespace {
+			return namespaceMismatch
 		}
 	}
 
@@ -999,7 +1002,7 @@ func certManagerComponentsMatchWithOptions(
 			[]string{"configuration", "spec", "issuerRef", "group"}, certComp, design, "cert-manager.io",
 		)
 		if !groupOK || group != "cert-manager.io" {
-			return false
+			return issuerRefGroupMismatch
 		}
 
 		defaultKind := "Issuer"
@@ -1015,11 +1018,11 @@ func certManagerComponentsMatchWithOptions(
 			[]string{"configuration", "spec", "issuerRef", "kind"}, certComp, design, defaultKind,
 		)
 		if !kindOK || kind != issuerComp.Component.Kind {
-			return false
+			return issuerRefKindMismatch
 		}
 	}
 
-	return true
+	return noMismatch
 }
 
 // certManagerRelationshipMatches verifies that every paired component tuple referenced
@@ -1119,8 +1122,8 @@ func pairMismatch(
 	if namespaceScoped(relDef, fromSel, toSel) && inDifferentNamespaces(compFrom, compTo, design) {
 		return namespaceMismatch
 	}
-	if !certManagerComponentsMatch(compFrom, compTo, relDef, design) {
-		return kindMismatch
+	if reason := certManagerComponentsMismatch(compFrom, compTo, relDef, design, false); reason != noMismatch {
+		return reason
 	}
 	unmatched, ok := matchingMutatorsWithRelDef(compFrom, compTo, fromSel, toSel, relDef, design)
 	switch {
