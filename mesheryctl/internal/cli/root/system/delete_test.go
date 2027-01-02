@@ -168,11 +168,12 @@ func setupDockerDelete(t *testing.T, daemon http.Handler) {
 
 func TestDeleteRemovesContainers(t *testing.T) {
 	tests := []struct {
-		name   string
-		daemon *fakeComposeDaemon
+		name      string
+		daemon    *fakeComposeDaemon
+		wantCalls []string
 	}{
-		{name: "running container", daemon: &fakeComposeDaemon{exists: true, running: true}},
-		{name: "stopped container", daemon: &fakeComposeDaemon{exists: true}},
+		{name: "running container", daemon: &fakeComposeDaemon{exists: true, running: true}, wantCalls: []string{"stop", "remove"}},
+		{name: "stopped container", daemon: &fakeComposeDaemon{exists: true}, wantCalls: []string{"stop", "remove"}},
 		{name: "no container", daemon: &fakeComposeDaemon{}},
 	}
 
@@ -181,7 +182,8 @@ func TestDeleteRemovesContainers(t *testing.T) {
 			setupDockerDelete(t, tt.daemon)
 
 			require.NoError(t, deleteCmd.RunE(deleteCmd, nil))
-			assert.False(t, tt.daemon.exists, "the Meshery container is still there, calls: %v", tt.daemon.calls)
+			assert.False(t, tt.daemon.exists, "the Meshery container is still there")
+			assert.Equal(t, tt.wantCalls, tt.daemon.calls)
 		})
 	}
 }
