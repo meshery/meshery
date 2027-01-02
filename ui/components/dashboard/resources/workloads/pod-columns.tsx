@@ -12,6 +12,8 @@ import { getPodSummary } from './pod-status';
 import { FormatId } from '@/components/data-formatter';
 import ConsoleActionsCell from '@/components/console/ConsoleActionsCell';
 
+// Counts app containers and native sidecars only. Ephemeral debug containers are
+// temporary troubleshooting aids, so they are deliberately excluded.
 const getContainerCount = (specAttribute?: string): number => {
   try {
     const spec = JSON.parse(specAttribute ?? 'null');

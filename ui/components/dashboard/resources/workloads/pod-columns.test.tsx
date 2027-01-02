@@ -381,4 +381,12 @@ describe('buildPodColumns', () => {
       expect(containerCount(value)).toBe('0');
     },
   );
+
+  it('does not count ephemeral debug containers', () => {
+    const spec = {
+      containers: [{ name: 'app' }],
+      ephemeralContainers: [{ name: 'debugger' }],
+    };
+    expect(containerCount(JSON.stringify(spec))).toBe('1');
+  });
 });
