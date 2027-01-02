@@ -100,4 +100,21 @@ func TestGraphQLQueryComplexityLimit(t *testing.T) {
 			t.Fatalf("expected __schema in introspection data, got: %s", string(resp.Data))
 		}
 	})
+
+	t.Run("exponentially nested fragments are rejected within budget", func(t *testing.T) {
+		var q strings.Builder
+		q.WriteString("query { ...F22 }\n")
+		q.WriteString("fragment F0 on Query { __typename }\n")
+		for i := 1; i <= 22; i++ {
+			fmt.Fprintf(&q, "fragment F%d on Query { ...F%d ...F%d }\n", i, i-1, i-1)
+		}
+
+		_, resp := doGraphQLRequest(t, h, q.String())
+		if len(resp.Errors) == 0 {
+			t.Fatalf("expected complexity limit error for nested fragments, got none")
+		}
+		if !strings.Contains(resp.Errors[0].Message, "exceeds the limit of 100") {
+			t.Fatalf("error = %q, want message containing %q", resp.Errors[0].Message, "exceeds the limit of 100")
+		}
+	})
 }
