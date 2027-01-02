@@ -97,6 +97,7 @@ mesheryctl system doctor --output-format json`,
 			IsPreRunE:         false,
 			Subcommand:        cmd.Use,
 			AggregateFailures: true,
+			Context:           commandContext(cmd),
 		})
 		if err != nil {
 			if meshkiterrors.GetCode(err) == ErrUnsupportedPlatformCode {

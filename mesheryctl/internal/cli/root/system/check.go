@@ -52,6 +52,8 @@ var (
 	failure int
 )
 
+const maxVersionResponseBytes = 1 << 20
+
 type cmdSystemCheckFlags struct {
 	Preflight      bool   `json:"preflight" validate:"boolean"`
 	Pre            bool   `json:"pre" validate:"boolean"`
@@ -97,6 +99,8 @@ type HealthCheckOptions struct {
 	// independent CLI version check still runs. Ordinary `system check` leaves it
 	// false so a server version error is returned and the command exits non-zero.
 	AggregateFailures bool
+
+	Context context.Context
 }
 
 type HealthChecker struct {
@@ -195,6 +199,7 @@ mesheryctl system check --operator
 			PrintLogs:  true,
 			IsPreRunE:  false,
 			Subcommand: cmd.Use,
+			Context:    commandContext(cmd),
 		}
 		hc, err := NewHealthChecker(hco)
 		if err != nil {
@@ -578,9 +583,14 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 		utils.Log.Info("\nMeshery Version \n--------------")
 	}
 
+	ctx := hc.Options.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	url := hc.mctlCfg.GetBaseMesheryURL()
 	var serverVersion *config.Version
-	req, err := http.NewRequest("GET", fmt.Sprintf("%s/api/system/version", url), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/system/version", url), nil)
 	if err != nil {
 		return err
 	}
@@ -589,7 +599,7 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 	resp, err := client.Do(req)
 	// failed to fetch response for server version
 	if err != nil {
-		if hc.Options.PrintLogs { // log if we're supposed to
+		if hc.Options.PrintLogs && ctx.Err() == nil { // log if we're supposed to
 			failure++
 			utils.Log.Info("!! failed to check Meshery Server version. try starting Meshery with `mesheryctl system start`")
 			skipServerLogs = true
@@ -611,9 +621,12 @@ func (hc *HealthChecker) runMesheryVersionHealthChecks() error {
 
 	if !skipServerLogs {
 		serverErr := func() error {
-			data, err := io.ReadAll(resp.Body)
+			data, err := io.ReadAll(io.LimitReader(resp.Body, maxVersionResponseBytes+1))
 			if err != nil {
 				return errors.Errorf("\n  Invalid response: %v", err)
+			}
+			if len(data) > maxVersionResponseBytes {
+				return utils.ErrInvalidAPIResponse(errors.New("version response exceeds the maximum allowed size"))
 			}
 
 			err = json.Unmarshal(data, &serverVersion)
