@@ -12,6 +12,22 @@ import { getPodSummary } from './pod-status';
 import { FormatId } from '@/components/data-formatter';
 import ConsoleActionsCell from '@/components/console/ConsoleActionsCell';
 
+// Counts app containers and native sidecars only. Ephemeral debug containers are
+// temporary troubleshooting aids, so they are deliberately excluded.
+const getContainerCount = (specAttribute?: string): number => {
+  try {
+    const spec = JSON.parse(specAttribute ?? 'null');
+    const apps = Array.isArray(spec?.containers) ? spec.containers.length : 0;
+    const sidecars = Array.isArray(spec?.initContainers)
+      ? spec.initContainers.filter((c: { restartPolicy?: string }) => c?.restartPolicy === 'Always')
+          .length
+      : 0;
+    return apps + sidecars;
+  } catch {
+    return 0;
+  }
+};
+
 export const buildPodColumns = ({
   switchView,
   meshSyncResources,
@@ -166,8 +182,7 @@ export const buildPodColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(value) {
-          const parsedSpec = JSON.parse(value);
-          return <>{parsedSpec?.containers?.length ?? 0}</>;
+          return <>{getContainerCount(value)}</>;
         },
       },
     },

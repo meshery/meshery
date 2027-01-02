@@ -361,4 +361,32 @@ describe('buildPodColumns', () => {
     view.rerender(table([logs], 1, 'desc'));
     expect(screen.getByRole('cell', { name: '3' })).toBeInTheDocument();
   });
+
+  const containerCount = (value?: string) => {
+    const column = cfg.columns.find(({ label }) => label === 'Containers');
+    return renderToStaticMarkup(<>{column!.options.customBodyRender!(value, {})}</>);
+  };
+
+  it('counts app containers and native sidecars, not one-shot init containers', () => {
+    const spec = {
+      containers: [{ name: 'app' }],
+      initContainers: [{ name: 'setup' }, { name: 'logs', restartPolicy: 'Always' }],
+    };
+    expect(containerCount(JSON.stringify(spec))).toBe('2');
+  });
+
+  it.each([undefined, '', 'not json', 'null', '{}', '{"containers":"app"}'])(
+    'shows zero containers for spec %s',
+    (value) => {
+      expect(containerCount(value)).toBe('0');
+    },
+  );
+
+  it('does not count ephemeral debug containers', () => {
+    const spec = {
+      containers: [{ name: 'app' }],
+      ephemeralContainers: [{ name: 'debugger' }],
+    };
+    expect(containerCount(JSON.stringify(spec))).toBe('1');
+  });
 });
