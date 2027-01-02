@@ -42,7 +42,10 @@ func TestEMRJobRunEdgeWritesExecutionRoleRef(t *testing.T) {
 			t.Fatalf("%s: load JobRun schema: ok=%v err=%v", version, ok, err)
 		}
 		if !resolveSchemaPath(schema, refPath) {
-			// v1.4.1 predates executionRoleRef, so it has no field to write.
+			// Only v1.4.1 predates executionRoleRef, so it has no field to write.
+			if version != "v1.4.1" {
+				t.Errorf("%s: JobRun schema has no spec.executionRoleRef.from.name", version)
+			}
 			continue
 		}
 		tested++
@@ -91,8 +94,25 @@ func TestEMRJobRunEdgeWritesExecutionRoleRef(t *testing.T) {
 			if got := objectGetNested(gotJobRun.Configuration, refPath, nil); got != "my-role" {
 				t.Errorf("JobRun spec.executionRoleRef.from.name = %v, want my-role", got)
 			}
+			// The controller rejects a JobRun that has both.
+			if got := objectGetNested(gotJobRun.Configuration, []string{"spec", "executionRoleARN"}, nil); got != nil {
+				t.Errorf("JobRun spec.executionRoleARN = %v, want it unset", got)
+			}
 			if gotRole.DisplayName != "my-role" || len(gotRole.Configuration) != 0 {
 				t.Errorf("Role changed: displayName = %q, configuration = %v", gotRole.DisplayName, gotRole.Configuration)
+			}
+
+			// A Role deploys under its display name, so the reference must follow a rename.
+			gotRole.DisplayName = "renamed-role"
+			resp, err = NewGoEngine(log).EvaluateDesign(context.Background(), resp.Design, nil)
+			if err != nil {
+				t.Fatalf("EvaluateDesign after the rename failed: %v", err)
+			}
+			if gotJobRun = componentByID(&resp.Design, jobRun.ID); gotJobRun == nil {
+				t.Fatal("the JobRun is missing from the design evaluated after the rename")
+			}
+			if got := objectGetNested(gotJobRun.Configuration, refPath, nil); got != "renamed-role" {
+				t.Errorf("after the rename, JobRun spec.executionRoleRef.from.name = %v, want renamed-role", got)
 			}
 		})
 	}
