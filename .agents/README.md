@@ -85,3 +85,6 @@ Scripts in `.agents/hooks/`:
 
 `block-lockfiles.sh` enforces the no-hand-editing rule by basename, so it covers lock files
 that `AGENTS.md` does not enumerate.
+
+`.agents/hooks/tests/hooks_test.sh` runs both hooks against crafted hook input, with and
+without `jq`; run it after changing either script or its registration in `.claude/settings.json`.
