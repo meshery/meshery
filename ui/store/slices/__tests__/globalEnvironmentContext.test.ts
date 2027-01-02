@@ -246,6 +246,14 @@ describe('globalEnvironmentContext slice', () => {
       expect(selectAllSelectedConnections(stateWith({}))).toEqual([]);
     });
 
+    it('selectAllSelectedConnections ignores env entries without selectedConnections', () => {
+      const state = stateWith({
+        [env1.id]: { ...env1 },
+        [env2.id]: { ...env2, selectedConnections: [k8sConn] },
+      });
+      expect(selectAllSelectedConnections(state)).toEqual([k8sConn]);
+    });
+
     it('selectSelectedK8sConnections returns only kubernetes connections for an env', () => {
       const state = stateWith({
         [env1.id]: { ...env1, selectedConnections: [k8sConn, dockerConn] },

@@ -96,7 +96,7 @@ const selectSelectedConnections = (state, envId) =>
 const selectAllSelectedConnections = (state) => {
   const selectedEnvs = selectSelectedEnvs(state);
   return Object.values(selectedEnvs).reduce((acc, { selectedConnections }) => {
-    return [...acc, ...selectedConnections];
+    return [...acc, ...(selectedConnections || [])];
   }, []);
 };
 
