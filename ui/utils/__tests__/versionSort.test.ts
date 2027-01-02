@@ -332,6 +332,15 @@ describe('getGreaterVersion', () => {
 });
 
 describe('sortAndGroupVersionsInModel', () => {
+  it.each(['constructor', 'toString', '__proto__'])('groups model %s', (name) => {
+    const result = sortAndGroupVersionsInModel([
+      { name, version: 'v1' },
+      { name, version: 'v2' },
+    ]);
+
+    expect(result).toEqual([{ name, version: [WILDCARD_V, 'v2', 'v1'] }]);
+  });
+
   it('sorts pre-release and stable versions numerically inside grouped models', () => {
     const result = sortAndGroupVersionsInModel([
       { name: 'foo', version: ['v1beta2', 'v1beta10', 'v1'] },
