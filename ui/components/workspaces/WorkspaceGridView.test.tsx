@@ -184,4 +184,76 @@ describe('WorkspaceGridView', () => {
     // Modal is rendered conditionally on CAN(...) - so when no permission, modal element is absent
     expect(screen.queryByTestId('modal')).not.toBeInTheDocument();
   });
+
+  it('drops a selected workspace from the bulk selection once it is deleted individually', async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderComponent();
+
+    // Select ws-1 for bulk delete
+    await user.click(screen.getByTestId('bulk-select-ws-1'));
+    expect(screen.getByTestId('bulk-bar')).toHaveTextContent('1 workspace selected');
+
+    // ws-1 is deleted from its own card; the parent reports the ID and reloads the list
+    rerender(
+      <WorkspaceGridView
+        workspacesData={[{ id: 'ws-2', name: 'two' }]}
+        deletedWorkspaceIds={['ws-1']}
+        handleWorkspaceModalOpen={handleWorkspaceModalOpen}
+        handleDeleteWorkspaceConfirm={handleDeleteWorkspaceConfirm}
+        totalPages={3}
+        page={0}
+        setPage={setPage}
+      />,
+    );
+
+    // Expected: the deleted workspace is no longer counted as selected
+    expect(screen.queryByTestId('bulk-bar')).not.toBeInTheDocument();
+  });
+
+  it('drops a deleted workspace that was selected before the list reloaded', async () => {
+    const user = userEvent.setup();
+    const deletedWorkspaceIds = ['ws-1'];
+    const { rerender } = renderComponent({ deletedWorkspaceIds });
+
+    // ws-1 is already deleted, but its card is still shown until the list reloads
+    await user.click(screen.getByTestId('bulk-select-ws-1'));
+    await user.click(screen.getByTestId('bulk-select-ws-2'));
+
+    rerender(
+      <WorkspaceGridView
+        workspacesData={[{ id: 'ws-2', name: 'two' }]}
+        deletedWorkspaceIds={deletedWorkspaceIds}
+        handleWorkspaceModalOpen={handleWorkspaceModalOpen}
+        handleDeleteWorkspaceConfirm={handleDeleteWorkspaceConfirm}
+        totalPages={3}
+        page={0}
+        setPage={setPage}
+      />,
+    );
+
+    expect(screen.getByTestId('bulk-bar')).toHaveTextContent('1 workspace selected');
+  });
+
+  it('keeps selections when moving to another page', async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderComponent();
+    await user.click(screen.getByTestId('bulk-select-ws-1'));
+
+    // The next page's list does not contain ws-1, but ws-1 was not deleted
+    rerender(
+      <WorkspaceGridView
+        workspacesData={[{ id: 'ws-3', name: 'three' }]}
+        deletedWorkspaceIds={[]}
+        handleWorkspaceModalOpen={handleWorkspaceModalOpen}
+        handleDeleteWorkspaceConfirm={handleDeleteWorkspaceConfirm}
+        totalPages={3}
+        page={1}
+        setPage={setPage}
+      />,
+    );
+    expect(screen.getByTestId('bulk-bar')).toHaveTextContent('1 workspace selected');
+
+    await user.click(screen.getByTestId('bulk-select-ws-3'));
+    expect(screen.getByTestId('bulk-bar')).toHaveTextContent('2 workspaces selected');
+  });
 });

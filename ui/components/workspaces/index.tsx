@@ -155,6 +155,7 @@ const Workspaces = ({ onSelectWorkspace }) => {
     id: '',
     name: '',
   });
+  const [deletedWorkspaceIds, setDeletedWorkspaceIds] = useState([]);
   const [viewType, setViewType] = useState('table');
   const [teamsModal, setTeamsModal] = useState({
     open: false,
@@ -254,7 +255,10 @@ const Workspaces = ({ onSelectWorkspace }) => {
       workspaceId: id,
     })
       .unwrap()
-      .then(() => handleSuccess(`Workspace "${name}" deleted`))
+      .then(() => {
+        handleSuccess(`Workspace "${name}" deleted`);
+        setDeletedWorkspaceIds((prev) => [...prev, id]);
+      })
       .catch((error) => handleError(`Unable to delete workspace "${name}"`, error));
   };
 
@@ -512,6 +516,7 @@ const Workspaces = ({ onSelectWorkspace }) => {
               setPage={setPage}
               totalPages={Math.ceil(workspacesData?.totalCount / pageSize)}
               workspacesData={workspaces}
+              deletedWorkspaceIds={deletedWorkspaceIds}
               key={`grid-view-${viewType}`}
             />
           ) : (
