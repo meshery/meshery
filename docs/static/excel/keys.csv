@@ -120,3 +120,4 @@ Schedules,Edit schedule,"Change a schedule of the organization, including pausin
 Schedules,Delete schedule,Delete a schedule of the organization,X,X,,,X,,X,X,Organization Management,d2ab90ab-7abb-4aa3-a38a-24ed4b6b1665,,FALSE
 Schedules,Assign schedules to workspaces,"Link a schedule of the organization to a workspace, or remove the link",X,X,,,X,,X,X,Organization Management,264bda82-2676-41a2-bfff-2d90c7bf52f0,,FALSE
 Watches,Watch Keywords,"Create and run keyword watches in Blowhorn: scheduled keyword searches of Reddit, Bluesky and GitHub whose findings are kept for review.",X,,,,,,X,,Blowhorn Watches,fe969818-3638-4f11-a821-2586bb396d95,,FALSE
+Schedules,Manage report schedules,"Create, change or delete a schedule that emails analytics reports to addresses outside the organization",,X,,,X,,X,X,Report Schedule Edit,79b6e1fb-4e09-4129-9c01-ee199ad1165f,,FALSE
