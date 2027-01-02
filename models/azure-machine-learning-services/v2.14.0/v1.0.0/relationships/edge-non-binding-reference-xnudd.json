@@ -50,12 +50,6 @@
                   "configuration",
                   "spec",
                   "keyVaultReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "keyVaultReference",
                   "kind"
                 ],
                 [
@@ -80,7 +74,7 @@
               "model": {
                 "version": ""
               },
-              "name": "azure-key-vaults",
+              "name": "azure-key-vault",
               "registrant": {
                 "kind": "github"
               },
@@ -89,16 +83,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

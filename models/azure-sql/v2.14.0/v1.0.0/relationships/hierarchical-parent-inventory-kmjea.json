@@ -95,18 +95,16 @@
                 [
                   "configuration",
                   "spec",
-                  "reference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "partnerServers",
+                  "0",
                   "reference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "partnerServers",
+                  "0",
                   "reference",
                   "name"
                 ]
@@ -158,16 +156,12 @@
               "patchStrategy": "replace",
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ]

@@ -49,18 +49,16 @@
                 [
                   "configuration",
                   "spec",
-                  "reference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "dnsResolverOutboundEndpoints",
+                  "0",
                   "reference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "dnsResolverOutboundEndpoints",
+                  "0",
                   "reference",
                   "name"
                 ]
@@ -89,16 +87,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

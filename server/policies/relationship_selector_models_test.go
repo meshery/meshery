@@ -12,7 +12,6 @@ var knownLegacyMissingModels = map[string]bool{
 	"aws-vpccni-controller":                  true,
 	"azure-conatiner-service":                true,
 	"azure-event-hubs":                       true,
-	"azure-key-vaults":                       true,
 }
 
 // knownLegacySubstringOnlyModels lists selector model names that predate this test

@@ -55,7 +55,6 @@ var knownUnmodelledSelectorKinds = map[string]bool{
 	"aws-sqs-controller/AdoptedResource":                    true,
 	"aws-ssm-controller/AdoptedResource":                    true,
 	"aws-vpc-cni/PolicyEndpoint":                            true,
-	"azure-compute/KeyVault":                                true,
 	"kubernetes/KubernetesConnection":                       true,
 	"kubernetes/KubernetesCredential":                       true,
 	"kubernetes/PodSecurityPolicy":                          true,

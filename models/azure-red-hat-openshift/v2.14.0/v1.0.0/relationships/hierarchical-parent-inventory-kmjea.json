@@ -95,18 +95,16 @@
                 [
                   "configuration",
                   "spec",
-                  "subnetReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "workerProfiles",
+                  "0",
                   "subnetReference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "workerProfiles",
+                  "0",
                   "subnetReference",
                   "name"
                 ]
@@ -158,16 +156,12 @@
               "patchStrategy": "replace",
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ]

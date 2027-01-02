@@ -49,18 +49,16 @@
                 [
                   "configuration",
                   "spec",
-                  "privateDnsZoneReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "privateDnsZoneConfigs",
+                  "0",
                   "privateDnsZoneReference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "privateDnsZoneConfigs",
+                  "0",
                   "privateDnsZoneReference",
                   "name"
                 ]
@@ -89,16 +87,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

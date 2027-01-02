@@ -51,13 +51,7 @@
                   "spec",
                   "actionGroups",
                   "groupReferences",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "actionGroups",
-                  "groupReferences",
+                  "0",
                   "kind"
                 ],
                 [
@@ -65,6 +59,7 @@
                   "spec",
                   "actionGroups",
                   "groupReferences",
+                  "0",
                   "name"
                 ]
               ],
@@ -92,11 +87,7 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [

@@ -49,18 +49,16 @@
                 [
                   "configuration",
                   "spec",
-                  "resourceReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "deadLetterDestination",
+                  "storageBlob",
                   "resourceReference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "deadLetterDestination",
+                  "storageBlob",
                   "resourceReference",
                   "name"
                 ]
@@ -89,11 +87,7 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [

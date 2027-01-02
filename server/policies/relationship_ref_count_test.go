@@ -9,15 +9,12 @@ import (
 
 // knownLegacyRefCountMismatches lists seeded relationship files that predate
 // this test and still have a selector whose mutatorRef and mutatedRef lists
-// differ in length (meshery/meshery#24616). The aws-iam-controller and
-// azure-cdn selectors come from the Integrations sheet, so those entries can be
-// removed only after the sheet is corrected and the nightly model sync
-// regenerates the files.
+// differ in length (meshery/meshery#24616). The aws-iam-controller selectors
+// come from the Integrations sheet, so those entries can be removed only after
+// the sheet is corrected and the nightly model sync regenerates the files.
 var knownLegacyRefCountMismatches = map[string]int{
 	"aws-iam-controller/edge-binding-permission-vcrwt.json": 1,
 	"aws-iam-controller/edge-binding-permission-yqcrn.json": 1,
-	"azure-cdn/edge-non-binding-alias-biigg.json":           1,
-	"azure-cdn/edge-non-binding-alias-iyjki.json":           1,
 	"dapr/hierarchical-parent-inventory-wqfmc.json":         1,
 }
 

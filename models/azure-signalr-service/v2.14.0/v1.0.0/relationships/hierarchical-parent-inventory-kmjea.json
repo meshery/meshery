@@ -96,18 +96,14 @@
                   "configuration",
                   "spec",
                   "customCertificate",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "customCertificate",
+                  "reference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
                   "customCertificate",
+                  "reference",
                   "name"
                 ]
               ]
@@ -158,16 +154,12 @@
               "patchStrategy": "replace",
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ]

@@ -30,13 +30,49 @@ import (
 // held to schema conformance. Every version directory of each is checked.
 var relationshipConformanceModels = []string{"kubernetes", "cert-manager", "infisical-operator", "aws-prometheusservice-controller", "aws-elasticache-controller"}
 
+// conformanceModels returns relationshipConformanceModels plus every seeded
+// Azure Service Operator model, so an azure-* model added later is checked
+// without a change here.
+func conformanceModels(t *testing.T, root string) []string {
+	t.Helper()
+	dirs, err := filepath.Glob(filepath.Join(root, "models", "azure-*"))
+	if err != nil {
+		t.Fatalf("globbing azure models: %v", err)
+	}
+	if len(dirs) == 0 {
+		t.Fatal("no azure-* models found - the scope pattern is stale")
+	}
+	models := append([]string{}, relationshipConformanceModels...)
+	for _, dir := range dirs {
+		models = append(models, filepath.Base(dir))
+	}
+	return models
+}
+
 // knownUnresolvedMutationPaths are definitions that already carry the
 // meshery/meshery#21482 defect and predate this guard, keyed
 // `<model>/<file>|<kind>|<path>` because the model generator fans every row out
 // to all of a model's version directories. They are pinned rather than ignored:
 // each entry must still fail to resolve, so fixing one forces its removal here.
-// Repair of every entry below is tracked in meshery/meshery#21490.
+// Repair of the kubernetes entries is tracked in meshery/meshery#21490, and of
+// the azure entries, whose component has no field for the reference, in
+// meshery/meshery#27719.
 var knownUnresolvedMutationPaths = map[string]bool{
+	"azure-kusto/edge-non-binding-reference-cqcpg.json|Database|configuration.spec.eventHubResourceReference.group":                  true,
+	"azure-kusto/edge-non-binding-reference-cqcpg.json|Database|configuration.spec.eventHubResourceReference.kind":                   true,
+	"azure-kusto/edge-non-binding-reference-cqcpg.json|Database|configuration.spec.eventHubResourceReference.name":                   true,
+	"azure-network/edge-non-binding-reference-eblaq.json|VirtualNetworksSubnet|configuration.spec.reference2.group":                  true,
+	"azure-network/edge-non-binding-reference-eblaq.json|VirtualNetworksSubnet|configuration.spec.reference2.kind":                   true,
+	"azure-network/edge-non-binding-reference-eblaq.json|VirtualNetworksSubnet|configuration.spec.reference2.name":                   true,
+	"azure-network/edge-non-binding-reference-eblaq.json|VirtualNetwork|configuration.group":                                         true,
+	"azure-network/edge-non-binding-reference-eblaq.json|VirtualNetwork|configuration.kind":                                          true,
+	"azure-network/edge-non-binding-reference-eblaq.json|VirtualNetwork|configuration.spec.name":                                     true,
+	"azure-network/hierarchical-parent-inventory-kmjea.json|VirtualNetworksSubnet|configuration.spec.reference2.group":               true,
+	"azure-network/hierarchical-parent-inventory-kmjea.json|VirtualNetworksSubnet|configuration.spec.reference2.kind":                true,
+	"azure-network/hierarchical-parent-inventory-kmjea.json|VirtualNetworksSubnet|configuration.spec.reference2.name":                true,
+	"azure-network/hierarchical-parent-inventory-kmjea.json|VirtualNetwork|configuration.group":                                      true,
+	"azure-network/hierarchical-parent-inventory-kmjea.json|VirtualNetwork|configuration.kind":                                       true,
+	"azure-network/hierarchical-parent-inventory-kmjea.json|VirtualNetwork|configuration.spec.name":                                  true,
 	"kubernetes/edge-non-binding-reference-aatvf.json|ServiceAccount|configuration.spec.signerName":                                  true,
 	"kubernetes/edge-non-binding-reference-amdty.json|WatchEvent|configuration.object.kind":                                          true,
 	"kubernetes/edge-non-binding-reference-cyynq.json|StorageVersion|configuration.spec.resource.group":                              true,
@@ -309,7 +345,7 @@ func TestRelationshipMutationPathsResolveAgainstComponentSchemas(t *testing.T) {
 	checked := 0
 	scanned := 0
 
-	for _, modelName := range relationshipConformanceModels {
+	for _, modelName := range conformanceModels(t, root) {
 		versionDirs, err := modelVersionDirs(root, modelName)
 		if err != nil {
 			t.Fatal(err)

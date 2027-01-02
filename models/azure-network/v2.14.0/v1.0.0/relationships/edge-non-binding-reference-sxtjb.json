@@ -49,18 +49,14 @@
                 [
                   "configuration",
                   "spec",
-                  "reference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "virtualNetwork",
                   "reference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "virtualNetwork",
                   "reference",
                   "name"
                 ]
@@ -89,16 +85,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

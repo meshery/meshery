@@ -49,19 +49,15 @@
                 [
                   "configuration",
                   "spec",
-                  "scopesReferences",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
-                  "scopesReferences",
+                  "scopeReferences",
+                  "0",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
-                  "scopesReferences",
+                  "scopeReferences",
+                  "0",
                   "name"
                 ]
               ],
@@ -89,11 +85,7 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [

@@ -49,18 +49,22 @@
                 [
                   "configuration",
                   "spec",
-                  "metricResourceUriReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "profiles",
+                  "0",
+                  "rules",
+                  "0",
+                  "metricTrigger",
                   "metricResourceUriReference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "profiles",
+                  "0",
+                  "rules",
+                  "0",
+                  "metricTrigger",
                   "metricResourceUriReference",
                   "name"
                 ]
@@ -89,16 +93,12 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
                   "configuration",
-                  "spec",
+                  "metadata",
                   "name"
                 ]
               ],

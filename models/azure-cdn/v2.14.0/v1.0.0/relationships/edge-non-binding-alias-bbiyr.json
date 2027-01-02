@@ -49,18 +49,24 @@
                 [
                   "configuration",
                   "spec",
-                  "reference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "parameters",
+                  "webApplicationFirewall",
+                  "associations",
+                  "0",
+                  "domains",
+                  "0",
                   "reference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "parameters",
+                  "webApplicationFirewall",
+                  "associations",
+                  "0",
+                  "domains",
+                  "0",
                   "reference",
                   "name"
                 ]
@@ -89,11 +95,7 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [

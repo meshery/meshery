@@ -95,18 +95,16 @@
                 [
                   "configuration",
                   "spec",
-                  "resourceReference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "destination",
+                  "storageQueue",
                   "resourceReference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "destination",
+                  "storageQueue",
                   "resourceReference",
                   "name"
                 ]
@@ -158,11 +156,7 @@
               "patchStrategy": "replace",
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [

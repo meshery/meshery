@@ -95,18 +95,18 @@
                 [
                   "configuration",
                   "spec",
-                  "reference",
-                  "group"
-                ],
-                [
-                  "configuration",
-                  "spec",
+                  "parameters",
+                  "webApplicationFirewall",
+                  "wafPolicy",
                   "reference",
                   "kind"
                 ],
                 [
                   "configuration",
                   "spec",
+                  "parameters",
+                  "webApplicationFirewall",
+                  "wafPolicy",
                   "reference",
                   "name"
                 ]
@@ -158,11 +158,7 @@
               "patchStrategy": "replace",
               "mutatorRef": [
                 [
-                  "configuration",
-                  "group"
-                ],
-                [
-                  "configuration",
+                  "component",
                   "kind"
                 ],
                 [
