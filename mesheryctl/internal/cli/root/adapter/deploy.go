@@ -76,7 +76,7 @@ mesheryctl adapter deploy linkerd --watch
 
 			if watch {
 				utils.Log.Info("Verifying Operation")
-				_, err = waitForDeployResponse(mctlCfg, "mesh is now installed", operationIDFromResponse(response))
+				_, err = waitForDeployResponse(mctlCfg, deploySuccessText, operationIDFromResponse(response))
 				if err != nil {
 					return err
 				}
@@ -92,3 +92,6 @@ func init() {
 	deployCmd.Flags().StringVarP(&utils.TokenFlag, "token", "t", "", "Path to token for authenticating to Meshery API")
 	deployCmd.Flags().BoolVarP(&watch, "watch", "w", false, "Watch for events and verify operation (in beta testing)")
 }
+
+// deploySuccessText leaves room for a version, as in "mesh 1.29.0 is now installed".
+const deploySuccessText = "is now installed"
