@@ -5,6 +5,9 @@ import (
 )
 
 func GetSheetIDFromTitle(s *sheets.Spreadsheet, title string) int64 {
+	if s == nil {
+		return -1
+	}
 	for _, sheet := range s.Sheets {
 		if sheet == nil || sheet.Properties == nil {
 			continue
