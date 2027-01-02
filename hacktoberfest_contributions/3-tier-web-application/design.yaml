@@ -1,0 +1,563 @@
+id: 11111111-1111-4111-8111-000000000000
+name: 3-Tier Web Application on Kubernetes
+schemaVersion: designs.meshery.io/v1beta1
+version: 0.0.3
+metadata:
+  description: "A 3-tier cloud-native architecture connecting an Nginx web frontend UI, a FastAPI backend API, and a PostgreSQL database using Kubernetes Deployments, Services, ConfigMaps, PersistentVolumeClaims, Secrets, and a dedicated Namespace."
+  categories:
+    - App Delivery
+    - Cloud Native
+  prerequisites:
+    - "Database Credentials (Option 1 — Deployment-time injection): Set a secure non-empty value for 'POSTGRES_PASSWORD' in 'postgres-secret' at deployment time before applying (PostgreSQL 16 rejects an empty password on fresh storage)."
+    - "Database Credentials (Option 2 — Externally managed Secret): If pre-provisioning 'postgres-secret' externally (e.g., SealedSecrets, External Secrets Operator), remove/exclude the 'postgres-secret' component from this design before applying so 'stringData' does not overwrite it, and ensure the external Secret defines all three keys ('POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD')."
+    - "Replace the placeholder backend image 'tiangolo/uvicorn-gunicorn-fastapi:python3.10-slim' (or mount application code into '/app') with a FastAPI application image that reads 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', and 'DB_PASSWORD' to connect to PostgreSQL."
+  notes:
+    - "Frontend Reverse Proxy: Uses Nginx alpine's built-in envsubst template mechanism (/etc/nginx/templates/default.conf.template) to route /api/ traffic dynamically to the FastAPI backend service (${BACKEND_API_URL})."
+    - "Backend Configuration (Placeholder Image): 'tiangolo/uvicorn-gunicorn-fastapi:python3.10-slim' is an illustrative base ASGI image whose built-in sample app does not connect to PostgreSQL. 'PORT: \"8000\"' aligns the container listener with 'backend-service' (port 8000), and the 'DB_*' environment variables define the connection contract for your FastAPI application code."
+    - "Database Persistence & Workload Strategy: PostgreSQL uses 'strategy.type: Recreate' and 'PGDATA: /var/lib/postgresql/data/pgdata' to ensure safe single-replica mounting and prevent multi-attach conflicts on ReadWriteOnce (RWO) storage during redeployment."
+components:
+  - id: 11111111-1111-4111-8111-000000000001
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: three-tier-app
+    format: JSON
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    component:
+      kind: Namespace
+      version: v1
+    configuration:
+      metadata:
+        name: three-tier-app
+        labels:
+          app.kubernetes.io/name: three-tier-app
+
+  - id: 11111111-1111-4111-8111-000000000002
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: frontend-config
+    format: JSON
+    metadata:
+      dependsOn:
+        - three-tier-app
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    component:
+      kind: ConfigMap
+      version: v1
+    configuration:
+      metadata:
+        name: frontend-config
+        namespace: three-tier-app
+        labels:
+          app: frontend-ui
+      data:
+        BACKEND_API_URL: "http://backend-service:8000"
+        default.conf.template: |
+          server {
+              listen 80;
+              server_name localhost;
+
+              location / {
+                  root /usr/share/nginx/html;
+                  index index.html index.htm;
+                  try_files $uri $uri/ /index.html;
+              }
+
+              location /api/ {
+                  proxy_pass ${BACKEND_API_URL}/;
+                  proxy_http_version 1.1;
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Real-IP $remote_addr;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_set_header X-Forwarded-Proto $scheme;
+              }
+          }
+
+  - id: 11111111-1111-4111-8111-000000000003
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: frontend-deployment
+    format: JSON
+    metadata:
+      dependsOn:
+        - three-tier-app
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    component:
+      kind: Deployment
+      version: apps/v1
+    configuration:
+      metadata:
+        name: frontend-deployment
+        namespace: three-tier-app
+      spec:
+        replicas: 2
+        selector:
+          matchLabels:
+            app: frontend-ui
+        template:
+          metadata:
+            labels:
+              app: frontend-ui
+          spec:
+            containers:
+              - name: frontend-ui
+                image: nginx:alpine
+                ports:
+                  - containerPort: 80
+                    name: http
+                env:
+                  - name: BACKEND_API_URL
+                    valueFrom:
+                      configMapKeyRef:
+                        name: frontend-config
+                        key: BACKEND_API_URL
+                volumeMounts:
+                  - name: nginx-conf-template
+                    mountPath: /etc/nginx/templates/default.conf.template
+                    subPath: default.conf.template
+            volumes:
+              - name: nginx-conf-template
+                configMap:
+                  name: frontend-config
+                  items:
+                    - key: default.conf.template
+                      path: default.conf.template
+
+  - id: 11111111-1111-4111-8111-000000000004
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: frontend-service
+    format: JSON
+    metadata:
+      dependsOn:
+        - three-tier-app
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    component:
+      kind: Service
+      version: v1
+    configuration:
+      metadata:
+        name: frontend-service
+        namespace: three-tier-app
+      spec:
+        type: LoadBalancer
+        selector:
+          app: frontend-ui
+        ports:
+          - port: 80
+            targetPort: 80
+            name: http
+
+  - id: 11111111-1111-4111-8111-000000000005
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: backend-config
+    format: JSON
+    metadata:
+      dependsOn:
+        - three-tier-app
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    component:
+      kind: ConfigMap
+      version: v1
+    configuration:
+      metadata:
+        name: backend-config
+        namespace: three-tier-app
+        labels:
+          app: fastapi-backend
+      data:
+        DB_HOST: "postgres-service"
+        DB_PORT: "5432"
+        DB_NAME: "appdb"
+        DB_USER: "appuser"
+
+  - id: 11111111-1111-4111-8111-000000000006
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: backend-deployment
+    format: JSON
+    metadata:
+      dependsOn:
+        - three-tier-app
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    component:
+      kind: Deployment
+      version: apps/v1
+    configuration:
+      metadata:
+        name: backend-deployment
+        namespace: three-tier-app
+      spec:
+        replicas: 2
+        selector:
+          matchLabels:
+            app: fastapi-backend
+        template:
+          metadata:
+            labels:
+              app: fastapi-backend
+          spec:
+            containers:
+              - name: fastapi-backend
+                image: tiangolo/uvicorn-gunicorn-fastapi:python3.10-slim
+                ports:
+                  - containerPort: 8000
+                    name: http
+                env:
+                  - name: PORT
+                    value: "8000"
+                  - name: DB_HOST
+                    valueFrom:
+                      configMapKeyRef:
+                        name: backend-config
+                        key: DB_HOST
+                  - name: DB_PORT
+                    valueFrom:
+                      configMapKeyRef:
+                        name: backend-config
+                        key: DB_PORT
+                  - name: DB_NAME
+                    valueFrom:
+                      configMapKeyRef:
+                        name: backend-config
+                        key: DB_NAME
+                  - name: DB_USER
+                    valueFrom:
+                      configMapKeyRef:
+                        name: backend-config
+                        key: DB_USER
+                  - name: DB_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: postgres-secret
+                        key: POSTGRES_PASSWORD
+
+  - id: 11111111-1111-4111-8111-000000000007
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: backend-service
+    format: JSON
+    metadata:
+      dependsOn:
+        - three-tier-app
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    component:
+      kind: Service
+      version: v1
+    configuration:
+      metadata:
+        name: backend-service
+        namespace: three-tier-app
+      spec:
+        type: ClusterIP
+        selector:
+          app: fastapi-backend
+        ports:
+          - port: 8000
+            targetPort: 8000
+            name: http
+
+  - id: 11111111-1111-4111-8111-000000000008
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: postgres-secret
+    format: JSON
+    metadata:
+      dependsOn:
+        - three-tier-app
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    component:
+      kind: Secret
+      version: v1
+    configuration:
+      metadata:
+        name: postgres-secret
+        namespace: three-tier-app
+        labels:
+          app: postgres
+      type: Opaque
+      stringData:
+        POSTGRES_DB: appdb
+        POSTGRES_USER: appuser
+        POSTGRES_PASSWORD: ""
+
+  - id: 11111111-1111-4111-8111-000000000009
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: postgres-pvc
+    format: JSON
+    metadata:
+      dependsOn:
+        - three-tier-app
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    component:
+      kind: PersistentVolumeClaim
+      version: v1
+    configuration:
+      metadata:
+        name: postgres-pvc
+        namespace: three-tier-app
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 5Gi
+
+  - id: 11111111-1111-4111-8111-000000000010
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: postgres-deployment
+    format: JSON
+    metadata:
+      dependsOn:
+        - three-tier-app
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    component:
+      kind: Deployment
+      version: apps/v1
+    configuration:
+      metadata:
+        name: postgres-deployment
+        namespace: three-tier-app
+      spec:
+        replicas: 1
+        strategy:
+          type: Recreate
+        selector:
+          matchLabels:
+            app: postgres
+        template:
+          metadata:
+            labels:
+              app: postgres
+          spec:
+            containers:
+              - name: postgres
+                image: postgres:16-alpine
+                ports:
+                  - containerPort: 5432
+                    name: postgres
+                env:
+                  - name: PGDATA
+                    value: /var/lib/postgresql/data/pgdata
+                  - name: POSTGRES_DB
+                    valueFrom:
+                      secretKeyRef:
+                        name: postgres-secret
+                        key: POSTGRES_DB
+                  - name: POSTGRES_USER
+                    valueFrom:
+                      secretKeyRef:
+                        name: postgres-secret
+                        key: POSTGRES_USER
+                  - name: POSTGRES_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: postgres-secret
+                        key: POSTGRES_PASSWORD
+                volumeMounts:
+                  - name: postgres-storage
+                    mountPath: /var/lib/postgresql/data
+            volumes:
+              - name: postgres-storage
+                persistentVolumeClaim:
+                  claimName: postgres-pvc
+
+  - id: 11111111-1111-4111-8111-000000000011
+    schemaVersion: components.meshery.io/v1beta1
+    version: v1.0.0
+    displayName: postgres-service
+    format: JSON
+    metadata:
+      dependsOn:
+        - three-tier-app
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    component:
+      kind: Service
+      version: v1
+    configuration:
+      metadata:
+        name: postgres-service
+        namespace: three-tier-app
+      spec:
+        type: ClusterIP
+        selector:
+          app: postgres
+        ports:
+          - port: 5432
+            targetPort: 5432
+            name: postgres
+
+relationships:
+  - id: 22222222-2222-4222-8222-000000000001
+    schemaVersion: relationships.meshery.io/v1alpha3
+    version: v1.0.0
+    kind: edge
+    type: non-binding
+    subType: network
+    status: approved
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    metadata:
+      description: "HTTP REST :8000"
+      isAnnotation: false
+      styles:
+        primaryColor: "#00B39F"
+        svgColor: ""
+        svgWhite: ""
+    selectors:
+      - allow:
+          from:
+            - kind: Deployment
+              id: 11111111-1111-4111-8111-000000000003
+              match: {}
+              model:
+                name: kubernetes
+                registrant:
+                  kind: github
+          to:
+            - kind: Service
+              id: 11111111-1111-4111-8111-000000000007
+              match: {}
+              model:
+                name: kubernetes
+                registrant:
+                  kind: github
+
+  - id: 22222222-2222-4222-8222-000000000002
+    schemaVersion: relationships.meshery.io/v1alpha3
+    version: v1.0.0
+    kind: edge
+    type: non-binding
+    subType: network
+    status: approved
+    model:
+      name: kubernetes
+      version: v1.0.0
+      displayName: Kubernetes
+      schemaVersion: models.meshery.io/v1beta1
+      registrant:
+        kind: github
+      model:
+        version: v1.28.0
+    metadata:
+      description: "TCP :5432"
+      isAnnotation: false
+      styles:
+        primaryColor: "#326CE5"
+        svgColor: ""
+        svgWhite: ""
+    selectors:
+      - allow:
+          from:
+            - kind: Deployment
+              id: 11111111-1111-4111-8111-000000000006
+              match: {}
+              model:
+                name: kubernetes
+                registrant:
+                  kind: github
+          to:
+            - kind: Service
+              id: 11111111-1111-4111-8111-000000000011
+              match: {}
+              model:
+                name: kubernetes
+                registrant:
+                  kind: github
