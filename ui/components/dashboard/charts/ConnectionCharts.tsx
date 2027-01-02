@@ -10,6 +10,7 @@ import { Keys } from '@meshery/schemas/permissions';
 import { useRouter } from 'next/router';
 import { DashboardSection } from '../style';
 import ConnectCluster from './ConnectCluster';
+import WidgetErrorFallback from '../widgets/WidgetErrorFallback';
 import { Box, InfoOutlinedIcon, Typography, useHasPermission, useTheme } from '@sistent/sistent';
 
 /**
@@ -18,7 +19,7 @@ import { Box, InfoOutlinedIcon, Typography, useHasPermission, useTheme } from '@
  */
 export default function ConnectionStatsChart() {
   const canViewConnections = useHasPermission(Keys.WorkspaceManagementViewConnections);
-  const { data: connectionsData } = useGetConnectionsQuery(
+  const { data: connectionsData, isError } = useGetConnectionsQuery(
     {
       page: 0,
       pagesize: 'all',
@@ -108,7 +109,12 @@ export default function ConnectionStatsChart() {
           height: '100%',
         }}
       >
-        {chartData.length > 0 ? (
+        {canViewConnections && isError && chartData.length === 0 ? (
+          <WidgetErrorFallback
+            widgetTitle="Connections"
+            message="Unable to load your connections. Please try again later."
+          />
+        ) : chartData.length > 0 ? (
           <BBChart options={chartOptions} />
         ) : (
           <ConnectCluster message={'No connections found in your clusters'} />
