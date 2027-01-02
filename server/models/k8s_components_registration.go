@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/meshery/schemas/models/core"
 
@@ -83,6 +84,9 @@ type ComponentsRegistrationHelper struct {
 	regTokenSeq     uint64
 	log             logger.Handler
 	mx              sync.RWMutex
+	// regSem bounds how many contexts are registered concurrently. It belongs to the
+	// helper, not to a call, because one helper serves all concurrent requests.
+	regSem chan struct{}
 }
 
 // NewComponentsRegistrationHelper initializes and returns a new ComponentsRegistrationHelper.
@@ -92,6 +96,7 @@ func NewComponentsRegistrationHelper(logger logger.Handler) *ComponentsRegistrat
 		ctxRegTokenMap:  make(map[string]uint64),
 		log:             logger,
 		mx:              sync.RWMutex{},
+		regSem:          make(chan struct{}, maxConcurrentK8sRegistrations),
 	}
 }
 
@@ -127,6 +132,15 @@ func (cg *ComponentsRegistrationHelper) RemoveContext(ctxID string) *ComponentsR
 
 type K8sRegistrationFunction func(provider *Provider, ctxt context.Context, config []byte, ctxID string, connectionID string, userID string, MesheryInstanceID core.Uuid, reg *meshmodel.RegistryManager, eb *Broadcast, log logger.Handler, ctxName string) error
 
+// maxConcurrentK8sRegistrations bounds how many contexts are registered at once,
+// however many contexts a kubeconfig supplies. Without it, a large kubeconfig drives
+// a proportional spike in goroutines, file descriptors and outbound dials.
+const maxConcurrentK8sRegistrations = 10
+
+// k8sRegistrationTimeout bounds how long a single context's registration may run, so
+// that an unreachable API server cannot hold a regSem slot indefinitely.
+const k8sRegistrationTimeout = 30 * time.Second
+
 // RegisterComponents starts registration of components for the contexts
 func (cg *ComponentsRegistrationHelper) RegisterComponents(ctxs []*K8sContext, regFunc []K8sRegistrationFunction, reg *meshmodel.RegistryManager, eventsBrodcaster *Broadcast, provider Provider, userID string, skip bool) {
 	/* If flag "SKIP_COMP_GEN" is set but the registration is invoked in form of API request explicitly,
@@ -145,6 +159,7 @@ func (cg *ComponentsRegistrationHelper) RegisterComponents(ctxs []*K8sContext, r
 		return
 	}
 
+	var jobs []func()
 	for _, ctx := range ctxs {
 		if ctx == nil {
 			continue
@@ -181,7 +196,16 @@ func (cg *ComponentsRegistrationHelper) RegisterComponents(ctxs []*K8sContext, r
 			cg.log.Warn(err)
 		}
 
-		go func(ctx *K8sContext, ctxID string, connectionID core.Uuid, ctxName string, mesheryInstanceID core.Uuid, regToken uint64) {
+		jobs = append(jobs, func() {
+			// The context may have been removed, or removed and re-registered,
+			// while this job waited for a slot.
+			cg.mx.RLock()
+			queuedToken, queued := cg.ctxRegTokenMap[ctxID]
+			cg.mx.RUnlock()
+			if !queued || queuedToken != regToken {
+				return
+			}
+
 			var regErr error
 			var isPartial bool
 			var partialErr error
@@ -232,8 +256,10 @@ func (cg *ComponentsRegistrationHelper) RegisterComponents(ctxs []*K8sContext, r
 				cg.log.Error(err)
 				return
 			}
+			regCtx, cancel := context.WithTimeout(context.Background(), k8sRegistrationTimeout)
+			defer cancel()
 			for _, f := range regFunc {
-				err = f(&provider, context.Background(), cfg, ctxID, ctx.ConnectionID, userID, mesheryInstanceID, reg, eventsBrodcaster, cg.log, ctxName)
+				err = f(&provider, regCtx, cfg, ctxID, ctx.ConnectionID, userID, mesheryInstanceID, reg, eventsBrodcaster, cg.log, ctxName)
 				if err != nil {
 					var pErr *ErrPartialRegistration
 					if errors.As(err, &pErr) {
@@ -246,8 +272,24 @@ func (cg *ComponentsRegistrationHelper) RegisterComponents(ctxs []*K8sContext, r
 					return
 				}
 			}
-		}(ctx, ctxID, connectionID, ctxName, mesheryInstanceID, regToken)
+		})
 	}
+	if len(jobs) == 0 {
+		return
+	}
+
+	// Acquire the slot before spawning each worker, so the number of goroutines is
+	// bounded and not only the work they do. This runs off the caller's goroutine so
+	// the HTTP handler can respond without waiting for a slot.
+	go func() {
+		for _, job := range jobs {
+			cg.regSem <- struct{}{}
+			go func() {
+				defer func() { <-cg.regSem }()
+				job()
+			}()
+		}
+	}()
 }
 
 // loadK8sMeshModelMetadata reads and unmarshals the Kubernetes mesh model template from the specified path,
