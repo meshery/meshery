@@ -6,7 +6,7 @@ import { Provider } from 'react-redux';
 import { SistentThemeProvider } from '@sistent/sistent';
 import WorkspaceDataTable from './WorkspaceDataTable';
 import WorkspaceActionList from './WorkspaceActionList';
-import { ResponsiveDataTable } from '@sistent/sistent';
+import { FormattedTime, ResponsiveDataTable } from '@sistent/sistent';
 import { describe, it, expect, vi, type Mock } from 'vitest';
 import { useGetWorkspacesQuery } from '@/rtk-query/workspace';
 import { useGetSelectedOrganization } from '@/rtk-query/user';
@@ -106,6 +106,9 @@ vi.mock('@sistent/sistent', async (importOriginal) => {
     ...actual,
     useHasPermission: () => true,
     useWindowDimensions: () => ({ width: 1024, height: 768 }),
+    FormattedTime: vi.fn(({ date }: { date?: string }) => (
+      <time dateTime={date}>{`formatted:${date}`}</time>
+    )),
     ResponsiveDataTable: vi.fn((props) => {
       let renderedActions = null;
       const cols = props.tableCols ?? props.columns;
@@ -181,7 +184,7 @@ describe('WorkspaceDataTable customBodyRender', () => {
     });
 
     (useGetWorkspacesQuery as Mock).mockReturnValue({
-      data: { workspaces: [], totalCount: 0 },
+      data: undefined,
       isLoading: true,
     });
 
@@ -299,38 +302,45 @@ const WORKSPACE_ROW = {
 
 describe('WorkspaceDataTable column wiring', () => {
   const renderWithRow = (row: Record<string, unknown>, setColumnVisibility = vi.fn()) => {
-    (useGetSelectedOrganization as Mock).mockReturnValue({
-      selectedOrganization: { id: 'org-1' },
-    });
-    (useGetWorkspacesQuery as Mock).mockReturnValue({
-      data: { workspaces: [row], totalCount: 1 },
-      isLoading: false,
-    });
-    render(
-      <Provider store={store}>
-        <SistentThemeProvider initialMode="light">
-          <WorkspaceDataTable
-            handleWorkspaceModalOpen={vi.fn()}
-            handleTeamsModalOpen={vi.fn()}
-            handleActivityModalOpen={vi.fn()}
-            handleDeleteWorkspaceConfirm={vi.fn()}
-            columnVisibility={{}}
-            selectedWorkspace={{ id: '', name: '' }}
-            handleRowClick={vi.fn()}
-            setColumnVisibility={setColumnVisibility}
-            search=""
-            viewType="table"
-          />
-        </SistentThemeProvider>
-      </Provider>,
-    );
+    const buildElement = (currentRow: Record<string, unknown>) => {
+      (useGetSelectedOrganization as Mock).mockReturnValue({
+        selectedOrganization: { id: 'org-1' },
+      });
+      (useGetWorkspacesQuery as Mock).mockReturnValue({
+        data: { workspaces: [currentRow], totalCount: 1 },
+        isLoading: false,
+      });
+      return (
+        <Provider store={store}>
+          <SistentThemeProvider initialMode="light">
+            <WorkspaceDataTable
+              handleWorkspaceModalOpen={vi.fn()}
+              handleTeamsModalOpen={vi.fn()}
+              handleActivityModalOpen={vi.fn()}
+              handleDeleteWorkspaceConfirm={vi.fn()}
+              columnVisibility={{}}
+              selectedWorkspace={{ id: '', name: '' }}
+              handleRowClick={vi.fn()}
+              setColumnVisibility={setColumnVisibility}
+              search=""
+              viewType="table"
+            />
+          </SistentThemeProvider>
+        </Provider>
+      );
+    };
+    const result = render(buildElement(row));
     const { columns } = (ResponsiveDataTable as unknown as Mock).mock.calls.at(-1)[0];
     // mui-datatables reads each cell from the row by its column name.
     const rowData = columns.map((c: any) => row[c.name]);
     const ownerCell = columns
       .find((c: any) => c.name === 'owner')
       .options.customBodyRender(row.owner, { rowIndex: 0, rowData });
-    return { columns, ownerCell };
+    return {
+      columns,
+      ownerCell,
+      rerenderRow: (nextRow: Record<string, unknown>) => result.rerender(buildElement(nextRow)),
+    };
   };
 
   it('names the Environments information button', () => {
@@ -403,16 +413,74 @@ describe('WorkspaceDataTable column wiring', () => {
   });
 
   it('keeps createdAt and updatedAt formatted through FormattedTime in tableCols', () => {
-    renderWithRow(WORKSPACE_ROW);
-    const { tableCols } = (ResponsiveDataTable as unknown as Mock).mock.calls.at(-1)[0];
-    const createdCol = tableCols.find((c: any) => c.name === 'createdAt');
-    const updatedCol = tableCols.find((c: any) => c.name === 'updatedAt');
+    const formattedTimeMock = FormattedTime as unknown as Mock;
+    formattedTimeMock.mockClear();
 
-    expect(typeof createdCol.options.customBodyRender).toBe('function');
-    expect(typeof updatedCol.options.customBodyRender).toBe('function');
-    expect(createdCol.options.customBodyRender(null)).toBeNull();
-    expect(updatedCol.options.customBodyRender(undefined)).toBeNull();
-    expect(createdCol.options.customBodyRender(WORKSPACE_ROW.createdAt)).not.toBeNull();
-    expect(updatedCol.options.customBodyRender(WORKSPACE_ROW.updatedAt)).not.toBeNull();
+    const { rerenderRow } = renderWithRow(WORKSPACE_ROW);
+    const assertFormattedDates = (row: typeof WORKSPACE_ROW) => {
+      const { tableCols } = (ResponsiveDataTable as unknown as Mock).mock.calls.at(-1)[0];
+      const createdCol = tableCols.find((c: any) => c.name === 'createdAt');
+      const updatedCol = tableCols.find((c: any) => c.name === 'updatedAt');
+
+      expect(createdCol.options.customBodyRender(null)).toBeNull();
+      expect(updatedCol.options.customBodyRender(undefined)).toBeNull();
+      expect(formattedTimeMock).not.toHaveBeenCalled();
+
+      const { unmount: unmountCreated } = render(
+        <SistentThemeProvider initialMode="light">
+          {createdCol.options.customBodyRender(row.createdAt)}
+        </SistentThemeProvider>,
+      );
+      expect(screen.getByText(`formatted:${row.createdAt}`)).toHaveAttribute(
+        'datetime',
+        row.createdAt,
+      );
+      expect(formattedTimeMock.mock.calls.map(([props]) => props)).toEqual([
+        { date: row.createdAt },
+      ]);
+      unmountCreated();
+
+      formattedTimeMock.mockClear();
+      const { unmount: unmountUpdated } = render(
+        <SistentThemeProvider initialMode="light">
+          {updatedCol.options.customBodyRender(row.updatedAt)}
+        </SistentThemeProvider>,
+      );
+      expect(screen.getByText(`formatted:${row.updatedAt}`)).toHaveAttribute(
+        'datetime',
+        row.updatedAt,
+      );
+      expect(formattedTimeMock.mock.calls.map(([props]) => props)).toEqual([
+        { date: row.updatedAt },
+      ]);
+      unmountUpdated();
+      formattedTimeMock.mockClear();
+    };
+
+    assertFormattedDates(WORKSPACE_ROW);
+
+    const nextPageRow = {
+      ...WORKSPACE_ROW,
+      id: 'ws-2',
+      createdAt: '2026-02-01T00:00:00Z',
+      updatedAt: '2026-02-02T00:00:00Z',
+    };
+    rerenderRow(nextPageRow);
+    assertFormattedDates(nextPageRow);
+  });
+
+  it('keeps excluded backing columns excluded in tableCols across row updates', () => {
+    const { rerenderRow } = renderWithRow(WORKSPACE_ROW);
+    const getExcludedDisplay = () => {
+      const { tableCols } = (ResponsiveDataTable as unknown as Mock).mock.calls.at(-1)[0];
+      return ['ownerId', 'orgName', 'ownerAvatar'].map(
+        (name) => tableCols.find((c: any) => c.name === name).options?.display,
+      );
+    };
+
+    expect(getExcludedDisplay()).toEqual(['excluded', 'excluded', 'excluded']);
+
+    rerenderRow({ ...WORKSPACE_ROW, id: 'ws-2', name: 'Beta' });
+    expect(getExcludedDisplay()).toEqual(['excluded', 'excluded', 'excluded']);
   });
 });

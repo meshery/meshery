@@ -29,7 +29,13 @@ export function useTableColumnsForRows<C extends TableColumn>(
     updateCols(
       columns.map((column) => ({
         ...column,
-        options: { ...column.options, display: columnVisibility?.[column.name] },
+        options: {
+          ...column.options,
+          display:
+            column.options?.display === 'excluded'
+              ? 'excluded'
+              : (columnVisibility?.[column.name] ?? column.options?.display),
+        },
       })),
     );
   }, [rows]);

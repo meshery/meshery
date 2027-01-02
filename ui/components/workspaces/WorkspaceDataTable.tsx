@@ -35,6 +35,8 @@ import WorkspaceActionList from './WorkspaceActionList';
 import { useGetSelectedOrganization } from '@/rtk-query/user';
 import { useTableColumnsForRows } from '@/utils/hooks/useTableColumnsForRows';
 
+const EMPTY_WORKSPACES = [];
+
 const WorkspaceDataTable = ({
   handleWorkspaceModalOpen,
   handleTeamsModalOpen,
@@ -93,7 +95,7 @@ const WorkspaceDataTable = ({
     },
   );
 
-  const workspacesData = workspaces?.workspaces ? workspaces.workspaces : [];
+  const workspacesData = workspaces?.workspaces ? workspaces.workspaces : EMPTY_WORKSPACES;
 
   const columns = [
     {

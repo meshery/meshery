@@ -60,4 +60,40 @@ describe('useTableColumnsForRows', () => {
 
     expect(result.current[0]).toBe(before);
   });
+
+  it('preserves excluded and fallback display options across row updates', () => {
+    const makeColumns = (rows: Row[]) => [
+      { name: 'internalId', options: { display: 'excluded' } },
+      { name: 'hiddenByDefault', options: { display: false } },
+      {
+        name: 'Actions',
+        options: {
+          customBodyRender: (_: unknown, tableMeta: { rowIndex: number }) =>
+            rows[tableMeta.rowIndex]?.id,
+        },
+      },
+    ];
+    const { result, rerender } = renderHook(
+      ({ rows }) =>
+        useTableColumnsForRows(makeColumns(rows), { internalId: true, Actions: true }, rows),
+      { initialProps: { rows: [{ id: 'a' }] } },
+    );
+
+    expect(result.current[0].map((column) => column.options?.display)).toEqual([
+      'excluded',
+      false,
+      true,
+    ]);
+
+    rerender({ rows: [{ id: 'b' }] });
+
+    expect(result.current[0].map((column) => column.options?.display)).toEqual([
+      'excluded',
+      false,
+      true,
+    ]);
+    expect(
+      (result.current[0][2]?.options as any).customBodyRender(undefined, { rowIndex: 0 }),
+    ).toBe('b');
+  });
 });
