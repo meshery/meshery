@@ -2,7 +2,7 @@
 set -e
 set -o pipefail
 
-# Add user to k8s using service account, no RBAC (must create RBAC after this script)
+# Add user to k8s using a service account bound to cluster-admin: the generated kubeconfig has cluster-wide admin access
 if [[ -z "$1" ]] || [[ -z "$2" ]]; then
  echo "usage: $0 <service_account_name> <namespace>"
  exit 1
@@ -22,7 +22,7 @@ create_target_folder() {
 create_service_account() {
     echo -e "\\nCreating a service account in ${NAMESPACE} namespace: ${SERVICE_ACCOUNT_NAME}"
     kubectl create sa "${SERVICE_ACCOUNT_NAME}" --namespace "${NAMESPACE}"
-    kubectl create clusterrolebinding "${SERVICE_ACCOUNT_NAME}" --clusterrole=cluster-admin --serviceaccount=default:"${SERVICE_ACCOUNT_NAME}" --namespace "${NAMESPACE}"
+    kubectl create clusterrolebinding "${SERVICE_ACCOUNT_NAME}" --clusterrole=cluster-admin --serviceaccount="${NAMESPACE}":"${SERVICE_ACCOUNT_NAME}"
 }
 
 get_secret_name_from_service_account() {
@@ -92,6 +92,5 @@ set_kube_config_values
 
 echo -e "\\nAll done! Test with:"
 echo "KUBECONFIG=${KUBECFG_FILE_NAME} kubectl get pods"
-echo "you should not have any permissions by default - you have just created the authentication part"
-echo "You will need to create RBAC permissions"
+echo "This kubeconfig is bound to cluster-admin: it has full access to the whole cluster"
 KUBECONFIG=${KUBECFG_FILE_NAME} kubectl get pods
