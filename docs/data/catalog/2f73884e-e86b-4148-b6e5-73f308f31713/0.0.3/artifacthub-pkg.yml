@@ -1,0 +1,20 @@
+version: 0.0.3
+name: my-first-design
+displayName: my-first-design
+createdAt: "2026-11-14T04:13:13Z"
+description: A simple first design created in Meshery Playground with a database component, made to learn the design configurator
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/2f73884e-e86b-4148-b6e5-73f308f31713/0.0.3/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "Beginner example for learning purposes. Not meant for production use. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: a36ab32a-ff95-4d7a-b948-452bcd7a96d0
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

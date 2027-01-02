@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ResponsiveDataTable } from '@sistent/sistent';
+import { ResponsiveDataTable, useHasPermission } from '@sistent/sistent';
+import { Keys } from '@meshery/schemas/permissions';
 import LoadingScreen from '../shared/LoadingState/LoadingComponent';
 import { EVENT_TYPES } from '../../lib/event-types';
 import ConnectionStateTransitionModal from './ConnectionStateTransitionModal';
@@ -9,6 +10,7 @@ import { CONNECTION_STATES } from '../../utils/Enum';
 import useKubernetesHook from '@/utils/hooks/useKubernetesHook';
 import useGrafanaPingHook from '@/utils/hooks/useGrafanaPingHook';
 import usePrometheusPingHook from '@/utils/hooks/usePrometheusPingHook';
+import useMesheryPingHook from '@/utils/hooks/useMesheryPingHook';
 import { getResponsiveColumnVisibility } from '../../utils/responsive-column';
 import { useWindowDimensions } from '../../utils/dimension';
 import { useGetEnvironmentsQuery } from '../../rtk-query/environments';
@@ -38,6 +40,7 @@ import {
 } from './ConnectionTable.constants';
 import type { ConnectionTransitionMap } from './ConnectionTable.constants';
 import { useConnectionActions } from './ConnectionTable.hooks';
+import { normalizeStaticImagePath } from '@/utils/fallback';
 import { useConnectionColumns } from './ConnectionTable.columns';
 import { useConnectionTableOptions } from './ConnectionTable.options';
 import { ConnectionActionMenu } from './ConnectionActionMenu';
@@ -87,6 +90,7 @@ const ConnectionTable = ({
   const ping = useKubernetesHook();
   const pingGrafana = useGrafanaPingHook();
   const pingPrometheus = usePrometheusPingHook();
+  const pingMeshery = useMesheryPingHook();
   const { width } = useWindowDimensions();
 
   const { tableState, updateTableState, copyRowDeepLink } = useTableUrlState({
@@ -105,8 +109,10 @@ const ConnectionTable = ({
 
   const { page, pageSize, sortOrder, search } = tableState;
   const setPage = useCallback((p: number) => updateTableState({ page: p }), [updateTableState]);
+  // Reset the page in the same URL update: a separate setPage(0) would be a
+  // second router.replace built from the same query and could drop the new size.
   const setPageSize = useCallback(
-    (ps: number) => updateTableState({ pageSize: ps }),
+    (ps: number) => updateTableState({ pageSize: ps, page: 0 }),
     [updateTableState],
   );
   const setSortOrder = useCallback(
@@ -123,6 +129,9 @@ const ConnectionTable = ({
   const kindFilter = tableState.filters.kind || null;
 
   const [rowData, setRowData] = useState<RowData | null>(null);
+  // The connection whose menu is open, taken when it opens: the rows can change
+  // while the menu is open, and then the stored row index names another one.
+  const [menuConnectionId, setMenuConnectionId] = useState<string | null>(null);
   const [rowsExpanded, setRowsExpanded] = useState<number[]>([]);
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [selectedFilters, setSelectedFilters] = useState<SelectedFilters>(() => ({
@@ -136,6 +145,7 @@ const ConnectionTable = ({
     removeConnectionFromEnvironment,
     saveEnvironment,
     updateConnectionStatus,
+    renameConnection,
   } = useConnectionActions({ organizationId: organization?.id });
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const [configureConnection, setConfigureConnection] = useState<ConfigurableConnection | null>(
@@ -223,25 +233,37 @@ const ConnectionTable = ({
     },
     undefined,
   );
+  const canViewEnvironments = useHasPermission(Keys.WorkspaceManagementViewEnvironment);
+
   const {
     data: environmentsResponse,
-    isSuccess: isEnvironmentsSuccess,
-    isError: isEnvironmentsError,
+    isSuccess: rawIsEnvironmentsSuccess,
+    isError: rawIsEnvironmentsError,
     error: environmentsError,
   } = useGetEnvironmentsQuery(
-    { orgId: organization?.id },
+    // Without a page size the server returns only its default first page of
+    // 10, which would hide every later environment from this select.
+    { orgId: organization?.id, pagesize: 'all' },
     {
-      skip: !organization?.id,
+      skip: !organization?.id || !canViewEnvironments,
     },
   );
 
+  // `skip` stops new requests but leaves cached RTK Query data intact, so gate
+  // the derived state on `canViewEnvironments` too in case permission changes
+  // after an earlier fetch.
+  const isEnvironmentsSuccess = canViewEnvironments && rawIsEnvironmentsSuccess;
+  const isEnvironmentsError = canViewEnvironments && rawIsEnvironmentsError;
+
   const environmentOptions = useMemo(
     () =>
-      (environmentsResponse?.environments || []).map((env) => ({
-        label: env.name,
-        value: env.id,
-      })),
-    [environmentsResponse?.environments],
+      canViewEnvironments
+        ? (environmentsResponse?.environments || []).map((env) => ({
+            label: env.name,
+            value: env.id,
+          }))
+        : [],
+    [canViewEnvironments, environmentsResponse?.environments],
   );
 
   useEffect(() => {
@@ -298,7 +320,9 @@ const ConnectionTable = ({
     return connectionData.connections.filter(Boolean).map((connection) => ({
       ...connection,
       nextStatus: connection.nextStatus || connectionMetadataState?.[connection.kind]?.transitions,
-      kindLogo: connection.kindLogo || connectionMetadataState?.[connection.kind]?.icon,
+      kindLogo: normalizeStaticImagePath(connection.kindLogo)
+        ? connection.kindLogo
+        : connectionMetadataState?.[connection.kind]?.icon,
     }));
   }, [connectionData?.connections, connectionMetadataState]) as ConnectionRow[];
 
@@ -382,19 +406,41 @@ const ConnectionTable = ({
       });
 
       if (confirmed) {
-        await Promise.all(
+        // Use the raw mutator here so Promise.allSettled can handle
+        // success and failure for each deletion. Keep updateConnectionStatus
+        // unchanged for single-connection actions.
+        const results = await Promise.allSettled(
           selectedConnections.map(({ id }) =>
-            updateConnectionStatus(id, CONNECTION_STATES.DELETED),
+            updateConnectionByIdMutator({
+              connectionId: id,
+              body: { status: CONNECTION_STATES.DELETED },
+            }).unwrap(),
           ),
         );
+
+        const successCount = results.filter((r) => r.status === 'fulfilled').length;
+        const failureCount = results.filter((r) => r.status === 'rejected').length;
+
+        if (successCount > 0) {
+          notify({
+            message: `${successCount} Connection${successCount > 1 ? 's' : ''} deleted`,
+            event_type: EVENT_TYPES.SUCCESS,
+          });
+        }
+        if (failureCount > 0) {
+          notify({
+            message: `Failed to delete ${failureCount} Connection${failureCount > 1 ? 's' : ''}`,
+            event_type: EVENT_TYPES.ERROR,
+          });
+        }
       }
     },
-    [filteredConnections, updateConnectionStatus],
+    [filteredConnections, updateConnectionByIdMutator, notify],
   );
-
   const handleActionMenuClose = useCallback(() => {
     setAnchorEl(null);
     setRowData(null);
+    setMenuConnectionId(null);
   }, []);
 
   const getConnectionAtRowIndex = useCallback(
@@ -511,10 +557,24 @@ const ConnectionTable = ({
     [filteredConnections, updateConnectionStatus],
   );
 
+  const filteredConnectionsRef = useRef(filteredConnections);
+  filteredConnectionsRef.current = filteredConnections;
+
+  // The Name cell keeps this callback from the tableCols snapshot below, so it reads the
+  // current page's connections through the ref rather than the list it was built with.
+  const handleRenameConnection = useCallback(
+    async (connectionId: string, newName: string) => {
+      const connection = filteredConnectionsRef.current.find((conn) => conn.id === connectionId);
+      return connection ? renameConnection(connection, newName) : false;
+    },
+    [renameConnection],
+  );
+
   const handleActionMenuOpen = useCallback((event, tableMeta: RowData) => {
     event.stopPropagation();
     setAnchorEl(event.currentTarget);
     setRowData(tableMeta);
+    setMenuConnectionId(filteredConnectionsRef.current[tableMeta.rowIndex]?.id ?? null);
   }, []);
 
   // Consolidate multiple useRef hooks into a single object
@@ -533,8 +593,6 @@ const ConnectionTable = ({
   // link could now succeed (data finished loading, user paginated, filter
   // changed). Same-data refetches produce the same key string, so they bail
   // out of the effect via `Object.is` equality on the dep.
-  const filteredConnectionsRef = useRef(filteredConnections);
-  filteredConnectionsRef.current = filteredConnections;
 
   const filteredConnectionsKey = useMemo(
     () => filteredConnections.map((conn) => conn.id).join('|'),
@@ -588,18 +646,18 @@ const ConnectionTable = ({
     isEnvironmentsSuccess,
     updatingConnection,
     handleDeleteConnection,
+    handleRenameConnection,
     handleEnvironmentSelect,
     handleStatusChange,
     handleActionMenuOpen,
     ping,
     pingGrafana,
     pingPrometheus,
+    pingMeshery,
     transitionMapByKind,
+    connectionMetadataState,
   });
-  const columnNames = useMemo(
-    () => columns.map((column) => column.name),
-    [columns, isEnvironmentsSuccess],
-  );
+  const columnNames = useMemo(() => columns.map((column) => column.name), [columns]);
 
   const options = useConnectionTableOptions({
     totalCount: connectionData?.totalCount,
@@ -617,6 +675,7 @@ const ConnectionTable = ({
     columns,
     filteredConnections,
     meshsyncControllerState,
+    connectionMetadataState,
     selectedConnectionId,
     updateUrlWithConnectionId,
     expansionFlags,
@@ -701,12 +760,7 @@ const ConnectionTable = ({
             : undefined
         }
         onCopyLink={
-          rowData?.rowIndex != null
-            ? () => {
-                const connection = filteredConnections[rowData.rowIndex];
-                if (connection?.id) copyRowDeepLink(connection.id);
-              }
-            : undefined
+          menuConnectionId ? (container) => copyRowDeepLink(menuConnectionId, container) : undefined
         }
       />
 

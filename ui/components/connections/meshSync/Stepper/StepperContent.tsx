@@ -23,7 +23,8 @@ import { selectCompSchema } from '@/components/shared/FormFields/rjsf-utils/comm
 import { JsonParse, randomPatternNameGenerator } from '../../../../utils/utils';
 import Notification from './Notification';
 import { useProcessConnectionRegistrationMutation } from '@/rtk-query/connection';
-import { useGetCredentialsQuery } from '@/rtk-query/credentials';
+import { useAllUserCredentials } from '@/utils/hooks/useAllUserCredentials';
+import { resolveCredentialAuthSecret } from '@/utils/credentialSecret';
 
 const CONNECTION_TYPES = ['Prometheus Connection', 'Grafana Connection'];
 
@@ -107,7 +108,7 @@ export const ConnectionDetails = ({ sharedData, setSharedData, handleNext }) => 
 
   useEffect(() => {
     ConnectionDetailContent.title = `Connecting to ${sharedData?.kind}`;
-  }, [sharedData?.connection]);
+  }, [sharedData?.kind]);
 
   const handleCallback = () => {
     handleNext();
@@ -216,7 +217,7 @@ export const ConnectionDetails = ({ sharedData, setSharedData, handleNext }) => 
 };
 
 export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationComplete }) => {
-  const { data: credentialsData } = useGetCredentialsQuery();
+  const { credentials: existingCredentials } = useAllUserCredentials();
   const [processConnectionRegistration] = useProcessConnectionRegistrationMutation();
   const [selectedCredential, setSelectedCredential] = useState(null);
   const [prevSelectedCredential, setPrevSelectedCredential] = useState(null);
@@ -237,7 +238,9 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
     return {
       id: selectedCredential?.id,
       name: selectedCredential?.name,
-      secret: selectedCredential?.secret?.secret,
+      // Which persisted shape holds the auth material is not this component's
+      // business - see ui/utils/credentialSecret.ts for the shape catalogue.
+      secret: resolveCredentialAuthSecret(selectedCredential?.secret),
     };
   };
 
@@ -262,20 +265,10 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
       // A 2xx (empty body) is the success signal for non-initialize events;
       // failures reject through unwrap().
       await processConnectionRegistration({ body: buildRegistrationEvent('register') }).unwrap();
-      setIsSuccess(true);
-      handleConnectToConnection();
-    } catch (error) {
-      console.error('Error verifying connection:', error);
-      setIsSuccess(false);
-    }
-  };
-
-  const handleConnectToConnection = async () => {
-    try {
       await processConnectionRegistration({ body: buildRegistrationEvent('connect') }).unwrap();
       setIsSuccess(true);
     } catch (error) {
-      console.error('Error connecting to connection:', error);
+      console.error('Error verifying connection:', error);
       setIsSuccess(false);
     }
   };
@@ -318,8 +311,6 @@ export const CredentialDetails = ({ sharedData, handleNext, handleRegistrationCo
       setDisableVerify(true);
     }
   }, [selectedCredential, formState]);
-
-  const existingCredentials = credentialsData?.credentials || [];
 
   return (
     <StepperContent

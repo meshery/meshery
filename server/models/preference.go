@@ -30,7 +30,7 @@ type LoadTestPreferences struct {
 	LoadGenerator      string `json:"gen,omitempty"`
 }
 
-// Parameters to updates Anonymous stats
+// PreferenceParams holds the parameters used to update anonymous usage stats.
 type PreferenceParams struct {
 	AnonymousUsageStats  bool `json:"anonymousUsageStats"`
 	AnonymousPerfResults bool `json:"anonymousPerfResults"`
@@ -45,7 +45,7 @@ type Preference struct {
 	LoadTestPreferences               *LoadTestPreferences   `json:"loadTestPrefs,omitempty"`
 	AnonymousUsageStats               bool                   `json:"anonymousUsageStats"`
 	AnonymousPerfResults              bool                   `json:"anonymousPerfResults"`
-	UpdatedAt                         time.Time              `json:"updatedAt,omitempty"`
+	UpdatedAt                         time.Time              `json:"updatedAt,omitzero"`
 	DashboardPreferences              map[string]interface{} `json:"dashboardPreferences,omitempty"`
 	SelectedOrganizationID            string                 `json:"selectedOrganizationId,omitempty"`
 	SelectedWorkspaceForOrganizations map[string]string      `json:"selectedWorkspaceForOrganizations,omitempty"` // map[orgID]workspaceID

@@ -1,11 +1,13 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Keys } from '@meshery/schemas/permissions';
 import ConnectionTable from './ConnectionTable';
 
 const notify = vi.fn();
 const push = vi.fn();
+const replace = vi.fn();
 const ping = vi.fn();
 const pingGrafana = vi.fn();
 const pingPrometheus = vi.fn();
@@ -17,13 +19,19 @@ const saveEnvironmentMutator = vi.fn();
 const refetchConnections = vi.fn();
 const getConnectionsQuery = vi.fn();
 const getEnvironmentsQuery = vi.fn();
+const permissionOverrides = new Map<string, boolean>();
+const useHasPermissionMock = vi.fn(
+  (key?: { id?: string }) => permissionOverrides.get(key?.id ?? '') ?? true,
+);
 const updateVisibleColumns = vi.fn();
 let dataTableProps: any;
 let windowWidth = 1280;
 
 const router = {
+  pathname: '/management/connections',
   query: {} as Record<string, unknown>,
   push,
+  replace,
 };
 
 vi.mock('next/router', () => ({
@@ -69,6 +77,7 @@ vi.mock('@sistent/sistent', () => ({
   Box: ({ children }) => <div>{children}</div>,
   SyncAltIcon: () => <svg data-testid="sync-alt-icon" />,
   SettingsIcon: () => <svg data-testid="settings-icon" />,
+  CopyLinkIcon: () => <svg data-testid="copy-link-icon" />,
   MoreVertIcon: () => <svg data-testid="more-vert-icon" />,
   InfoOutlinedIcon: () => <svg data-testid="info-outlined-icon" />,
   IconButton: ({ children, onClick, ...props }) => (
@@ -77,7 +86,7 @@ vi.mock('@sistent/sistent', () => ({
     </button>
   ),
   Typography: ({ children }) => <span>{children}</span>,
-  useHasPermission: () => true,
+  useHasPermission: (...args: [{ id?: string }?]) => useHasPermissionMock(...args),
   Table: ({ children }) => <div>{children}</div>,
   Grid2: ({ children }) => <div>{children}</div>,
   Button: ({ children, onClick, disabled, ...props }) => (
@@ -160,6 +169,12 @@ vi.mock('@/utils/hooks/useGrafanaPingHook', () => ({
 
 vi.mock('@/utils/hooks/usePrometheusPingHook', () => ({
   default: () => pingPrometheus,
+}));
+
+const pingMeshery = vi.fn();
+
+vi.mock('@/utils/hooks/useMesheryPingHook', () => ({
+  default: () => pingMeshery,
 }));
 
 vi.mock('./ConnectionChip', () => ({
@@ -276,7 +291,9 @@ describe('ConnectionTable', () => {
     dataTableProps = undefined;
     notify.mockReset();
     push.mockReset();
+    replace.mockReset();
     ping.mockReset();
+    pingMeshery.mockReset();
     modalShow.mockReset();
     refetchConnections.mockReset();
 
@@ -286,6 +303,11 @@ describe('ConnectionTable', () => {
     saveEnvironmentMutator.mockReset();
     getConnectionsQuery.mockReset();
     getEnvironmentsQuery.mockReset();
+    permissionOverrides.clear();
+    useHasPermissionMock.mockReset();
+    useHasPermissionMock.mockImplementation(
+      (key?: { id?: string }) => permissionOverrides.get(key?.id ?? '') ?? true,
+    );
     updateVisibleColumns.mockReset();
     windowWidth = 1280;
 
@@ -359,6 +381,41 @@ describe('ConnectionTable', () => {
         undefined,
       );
     });
+  });
+
+  it('passes a search containing a literal % to the connections query as typed', async () => {
+    // Regression for #22148: decoding the already-decoded query threw URIError.
+    router.query = { con_q: '100%' };
+
+    render(<ConnectionTable />);
+
+    await waitFor(() => {
+      expect(getConnectionsQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: '100%' }),
+        undefined,
+      );
+    });
+  });
+
+  it('goes back to the first page in the same URL update when rows per page changes', async () => {
+    router.query = { con_page: '2' };
+
+    render(<ConnectionTable />);
+
+    await waitFor(() => {
+      expect(getConnectionsQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 2, pageSize: 10 }),
+        undefined,
+      );
+    });
+
+    dataTableProps.options.onTableChange('changeRowsPerPage', { rowsPerPage: 25, page: 0 });
+
+    // One replace carrying both changes: two replaces built from the same
+    // query would let the second one drop the new page size.
+    expect(replace).toHaveBeenCalledTimes(1);
+    const [{ query }] = replace.mock.calls[0];
+    expect(query).toEqual({ con_ps: '25' });
   });
 
   it('defaults to Discovered At (createdAt) descending, mapped to the server sort column', async () => {
@@ -517,6 +574,86 @@ describe('ConnectionTable', () => {
       connectionId: 'connection-2',
       body: { status: 'deleted' },
     });
+
+    // Both succeeded → one consolidated success notification, no error toast.
+    await waitFor(() => {
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: '2 Connections deleted',
+          event_type: expect.objectContaining({ type: 'success' }),
+        }),
+      );
+    });
+    expect(notify).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event_type: expect.objectContaining({ type: 'error' }) }),
+    );
+  });
+
+  it('emits consolidated success and failure counts on partial bulk-delete failure', async () => {
+    const user = userEvent.setup();
+
+    // First call rejects (network error), second succeeds.
+    updateConnectionByIdMutator
+      .mockImplementationOnce(() => ({ unwrap: () => Promise.reject(new Error('server error')) }))
+      .mockImplementationOnce(({ connectionId, body }) => ({
+        unwrap: () => Promise.resolve({ connectionId, body }),
+      }));
+
+    render(<ConnectionTable />);
+
+    const toolbar = dataTableProps.options.customToolbarSelect({
+      data: [{ index: 0 }, { index: 1 }],
+    });
+    render(toolbar);
+
+    await user.click(screen.getByRole('button', { name: /delete/i }));
+
+    await waitFor(() => {
+      // 1 success, 1 failure → both notifications fired.
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: '1 Connection deleted',
+          event_type: expect.objectContaining({ type: 'success' }),
+        }),
+      );
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Failed to delete 1 Connection',
+          event_type: expect.objectContaining({ type: 'error' }),
+        }),
+      );
+    });
+  });
+
+  it('emits only a failure notification when all bulk deletions fail', async () => {
+    const user = userEvent.setup();
+
+    // Both calls reject.
+    updateConnectionByIdMutator.mockImplementation(() => ({
+      unwrap: () => Promise.reject(new Error('server error')),
+    }));
+
+    render(<ConnectionTable />);
+
+    const toolbar = dataTableProps.options.customToolbarSelect({
+      data: [{ index: 0 }, { index: 1 }],
+    });
+    render(toolbar);
+
+    await user.click(screen.getByRole('button', { name: /delete/i }));
+
+    await waitFor(() => {
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Failed to delete 2 Connections',
+          event_type: expect.objectContaining({ type: 'error' }),
+        }),
+      );
+    });
+    // No success notification at all.
+    expect(notify).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event_type: expect.objectContaining({ type: 'success' }) }),
+    );
   });
 
   it('applies no transition when the bulk delete confirmation is cancelled', async () => {
@@ -560,6 +697,17 @@ describe('ConnectionTable', () => {
   // a cell that renders nothing; once the query resolved the snapshot was never
   // refreshed and the select never reappeared. ConnectionTable now keeps
   // `tableCols` following `columns`, so the resolved cell reaches the table.
+  // The server returns only its default page of 10 environments when no page
+  // size is sent, so any environment past the tenth could not be selected.
+  it('requests every environment of the organization for the Environments select', () => {
+    render(<ConnectionTable />);
+
+    expect(getEnvironmentsQuery).toHaveBeenCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: false }),
+    );
+  });
+
   it('re-renders the Environments select once the environments query resolves', async () => {
     getEnvironmentsQuery.mockReturnValue({
       data: { environments: [] },
@@ -714,6 +862,50 @@ describe('ConnectionTable', () => {
     expect(setRowsExpandedSpy).not.toHaveBeenCalled();
   });
 
+  it('copies the link of the connection whose menu was opened, even if the rows change', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      const { rerender } = render(<ConnectionTable />);
+      await waitFor(() => expect(dataTableProps).toBeDefined());
+
+      // Open the menu on the second row, connection-2.
+      const actionsColumn = dataTableProps.tableCols.find((col) => col.name === 'Actions');
+      const rowData = dataTableProps.tableCols.map((col) =>
+        col.name === 'kind' ? 'kubernetes' : undefined,
+      );
+      const cell = render(
+        <>{actionsColumn.options.customBodyRender(undefined, { rowIndex: 1, rowData })}</>,
+      );
+      fireEvent.click(cell.getByLabelText('more'));
+      cell.unmount();
+
+      // A refetch while the menu is open puts another connection at that index.
+      getConnectionsQuery.mockReturnValue({
+        data: {
+          connections: [
+            makeConnection({ id: 'connection-new', name: 'cluster-new' }),
+            makeConnection({ id: 'connection-other', name: 'cluster-other' }),
+          ],
+          totalCount: 2,
+        },
+        isError: false,
+        error: undefined,
+        refetch: refetchConnections,
+        isLoading: false,
+      });
+      rerender(<ConnectionTable />);
+
+      fireEvent.click(await screen.findByText('Copy link'));
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      expect(writeText.mock.calls[0][0]).toContain('connection-2');
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
+
   it('keeps the ResponsiveDataTable options referentially stable across rerenders', () => {
     const { rerender } = render(<ConnectionTable />);
 
@@ -779,5 +971,118 @@ describe('ConnectionTable', () => {
       screen.getByTestId('responsive-data-table'),
     );
     expect(tabsBeforeTable & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('does not let placeholder kindLogo values shadow connectionMetadataState icons', async () => {
+    uiState.connectionMetadataState = {
+      github: {
+        transitions: ['connected'],
+        icon: 'static/img/meshmodels/github/color/github-color.svg',
+      },
+      kubernetes: {
+        transitions: ['connected'],
+        icon: 'static/img/meshmodels/kubernetes/color/kubernetes-color.svg',
+      },
+    };
+
+    getConnectionsQuery.mockReturnValue({
+      data: {
+        connections: [
+          makeConnection({ id: 'conn-gh', kind: 'github', kindLogo: 'null' }),
+          makeConnection({ id: 'conn-k8s-blank', kind: 'kubernetes', kindLogo: '  ' }),
+          makeConnection({
+            id: 'conn-k8s-custom',
+            kind: 'kubernetes',
+            kindLogo: 'static/img/custom-k8s.svg',
+          }),
+          makeConnection({ id: 'conn-unknown', kind: 'custom-kind', kindLogo: 'undefined' }),
+        ],
+        totalCount: 4,
+      },
+      isError: false,
+      error: undefined,
+      refetch: refetchConnections,
+      isLoading: false,
+    });
+
+    render(<ConnectionTable />);
+
+    await waitFor(() => {
+      expect(dataTableProps?.data).toHaveLength(4);
+    });
+
+    expect(dataTableProps.data[0].kindLogo).toBe(
+      'static/img/meshmodels/github/color/github-color.svg',
+    );
+    expect(dataTableProps.data[1].kindLogo).toBe(
+      'static/img/meshmodels/kubernetes/color/kubernetes-color.svg',
+    );
+    expect(dataTableProps.data[2].kindLogo).toBe('static/img/custom-k8s.svg');
+    expect(dataTableProps.data[3].kindLogo).toBeUndefined();
+  });
+
+  it('skips useGetEnvironmentsQuery and renders the connections table when WorkspaceManagementViewEnvironment is denied', async () => {
+    permissionOverrides.set(Keys.WorkspaceManagementViewEnvironment.id, false);
+    getEnvironmentsQuery.mockReturnValue({
+      data: undefined,
+      isSuccess: false,
+      isError: false,
+      error: undefined,
+    });
+
+    render(<ConnectionTable />);
+
+    await waitFor(() => {
+      expect(dataTableProps?.data).toHaveLength(2);
+    });
+
+    expect(getEnvironmentsQuery).toHaveBeenCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: true }),
+    );
+    expect(screen.getByTestId('responsive-data-table')).toBeInTheDocument();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('runs useGetEnvironmentsQuery without skip when WorkspaceManagementViewEnvironment and orgId are present', () => {
+    render(<ConnectionTable />);
+
+    expect(getEnvironmentsQuery).toHaveBeenCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: false }),
+    );
+  });
+
+  it('hides the Environments select and clears cached options when permission is revoked after a successful fetch', () => {
+    getEnvironmentsQuery.mockReturnValue({
+      data: { environments: [{ id: 'env-1', name: 'dev' }] },
+      isSuccess: true,
+      isError: false,
+      error: undefined,
+    });
+
+    const { rerender } = render(<ConnectionTable />);
+
+    const environmentsSelectIsRendered = () => {
+      const envColumn = dataTableProps.tableCols.find((col) => col.name === 'environments');
+      const { container, unmount } = render(
+        <>{envColumn.options.customBodyRender([], { rowData: [] })}</>,
+      );
+      const present = !!container.querySelector('[data-testid="multi-select-wrapper"]');
+      unmount();
+      return present;
+    };
+
+    expect(environmentsSelectIsRendered()).toBe(true);
+
+    // Simulate RTK Query keeping cached data/isSuccess after `skip` turns true.
+    permissionOverrides.set(Keys.WorkspaceManagementViewEnvironment.id, false);
+    rerender(<ConnectionTable />);
+
+    expect(getEnvironmentsQuery).toHaveBeenLastCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: true }),
+    );
+    expect(environmentsSelectIsRendered()).toBe(false);
   });
 });

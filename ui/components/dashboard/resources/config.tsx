@@ -72,7 +72,7 @@ export const ResourceMenuConfig = {
     'Leases',
     'MutatingWebhookConfiguration',
   ],
-  Network: ['Service', 'Endpoints', 'EndpointSlice', 'Ingress', 'IngressClass', 'NetworkPoliciy'],
+  Network: ['Service', 'Endpoints', 'EndpointSlice', 'Ingress', 'IngressClass', 'NetworkPolicy'],
   Security: ['ServiceAccount', 'ClusterRole', 'Role', 'ClusterRoleBinding', 'RoleBinding'],
   Storage: ['PersistentVolume', 'PersistentVolumeClaim', 'StorageClass'],
 };
@@ -105,7 +105,7 @@ export function generateDynamicURL(kind) {
 export const getAllCustomResourceDefinitionsKinds = (kinds) => {
   const resourceMenuArray = ['Node', 'Namespace', ..._.flatten(Object.values(ResourceMenuConfig))];
   const customResources = kinds?.filter((kind) => {
-    return !resourceMenuArray.includes(kind.Kind);
+    return !resourceMenuArray.includes(kind.kind);
   });
   return customResources ?? [];
 };

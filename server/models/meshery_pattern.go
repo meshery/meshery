@@ -49,7 +49,7 @@ const (
 	Design        DesignType = "Design"
 )
 
-// reason for adding this constucts is because these has been removed in latest client-go
+// ListMetaApplyConfiguration exists because this construct was removed in the latest client-go
 // https://github.com/kubernetes/client-go/commit/0f17f43973be78f6dcaf6d9a8614fcb35be40d5c#diff-b49fe30cb74d2c3c9c0ca1438056432985f3cad978fd6440f91b695e16195ded
 type ListMetaApplyConfiguration struct {
 	SelfLink           *string `json:"selfLink,omitempty"`
@@ -89,6 +89,15 @@ type MesheryPattern struct {
 
 	Name        string `json:"name,omitempty"`
 	PatternFile string `json:"patternFile"`
+	// PatternFileOmitted marks a save whose request carried no design file,
+	// so an existing row keeps its stored pattern_file. Never persisted or
+	// sent on the wire.
+	PatternFileOmitted bool `json:"-" gorm:"-"`
+	// ExpectedUpdatedAt makes a save conditional: it applies only if the stored
+	// design's UpdatedAt still equals it. Nil saves unconditionally. Checked by
+	// the built-in provider; never persisted or sent on the wire, so a remote
+	// provider's save stays unconditional.
+	ExpectedUpdatedAt *time.Time `json:"-" gorm:"-"`
 	// UserID is the id of the design's owner. On the wire it is emitted as
 	// "userId", matching the canonical schemas v1beta3 design.MesheryPattern
 	// contract (github.com/meshery/schemas/models/v1beta3/design) rather than
@@ -203,7 +212,7 @@ type MesheryCatalogPatternRequestBody struct {
 	CatalogData isql.Map  `json:"catalogData,omitempty"`
 }
 
-// MesheryCatalogPatternRequestBody refers to the type of request body
+// MesheryClonePatternRequestBody refers to the type of request body
 // that CloneMesheryPatternHandler would receive
 type MesheryClonePatternRequestBody struct {
 	Name string `json:"name,omitempty"`

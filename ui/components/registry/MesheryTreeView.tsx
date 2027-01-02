@@ -109,7 +109,9 @@ const MesheryTreeView = React.memo(
 
     const handleChecked = useCallback(() => {
       setChecked((prevChecked) => !prevChecked);
-    }, [setChecked]);
+      setModelsFilters({ page: 0 });
+      setResourcesDetail([]);
+    }, [setChecked, setModelsFilters, setResourcesDetail]);
 
     // Expand first level tree
     const expandAll = () => {
@@ -135,7 +137,7 @@ const MesheryTreeView = React.memo(
     };
 
     const handleSelect = (_event: unknown, nodeIds: string | string[] | null) => {
-      if (nodeIds !== null && (Array.isArray(nodeIds) ? nodeIds.length : 1) >= 0) {
+      if (nodeIds !== null && (Array.isArray(nodeIds) ? nodeIds[0] : nodeIds)) {
         const nodeIdList = Array.isArray(nodeIds) ? nodeIds : [nodeIds];
         const selectedIdArr = nodeIdList[0].split('.');
         let indx = data.findIndex((item) => item.id === selectedIdArr[0]);
@@ -243,6 +245,7 @@ const MesheryTreeView = React.memo(
                 {/* span is added to make sure tooltip is not listening to disabled elements to prevent MUI error */}
                 <span>
                   <IconButton
+                    aria-label="Expand All"
                     onClick={expandAll}
                     size="large"
                     disableRipple
@@ -256,6 +259,7 @@ const MesheryTreeView = React.memo(
               <CustomTextTooltip title="Collapse All" placement="top">
                 <span>
                   <IconButton
+                    aria-label="Collapse All"
                     onClick={() => setExpanded([])}
                     style={{ paddingLeft: '0rem' }}
                     size="large"
@@ -272,9 +276,8 @@ const MesheryTreeView = React.memo(
                     control={
                       <Switch
                         checked={checked}
-                        onClick={handleChecked}
-                        disabled={!hasRecords}
-                        inputProps={{ 'aria-label': 'controlled' }}
+                        onChange={handleChecked}
+                        disabled={!hasRecords && !checked}
                         size="small"
                       />
                     }
@@ -321,14 +324,16 @@ const MesheryTreeView = React.memo(
 
     const setSearchExpand = (isExpand) => {
       if (!isExpand) {
-        setSearchText(() => null);
-        setResourcesDetail(() => []);
-        setPage({
-          Models: 0,
-          Components: 0,
-          Relationships: 0,
-          Registrants: 0,
-        });
+        if (searchText) {
+          setSearchText(() => null);
+          setResourcesDetail(() => []);
+          setPage({
+            Models: 0,
+            Components: 0,
+            Relationships: 0,
+            Registrants: 0,
+          });
+        }
       }
       setIsSearchExpanded(isExpand);
     };

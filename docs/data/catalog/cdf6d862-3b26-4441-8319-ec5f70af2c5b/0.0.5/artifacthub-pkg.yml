@@ -1,0 +1,27 @@
+version: 0.0.5
+name: ai-ml-inference-architecture
+displayName: AI-ML-Inference-Architecture
+createdAt: "2026-11-24T09:22:02Z"
+description: |-
+    An advanced cloud-native MLOps architecture demonstrating the complete machine learning lifecycle, from model training and experiment tracking to deployment, inference, and monitoring.
+
+    The architecture integrates PyTorch-based GPU training, NVIDIA Triton Inference Server, MLflow experiment tracking, persistent model storage, an NGINX inference gateway, Prometheus metrics collection, and Grafana monitoring.
+
+    It demonstrates how distributed AI/ML workloads can be organized into modular, scalable, and observable Kubernetes infrastructure using cloud-native technologies.
+
+    Designed as a reference architecture for AI engineers, ML engineers, and platform engineering teams.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/cdf6d862-3b26-4441-8319-ec5f70af2c5b/0.0.5/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "This design represents a reference architecture and has not been deployed or validated on a live Kubernetes cluster.\n\nGPU workloads require NVIDIA-compatible nodes and the NVIDIA device plugin. Persistent storage requires a compatible storage provisioner. Monitoring and autoscaling components require their respective Kubernetes dependencies.\n\nContainer images, resource limits, storage configurations, and networking policies should be reviewed and adapted to the target environment before deployment.\n\nReplace all placeholder credentials and secrets with securely managed values. Do not use demonstration credentials in production. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: 7af63904-03ae-4626-a8eb-464542043735
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

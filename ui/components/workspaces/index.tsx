@@ -41,6 +41,7 @@ import { RJSFModalWrapper } from '../shared/Modal/Modal';
 import _PromptComponent from '../general/PromptComponent';
 import { EVENT_TYPES } from '../../lib/event-types';
 import { Keys } from '@meshery/schemas/permissions';
+import DefaultError from '../general/error-404/index';
 import { ToolWrapper } from '@/assets/styles/general/tool.styles';
 import ViewSwitch from '@/components/general/ViewSwitch';
 import { CreateButtonWrapper } from './styles';
@@ -66,15 +67,15 @@ const columnList = [
     label: 'ID',
   },
   {
-    name: 'owner_email',
+    name: 'ownerEmail',
     label: 'Owner Email',
   },
   {
-    name: 'owner_id',
+    name: 'ownerId',
     label: 'Owner Id',
   },
   {
-    name: 'org_name',
+    name: 'orgName',
     label: 'Org Name',
   },
   {
@@ -110,11 +111,11 @@ const columnList = [
     label: 'Environments',
   },
   {
-    name: 'created_at',
+    name: 'createdAt',
     label: 'Created At',
   },
   {
-    name: 'updated_at',
+    name: 'updatedAt',
     label: 'Updated At',
   },
   {
@@ -131,6 +132,7 @@ const Workspaces = ({ onSelectWorkspace }) => {
   const canDeleteTeam = useHasPermission(Keys.IdentityAccessManagementDeleteTeam);
   const canEditTeam = useHasPermission(Keys.IdentityAccessManagementEditTeam);
   const canLeaveTeam = useHasPermission(Keys.IdentityAccessManagementLeaveTeam);
+  const canViewWorkspace = useHasPermission(Keys.WorkspaceManagementViewWorkspace);
   const canRemoveTeamFromWorkspace = useHasPermission(
     Keys.WorkspaceManagementRemoveTeamFromWorkspace,
   );
@@ -192,7 +194,7 @@ const Workspaces = ({ onSelectWorkspace }) => {
       orgId: organization?.id,
     },
     {
-      skip: !organization?.id ? true : false,
+      skip: !organization?.id || !canViewWorkspace,
     },
   );
 
@@ -403,6 +405,10 @@ const Workspaces = ({ onSelectWorkspace }) => {
 
   const [columnVisibility, setColumnVisibility] = useState({});
 
+  if (!canViewWorkspace) {
+    return <DefaultError permissionKey={Keys.WorkspaceManagementViewWorkspace} />;
+  }
+
   return (
     <NoSsr>
       <ErrorBoundary>
@@ -434,7 +440,7 @@ const Workspaces = ({ onSelectWorkspace }) => {
         </div>
         {!selectedWorkspace.id && (
           <ToolWrapper>
-            <CreateButtonWrapper style={{ marginRight: '2rem' }}>
+            <CreateButtonWrapper>
               <Button
                 type="submit"
                 variant="contained"
@@ -469,6 +475,7 @@ const Workspaces = ({ onSelectWorkspace }) => {
                   <SearchBar
                     onSearch={(value) => {
                       setSearch(value);
+                      setPage(0);
                     }}
                     placeholder="Search Workspaces..."
                     expanded={isSearchExpanded}

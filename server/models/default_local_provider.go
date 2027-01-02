@@ -2,7 +2,9 @@ package models
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"maps"
@@ -14,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/meshery/schemas/models/core"
 	"k8s.io/client-go/util/homedir"
@@ -22,6 +25,7 @@ import (
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/database"
+	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/meshkit/utils"
@@ -37,6 +41,9 @@ import (
 	"gopkg.in/yaml.v2"
 	"gorm.io/gorm"
 )
+
+// ProviderPackageArchiveFetcher downloads and extracts a provider package archive.
+type ProviderPackageArchiveFetcher func(srcURL, destination string, log logger.Handler) error
 
 // DefaultLocalProvider - represents a local provider
 type DefaultLocalProvider struct {
@@ -71,7 +78,31 @@ type DefaultLocalProvider struct {
 	mu sync.RWMutex
 	// downloadMu serializes provider package downloads so concurrent installs
 	// don't race on the shared on-disk package location.
-	downloadMu sync.Mutex
+	downloadMu            sync.Mutex
+	packageArchiveFetcher ProviderPackageArchiveFetcher
+	// extensionMutationMu keeps an extension mutation and its persistence in
+	// the same order as other extension mutations.
+	extensionMutationMu sync.Mutex
+	// restoreMu serializes restoring the stored extensions, so a retry can never
+	// replace changes made after an earlier restore succeeded.
+	restoreMu sync.Mutex
+	// extensionsRestored is true once the stored extensions were loaded, or
+	// there was nothing to load. Guarded by restoreMu.
+	extensionsRestored bool
+	httpClientOverride *http.Client
+}
+
+const defaultLocalProviderHTTPTimeout = 30 * time.Second
+
+var defaultLocalProviderHTTPClient = &http.Client{
+	Timeout: defaultLocalProviderHTTPTimeout,
+}
+
+func (l *DefaultLocalProvider) httpClient() *http.Client {
+	if l != nil && l.httpClientOverride != nil {
+		return l.httpClientOverride
+	}
+	return defaultLocalProviderHTTPClient
 }
 
 // LocalProviderName is the canonical name of the built-in local provider.
@@ -84,9 +115,18 @@ const (
 	LocalProviderLegacyAlias = "None"
 )
 
-func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl string, extensionMetadata map[string]interface{}) error {
+type PreparedExtensionInstall struct {
+	extType   string
+	navigator *NavigatorExtension
+	account   *AccountExtension
+}
+
+func (l *DefaultLocalProvider) PrepareExtensionInstall(extType string, packageUrl string, extensionMetadata map[string]interface{}) (*PreparedExtensionInstall, error) {
 	if extensionMetadata == nil {
-		return fmt.Errorf("InstallExtension called with nil extensionMetadata")
+		return nil, fmt.Errorf("InstallExtension called with nil extensionMetadata")
+	}
+	if err := l.RestoreExtensions(); err != nil {
+		return nil, err
 	}
 
 	extType = strings.ToLower(strings.TrimSpace(extType))
@@ -94,9 +134,10 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 	// marshal incoming map to JSON then unmarshal into the concrete struct
 	metaBytes, err := json.Marshal(extensionMetadata)
 	if err != nil {
-		return ErrMarshal(err, "extension metadata")
+		return nil, ErrMarshal(err, "extension metadata")
 	}
 
+	prepared := &PreparedExtensionInstall{extType: extType}
 	// Only the navigator and account extension points carry a Title, which is
 	// the identity used to upsert (on install) and locate (on remove) an
 	// extension. The other extension types have no stable identity here and
@@ -106,7 +147,7 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 	case "navigator":
 		var parsed NavigatorExtension
 		if err := json.Unmarshal(metaBytes, &parsed); err != nil {
-			return ErrUnmarshal(err, "navigator extension metadata")
+			return nil, ErrUnmarshal(err, "navigator extension metadata")
 		}
 
 		// ensure Title is present (fallback to map value if needed)
@@ -116,21 +157,18 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 			}
 		}
 		if strings.TrimSpace(parsed.Title) == "" {
-			return fmt.Errorf("InstallExtension: navigator extension title is required")
+			return nil, fmt.Errorf("InstallExtension: navigator extension title is required")
 		}
 
 		if err := l.DownloadProviderExtensionPackageFromURL(packageUrl, l.Log); err != nil {
-			return err
+			return nil, err
 		}
-
-		l.mu.Lock()
-		l.Extensions.Navigator = upsertNavigatorExtension(l.Extensions.Navigator, parsed)
-		l.mu.Unlock()
+		prepared.navigator = &parsed
 
 	case "account":
 		var parsed AccountExtension
 		if err := json.Unmarshal(metaBytes, &parsed); err != nil {
-			return ErrUnmarshal(err, "account extension metadata")
+			return nil, ErrUnmarshal(err, "account extension metadata")
 		}
 
 		if parsed.Title == "" {
@@ -139,17 +177,47 @@ func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl strin
 			}
 		}
 		if strings.TrimSpace(parsed.Title) == "" {
-			return fmt.Errorf("InstallExtension: account extension title is required")
+			return nil, fmt.Errorf("InstallExtension: account extension title is required")
 		}
-
-		l.mu.Lock()
-		l.Extensions.Acccount = upsertAccountExtension(l.Extensions.Acccount, parsed)
-		l.mu.Unlock()
+		prepared.account = &parsed
 
 	default:
-		return fmt.Errorf("InstallExtension: unsupported extension type %q (supported types: navigator, account)", extType)
+		return nil, fmt.Errorf("InstallExtension: unsupported extension type %q (supported types: navigator, account)", extType)
+	}
+	return prepared, nil
+}
+
+func (l *DefaultLocalProvider) InstallPreparedExtension(prepared *PreparedExtensionInstall) error {
+	if prepared == nil {
+		return fmt.Errorf("InstallPreparedExtension called with nil prepared extension")
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	switch prepared.extType {
+	case "navigator":
+		if prepared.navigator == nil {
+			return fmt.Errorf("InstallPreparedExtension called without navigator metadata")
+		}
+		l.Extensions.Navigator = upsertNavigatorExtension(l.Extensions.Navigator, *prepared.navigator)
+	case "account":
+		if prepared.account == nil {
+			return fmt.Errorf("InstallPreparedExtension called without account metadata")
+		}
+		l.Extensions.Account = upsertAccountExtension(l.Extensions.Account, *prepared.account)
+	default:
+		return fmt.Errorf("InstallPreparedExtension called with unsupported extension type %q", prepared.extType)
 	}
 	return nil
+}
+
+func (l *DefaultLocalProvider) InstallExtension(extType string, packageUrl string, extensionMetadata map[string]interface{}) error {
+	prepared, err := l.PrepareExtensionInstall(extType, packageUrl, extensionMetadata)
+	if err != nil {
+		return err
+	}
+	return l.InstallPreparedExtension(prepared)
 }
 
 // upsertNavigatorExtension replaces the navigator extension that has a matching
@@ -192,6 +260,9 @@ func (l *DefaultLocalProvider) RemoveExtension(extType, title string) error {
 	if title == "" {
 		return fmt.Errorf("RemoveExtension called with empty title")
 	}
+	if err := l.RestoreExtensions(); err != nil {
+		return err
+	}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -212,9 +283,9 @@ func (l *DefaultLocalProvider) RemoveExtension(extType, title string) error {
 		}
 		l.Extensions.Navigator = filtered
 	case "account":
-		filtered := make(AccountExtensions, 0, len(l.Extensions.Acccount))
+		filtered := make(AccountExtensions, 0, len(l.Extensions.Account))
 		removed := false
-		for _, extension := range l.Extensions.Acccount {
+		for _, extension := range l.Extensions.Account {
 			if strings.EqualFold(strings.TrimSpace(extension.Title), title) {
 				removed = true
 				continue
@@ -224,11 +295,35 @@ func (l *DefaultLocalProvider) RemoveExtension(extType, title string) error {
 		if !removed {
 			return fmt.Errorf("RemoveExtension: account extension %q not found", title)
 		}
-		l.Extensions.Acccount = filtered
+		l.Extensions.Account = filtered
 	default:
 		return fmt.Errorf("RemoveExtension: unsupported extension type %q (supported types: navigator, account)", extType)
 	}
 
+	return nil
+}
+
+// WithExtensionMutation serializes a local extension mutation with its
+// persistence so concurrent updates cannot overwrite a newer stored snapshot.
+func (l *DefaultLocalProvider) WithExtensionMutation(update func() error) error {
+	l.extensionMutationMu.Lock()
+	defer l.extensionMutationMu.Unlock()
+	if err := l.RestoreExtensions(); err != nil {
+		return err
+	}
+
+	l.mu.RLock()
+	navigator := append(NavigatorExtensions(nil), l.Extensions.Navigator...)
+	account := append(AccountExtensions(nil), l.Extensions.Account...)
+	l.mu.RUnlock()
+
+	if err := update(); err != nil {
+		l.mu.Lock()
+		l.Extensions.Navigator = navigator
+		l.Extensions.Account = account
+		l.mu.Unlock()
+		return err
+	}
 	return nil
 }
 
@@ -244,13 +339,122 @@ func (l *DefaultLocalProvider) Initialize() {
 	l.ProviderType = LocalProviderType
 	l.PackageVersion = viper.GetString("BUILD")
 	l.PackageURL = ""
-	l.Extensions = Extensions{Navigator: NavigatorExtensions{}}
+	l.ResetExtensions()
+
 	l.Capabilities = Capabilities{
 		{Feature: PersistMesheryPatterns},
 		{Feature: PersistMesheryApplications},
 		{Feature: PersistMesheryFilters},
 		{Feature: PersistCredentials},
 	}
+}
+
+// clearExtensionsUnderRestoreLock resets in-memory extension lists and marks
+// the restore cache invalid. Callers must hold l.restoreMu because
+// extensionsRestored is read under restoreMu in RestoreExtensions and updated
+// here under l.mu.
+func (l *DefaultLocalProvider) clearExtensionsUnderRestoreLock() {
+	l.mu.Lock()
+	l.Extensions = Extensions{
+		Navigator: NavigatorExtensions{},
+		Account:   AccountExtensions{},
+	}
+	l.extensionsRestored = false
+	l.mu.Unlock()
+}
+
+// WithExtensionReset clears in-memory extension state and holds both
+// extensionMutationMu and restoreMu across reset so concurrent extension
+// restores or mutations cannot observe or re-persist pre-reset extensions
+// while database tables are dropped and re-migrated.
+//
+// Because Go mutexes are not re-entrant and both locks remain held for the
+// entire duration of reset, reset (and any helper it invokes, such as
+// SeedDefaultOrganization) must never call RestoreExtensions,
+// WithExtensionMutation, ResetExtensions, or Initialize, as doing so will
+// deadlock.
+func (l *DefaultLocalProvider) WithExtensionReset(reset func() error) error {
+	if l == nil {
+		if reset == nil {
+			return nil
+		}
+		return reset()
+	}
+	l.extensionMutationMu.Lock()
+	defer l.extensionMutationMu.Unlock()
+	l.restoreMu.Lock()
+	defer l.restoreMu.Unlock()
+	l.clearExtensionsUnderRestoreLock()
+	if reset == nil {
+		return nil
+	}
+	return reset()
+}
+
+// LocalProviderForReset resolves the DefaultLocalProvider whose in-memory
+// extension cache is backed by the system database being reset. When both
+// Local and Remote providers are registered against the same system database,
+// a reset initiated through a Remote session must still clear the registered
+// DefaultLocalProvider. If providers contains no DefaultLocalProvider entry,
+// it falls back to requestProvider when requestProvider itself is one.
+func LocalProviderForReset(providers map[string]Provider, requestProvider Provider) *DefaultLocalProvider {
+	for _, p := range providers {
+		if lp, ok := p.(*DefaultLocalProvider); ok && lp != nil {
+			return lp
+		}
+	}
+	if lp, ok := requestProvider.(*DefaultLocalProvider); ok && lp != nil {
+		return lp
+	}
+	return nil
+}
+
+// ResetExtensions clears the in-memory extension lists and invalidates the
+// restore cache so the next extension read or mutation re-reads from the
+// database instead of retaining stale extensions across a database reset.
+func (l *DefaultLocalProvider) ResetExtensions() {
+	_ = l.WithExtensionReset(nil)
+}
+
+// RestoreExtensions loads the extensions stored for the local user back into
+// the provider. Initialize starts every process with an empty extension list,
+// while the capabilities endpoint serves the stored copy. Without this the two
+// disagree after a restart: an extension that is shown as installed cannot be
+// removed, and the next install overwrites the stored copy without it.
+//
+// It returns an error if the stored copy exists but cannot be read. In that
+// case InstallExtension and RemoveExtension retry it and refuse to run until it
+// succeeds, so they never work from a list that is missing what is stored. Once
+// it has succeeded, further calls do nothing.
+func (l *DefaultLocalProvider) RestoreExtensions() error {
+	l.restoreMu.Lock()
+	defer l.restoreMu.Unlock()
+	if l.extensionsRestored {
+		return nil
+	}
+
+	// Without a database nothing is stored, so there is nothing to restore.
+	if l.UserCapabilitiesPersister == nil || l.UserCapabilitiesPersister.DB == nil {
+		l.extensionsRestored = true
+		return nil
+	}
+
+	stored, err := l.ReadCapabilitiesForUser(LocalProviderUserID.String())
+	if err != nil {
+		if meshkiterrors.GetCode(err) != ErrResultNotFoundCode {
+			return fmt.Errorf("restore stored extensions: %w", err)
+		}
+		// First run, or nothing was installed yet.
+		l.extensionsRestored = true
+		return nil
+	}
+
+	l.mu.Lock()
+	l.Extensions.Navigator = append(NavigatorExtensions{}, stored.Extensions.Navigator...)
+	l.Extensions.Account = append(AccountExtensions{}, stored.Extensions.Account...)
+	l.mu.Unlock()
+	l.extensionsRestored = true
+	return nil
 }
 
 // Name - Returns Provider's friendly name
@@ -275,7 +479,13 @@ func (l *DefaultLocalProvider) GetProviderType() ProviderType {
 func (l *DefaultLocalProvider) DownloadProviderExtensionPackage() {
 }
 
-// downloadProviderExtensionPackage will download the remote provider extensions
+// SetProviderPackageArchiveFetcher sets an optional archive fetcher. When unset,
+// provider packages are downloaded with TarXZF as usual.
+func (l *DefaultLocalProvider) SetProviderPackageArchiveFetcher(fetcher ProviderPackageArchiveFetcher) {
+	l.packageArchiveFetcher = fetcher
+}
+
+// DownloadProviderExtensionPackageFromURL will download the remote provider extensions
 // package
 func (l *DefaultLocalProvider) DownloadProviderExtensionPackageFromURL(packageUrl string, log logger.Handler) error {
 	// Skip download if the SKIP_DOWNLOAD_EXTENSIONS flag is set
@@ -308,7 +518,11 @@ func (l *DefaultLocalProvider) DownloadProviderExtensionPackageFromURL(packageUr
 	}
 
 	log.Info(fmt.Sprintf("[Initialize]: Package not found at %s proceeding to download", loc))
-	if err := TarXZF(packageUrl, loc, log); err != nil {
+	fetcher := l.packageArchiveFetcher
+	if fetcher == nil {
+		fetcher = TarXZF
+	}
+	if err := fetcher(packageUrl, loc, log); err != nil {
 		return ErrDownloadPackage(err, "provider package")
 	}
 
@@ -332,7 +546,7 @@ func (l *DefaultLocalProvider) PackageLocation() string {
 	return filepath.Join(homedir.HomeDir(), ".meshery", "provider", l.ProviderName, l.PackageVersion)
 }
 
-func (l *DefaultLocalProvider) SetJWTCookie(_ http.ResponseWriter, _ string) {
+func (l *DefaultLocalProvider) SetJWTCookie(_ http.ResponseWriter, _ *http.Request, _ string) {
 }
 
 func (l *DefaultLocalProvider) UnSetJWTCookie(_ http.ResponseWriter) {
@@ -366,7 +580,7 @@ func (l *DefaultLocalProvider) InitiateLogin(w http.ResponseWriter, r *http.Requ
 	if fromMiddleWare {
 		return
 	}
-	redirectURL := resolvePostLoginRedirect(r.URL.Query().Get("ref"), "/")
+	redirectURL := resolvePostLoginRedirect(r.URL.Query().Get("ref"), "/", postLoginHost(r))
 	http.Redirect(w, r, redirectURL, http.StatusFound)
 }
 
@@ -420,9 +634,11 @@ func (l *DefaultLocalProvider) SaveEnvironment(_ *http.Request, environmentPaylo
 	environment := &environment.Environment{
 		CreatedAt:      time.Now(),
 		Description:    environmentPayload.Description,
+		Metadata:       environmentPayload.Metadata,
 		Name:           environmentPayload.Name,
 		OrganizationID: orgId,
 		Owner:          &uuid.Nil, // "Meshery"
+		Purpose:        environment.EnvironmentPurposeUser,
 		UpdatedAt:      time.Now(),
 	}
 	return l.EnvironmentPersister.SaveEnvironment(environment)
@@ -433,17 +649,38 @@ func (l *DefaultLocalProvider) UpdateEnvironment(_ *http.Request, environmentPay
 	if err != nil {
 		return nil, ErrInvalidUUID(err)
 	}
+	existingEnv, err := l.EnvironmentPersister.GetEnvironment(core.Uuid(id))
+	if err != nil {
+		return nil, err
+	}
 	orgId := core.Uuid(environmentPayload.OrgID)
-	environment := &environment.Environment{
+	if orgId == uuid.Nil {
+		orgId = existingEnv.OrganizationID
+	}
+	name := environmentPayload.Name
+	if name == "" {
+		name = existingEnv.Name
+	}
+	description := environmentPayload.Description
+	if description == "" {
+		description = existingEnv.Description
+	}
+	metadata := environmentPayload.Metadata
+	if len(metadata) == 0 {
+		metadata = existingEnv.Metadata
+	}
+	env := &environment.Environment{
 		ID:             id,
-		CreatedAt:      time.Now(),
-		Description:    environmentPayload.Description,
-		Name:           environmentPayload.Name,
+		CreatedAt:      existingEnv.CreatedAt,
+		Description:    description,
+		Metadata:       metadata,
+		Name:           name,
 		OrganizationID: orgId,
-		Owner:          &uuid.Nil, // "Meshery"
+		Owner:          existingEnv.Owner,
+		Purpose:        existingEnv.Purpose,
 		UpdatedAt:      time.Now(),
 	}
-	return l.EnvironmentPersister.UpdateEnvironmentByID(environment)
+	return l.EnvironmentPersister.UpdateEnvironmentByID(env)
 }
 
 func (l *DefaultLocalProvider) AddConnectionToEnvironment(_ *http.Request, environmentID string, connectionID string) ([]byte, error) {
@@ -498,7 +735,44 @@ func (l *DefaultLocalProvider) HandleUnAuthenticated(w http.ResponseWriter, req 
 	http.Redirect(w, req, "/user/login", http.StatusFound)
 }
 
-func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+func (l *DefaultLocalProvider) SaveK8sContext(token string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+	return l.saveK8sContext(token, k8sContext, additionalMetadata, true)
+}
+
+// SaveK8sContextUnlessDeleted is SaveK8sContext for automatic discovery: a
+// context the user deleted stays deleted when background discovery finds it
+// again. Only an explicit re-import (SaveK8sContext) recreates it.
+func (l *DefaultLocalProvider) SaveK8sContextUnlessDeleted(token string, k8sContext K8sContext, additionalMetadata map[string]any) (connections.Connection, error) {
+	return l.saveK8sContext(token, k8sContext, additionalMetadata, false)
+}
+
+// SaveK8sContextUnlessDeleted saves a discovered context through the
+// provider's guarded save when it has one, so automatic discovery never
+// resurrects a deleted connection. Providers without the guarded save get a
+// deletion-record check before the ordinary save. skipped reports that the
+// context is a deletion record and was left deleted.
+func SaveK8sContextUnlessDeleted(provider Provider, token string, k8sContext K8sContext, additionalMetadata map[string]any) (conn connections.Connection, skipped bool, err error) {
+	if p, ok := provider.(interface {
+		SaveK8sContextUnlessDeleted(string, K8sContext, map[string]any) (connections.Connection, error)
+	}); ok {
+		conn, err = p.SaveK8sContextUnlessDeleted(token, k8sContext, additionalMetadata)
+		return conn, err != nil && meshkiterrors.GetCode(err) == ErrResultNotFoundCode, err
+	}
+	if p, ok := provider.(interface {
+		GetConnectionByIDIncludingDeleted(string, core.Uuid) (*connections.Connection, int, error)
+	}); ok {
+		if id, idErr := K8sContextGenerateID(k8sContext); idErr == nil {
+			if stored, _, getErr := p.GetConnectionByIDIncludingDeleted(token, uuid.FromStringOrNil(id)); getErr == nil &&
+				stored != nil && (stored.Status == connections.DELETED || stored.DeletedAt.Valid) {
+				return connections.Connection{}, true, nil
+			}
+		}
+	}
+	conn, err = provider.SaveK8sContext(token, k8sContext, additionalMetadata)
+	return conn, false, err
+}
+
+func (l *DefaultLocalProvider) saveK8sContext(_ string, k8sContext K8sContext, additionalMetadata map[string]any, resurrectDeleted bool) (connections.Connection, error) {
 
 	// KubernetesServerID is only populated when the cluster is reachable (it is
 	// derived from the kube-system namespace UID). Unreachable contexts are still
@@ -515,10 +789,15 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 		connID = uuid.FromStringOrNil(id)
 	}
 
+	var mesheryInstanceID string
+	if k8sContext.MesheryInstanceID != nil {
+		mesheryInstanceID = k8sContext.MesheryInstanceID.String()
+	}
+
 	_metadata := map[string]string{
 		"id":                 k8sContext.ID,
 		"server":             k8sContext.Server,
-		"mesheryInstanceId":  k8sContext.MesheryInstanceID.String(),
+		"mesheryInstanceId":  mesheryInstanceID,
 		"deploymentType":     k8sContext.DeploymentType,
 		"version":            k8sContext.Version,
 		"name":               k8sContext.Name,
@@ -555,14 +834,24 @@ func (l *DefaultLocalProvider) SaveK8sContext(_ string, k8sContext K8sContext, a
 		MetaData:         metadata,
 		CredentialSecret: cred,
 	}
-	connectionCreated, err := l.SaveConnection(conn, "", true)
+	connectionCreated, err := l.saveConnection(conn, resurrectDeleted)
 	if err != nil {
+		if meshkiterrors.GetCode(err) == ErrResultNotFoundCode {
+			// Guarded discovery save refused a deletion record; keep the
+			// code so callers can tell "left deleted" from a real failure.
+			return connections.Connection{}, err
+		}
 		return connections.Connection{}, fmt.Errorf("error in saving k8s context %v", err)
+	}
+	if connectionCreated == nil {
+		return connections.Connection{}, ErrPersistConnection(fmt.Errorf("error in saving k8s context: nil connection returned"))
 	}
 
 	k8sContext.ConnectionID = connID.String()
 
-	_, _ = l.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext)
+	if l.MesheryK8sContextPersister != nil {
+		_, _ = l.MesheryK8sContextPersister.SaveMesheryK8sContext(k8sContext)
+	}
 	return *connectionCreated, nil
 }
 
@@ -584,17 +873,36 @@ func (l *DefaultLocalProvider) GetK8sContexts(_, page, pageSize, search, order s
 		return nil, ErrPageSize(err)
 	}
 
-	return l.MesheryK8sContextPersister.GetMesheryK8sContexts(search, order, pg, pgs)
+	return l.MesheryK8sContextPersister.GetMesheryK8sContextsWithStatus(search, order, pg, pgs, withStatus)
 }
 
+// GetK8sContext returns the Kubernetes context associated with the given ID or ConnectionID.
+// It searches for an exact ID match first before falling back to a dash-normalized form.
+// Returns ErrDBConnection if MesheryK8sContextPersister is uninitialized.
 func (l *DefaultLocalProvider) GetK8sContext(_, id string) (K8sContext, error) {
+	if l.MesheryK8sContextPersister == nil {
+		return K8sContext{}, ErrDBConnection
+	}
+	// Try the exact ID (or ConnectionID fallback in persister) first.
+	k8sCtx, err := l.MesheryK8sContextPersister.GetMesheryK8sContext(id)
+	if err == nil {
+		return k8sCtx, nil
+	}
+	// Fall back to the legacy dash-normalized UUID form if different from the exact ID.
 	idStrWithoutDashes := strings.ReplaceAll(id, "-", "")
-	return l.MesheryK8sContextPersister.GetMesheryK8sContext(idStrWithoutDashes)
+	if idStrWithoutDashes != id {
+		if k8sCtxNorm, errNorm := l.MesheryK8sContextPersister.GetMesheryK8sContext(idStrWithoutDashes); errNorm == nil {
+			return k8sCtxNorm, nil
+		}
+	}
+	return K8sContext{}, err
 }
+
+const loadAllK8sContextPageSize = 25
 
 func (l *DefaultLocalProvider) LoadAllK8sContext(token string) ([]*K8sContext, error) {
 	page := 0
-	pageSize := 25
+	pageSize := loadAllK8sContextPageSize
 	results := []*K8sContext{}
 
 	for {
@@ -611,7 +919,16 @@ func (l *DefaultLocalProvider) LoadAllK8sContext(token string) ([]*K8sContext, e
 		}
 		results = append(results, k8scontext.Contexts...)
 
-		if page*pageSize >= k8scontext.TotalCount {
+		if len(k8scontext.Contexts) == 0 {
+			// Stop on an empty page rather than issuing further empty fetches
+			// if rows were removed/disconnected between pages, and log if
+			// TotalCount still indicated remaining items.
+			if (page+1)*pageSize < k8scontext.TotalCount && l.Log != nil {
+				l.Log.Warnf("LoadAllK8sContext stopped early on empty page %d (loaded %d of %d)", page, len(results), k8scontext.TotalCount)
+			}
+			break
+		}
+		if (page+1)*pageSize >= k8scontext.TotalCount {
 			break
 		}
 
@@ -640,8 +957,8 @@ func (l *DefaultLocalProvider) FetchResults(_, page, pageSize, _, _, profileID s
 	return l.ResultPersister.GetResults(pg, pgs, profileID, l.Log)
 }
 
-// FetchResults - fetches results from provider backend
-func (l *DefaultLocalProvider) FetchAllResults(_, page, pageSize, _, _, _, _ string) ([]byte, error) {
+// FetchAllResults - fetches results from provider backend
+func (l *DefaultLocalProvider) FetchAllResults(_, page, pageSize, _, _, from, to string) ([]byte, error) {
 	if page == "" {
 		page = "0"
 	}
@@ -657,7 +974,7 @@ func (l *DefaultLocalProvider) FetchAllResults(_, page, pageSize, _, _, _, _ str
 		return nil, ErrPageSize(err)
 	}
 
-	return l.ResultPersister.GetAllResults(pg, pgs, l.Log)
+	return l.ResultPersister.GetAllResults(pg, pgs, from, to, l.Log)
 }
 
 // GetResult - fetches result from provider backend for the given result id
@@ -682,13 +999,18 @@ func (l *DefaultLocalProvider) PublishResults(req *http.Request, result *Meshery
 		return "", ErrMarshal(err, "meshery result for shipping")
 	}
 	user, _ := l.GetUserDetails(req)
-	pref, _ := l.ReadFromPersister(user.ID.String())
-	if !pref.AnonymousPerfResults {
-		return "", nil
+	pref, err := l.ReadFromPersister(user.ID.String())
+	if err != nil {
+		l.Log.Warn(err)
 	}
 
-	l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
-	resultID, _ := l.shipResults(req, data)
+	// The preference only controls sending the result. It is always saved locally.
+	// Without a readable preference there is no consent to share, so nothing is sent.
+	var resultID string
+	if pref != nil && pref.AnonymousPerfResults {
+		l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
+		resultID, _ = l.shipResults(req, data)
+	}
 
 	key := uuid.FromStringOrNil(resultID)
 	l.Log.Debug(fmt.Sprintf("key: %s, is nil: %t", key.String(), (key == uuid.Nil)))
@@ -720,13 +1042,13 @@ func (l *DefaultLocalProvider) FetchSmiResults(_ *http.Request, page, pageSize, 
 	return l.SmiResultPersister.GetResults(pg, pgs)
 }
 
-// FetchSmiResults - fetches results from provider backend
+// FetchSmiResult - fetches results from provider backend
 func (l *DefaultLocalProvider) FetchSmiResult(_ *http.Request, _, _, _, _ string, resultID core.Uuid) ([]byte, error) {
 	return l.SmiResultPersister.GetResult(resultID)
 }
 
 // PublishSmiResults - publishes results to the provider backend synchronously
-func (l *DefaultLocalProvider) PublishSmiResults(result *SmiResult) (string, error) {
+func (l *DefaultLocalProvider) PublishSmiResults(_ string, result *SmiResult) (string, error) {
 	key := uuid.Must(uuid.NewV4())
 	result.ID = key
 	data, err := json.Marshal(result)
@@ -741,16 +1063,56 @@ func (l *DefaultLocalProvider) PublishSmiResults(result *SmiResult) (string, err
 	return key.String(), nil
 }
 
+func providerShippingURL(baseURL, endpoint string) (*url.URL, error) {
+	parsed, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return nil, fmt.Errorf("provider base URL has unsupported scheme %q", parsed.Scheme)
+	}
+	if parsed.Hostname() == "" {
+		return nil, fmt.Errorf("provider base URL has no host")
+	}
+	if strings.HasSuffix(parsed.Host, ":") {
+		return nil, fmt.Errorf("provider base URL has an empty port")
+	}
+	if port := parsed.Port(); port != "" {
+		portNumber, err := strconv.Atoi(port)
+		if err != nil || portNumber < 1 || portNumber > 65535 {
+			return nil, fmt.Errorf("provider base URL has invalid port %q", port)
+		}
+	}
+	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(baseURL, "#") {
+		return nil, fmt.Errorf("provider base URL must not contain a query or fragment")
+	}
+
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/" + strings.TrimLeft(endpoint, "/")
+	parsed.RawPath = ""
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	return parsed, nil
+}
+
 func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string, error) {
 	bf := bytes.NewBuffer(data)
-	remoteProviderURL, _ := url.Parse(l.ProviderBaseURL + "/api/performance/results")
-	cReq, _ := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	remoteProviderURL, err := providerShippingURL(l.ProviderBaseURL, "api/performance/results")
+	if err != nil {
+		l.Log.Warn(ErrUrlParse(err))
+		return "", ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPost, remoteProviderURL.String(), bf)
+	if err != nil {
+		l.Log.Warn(ErrDoRequest(err, http.MethodPost, remoteProviderURL.String()))
+		return "", ErrDoRequest(err, http.MethodPost, remoteProviderURL.String())
+	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
-	c := &http.Client{}
+	c := l.httpClient()
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
-		return "", nil
+		return "", ErrDoRequest(err, cReq.Method, remoteProviderURL.String())
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -774,9 +1136,6 @@ func (l *DefaultLocalProvider) shipResults(_ *http.Request, data []byte) (string
 		}
 		return "", nil
 	}
-	if err != nil {
-		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
-	}
 	return "", nil
 }
 
@@ -786,6 +1145,8 @@ func (l *DefaultLocalProvider) PublishEventToProvider(_ string, _ events.Event) 
 
 // PublishMetrics - publishes metrics to the provider backend asynchronously
 func (l *DefaultLocalProvider) PublishMetrics(_ string, result *MesheryResult) error {
+	const maxPublishMetricsErrorBodyBytes = 1024
+
 	data, err := json.Marshal(result)
 	if err != nil {
 		return ErrMarshal(err, "Meshery Metrics for shipping")
@@ -794,14 +1155,22 @@ func (l *DefaultLocalProvider) PublishMetrics(_ string, result *MesheryResult) e
 	l.Log.Debug(fmt.Sprintf("Result: %s, size: %d", data, len(data)))
 	bf := bytes.NewBuffer(data)
 
-	remoteProviderURL, _ := url.Parse(l.ProviderBaseURL + "/result/metrics")
-	cReq, _ := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	remoteProviderURL, err := providerShippingURL(l.ProviderBaseURL, "result/metrics")
+	if err != nil {
+		l.Log.Warn(ErrUrlParse(err))
+		return ErrUrlParse(err)
+	}
+	cReq, err := http.NewRequest(http.MethodPut, remoteProviderURL.String(), bf)
+	if err != nil {
+		l.Log.Warn(ErrDoRequest(err, http.MethodPut, remoteProviderURL.String()))
+		return ErrDoRequest(err, http.MethodPut, remoteProviderURL.String())
+	}
 	cReq.Header.Set("X-API-Key", GlobalTokenForAnonymousResults)
-	c := &http.Client{}
+	c := l.httpClient()
 	resp, err := c.Do(cReq)
 	if err != nil {
 		l.Log.Warn(ErrDoRequest(err, cReq.Method, remoteProviderURL.String()))
-		return nil
+		return ErrDoRequest(err, cReq.Method, remoteProviderURL.String())
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -812,12 +1181,36 @@ func (l *DefaultLocalProvider) PublishMetrics(_ string, result *MesheryResult) e
 		l.Log.Info("metrics published to remote provider")
 		return nil
 	}
-	_, err = io.ReadAll(resp.Body)
+	bdr, err := io.ReadAll(io.LimitReader(resp.Body, maxPublishMetricsErrorBodyBytes+1))
 	if err != nil {
 		l.Log.Warn(ErrDataRead(err, "body"))
 		return nil
 	}
-	l.Log.Warn(ErrDoRequest(err, resp.Request.Method, remoteProviderURL.String()))
+	truncated := len(bdr) > maxPublishMetricsErrorBodyBytes
+	if truncated {
+		bdr = bdr[:maxPublishMetricsErrorBodyBytes]
+		for i := len(bdr) - 1; i >= 0 && len(bdr)-i < utf8.UTFMax; i-- {
+			if utf8.RuneStart(bdr[i]) {
+				if !utf8.FullRune(bdr[i:]) {
+					bdr = bdr[:i]
+				}
+				break
+			}
+		}
+	}
+	obj := "metrics"
+	if body := strings.TrimSpace(string(bdr)); body != "" {
+		if truncated {
+			obj = fmt.Sprintf("metrics: %s... (truncated)", body)
+		} else {
+			obj = fmt.Sprintf("metrics: %s", body)
+		}
+	}
+	l.Log.Warn(ErrPost(
+		fmt.Errorf("unexpected HTTP status %d %s from %s %s", resp.StatusCode, http.StatusText(resp.StatusCode), cReq.Method, remoteProviderURL.String()),
+		obj,
+		resp.StatusCode,
+	))
 	return nil
 }
 
@@ -952,9 +1345,35 @@ func (l *DefaultLocalProvider) DeleteMesheryPatternResource(_, resourceID string
 	return l.MesheryPatternResourcePersister.DeletePatternResource(id)
 }
 
-// SaveMesheryPattern saves given pattern with the provider
+// SaveMesheryPattern saves given pattern with the provider.
+//
+// Published is reserved for catalog designs, which SeedContent writes through
+// MesheryPatternPersister.ReplaceSeededPatterns directly. User saves that set
+// Published are rejected here so a catalog refresh cannot delete a user design.
+// Normalize first: a client can send "Published" or padded variants, and the
+// exact-value check on the raw string would be bypassable.
 func (l *DefaultLocalProvider) SaveMesheryPattern(_ string, pattern *MesheryPattern) ([]byte, error) {
+	if pattern == nil {
+		err := ErrNilPattern()
+		return marshalSaveError(err), err
+	}
+	pattern.Visibility = normalizeVisibility(pattern.Visibility)
+	if pattern.Visibility == Published {
+		err := ErrPublishedVisibility()
+		return marshalSaveError(err), err
+	}
 	return l.MesheryPatternPersister.SaveMesheryPattern(pattern)
+}
+
+// SaveConvertedMesheryPattern persists a design file rewritten by an internal
+// format conversion, such as a view/download or clone of a legacy design. It
+// allows Published catalog designs to be upgraded in place and is deliberately
+// not part of the Provider interface, so user save paths keep using
+// SaveMesheryPattern and its Published guard. Visibility is persisted exactly
+// as supplied: normalizing a stored legacy value such as "Published" would make
+// the row match the catalog deletion predicate on the next refresh.
+func (l *DefaultLocalProvider) SaveConvertedMesheryPattern(pattern *MesheryPattern) ([]byte, error) {
+	return l.MesheryPatternPersister.SaveConvertedMesheryPattern(pattern)
 }
 
 // GetMesheryPatterns gives the patterns stored with the provider
@@ -980,7 +1399,7 @@ func (l *DefaultLocalProvider) GetMesheryPatterns(_, page, pageSize, search, ord
 
 // GetCatalogMesheryPatterns gives the catalog patterns stored with the provider
 func (l *DefaultLocalProvider) GetCatalogMesheryPatterns(_, page, pageSize, search, order, _ string, populate, class, technology, patternType, orgID, workspaceID, userid []string) ([]byte, error) {
-	return l.MesheryPatternPersister.GetMesheryCatalogPatterns(page, pageSize, search, order)
+	return l.MesheryPatternPersister.GetMesheryCatalogPatterns(page, pageSize, search, order, class, technology, patternType)
 }
 
 // PublishCatalogPattern publishes pattern to catalog
@@ -1005,7 +1424,7 @@ func (l *DefaultLocalProvider) DeleteMesheryPattern(_ *http.Request, patternID s
 	return l.MesheryPatternPersister.DeleteMesheryPattern(id)
 }
 
-// DeleteMesheryPattern deletes a meshery pattern with the given id
+// DeleteMesheryPatterns deletes the meshery patterns specified in the given request body
 func (l *DefaultLocalProvider) DeleteMesheryPatterns(_ *http.Request, patterns MesheryPatternDeleteRequestBody) ([]byte, error) {
 	return l.MesheryPatternPersister.DeleteMesheryPatterns(patterns)
 }
@@ -1040,7 +1459,8 @@ func (l *DefaultLocalProvider) RemotePatternFile(_ *http.Request, resourceURL, p
 
 		owner := parsedPath[1]
 		repo := parsedPath[2]
-		branch := "master"
+		// Left empty when the link names no branch: the walker then clones the default branch of the repo.
+		branch := ""
 
 		if len(parsedPath) >= 4 && parsedPath[3] != "" {
 			branch = parsedPath[3]
@@ -1157,7 +1577,8 @@ func (l *DefaultLocalProvider) RemoteFilterFile(_ *http.Request, resourceURL, pa
 
 		owner := parsedPath[1]
 		repo := parsedPath[2]
-		branch := "master"
+		// Left empty when the link names no branch: the walker then clones the default branch of the repo.
+		branch := ""
 
 		if len(parsedPath) >= 4 && parsedPath[3] != "" {
 			branch = parsedPath[3]
@@ -1255,16 +1676,24 @@ func (l *DefaultLocalProvider) SavePerformanceProfile(_ string, performanceProfi
 		performanceProfile.Metadata = core.Map{}
 	}
 
-	data, err := json.Marshal(performanceProfile)
+	if err := l.PerformanceProfilesPersister.SavePerformanceProfilePreservingCACertificate(performanceProfile); err != nil {
+		return nil, err
+	}
+
+	// Respond with the stored profile: an edit does not carry createdAt.
+	stored, err := l.PerformanceProfilesPersister.GetPerformanceProfile(performanceProfile.ID)
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(stored)
 	if err != nil {
 		return nil, ErrMarshal(err, "Perf Profile for persisting")
 	}
-
-	return data, l.PerformanceProfilesPersister.SavePerformanceProfile(performanceProfile.ID, performanceProfile)
+	return data, nil
 }
 
 // GetPerformanceProfiles gives the performance profiles stored with the provider
-func (l *DefaultLocalProvider) GetPerformanceProfiles(_, page, pageSize, _, _ string) ([]byte, error) {
+func (l *DefaultLocalProvider) GetPerformanceProfiles(_, page, pageSize, search, order string) ([]byte, error) {
 	if page == "" {
 		page = "0"
 	}
@@ -1282,7 +1711,7 @@ func (l *DefaultLocalProvider) GetPerformanceProfiles(_, page, pageSize, _, _ st
 		return nil, ErrPageSize(err)
 	}
 
-	return l.PerformanceProfilesPersister.GetPerformanceProfiles("", "", "", pg, pgs)
+	return l.PerformanceProfilesPersister.GetPerformanceProfiles("", search, order, pg, pgs)
 }
 
 // GetPerformanceProfile gets performance profile for the given performance profileID
@@ -1340,6 +1769,17 @@ func (l *DefaultLocalProvider) ExtensionProxy(_ *http.Request) (*ExtensionProxyR
 }
 
 func (l *DefaultLocalProvider) SaveConnection(conn *connections.ConnectionPayload, _ string, _ bool) (*connections.Connection, error) {
+	return l.saveConnection(conn, true)
+}
+
+// SaveConnectionUnlessDeleted is the background-writer save: it refuses to
+// recreate a connection the user deleted (see
+// ConnectionPersister.SaveConnectionUnlessDeleted).
+func (l *DefaultLocalProvider) SaveConnectionUnlessDeleted(conn *connections.ConnectionPayload, _ string) (*connections.Connection, error) {
+	return l.saveConnection(conn, false)
+}
+
+func (l *DefaultLocalProvider) saveConnection(conn *connections.ConnectionPayload, resurrectDeleted bool) (*connections.Connection, error) {
 	id := uuid.Nil
 	if conn.ID != uuid.Nil {
 		id = conn.ID
@@ -1357,7 +1797,13 @@ func (l *DefaultLocalProvider) SaveConnection(conn *connections.ConnectionPayloa
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
 	}
-	connectionCreated, err := l.ConnectionPersister.SaveConnection(connection)
+	var connectionCreated *connections.Connection
+	var err error
+	if resurrectDeleted {
+		connectionCreated, err = l.ConnectionPersister.SaveConnection(connection)
+	} else {
+		connectionCreated, err = l.ConnectionPersister.SaveConnectionUnlessDeleted(connection)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1390,6 +1836,21 @@ func (l *DefaultLocalProvider) GetConnectionByID(token string, connectionID core
 	return connection, http.StatusOK, err
 }
 
+// GetConnectionByIDIncludingDeleted returns the stored connection even when
+// it is a deletion record. Only auto-registration uses it, to leave a
+// deleted connection deleted on rediscovery; every operational lookup goes
+// through GetConnectionByID, where a deleted connection is not found.
+func (l *DefaultLocalProvider) GetConnectionByIDIncludingDeleted(token string, connectionID core.Uuid) (*connections.Connection, int, error) {
+	connection, err := l.ConnectionPersister.GetConnectionIncludingDeleted(connectionID, "")
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, http.StatusNotFound, err
+		}
+		return nil, http.StatusInternalServerError, err
+	}
+	return connection, http.StatusOK, err
+}
+
 func (l *DefaultLocalProvider) UpdateConnection(_ *http.Request, connection *connections.Connection) (*connections.Connection, error) {
 	return l.ConnectionPersister.UpdateConnectionByID(connection)
 }
@@ -1402,13 +1863,41 @@ func (l *DefaultLocalProvider) UpdateConnectionStatusByID(token string, connecti
 	return updatedConnection, http.StatusOK, nil
 }
 
+// UpdateConnectionStatusIf updates a connection's status to newStatus only
+// when its stored status is one of fromStatuses, and reports whether the
+// write applied. The check and the write are a single UPDATE ... WHERE
+// status IN (...) statement in the local store, so no concurrent status
+// change can slip between them (issue #23248).
+func (l *DefaultLocalProvider) UpdateConnectionStatusIf(token string, connectionID core.Uuid, fromStatuses []connections.ConnectionStatus, newStatus connections.ConnectionStatus) (bool, *connections.Connection, error) {
+	applied, updatedConnection, err := l.ConnectionPersister.UpdateConnectionStatusIf(connectionID, fromStatuses, newStatus)
+	if err != nil {
+		return false, nil, err
+	}
+	return applied, updatedConnection, nil
+}
+
+// UpdateConnectionMetadataFieldIfConnected sets or removes one metadata field
+// only while the connection is still connected and matches the caller's
+// snapshot, preserving the latest stored endpoint and credential, and reports
+// whether the write applied.
+func (l *DefaultLocalProvider) UpdateConnectionMetadataFieldIfConnected(token string, connectionID core.Uuid, expectedUpdatedAt time.Time, field string, value any) (bool, *connections.Connection, error) {
+	return l.ConnectionPersister.UpdateConnectionMetadataFieldIfConnected(connectionID, expectedUpdatedAt, field, value)
+}
+
+// UpdateConnectionById updates an existing connection identified by connId (or
+// conn.ID when connId is not set), backfilling any fields omitted by the
+// partial payload and preserving the connection's original creation time and
+// owner.
 func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connections.ConnectionPayload, connId string) (*connections.Connection, error) {
-	// Always persist against the connection identified by the URL id. A payload
-	// that omits `id` (e.g. an RTK mutation that only forwards status+metadata)
-	// would otherwise carry a nil id, and GORM's Save() with a zero primary key
-	// INSERTs a new row — silently creating a duplicate connection instead of
-	// updating the intended one. Fail fast on an unparseable connId rather than
-	// falling back to a nil id and INSERTing that duplicate.
+	if l == nil || l.ConnectionPersister == nil {
+		return nil, ErrDBConnection
+	}
+	if conn == nil {
+		return nil, ErrDBPut(stderrors.New("connection payload cannot be nil"))
+	}
+	// A payload that omits `id` (e.g. an RTK mutation that only forwards
+	// status+metadata) needs the URL id to target the existing row. Fail fast on
+	// an unparseable connId rather than attempting an update without an ID.
 	id := conn.ID
 	if id == uuid.Nil {
 		parsedID, err := uuid.FromString(connId)
@@ -1417,13 +1906,32 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 		}
 		id = parsedID
 	}
+	if id == uuid.Nil {
+		return nil, ErrResultNotFound(gorm.ErrRecordNotFound)
+	}
 	conn.ID = id
 	// A partial payload (e.g. the UI's connect action sending only {status}, or an
 	// FSM status transition sending only {kind, metadata, status}) must not
-	// clobber the columns it omits — UpdateConnection persists via GORM's Save(),
-	// which writes every column. Backfill omitted fields from the persisted row.
-	if existing, gerr := l.ConnectionPersister.GetConnection(id, ""); gerr == nil && existing != nil {
+	// clobber the columns it omits — UpdateConnection writes every column.
+	// Backfill omitted fields and immutable row metadata from the persisted row.
+	existing, gerr := l.ConnectionPersister.GetConnectionIncludingDeleted(id, "")
+	if gerr != nil {
+		if stderrors.Is(gerr, gorm.ErrRecordNotFound) {
+			return nil, ErrResultNotFound(gerr)
+		}
+		return nil, ErrDBRead(gerr)
+	}
+	if existing != nil && existing.DeletedAt.Valid {
+		return nil, ErrResultNotFound(gorm.ErrRecordNotFound)
+	}
+	createdAt := time.Now()
+	var owner *core.Uuid
+	if existing != nil {
 		connections.MergePayloadOntoExisting(conn, existing)
+		if !existing.CreatedAt.IsZero() {
+			createdAt = existing.CreatedAt
+		}
+		owner = existing.Owner
 	}
 	connection := connections.Connection{
 		ID:             id,
@@ -1433,7 +1941,8 @@ func (l *DefaultLocalProvider) UpdateConnectionById(token string, conn *connecti
 		Kind:           conn.Kind,
 		Metadata:       conn.MetaData,
 		Status:         conn.Status,
-		CreatedAt:      time.Now(),
+		Owner:          owner,
+		CreatedAt:      createdAt,
 		UpdatedAt:      time.Now(),
 		CredentialID:   conn.CredentialID,
 	}
@@ -1471,7 +1980,15 @@ func (l *DefaultLocalProvider) GetKubeClient() *mesherykube.Client {
 	return l.KubeClient
 }
 
+// SeedContent seeds the built-in default organization and imports catalog
+// patterns for the Local provider. SeedDefaultOrganization runs first so
+// catalog errors or early returns cannot leave the provider without an
+// organization.
 func (l *DefaultLocalProvider) SeedContent(log logger.Handler) {
+	if err := l.SeedDefaultOrganization(); err != nil {
+		log.Error(err)
+	}
+
 	seedContents := []string{"Pattern"}
 
 	// Use the relative directory for patterns
@@ -1486,24 +2003,25 @@ func (l *DefaultLocalProvider) SeedContent(log logger.Handler) {
 				return
 			}
 
+			seeded := make([]*MesheryPattern, 0, len(files))
 			for _, file := range files {
 				if file.Name != "design.yml" && file.Name != "design.yaml" {
 					continue
 				}
 
-				id, err := uuid.NewV4()
-				if err != nil {
-					log.Error(err)
-					continue
-				}
-
 				patternName, err := GetPatternName(file.Content)
 				if err != nil {
-					log.Error(err)
-					continue
+					log.Error(ErrGettingSeededComponents(err, seedContent+"s"))
+					return
 				}
 
-				pattern := &MesheryPattern{
+				id, err := uuid.NewV4()
+				if err != nil {
+					log.Error(ErrGettingSeededComponents(err, seedContent+"s"))
+					return
+				}
+
+				seeded = append(seeded, &MesheryPattern{
 					PatternFile: file.Content,
 					Name:        patternName,
 					ID:          &id,
@@ -1514,31 +2032,46 @@ func (l *DefaultLocalProvider) SeedContent(log logger.Handler) {
 						"type":   "local",
 						"branch": "",
 					},
-				}
+				})
+			}
 
-				if _, err := l.MesheryPatternPersister.SaveMesheryPattern(pattern); err != nil {
-					log.Error(ErrGettingSeededComponents(err, seedContent+"s"))
-				}
+			if len(seeded) == 0 {
+				log.Error(ErrGettingSeededComponents(
+					fmt.Errorf("no catalog designs found under %s", catalogDir), seedContent+"s"))
+				return
+			}
+
+			if err := l.MesheryPatternPersister.ReplaceSeededPatterns(seeded); err != nil {
+				log.Error(ErrGettingSeededComponents(err, seedContent+"s"))
 			}
 		}
 	}
-	// Seed default organization before the UI requests organizations.
-	id := uuid.Must(uuid.NewV4())
+}
+
+// SeedDefaultOrganization creates the built-in "My Org" organization when none
+// exists. The count guard makes it idempotent, so it is safe to call from any
+// path that may run against an already-populated database.
+func (l *DefaultLocalProvider) SeedDefaultOrganization() error {
+	count, err := l.OrganizationPersister.GetOrganizationsCount()
+	if err != nil {
+		return ErrGettingSeededComponents(err, "organization")
+	}
+	if count != 0 {
+		return nil
+	}
+
 	org := &organization.Organization{
-		ID:          id,
+		ID:          uuid.Must(uuid.NewV4()),
 		Name:        "My Org",
 		Country:     "",
 		Region:      "",
 		Description: "This is default organization",
 		Owner:       uuid.Nil,
 	}
-	count, _ := l.OrganizationPersister.GetOrganizationsCount()
-	if count == 0 {
-		_, err := l.OrganizationPersister.SaveOrganization(org)
-		if err != nil {
-			log.Error(ErrGettingSeededComponents(err, "organization"))
-		}
+	if _, err := l.OrganizationPersister.SaveOrganization(org); err != nil {
+		return ErrSavingSeededComponents(err, "organization")
 	}
+	return nil
 }
 
 func (l *DefaultLocalProvider) Cleanup() error {
@@ -1636,21 +2169,67 @@ func (l *DefaultLocalProvider) GetUserCredentials(_ *http.Request, userID string
 
 func (l *DefaultLocalProvider) UpdateUserCredential(_ *http.Request, credential *Credential) (*Credential, error) {
 	updatedCredential := &Credential{}
-	db := l.GetGenericPersister().Model(&Credential{}).Where("user_id = ? AND id = ? AND deleted_at is NULL", credential.UserId, credential.ID).Updates(credential)
-	if db.Error != nil {
-		return nil, fmt.Errorf("error updating user credential: %v", db.Error)
+	migratedLegacyStringSecret := false
+	err := l.GetGenericPersister().Transaction(func(tx *gorm.DB) error {
+		live := tx.Model(&Credential{}).Where("user_id = ? AND id = ? AND deleted_at is NULL", credential.UserId, credential.ID).Session(&gorm.Session{})
+		// Updates on a missing or deleted row matches nothing and is not an
+		// error, so look the credential up first.
+		if err := live.First(updatedCredential).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrResultNotFound(fmt.Errorf("credential with id %s not found", credential.ID))
+			}
+			return fmt.Errorf("error getting user credential: %v", err)
+		}
+		toUpdate := *credential
+		typeChanged := toUpdate.Type != "" && !strings.EqualFold(toUpdate.Type, updatedCredential.Type)
+		if !typeChanged {
+			toUpdate.Secret, migratedLegacyStringSecret = mergeCredentialSecretsForType(updatedCredential.Type, updatedCredential.Secret, credential.Secret)
+		} else if toUpdate.Secret == nil {
+			toUpdate.Secret = core.Map{}
+		}
+		if err := live.Updates(&toUpdate).Error; err != nil {
+			return fmt.Errorf("error updating user credential: %v", err)
+		}
+		// GORM's struct Updates ignores an empty map, so clear stale secret keys explicitly.
+		if len(toUpdate.Secret) == 0 && (typeChanged || len(updatedCredential.Secret) > 0) {
+			if err := live.Update("secret", core.Map{}).Error; err != nil {
+				return fmt.Errorf("error clearing credential secret: %v", err)
+			}
+		}
+		if err := live.First(updatedCredential).Error; err != nil {
+			return fmt.Errorf("error getting updated user credential: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	if err := l.GetGenericPersister().Where("user_id = ? AND id = ?", credential.UserId, credential.ID).First(updatedCredential).Error; err != nil {
-		return nil, fmt.Errorf("error getting updated user credential: %v", err)
+	if migratedLegacyStringSecret && l.Log != nil {
+		l.Log.Info("Migrated legacy string credential secret to canonical auth field")
 	}
 	return updatedCredential, nil
 }
 
-func (l *DefaultLocalProvider) DeleteUserCredential(_ *http.Request, credentialID core.Uuid) (*Credential, error) {
+func (l *DefaultLocalProvider) DeleteUserCredential(req *http.Request, credentialID core.Uuid) (*Credential, error) {
+	// Fail-closed: require an authenticated user in the request context. An unscoped delete is never permitted.
+	if req == nil {
+		return nil, ErrResultNotFound(fmt.Errorf("credential with id %s not found", credentialID))
+	}
+	user, ok := req.Context().Value(UserCtxKey).(*User)
+	if !ok || user == nil || user.ID == uuid.Nil {
+		return nil, ErrResultNotFound(fmt.Errorf("credential with id %s not found", credentialID))
+	}
+
 	delCredential := &Credential{}
-	if err := l.GetGenericPersister().Model(&Credential{}).Where("id = ?", credentialID).Update("deleted_at", time.Now()).Error; err != nil {
-		return nil, err
+	// Only a live credential matching both credentialID and the caller's user_id can be deleted.
+	result := l.GetGenericPersister().Model(&Credential{}).
+		Where("id = ? AND user_id = ? AND deleted_at is NULL", credentialID, user.ID).
+		Update("deleted_at", time.Now())
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return nil, ErrResultNotFound(fmt.Errorf("credential with id %s not found", credentialID))
 	}
 	if err := l.GetGenericPersister().Where("id = ?", credentialID).First(delCredential).Error; err != nil {
 		return nil, err
@@ -1672,16 +2251,46 @@ func (l *DefaultLocalProvider) GetOrganizations(_, page, pageSize, search, order
 		return nil, ErrPageNumber(err)
 	}
 
-	pgs, err := strconv.ParseUint(pageSize, 10, 32)
-	if err != nil {
-		return nil, ErrPageSize(err)
+	// "all" lists every organization unpaginated, as the workspace and
+	// environment listings already do. mesheryctl organization --count sends it.
+	all := pageSize == "all"
+	var pgs uint64
+	if !all {
+		pgs, err = strconv.ParseUint(pageSize, 10, 32)
+		if err != nil {
+			return nil, ErrPageSize(err)
+		}
 	}
 
-	return l.OrganizationPersister.GetOrganizations(search, order, pg, pgs, updatedAfter)
+	return l.OrganizationPersister.GetOrganizations(search, order, pg, pgs, all, updatedAfter)
 }
 
-// GetKeys returns the list of keys
-func (l *DefaultLocalProvider) GetUsersKeys(_, _, _, search, order, updatedAfter string, _ string) ([]byte, error) {
+// GetUsersKeys returns the list of keys for one organization. The local
+// provider serves a single-user deployment, so there is no per-caller
+// membership to enforce here; but the organization scope is still
+// required at this layer, matching the handler contract: an empty or
+// nil-UUID identifier is rejected instead of returning the whole
+// catalogue unscoped, and a named organization that does not exist is
+// reported as a 404 so callers cannot mistake a mistyped or foreign
+// organization identifier for a valid one.
+func (l *DefaultLocalProvider) GetUsersKeys(_, _, _, search, order, updatedAfter string, orgID string) ([]byte, error) {
+	orgUUID, err := uuid.FromString(orgID)
+	if err != nil || orgUUID == uuid.Nil {
+		if orgID == "" {
+			return nil, ErrInvalidUUID(errors.New("organization ID is required"))
+		}
+		if err != nil {
+			return nil, ErrInvalidUUID(err)
+		}
+		return nil, ErrInvalidUUID(fmt.Errorf("invalid organization ID %q: must not be the nil UUID", orgID))
+	}
+	if _, err := l.OrganizationPersister.GetOrganzation(orgUUID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrResultNotFound(fmt.Errorf("organization with ID %s not found", orgID))
+		}
+		return nil, err
+	}
+
 	keys, err := l.KeyPersister.GetUsersKeys(search, order, updatedAfter)
 	if err != nil {
 		return nil, err
@@ -1689,7 +2298,7 @@ func (l *DefaultLocalProvider) GetUsersKeys(_, _, _, search, order, updatedAfter
 	return keys, nil
 }
 
-// GetKey returns the key for the given keyID
+// GetUsersKey returns the key for the given keyID
 func (l *DefaultLocalProvider) GetUsersKey(_ *http.Request, keyID string) ([]byte, error) {
 	id := uuid.FromStringOrNil(keyID)
 	return l.KeyPersister.GetUsersKey(id)
@@ -1719,6 +2328,7 @@ func (l *DefaultLocalProvider) SaveWorkspace(_ *http.Request, workspacePayload *
 	ws := &workspace.Workspace{
 		CreatedAt:      time.Now(),
 		Description:    workspacePayload.Description,
+		Metadata:       workspacePayload.Metadata,
 		Name:           workspacePayload.Name,
 		OrganizationID: orgID,
 		UpdatedAt:      time.Now(),
@@ -1873,6 +2483,10 @@ func (l *DefaultLocalProvider) SaveOrganization(_ string, organization *organiza
 	return l.OrganizationPersister.SaveOrganization(organization)
 }
 
+// githubBaseURL is where GitHub repos are cloned from. Only tests change it, to point it at a local server, so a test
+// that can reach the GitHub imports must not call t.Parallel().
+var githubBaseURL = "https://github.com"
+
 // githubRepoPatternScan & githubRepoFilterScan takes in github repo owner, repo name, path from where the file/files are needed
 // to be imported
 //
@@ -1888,10 +2502,13 @@ func githubRepoPatternScan(
 	var mu sync.Mutex
 	ghWalker := walker.NewGit()
 	result := make([]MesheryPattern, 0)
-	err := ghWalker.Owner(owner).
+	err := ghWalker.BaseURL(githubBaseURL).
+		Owner(owner).
 		Repo(repo).
 		Branch(branch).
 		Root(path).
+		Timeout(remoteFileFetchTimeout).
+		MaxFileSize(maxRemoteFileSize).
 		RegisterFileInterceptor(func(f walker.File) error {
 			ext := filepath.Ext(f.Name)
 			if ext == ".yml" || ext == ".yaml" {
@@ -1932,10 +2549,13 @@ func githubRepoFilterScan(
 	result := make([]MesheryFilter, 0)
 
 	err := ghWalker.
+		BaseURL(githubBaseURL).
 		Owner(owner).
 		Repo(repo).
 		Branch(branch).
 		Root(path).
+		Timeout(remoteFileFetchTimeout).
+		MaxFileSize(maxRemoteFileSize).
 		RegisterFileInterceptor(func(f walker.File) error {
 			ext := filepath.Ext(f.Name)
 			if ext == ".yml" || ext == ".yaml" {
@@ -1967,18 +2587,8 @@ func githubRepoFilterScan(
 	return result, err
 }
 
-func genericHTTPPatternFile(fileURL string, log logger.Handler) ([]MesheryPattern, error) {
-	resp, err := http.Get(fileURL)
-	if err != nil {
-		return nil, err
-	}
-	defer SafeClose(resp.Body, log)
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("file not found")
-	}
-
-	body, err := io.ReadAll(resp.Body)
+func genericHTTPPatternFile(fileURL string, _ logger.Handler) ([]MesheryPattern, error) {
+	body, err := fetchRemoteFile(fileURL)
 	if err != nil {
 		return nil, err
 	}
@@ -2004,31 +2614,20 @@ func genericHTTPPatternFile(fileURL string, log logger.Handler) ([]MesheryPatter
 	return []MesheryPattern{pf}, nil
 }
 
-func genericHTTPFilterFile(fileURL string, log logger.Handler) ([]MesheryFilter, error) {
-	resp, err := http.Get(fileURL)
+func genericHTTPFilterFile(fileURL string, _ logger.Handler) ([]MesheryFilter, error) {
+	body, err := fetchRemoteFile(fileURL)
 	if err != nil {
 		return nil, err
 	}
-	defer SafeClose(resp.Body, log)
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("file not found")
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	result := string(body)
-
-	name, err := GetFilterName(result)
+	name, err := filterNameForURLImport(fileURL, body)
 	if err != nil {
 		return nil, err
 	}
 
 	ff := MesheryFilter{
 		Name:       name,
-		FilterFile: []byte(result),
+		FilterFile: body,
 		Location: map[string]interface{}{
 			"type":   "http",
 			"host":   fileURL,
@@ -2042,22 +2641,16 @@ func genericHTTPFilterFile(fileURL string, log logger.Handler) ([]MesheryFilter,
 
 // Events
 
-func (e *EventsPersister) PersistEvent(event events.Event, token string) error {
-	// GORM's Save requires a pointer (it reflects on the struct to read/update
-	// the primary key and timestamps). Passing the value directly produced
-	// "invalid value, should be pointer to struct or slice" and dropped every
-	// system event silently — including the controller-emitted events that
-	// flow through PersistSystemEvent.
-	err := e.DB.Save(&event).Error
-	if err != nil {
-		return ErrPersistEvent(err)
-	}
-	return nil
-}
+// eventSortColumns are the columns of meshkit's events table a caller may sort
+// on. SanitizeOrderInput passes an allow-listed name straight into ORDER BY, so
+// every entry must be a real column: one the table lacks fails the whole query.
+var eventSortColumns = []string{"created_at", "updated_at", "severity", "category", "action", "status"}
 
-func (e *EventsPersister) PersistSystemEvent(event events.Event) error {
-	return e.PersistEvent(event, "")
-}
+// defaultEventSort orders events newest first when the caller names a sort
+// column outside eventSortColumns, matching what the UI requests. Note the
+// HTTP layer defaults a missing sort to updated_at, so over HTTP this
+// fallback fires only for unknown columns.
+const defaultEventSort = "created_at desc"
 
 func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.EventsFilter, page int, userID core.Uuid, sysID core.Uuid) (*EventsResponse, error) {
 	e := l.EventsPersister
@@ -2088,7 +2681,10 @@ func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.Even
 		finder = finder.Where("acted_upon in ?", eventsFilter.ActedUpon)
 	}
 
-	sortOn := SanitizeOrderInput(fmt.Sprintf("%s %s", eventsFilter.SortOn, eventsFilter.Order), []string{"created_at", "updated_at", "name"})
+	sortOn := SanitizeOrderInput(fmt.Sprintf("%s %s", eventsFilter.SortOn, eventsFilter.Order), eventSortColumns)
+	if sortOn == "" {
+		sortOn = defaultEventSort
+	}
 	finder = finder.Order(sortOn)
 
 	var count int64
@@ -2111,10 +2707,19 @@ func (l *DefaultLocalProvider) GetEvents(token string, eventsFilter *events.Even
 		return nil, err
 	}
 
+	var readCount int64
+	if err := e.DB.Model(&events.Event{}).
+		Where("status = ? AND (owner = ? OR owner = ?)", events.Read, userID, sysID).
+		Count(&readCount).Error; err != nil {
+		return nil, err
+	}
+
 	return &EventsResponse{
 		Events:               eventsDB,
+		Page:                 page,
 		PageSize:             eventsFilter.Limit,
 		TotalCount:           count,
+		ReadCount:            readCount,
 		CountBySeverityLevel: countBySeverity,
 	}, nil
 }
@@ -2130,7 +2735,9 @@ func (l *DefaultLocalProvider) GetEventTypes(token string, userID core.Uuid, sys
 		return eventTypes, err
 	}
 
-	err = e.DB.Table("events").Distinct("action").Where("owner = ?", userID).Find(&actions).Error
+	// Actions come from the same events as the categories, the ones GetEvents
+	// lists: the user's own and the Meshery instance's.
+	err = e.DB.Table("events").Distinct("action").Where("owner = ? OR owner = ?", userID, sysID).Find(&actions).Error
 	if err != nil {
 		return eventTypes, err
 	}
@@ -2142,9 +2749,14 @@ func (l *DefaultLocalProvider) GetEventTypes(token string, userID core.Uuid, sys
 
 func (l *DefaultLocalProvider) UpdateEventStatus(token string, eventID core.Uuid, status string) error {
 	e := l.EventsPersister
-	err := e.DB.Model(&events.Event{ID: eventID, Status: events.EventStatus(status)}).Update("status", status).Error
-	if err != nil {
-		return err
+	result := e.DB.Model(&events.Event{ID: eventID, Status: events.EventStatus(status)}).Update("status", status)
+	if result.Error != nil {
+		return result.Error
+	}
+	// An UPDATE that matches no rows is not a database error, so a missing event
+	// has to be detected from the affected row count.
+	if result.RowsAffected == 0 {
+		return ErrResultNotFound(fmt.Errorf("event with id %s not found", eventID))
 	}
 
 	return nil
@@ -2159,6 +2771,17 @@ func (l *DefaultLocalProvider) BulkUpdateEventStatus(token string, eventIDs []*c
 	}
 	return nil
 
+}
+
+func (l *DefaultLocalProvider) MarkAllEventsRead(ctx context.Context, _ string, userID core.Uuid) error {
+	if l.EventsPersister == nil || l.EventsPersister.DB == nil {
+		return ErrDBConnection
+	}
+	return l.EventsPersister.DB.WithContext(ctx).
+		Model(&events.Event{Status: events.Read}).
+		Where("owner = ? AND status = ?", userID, events.Unread).
+		Update("status", events.Read).
+		Error
 }
 
 func (l *DefaultLocalProvider) DeleteEvent(token string, eventID core.Uuid) error {

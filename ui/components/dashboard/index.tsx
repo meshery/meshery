@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { useNotificationHandlers } from '../../utils/hooks/useNotification';
 import { ResourcesConfig } from './resources/config';
 import ResourcesTable from './resources/resources-table';
 import ResourcesSubMenu, { CRDsResourcesSubMenu } from './resources/resources-sub-menu';
-import KubernetesIcon from '../../assets/icons/technology/kubernetes';
 import MesheryIcon from './images/meshery-icon';
+import GetKubernetesNodeIcon from './utils';
 import { TabPanel } from './tabpanel';
 import { iconLarge } from '../../css/icons.styles';
 import { useWindowDimensions } from '@/utils/dimension';
@@ -23,13 +23,14 @@ import {
   useTheme,
   ErrorBoundary,
 } from '@sistent/sistent';
-import { WrapperPaper } from './style';
-import _ from 'lodash';
+import { DashboardActionsContainer, WrapperPaper } from './style';
 import { AddWidgetsToLayoutPanel, LayoutActionButton, LayoutWidget } from './components';
-import { Responsive } from 'react-grid-layout/legacy';
+import { getBreakpointFromWidth } from 'react-grid-layout/core';
+import { GridLayout } from 'react-grid-layout';
 import debounceWidthProvider from './debounceWidthProvider';
 import { DEFAULT_LAYOUT, LOCAL_PROVIDER_LAYOUT, OVERVIEW_LAYOUT } from './defaultLayout';
 import { applyMinSizeConstraints } from './layoutConstraints';
+import { addWidgetToLayouts, dedupeLayoutWidgets, removeWidgetFromLayout } from './layoutWidgets';
 import { useGetUserPrefQuery, useUpdateUserPrefMutation } from '@/rtk-query/user';
 import getWidgets from './widgets/getWidgets';
 import WidgetErrorFallback from './widgets/WidgetErrorFallback';
@@ -38,9 +39,10 @@ import { useSelector } from 'react-redux';
 import useUnsavedChanges from './useUnsavedChanges';
 import UnsavedChangesModal from '@/components/shared/Modal/UnsavedChangesModal';
 
-const ResponsiveReactGridLayout = debounceWidthProvider(Responsive);
+const DashboardGrid = debounceWidthProvider(GridLayout);
 
 const cols = { lg: 12, md: 10, sm: 6, xs: 4, xxs: 2 };
+const breakpoints = { lg: 1200, md: 996, sm: 768, xs: 480, xxs: 0 };
 
 const getQueryParamValue = (value: string | string[] | undefined, fallback?: string) => {
   if (Array.isArray(value)) {
@@ -85,6 +87,17 @@ const useDashboardRouter = () => {
 
 const ResourceCategoryTabs = ['Overview', ...Object.keys(ResourcesConfig)];
 
+const CATEGORY_ICON_KIND: Record<string, string> = {
+  Node: 'Node',
+  Namespace: 'Namespace',
+  Workload: 'Deployment',
+  Configuration: 'ConfigMap',
+  Network: 'Service',
+  Security: 'ClusterRole',
+  Storage: 'PersistentVolume',
+  CRDS: 'CustomResourceDefinition',
+};
+
 const Dashboard = () => {
   const { data: userData, isLoading } = useGetUserPrefQuery();
   const [updateUserPref] = useUpdateUserPrefMutation();
@@ -110,13 +123,6 @@ const Dashboard = () => {
 
   const { width } = useWindowDimensions();
   const theme = useTheme();
-
-  const getCurrentDashboardLayoutFromOrgPrefs = (prefs) => {
-    if (!prefs) {
-      return defaultLayout;
-    }
-    return prefs;
-  };
 
   const [currentBreakPoint, setCurrentBreakpoint] = useState('lg');
   const { selectedK8sContexts, k8sConfig } = useSelector((state) => state.ui);
@@ -148,8 +154,12 @@ const Dashboard = () => {
   );
   const availableHandles = ['s', 'w', 'e', 'n', 'sw', 'nw', 'se', 'ne'];
 
+  const getBreakpointLayout = (layout, breakpoint) => {
+    return layout?.[breakpoint] ?? defaultLayout[breakpoint] ?? [];
+  };
+
   const isWidgetAlreadyAdded = (key, layout, breakpoint) => {
-    return Boolean(layout[breakpoint].find((item) => item.i == key));
+    return Boolean(getBreakpointLayout(layout, breakpoint).find((item) => item.i == key));
   };
 
   const getWidgetsAvailableToBeAdded = (layout, breakpoint) => {
@@ -159,7 +169,17 @@ const Dashboard = () => {
         (widget) => widget?.isEnabled?.() && !isWidgetAlreadyAdded(widget.key, layout, breakpoint),
       );
   };
-  const orgDashboardLayout = getCurrentDashboardLayoutFromOrgPrefs(userData?.dashboardPreferences);
+  // Memoized: the effect that copies this into dashboardLayout depends on its identity.
+  const orgDashboardLayout = useMemo(() => {
+    if (!userData?.dashboardPreferences) {
+      return defaultLayout;
+    }
+    const saved = dedupeLayoutWidgets(userData.dashboardPreferences);
+    const validSaved = Object.fromEntries(
+      Object.entries(saved).filter(([, items]) => Array.isArray(items)),
+    );
+    return { ...defaultLayout, ...validSaved };
+  }, [userData?.dashboardPreferences, defaultLayout]);
   const [dashboardLayout, setDashboardLayout] = useState(orgDashboardLayout);
 
   const {
@@ -206,14 +226,7 @@ const Dashboard = () => {
       y: 10,
       ...widget.defaultSizing,
     };
-    const updatedLayouts = {
-      lg: [...dashboardLayout.lg, newComponent],
-      md: [...dashboardLayout.md, newComponent],
-      sm: [...dashboardLayout.sm, newComponent],
-      xs: [...dashboardLayout.xs, newComponent],
-      xxs: [...dashboardLayout.xxs, newComponent],
-    };
-    setDashboardLayout(updatedLayouts);
+    setDashboardLayout(addWidgetToLayouts(dashboardLayout, newComponent));
   };
   const { handleError, handleSuccess } = useNotificationHandlers();
 
@@ -256,6 +269,7 @@ const Dashboard = () => {
       action: toggleEditMode,
       description: 'Configure dashboard layout for the current organization',
       isShown: !isEditMode,
+      alwaysShowLabel: true,
     },
     CANCEL_EDIT: {
       label: 'Cancel',
@@ -296,26 +310,68 @@ const Dashboard = () => {
     },
   };
 
-  const topBarActions = Object.entries(_.omit(LayoutActions, 'START_EDIT'))
+  const topBarActions = Object.entries(LayoutActions)
     .filter(([, action]) => action.isShown)
     .map(([key, layoutAction]) => ({ key, ...layoutAction }));
 
-  const onBreakpointChange = (breakpoint) => {
-    setCurrentBreakpoint(breakpoint);
-  };
+  const isInteractingRef = useRef(false);
+  const allowLayoutSyncRef = useRef(false);
+  const pendingWidthRef = useRef<number | null>(null);
+  const [interactionEndCount, setInteractionEndCount] = useState(0);
+
+  const onInteractionStart = useCallback(() => {
+    isInteractingRef.current = true;
+    allowLayoutSyncRef.current = true;
+  }, []);
+
+  const onInteractionStop = useCallback(() => {
+    isInteractingRef.current = false;
+    setInteractionEndCount((count) => count + 1);
+  }, []);
+
+  const onWidthChange = useCallback((gridWidth) => {
+    if (isInteractingRef.current || allowLayoutSyncRef.current) {
+      pendingWidthRef.current = gridWidth;
+      return;
+    }
+    pendingWidthRef.current = null;
+    setCurrentBreakpoint(getBreakpointFromWidth(breakpoints, gridWidth));
+  }, []);
+
+  useEffect(() => {
+    if (interactionEndCount === 0 || isInteractingRef.current) {
+      return;
+    }
+    allowLayoutSyncRef.current = false;
+    if (pendingWidthRef.current !== null) {
+      const widthToApply = pendingWidthRef.current;
+      pendingWidthRef.current = null;
+      setCurrentBreakpoint(getBreakpointFromWidth(breakpoints, widthToApply));
+    }
+  }, [interactionEndCount]);
+
+  useEffect(
+    () => () => {
+      isInteractingRef.current = false;
+      allowLayoutSyncRef.current = false;
+      pendingWidthRef.current = null;
+    },
+    [resourceCategory],
+  );
+
   useEffect(() => {
     setDashboardLayout(orgDashboardLayout);
   }, [orgDashboardLayout]);
 
-  const onLayoutChange = (layout, layouts) => {
-    if (!isEditMode) {
+  const onLayoutChange = (layout) => {
+    if (!isEditMode || !allowLayoutSyncRef.current) {
       return;
     }
-    setDashboardLayout(layouts);
+    setDashboardLayout((currentLayouts) => ({ ...currentLayouts, [currentBreakPoint]: layout }));
   };
 
   const widgetsToRenderForLayout = (layout, breakpoint) => {
-    return layout[breakpoint]
+    return getBreakpointLayout(layout, breakpoint)
       .map((layoutItem) => ({
         key: layoutItem.i,
         ...(widgets[layoutItem.i] || {}), // old widgets might still be in the layout and now no longer available
@@ -324,11 +380,9 @@ const Dashboard = () => {
   };
 
   const removeWidget = (key) => {
-    setDashboardLayout((currentLayouts) => {
-      const updatedLayout = (currentLayouts[currentBreakPoint] || []).filter((w) => w.i !== key);
-      const updatedLayouts = _.set(currentLayouts, currentBreakPoint, updatedLayout);
-      return { ...updatedLayouts };
-    });
+    setDashboardLayout((currentLayouts) =>
+      removeWidgetFromLayout(currentLayouts, currentBreakPoint, key),
+    );
   };
 
   const constrainedLayouts = useMemo(
@@ -339,6 +393,27 @@ const Dashboard = () => {
   return (
     <>
       <>
+        {resourceCategory === 'Overview' && (
+          <DashboardActionsContainer>
+            <Stack
+              direction="row"
+              useFlexGap
+              spacing={{ xs: 1, sm: 2 }}
+              justifyContent="flex-end"
+              alignItems="center"
+              flexWrap="wrap"
+              sx={{
+                width: '100%',
+                maxWidth: '100%',
+              }}
+            >
+              {topBarActions.map(({ key, ...layoutAction }) => (
+                <LayoutActionButton {...layoutAction} key={key} />
+              ))}
+            </Stack>
+          </DashboardActionsContainer>
+        )}
+
         <WrapperPaper>
           <Tabs
             sx={{
@@ -372,7 +447,10 @@ const Dashboard = () => {
                       resource === 'Overview' ? (
                         <MesheryIcon style={iconLarge} />
                       ) : (
-                        <KubernetesIcon style={iconLarge} />
+                        <GetKubernetesNodeIcon
+                          kind={CATEGORY_ICON_KIND[resource] ?? resource}
+                          size={iconLarge}
+                        />
                       )
                     }
                     label={resource}
@@ -386,33 +464,26 @@ const Dashboard = () => {
         <TabPanel value={resourceCategory} index={'Overview'}>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <Box sx={{ padding: 0, width: '100%' }}>
-              <Stack
-                direction="row"
-                useFlexGap
-                gap="0rem 2rem"
-                justifyContent="end"
-                flexWrap={'wrap-reverse'}
-              >
-                {topBarActions.map(({ key, ...layoutAction }) => (
-                  <LayoutActionButton {...layoutAction} key={key} />
-                ))}
-              </Stack>
-
-              <ResponsiveReactGridLayout
-                layouts={constrainedLayouts}
-                resizeHandles={availableHandles}
-                isResizable={isEditMode}
-                isDraggable={isEditMode}
-                cols={cols}
-                draggableHandle=".react-grid-dragHandleExample"
-                breakpoints={{ lg: 1200, md: 996, sm: 768, xs: 480, xxs: 0 }}
-                onBreakpointChange={onBreakpointChange}
+              {/* Keep these on the same breakpoint, or the grid shrinks and misplaces widgets. */}
+              <DashboardGrid
+                layout={getBreakpointLayout(constrainedLayouts, currentBreakPoint)}
+                gridConfig={{ cols: cols[currentBreakPoint], containerPadding: [0, 8] }}
+                dragConfig={{
+                  enabled: isEditMode,
+                  handle: '.react-grid-dragHandleExample',
+                  threshold: 3,
+                }}
+                resizeConfig={{ enabled: isEditMode, handles: availableHandles }}
+                onWidthChange={onWidthChange}
+                onDragStart={onInteractionStart}
+                onDragStop={onInteractionStop}
+                onResizeStart={onInteractionStart}
+                onResizeStop={onInteractionStop}
                 onLayoutChange={onLayoutChange}
                 measureBeforeMount={false}
                 style={{
                   backgroundColor: 'transparent',
                 }}
-                containerPadding={[0, 8]}
               >
                 {widgetsToRenderForLayout(dashboardLayout, currentBreakPoint).map((widget) => {
                   return (
@@ -432,8 +503,7 @@ const Dashboard = () => {
                     </div>
                   );
                 })}
-              </ResponsiveReactGridLayout>
-              <LayoutActionButton {...LayoutActions.START_EDIT} />
+              </DashboardGrid>
             </Box>
             <AddWidgetsToLayoutPanel
               editMode={isEditMode}

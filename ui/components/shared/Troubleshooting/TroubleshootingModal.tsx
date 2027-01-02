@@ -34,9 +34,17 @@ const HeaderText = styled(Typography)(() => ({
   fontSize: '1rem',
 }));
 
-const Info = styled(InfoIcon)(({ theme }) => ({
-  color: theme.palette.type === 'dark' ? theme.palette.background.brand?.default : LIGHT_TEAL,
+const InfoIconWrapper = styled('span')(({ theme }) => ({
+  display: 'inline-flex',
+  alignItems: 'center',
+  color: theme.palette.mode === 'dark' ? theme.palette.background.brand?.default : LIGHT_TEAL,
 }));
+
+const Info = () => (
+  <InfoIconWrapper data-testid="troubleshooting-info-icon-wrapper">
+    <InfoIcon />
+  </InfoIconWrapper>
+);
 
 const AccordionContainer = styled(Accordion)(({ theme }) => ({
   margin: '0 !important',
@@ -136,11 +144,7 @@ const TroubleshootingModal: React.FC<TroubleshootingModalProps> = (props) => {
             email
           </ContactHelpLink>{' '}
           or{' '}
-          <ContactHelpLink
-            href="https://meshery.io/community#community-forums"
-            target="_blank"
-            rel="noreferrer"
-          >
+          <ContactHelpLink href="https://discuss.meshery.io" target="_blank" rel="noreferrer">
             community forum
           </ContactHelpLink>
           .
@@ -237,7 +241,7 @@ const TroubleshootingModal: React.FC<TroubleshootingModalProps> = (props) => {
               <TroubleshootListitem>
                 {' '}
                 <TroubleshootHelpLink
-                  href="https://meshery.io/community#community-forums/t/what-are-some-troubleshooting-tips-for-meshmap"
+                  href="https://discuss.meshery.io/t/what-are-some-troubleshooting-tips-for-meshmap/"
                   target="_blank"
                   rel="noreferrer"
                 >

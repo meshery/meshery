@@ -2,6 +2,7 @@ package helpers
 
 import (
 	"context"
+	"sync"
 
 	"github.com/meshery/meshery/server/machines"
 	"github.com/meshery/meshery/server/machines/grafana"
@@ -42,12 +43,14 @@ func StatusToEvent(status connections.ConnectionStatus) machines.EventType {
 // `transitionMap` authored on the kind's connection definition
 // (models/.../connections/*.json): discovered -> registered/ignored,
 // registered -> connected/ignored, connected -> disconnected/deleted,
-// disconnected -> connected/deleted.
+// disconnected -> connected/deleted. The machine also lets a registered
+// connection be registered again, which saves new details over it; that is
+// not a status change, so the definitions do not list it.
 //
-// Kinds differ only in whether the REGISTERED state carries a verification
-// action. Grafana and Prometheus verify their endpoint is reachable before
-// advancing; kinds without a reachability probe (e.g. artifacthub, github)
-// register with no extra action and persist on connect.
+// Register stores the connection and its credential for every kind. Connect
+// checks the stored connection where the kind has a check: Grafana and
+// Prometheus verify their endpoint is reachable with the stored credential.
+// Kinds without a check (e.g. artifacthub, github) move to connected.
 //
 // This deliberately does NOT allowlist kinds. The set of registerable kinds is
 // the set of registered connection definitions - that is what drives the Create
@@ -65,25 +68,27 @@ func getMachine(initialState machines.StateType, mtype, id string, userID core.U
 		return mch, err
 	}
 
-	if action := registerActionForKind(mtype); action != nil {
-		register := mch.States[machines.REGISTERED]
-		mch.States[machines.REGISTERED] = *register.RegisterAction(action)
-	}
+	register := mch.States[machines.REGISTERED]
+	mch.States[machines.REGISTERED] = *register.RegisterAction(&machines.DefaultRegisterAction{})
 
 	connect := mch.States[machines.CONNECTED]
-	mch.States[machines.CONNECTED] = *connect.RegisterAction(&machines.DefaultConnectAction{})
+	var connectAction machines.Action = &machines.DefaultAction{}
+	if check := healthCheckForKind(mtype); check != nil {
+		connectAction = &machines.HealthCheckedConnectAction{Check: check}
+	}
+	mch.States[machines.CONNECTED] = *connect.RegisterAction(connectAction)
 
 	return mch, nil
 }
 
-// registerActionForKind returns the kind-specific action run on entry to the
-// REGISTERED state, or nil when the kind has no verification step.
-func registerActionForKind(mtype string) machines.Action {
+// healthCheckForKind returns the check a connection of the kind must pass
+// before it is connected, or nil for a kind without one.
+func healthCheckForKind(mtype string) machines.HealthCheck {
 	switch mtype {
 	case "grafana":
-		return &grafana.RegisterAction{}
+		return grafana.CheckHealth
 	case "prometheus":
-		return &prometheus.RegisterAction{}
+		return prometheus.CheckHealth
 	}
 	return nil
 }
@@ -99,13 +104,8 @@ func registerActionForKind(mtype string) machines.Action {
 //     machine could not be built at all (e.g. the cluster's API server was
 //     unreachable, so the client set could not be generated and
 //     AssignInitialCtx returned an error);
-//   - a non-nil instance whose Context is nil. InitializeMachineWithContext
-//     caches the instance via smInstanceTracker.Add *before* checking the Start
-//     error, so every later call for that connection takes the cache-hit path
-//     and gets back the same half-built instance, this time paired with a nil
-//     error (meshery#20820). The tracker is only ever cleared by an explicit
-//     user action (deleting the connection, cancelling registration), so this
-//     state persists for the life of the process.
+//   - a non-nil instance whose Context is nil, guarding against any uninitialized
+//     or externally constructed machine where Start was not completed.
 //
 // Driving either shape nil-dereferences, or type-asserts a nil interface and
 // logs meshkit-11180 ("nil interface cannot be type casted") - which, on the
@@ -123,9 +123,52 @@ func registerActionForKind(mtype string) machines.Action {
 // internally; a bare nil-interface comparison would silently stop working if an
 // InitFunc ever returned a partially-built context instead of a literal nil.
 func HasMachineContext(inst *machines.StateMachine) bool {
-	return inst != nil && !utils.IsInterfaceNil(inst.Context)
+	return inst != nil && !utils.IsInterfaceNil(inst.GetContext())
 }
 
+type refCountedMutex struct {
+	sync.Mutex
+	refCount int
+}
+
+var (
+	initLockMapMu sync.Mutex
+	initLockMap   = make(map[core.Uuid]*refCountedMutex)
+)
+
+// acquireInitLock retrieves or creates a reference-counted mutex for the given
+// connection ID, incrementing its reference count under the map mutex.
+func acquireInitLock(id core.Uuid) *refCountedMutex {
+	initLockMapMu.Lock()
+	defer initLockMapMu.Unlock()
+
+	mu, exists := initLockMap[id]
+	if !exists {
+		mu = &refCountedMutex{}
+		initLockMap[id] = mu
+	}
+	mu.refCount++
+	return mu
+}
+
+// releaseInitLock unlocks the mutex and decrements its reference count, evicting
+// the entry from initLockMap once all active callers have completed.
+func releaseInitLock(id core.Uuid, mu *refCountedMutex) {
+	mu.Unlock()
+
+	initLockMapMu.Lock()
+	defer initLockMapMu.Unlock()
+
+	mu.refCount--
+	if mu.refCount <= 0 {
+		delete(initLockMap, id)
+	}
+}
+
+// InitializeMachineWithContext retrieves an existing state machine instance from the
+// tracker or constructs, starts, and caches a new instance for the given connection ID.
+// Initialization is serialized per connection ID so concurrent callers reuse a single
+// successfully started instance without racing. Instances whose Start fails are not cached.
 func InitializeMachineWithContext(
 	machineCtx interface{},
 	ctx context.Context,
@@ -138,21 +181,40 @@ func InitializeMachineWithContext(
 	mtype string,
 	initFunc connections.InitFunc,
 ) (*machines.StateMachine, error) {
-	inst, ok := smInstanceTracker.Get(ID)
-	if ok {
-		return inst, nil
+	if smInstanceTracker != nil {
+		if inst, ok := smInstanceTracker.Get(ID); ok {
+			return inst, nil
+		}
 	}
 
-	inst, err := getMachine(initialState, mtype, ID.String(), userID, log, provider.GetGenericPersister())
+	mu := acquireInitLock(ID)
+	mu.Lock()
+	defer releaseInitLock(ID, mu)
+
+	// Double-check after acquiring the lock in case another goroutine initialized it
+	if smInstanceTracker != nil {
+		if inst, ok := smInstanceTracker.Get(ID); ok {
+			return inst, nil
+		}
+	}
+
+	var dbHandler *database.Handler
+	if provider != nil {
+		dbHandler = provider.GetGenericPersister()
+	}
+
+	inst, err := getMachine(initialState, mtype, ID.String(), userID, log, dbHandler)
 	if err != nil {
 		log.Error(err)
 		return nil, err
 	}
 	inst.Provider = provider
 	_, err = inst.Start(ctx, machineCtx, log, initFunc)
-	smInstanceTracker.Add(ID, inst)
 	if err != nil {
 		return nil, err
+	}
+	if smInstanceTracker != nil {
+		smInstanceTracker.Add(ID, inst)
 	}
 
 	return inst, nil

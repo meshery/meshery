@@ -15,13 +15,13 @@ aliases:
 - /extensibility/adapters/traefik-mesh
 ---
 
-### Sample Applications
+## Sample Applications
 
 The Meshery Adapter for Traefik Mesh includes some sample applications operations. Meshery can be used to deploy any of these sample applications.
 
-- [Bookinfo]({{< ref "guides/infrastructure-management/sample-apps/index.md" >}})
+- Bookinfo
   - The sample BookInfo application displays information about a book, similar to a single catalog entry of an online book store.
-- [Httpbin]({{< ref "guides/infrastructure-management/sample-apps/index.md" >}})
+- Httpbin
   - Httpbin is a simple HTTP request and response service.
 
 ## Suggested Topics

@@ -62,13 +62,20 @@ const HoneycombComponent = ({
   const groupOptions = useResourceOptions();
   const filteredKinds = useResourceFiltering(kinds, groupBy, sortDirection);
   const loadingItems = useMemo<ResourceKind[]>(
-    () => Array.from({ length: LOADING_SKELETON_COUNT }, () => ({ Kind: 'loading' })),
+    () => Array.from({ length: LOADING_SKELETON_COUNT }, () => ({ kind: 'loading' })),
     [],
   );
 
   const handleGroupChange = useCallback<GroupChangeHandler>((event) => {
     setGroupBy(String(event.target.value));
   }, []);
+
+  const sortLabel =
+    sortDirection === SORT_DIRECTIONS.ASC
+      ? 'Sort by count, currently ascending'
+      : sortDirection === SORT_DIRECTIONS.DESC
+        ? 'Sort by count, currently descending'
+        : 'Sort by count';
 
   const handleSortChange = useCallback(() => {
     setSortDirection((previousDirection) =>
@@ -96,12 +103,12 @@ const HoneycombComponent = ({
   const renderKind = useCallback(
     (item: ResourceKind) => {
       return (
-        <Hexagon onClick={() => handleKindClick(item.Kind)}>
+        <Hexagon onClick={() => handleKindClick(item.kind)}>
           <SelectedHexagon>
-            <CustomTooltip title={item.Kind || ''} placement="top">
+            <CustomTooltip title={item.kind || ''} placement="top">
               <IconWrapper>
-                <GetKubernetesNodeIcon kind={item.Kind} model={item.Model} />
-                <ResourceCount variant="subtitle1">{item.Count}</ResourceCount>
+                <GetKubernetesNodeIcon kind={item.kind} model={item.model} />
+                <ResourceCount variant="subtitle1">{item.count}</ResourceCount>
               </IconWrapper>
             </CustomTooltip>
           </SelectedHexagon>
@@ -125,29 +132,32 @@ const HoneycombComponent = ({
             Cluster Resource Overview
           </Typography>
           <ControlsContainer>
-            <Select value={groupBy} onChange={handleGroupChange} variant="standard">
+            <Select
+              value={groupBy}
+              onChange={handleGroupChange}
+              variant="standard"
+              inputProps={{ 'aria-label': 'Group by' }}
+            >
               {groupOptions.map((option) => (
                 <MenuItem key={option.value} value={option.value}>
                   {option.label}
                 </MenuItem>
               ))}
             </Select>
-            <IconButton size="small" onClick={handleSortChange}>
-              <CustomTooltip title="Sort by Count">
-                {/*
-                 * Sistent's typed-SVG icons are functional components without
-                 * forwardRef, so Tooltip's cloneElement warns when used as a
-                 * direct child. Wrap them in a span to attach the ref safely.
-                 */}
-                <span>
-                  {sortDirection === SORT_DIRECTIONS.ASC ? (
-                    <ArrowUpwardIcon />
-                  ) : (
-                    <ArrowDownwardIcon />
-                  )}
-                </span>
-              </CustomTooltip>
-            </IconButton>
+            {/*
+             * The tooltip wraps the button, so it also opens on keyboard focus.
+             * `describeChild` makes it the button's description; the name comes
+             * from aria-label, which also states the current sort direction.
+             */}
+            <CustomTooltip title="Sort by Count" describeChild>
+              <IconButton size="small" onClick={handleSortChange} aria-label={sortLabel}>
+                {sortDirection === SORT_DIRECTIONS.ASC ? (
+                  <ArrowUpwardIcon />
+                ) : (
+                  <ArrowDownwardIcon />
+                )}
+              </IconButton>
+            </CustomTooltip>
           </ControlsContainer>
         </HeaderContainer>
         {isClusterLoading || isClusterIdsEmpty ? (

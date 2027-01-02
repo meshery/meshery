@@ -24,7 +24,8 @@ import { useGetLoadTestPrefsQuery, useUpdateLoadTestPrefsMutation } from '@/rtk-
 import { useSelector, useDispatch } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import { updateLoadTestPref } from '@/store/slices/prefTest';
-import { normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
+import { isRunnableLoadTestDuration, normalizeLoadTestPrefs } from '../../lib/load-test-prefs';
+import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 
 const loadGenerators = ['fortio'];
 
@@ -49,6 +50,8 @@ const MesherySettingsPerformanceComponent = () => {
   const [qps, setQps] = useState<number>(initialQps);
   const [c, setC] = useState<number>(initialC);
   const [t, setT] = useState<string>(initialT);
+  const [storedDuration, setStoredDuration] = useState<string>(initialT);
+  const [durationEdited, setDurationEdited] = useState(false);
   const [tValue, setTValue] = useState<string>(initialT);
   const [gen, setGen] = useState<string>(initialGen);
   const [tError, setTError] = useState<string>('');
@@ -59,6 +62,8 @@ const MesherySettingsPerformanceComponent = () => {
       setQps(loadTestPrefs.qps ?? 0);
       setC(loadTestPrefs.c ?? 0);
       setT(loadTestPrefs.t ?? '30s');
+      setStoredDuration(loadTestPrefs.t ?? '30s');
+      setDurationEdited(false);
       setGen(loadTestPrefs.gen ?? 'fortio');
       setTValue(loadTestPrefs.t ?? '30s');
     }
@@ -67,9 +72,19 @@ const MesherySettingsPerformanceComponent = () => {
   const handleChange = (name: string) => (event: React.ChangeEvent<HTMLInputElement>) => {
     const value = event.target.value;
     if (name === 'qps' || name === 'c') {
-      const parsedValue = parseInt(value, 10);
-      if (!isNaN(parsedValue)) {
-        name === 'qps' ? setQps(parsedValue) : setC(parsedValue);
+      const setter = name === 'qps' ? setQps : setC;
+      if (value === '') {
+        setter(0);
+        return;
+      }
+      const parsedValue = Number(value);
+      if (
+        Number.isInteger(parsedValue) &&
+        parsedValue >= 0 &&
+        parsedValue <= Number.MAX_SAFE_INTEGER &&
+        !Object.is(parsedValue, -0)
+      ) {
+        setter(parsedValue);
       }
     } else {
       name === 't' ? setT(value) : setGen(value);
@@ -83,8 +98,12 @@ const MesherySettingsPerformanceComponent = () => {
     }
   };
 
-  const handleInputDurationChange = (_event: unknown, newValue: string) => {
+  const handleInputDurationChange = (_event: unknown, newValue: string, reason: string) => {
     setT(newValue);
+    if (reason === 'input' || reason === 'clear') {
+      setDurationEdited(true);
+    }
+    setTError('');
   };
 
   const handleSubmit = () => {
@@ -92,14 +111,11 @@ const MesherySettingsPerformanceComponent = () => {
       setTError('error-autocomplete-value');
       return;
     }
-    try {
-      const tNum = t.length > 1 ? parseInt(t.substring(0, t.length - 1), 10) : NaN;
-      if (isNaN(tNum) || tNum <= 0 || !['d', 'h', 'm', 's'].includes(t.slice(-1).toLowerCase())) {
-        setTError('error-autocomplete-value');
-        return;
-      }
-    } catch (e) {
-      console.error('[MesherySettingsPerformance] autocomplete error:', e);
+    // An unchanged stored duration (e.g. a compound 1h30m saved before this
+    // check existed, or a stored zero) must not block saving other changes;
+    // only a newly entered duration has to be runnable.
+    const unchangedStoredDuration = !durationEdited && t === storedDuration;
+    if (!isRunnableLoadTestDuration(t) && !unchangedStoredDuration) {
       setTError('error-autocomplete-value');
       return;
     }
@@ -108,7 +124,10 @@ const MesherySettingsPerformanceComponent = () => {
   };
 
   const submitPerfPreference = async () => {
-    const loadTestPrefs = { qps, c, t, gen };
+    // The server only parses lowercase units, so normalize an accepted
+    // uppercase duration (e.g. 24H) before saving it.
+    const duration = isRunnableLoadTestDuration(t) ? t.toLowerCase() : t;
+    const loadTestPrefs = { qps, c, t: duration, gen };
     updateProgress({ showProgress: true });
 
     try {
@@ -117,20 +136,25 @@ const MesherySettingsPerformanceComponent = () => {
         loadTestPrefs,
       }).unwrap();
 
-      updateProgress({ showProgress: false });
+      setT(duration);
+      setTValue(duration);
+      setStoredDuration(duration);
+      setDurationEdited(false);
+
       notify({ message: 'Preferences saved', event_type: EVENT_TYPES.SUCCESS });
-      dispatch(updateLoadTestPref({ loadTestPref: { qps, c, t, gen } }));
+      dispatch(updateLoadTestPref({ loadTestPref: { qps, c, t: duration, gen } }));
     } catch (error) {
       handleError('There was an error saving your preferences')(error);
+    } finally {
+      updateProgress({ showProgress: false });
     }
   };
 
-  const handleError = (msg: string) => (error: Error | string) => {
-    let finalMsg = msg;
-    if (typeof error === 'string') {
-      finalMsg = `${msg}: ${error}`;
-    }
-    notify({ message: finalMsg, event_type: EVENT_TYPES.ERROR, details: error.toString() });
+  const handleError = (msg: string) => (error: unknown) => {
+    notify({
+      message: formatApiErrorWithContext(error, msg),
+      event_type: EVENT_TYPES.ERROR,
+    });
   };
 
   // const { blockRunTest, qps, t, c, gen, tValue, tError } = state;
@@ -197,7 +221,17 @@ const MesherySettingsPerformanceComponent = () => {
                   options={durationOptions}
                   style={{ marginTop: '16px', marginBottom: '8px' }}
                   renderInput={(params) => (
-                    <TextField {...params} label="Duration*" variant="outlined" />
+                    <TextField
+                      {...params}
+                      label="Duration*"
+                      variant="outlined"
+                      error={!!tError}
+                      helperText={
+                        tError
+                          ? 'Use a whole number with h, m or s, for example 90s, 5m or 2h.'
+                          : ''
+                      }
+                    />
                   )}
                 />
               </CustomTooltip>
