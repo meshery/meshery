@@ -1,4 +1,5 @@
 import React from 'react';
+import { safeJsonParse } from '../json-utils';
 import { timeAgo } from '../../../../utils/k8s-utils';
 import { SINGLE_VIEW } from '../config';
 import { Title } from '../../view';
@@ -84,8 +85,8 @@ export const buildConfigMapColumns = ({
         },
         customBodyRender: function CustomBody(val) {
           if (!val) return <>-</>;
-          const parseVal = JSON.parse(val);
-          const keys = parseVal ? Object.keys(parseVal) : [];
+          const parseVal = safeJsonParse(val);
+          const keys = parseVal && typeof parseVal === 'object' ? Object.keys(parseVal) : [];
           return <>{keys.join(', ')}</>;
         },
       },

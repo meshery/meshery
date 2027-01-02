@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { render } from '@testing-library/react';
 
 vi.mock('../../../../utils/k8s-utils', () => ({ timeAgo: (v: string) => `AGO:${v}` }));
 vi.mock('../../../../utils/multi-ctx', () => ({
@@ -38,5 +39,22 @@ describe('buildHorizontalPodAutoscalerColumns', () => {
     });
     expect(cfg.name).toBe('HorizontalPodAutoscaler');
     expect(cfg.columns.length).toBeGreaterThan(0);
+  });
+
+  it('does not throw when spec or status contains malformed JSON', () => {
+    const cfg = buildHorizontalPodAutoscalerColumns({
+      switchView: () => {},
+      meshSyncResources: [],
+      k8sConfig: {},
+      connectionMetadataState: {},
+      workloadType: 'HorizontalPodAutoscaler',
+      ping: () => {},
+    });
+    for (const label of ['Min Replicas', 'Max Replicas', 'Current Replicas']) {
+      const col = cfg.columns.find((c: any) => c.label === label);
+      expect(col).toBeDefined();
+      const { container } = render(<>{col!.options.customBodyRender('{invalid')}</>);
+      expect(container.textContent).toBe('');
+    }
   });
 });

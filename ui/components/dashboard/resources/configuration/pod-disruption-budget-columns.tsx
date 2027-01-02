@@ -1,4 +1,5 @@
 import React from 'react';
+import { safeJsonParse } from '../json-utils';
 import { timeAgo } from '../../../../utils/k8s-utils';
 import { SINGLE_VIEW } from '../config';
 import { Title } from '../../view';
@@ -84,7 +85,7 @@ export const buildPodDisruptionBudgetColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          let attribute = safeJsonParse(val);
           let minAvailable = attribute?.minAvailable;
           return <>{minAvailable}</>;
         },
@@ -99,7 +100,7 @@ export const buildPodDisruptionBudgetColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          let attribute = safeJsonParse(val);
           let maxUnavailable = attribute?.maxUnavailable;
           return <>{maxUnavailable}</>;
         },
@@ -114,7 +115,7 @@ export const buildPodDisruptionBudgetColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          let attribute = safeJsonParse(val);
           let currentHealthy = attribute?.currentHealthy;
           return <>{currentHealthy}</>;
         },
@@ -129,7 +130,7 @@ export const buildPodDisruptionBudgetColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          let attribute = safeJsonParse(val);
           let desiredHealthy = attribute?.desiredHealthy;
           return <>{desiredHealthy}</>;
         },

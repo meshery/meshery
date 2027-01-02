@@ -1,4 +1,5 @@
 import React from 'react';
+import { safeJsonParse } from '../json-utils';
 import { timeAgo } from '../../../../utils/k8s-utils';
 import { SINGLE_VIEW } from '../config';
 import { Title } from '../../view';
@@ -84,7 +85,7 @@ export const buildHorizontalPodAutoscalerColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          let attribute = safeJsonParse(val);
           let minReplicas = attribute?.minReplicas;
           return <>{minReplicas}</>;
         },
@@ -99,7 +100,7 @@ export const buildHorizontalPodAutoscalerColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          let attribute = safeJsonParse(val);
           let maxReplicas = attribute?.maxReplicas;
           return <>{maxReplicas}</>;
         },
@@ -114,7 +115,7 @@ export const buildHorizontalPodAutoscalerColumns = ({
           return <DefaultTableCell columnData={column} />;
         },
         customBodyRender: function CustomBody(val) {
-          let attribute = JSON.parse(val);
+          let attribute = safeJsonParse(val);
           let currentReplicas = attribute?.currentReplicas;
           return <>{currentReplicas}</>;
         },
