@@ -145,6 +145,9 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
   with its state (including a Kubernetes waiting reason when available), even
   when another container is running. An unknown requested container is rejected
   as an invalid target; the error identifies the requested name and pod phase.
+- **Closing a terminal ends its shell.** Programs running in the shell end with
+  it, as they do when you close a terminal window. To keep one running, start it
+  with `nohup`.
 - **Switching log targets clears the pane.** Changing the Connection, resource
   type, namespace, resource name, or resolved container clears the previous
   output. Switching between the default and its explicit name keeps the output

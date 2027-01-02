@@ -66,7 +66,7 @@ const (
 var defaultShellCommand = []string{
 	"/bin/sh",
 	"-c",
-	"export TERM=xterm-256color; [ -x /bin/bash ] && exec /bin/bash || exec /bin/sh",
+	announceShell + "export TERM=xterm-256color; [ -x /bin/bash ] && exec /bin/bash || exec /bin/sh",
 }
 
 func init() {
@@ -373,7 +373,9 @@ func apiError(err error, target console.TargetRef) error {
 	}
 }
 
-// OpenTerminal execs an interactive shell in the target container.
+// OpenTerminal execs an interactive shell in the target container, and ends that
+// shell when the client leaves. A command the client chose itself is run as
+// given and keeps running, because Meshery does not know its process ID.
 func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opts console.TerminalOptions, stream console.TerminalIO) error {
 	pod, caps, err := d.attach(ctx, target)
 	if err != nil {
@@ -395,36 +397,36 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 	}
 
 	command := opts.Command
+	stdout := stream.Stdout
+	streamCtx := ctx
+	var shell *shellOutput
 	if len(command) == 0 {
 		command = defaultShellCommand
+		shell = newShellOutput(stream.Stdout)
+		stdout = shell
+		var cancel context.CancelFunc
+		streamCtx, cancel = shell.outlive(ctx)
+		defer cancel()
 	}
 
-	req := d.clientset.CoreV1().RESTClient().
-		Post().
-		Resource("pods").
-		Namespace(target.Namespace).
-		Name(pod.Name).
-		SubResource("exec").
-		VersionedParams(&corev1.PodExecOptions{
-			Container: container,
-			Command:   command,
-			Stdin:     true,
-			Stdout:    true,
-			// With a TTY the kernel line discipline merges the two output
-			// streams onto the pty, and the API server rejects a request that
-			// asks for a separate stderr alongside TTY.
-			Stderr: false,
-			TTY:    true,
-		}, scheme.ParameterCodec)
-
-	executor, err := d.newExecutor(req.URL())
+	executor, err := d.newExecutor(d.execURL(target.Namespace, pod.Name, &corev1.PodExecOptions{
+		Container: container,
+		Command:   command,
+		Stdin:     true,
+		Stdout:    true,
+		// With a TTY the kernel line discipline merges the two output
+		// streams onto the pty, and the API server rejects a request that
+		// asks for a separate stderr alongside TTY.
+		Stderr: false,
+		TTY:    true,
+	}))
 	if err != nil {
 		return console.ErrOpenConsole(err, string(console.KindTerminal))
 	}
 
-	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{
+	err = executor.StreamWithContext(streamCtx, remotecommand.StreamOptions{
 		Stdin:             stream.Stdin,
-		Stdout:            stream.Stdout,
+		Stdout:            stdout,
 		Tty:               true,
 		TerminalSizeQueue: &resizeQueue{ctx: ctx, sizes: stream.Resize},
 	})
@@ -435,6 +437,10 @@ func (d *driver) OpenTerminal(ctx context.Context, target console.TargetRef, opt
 		var codeErr k8sexec.CodeExitError
 		if errors.As(err, &codeErr) {
 			return &console.ExitError{Code: codeErr.Code, Err: err}
+		}
+		// The stream broke off before the shell exited.
+		if shell != nil {
+			d.hangUp(ctx, target.Namespace, pod.Name, container, shell)
 		}
 		// The client hanging up cancels ctx, which surfaces here as a context
 		// error. That is the expected end of a console, not a failure.
@@ -508,6 +514,18 @@ func (d *driver) StreamLogs(ctx context.Context, target console.TargetRef, opts 
 		return nil, console.ErrOpenConsole(err, string(console.KindLogs))
 	}
 	return stream, nil
+}
+
+// execURL addresses the exec subresource of a pod.
+func (d *driver) execURL(namespace, pod string, opts *corev1.PodExecOptions) *url.URL {
+	return d.clientset.CoreV1().RESTClient().
+		Post().
+		Resource("pods").
+		Namespace(namespace).
+		Name(pod).
+		SubResource("exec").
+		VersionedParams(opts, scheme.ParameterCodec).
+		URL()
 }
 
 // newExecutor prefers the WebSocket exec protocol and falls back to SPDY.
