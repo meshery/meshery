@@ -29,12 +29,13 @@ const DatabaseSummary: FC<DatabaseSummaryProps> = (props) => {
   const handleResetError = (error) => {
     updateProgress({ showProgress: false });
     // When the server answers with GraphQL errors, Relay keeps them in `source`.
-    const serverReason = error?.source?.errors
+    const serverErrors = error?.source?.errors;
+    const serverReason = serverErrors
       ?.map((entry) => entry?.message)
       .filter(Boolean)
       .join('; ');
     notify({
-      message: serverReason
+      message: serverErrors
         ? formatApiErrorWithContext(serverReason, 'Unable to reset database')
         : formatApiErrorWithContext(error, 'Database is not reachable, try restarting server'),
       event_type: EVENT_TYPES.ERROR,

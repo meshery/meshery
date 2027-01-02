@@ -138,6 +138,11 @@ describe('DatabaseSummary', () => {
       expect(message).toBe('Unable to reset database: first reason; second reason');
     });
 
+    it('does not suggest a restart when the server refuses without a reason', async () => {
+      const { message } = await refuse('');
+      expect(message).toBe('Unable to reset database');
+    });
+
     it('suggests a restart only when the server cannot be reached', async () => {
       const { message } = await reset(() => Promise.reject(new TypeError('Failed to fetch')));
       expect(message).toBe('Database is not reachable, try restarting server: Failed to fetch');
