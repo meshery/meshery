@@ -951,3 +951,63 @@ func TestDeleteTokenFromConfigRefusesTokenInUse(t *testing.T) {
 		}
 	})
 }
+
+func TestValidateEndpointRequiresEndpoint(t *testing.T) {
+	valid := Context{
+		Endpoint: "http://localhost:9081",
+		Platform: "docker",
+		Token:    "default",
+		Channel:  "stable",
+		Version:  "latest",
+	}
+
+	for _, tc := range []struct {
+		name    string
+		ctx     Context
+		wantErr bool
+	}{
+		{name: "endpoint set", ctx: valid, wantErr: false},
+		{name: "endpoint empty", ctx: Context{Platform: "docker", Token: "default"}, wantErr: true},
+		{name: "endpoint is only slashes", ctx: Context{Endpoint: "///", Platform: "docker", Token: "default"}, wantErr: true},
+		{name: "endpoint is only whitespace", ctx: Context{Endpoint: "  \t", Platform: "docker", Token: "default"}, wantErr: true},
+		{name: "endpoint is slashes then whitespace", ctx: Context{Endpoint: "/// ", Platform: "docker", Token: "default"}, wantErr: true},
+		{name: "endpoint mixes slashes and whitespace", ctx: Context{Endpoint: " // \t/ ", Platform: "docker", Token: "default"}, wantErr: true},
+		{name: "scheme-less endpoint is left alone", ctx: Context{Endpoint: "localhost:9081", Platform: "docker", Token: "default"}, wantErr: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := MesheryCtlConfig{
+				Contexts:       map[string]Context{"local": tc.ctx},
+				CurrentContext: "local",
+			}
+			err := cfg.ValidateEndpoint(&tc.ctx)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error for %s, got none", tc.name)
+				}
+				if !strings.Contains(err.Error(), "local") {
+					t.Fatalf("error should name the context, got: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+// An endpoint-less context is still a valid current context: commands that never
+// talk to the server, such as `system stop`, have to keep working from it.
+func TestCheckIfCurrentContextAcceptsMissingEndpoint(t *testing.T) {
+	cfg := MesheryCtlConfig{
+		Contexts:       map[string]Context{"local": {Platform: "docker", Token: "default"}},
+		CurrentContext: "local",
+	}
+	got, err := cfg.CheckIfCurrentContextIsValid()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.GetEndpoint() != "" {
+		t.Fatalf("got endpoint %q, want empty", got.GetEndpoint())
+	}
+}

@@ -99,6 +99,15 @@ func makeRequestWithContext(ctx context.Context, urlPath string, httpMethod stri
 		return nil, utils.ErrLoadConfig(err)
 	}
 
+	currentContext, err := mctlCfg.GetCurrentContext()
+	if err != nil {
+		return nil, utils.ErrLoadConfig(err)
+	}
+
+	if err := mctlCfg.ValidateEndpoint(currentContext); err != nil {
+		return nil, err
+	}
+
 	baseUrl := mctlCfg.GetBaseMesheryURL()
 
 	utils.Log.Debugf("%s %s/%s\n", httpMethod, baseUrl, urlPath)
