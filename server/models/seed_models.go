@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/meshery/meshery/server/helpers/utils"
@@ -14,6 +15,7 @@ import (
 	meshmodel "github.com/meshery/meshkit/models/meshmodel/registry"
 	"github.com/meshery/meshkit/models/registration"
 	meshkitUtils "github.com/meshery/meshkit/utils"
+	"github.com/spf13/viper"
 )
 
 var ModelsPath = "../../models"
@@ -149,7 +151,8 @@ func RunSeedStage(log logger.Handler, stage string, fn func()) {
 	fn()
 }
 
-// SeedComponents registers the latest versions of models
+// SeedComponents registers the latest versions of models, leaving out the
+// bundled Kubernetes model when REGISTER_STATIC_K8S is false.
 func SeedComponents(log logger.Handler, hc *HandlerConfig, regm *meshmodel.RegistryManager, db *database.Handler) {
 	regErrorStore := NewRegistrationFailureLogHandler()
 	regHelper := registration.NewRegistrationHelper(utils.UI, regm, regErrorStore)
@@ -158,7 +161,15 @@ func SeedComponents(log logger.Handler, hc *HandlerConfig, regm *meshmodel.Regis
 		log.Error(ErrSeedingComponents(err))
 	}
 
+	// Only cmd/main.go sets the default of true, so an unset value must not read as false.
+	skipK8s := viper.IsSet("REGISTER_STATIC_K8S") && !viper.GetBool("REGISTER_STATIC_K8S")
+	k8sModelPath := filepath.Join(ModelsPath, "kubernetes") + string(filepath.Separator)
+
 	for _, dirPath := range modelDirPaths {
+		if skipK8s && strings.HasPrefix(dirPath, k8sModelPath) {
+			log.Info("Skipping registration of the bundled Kubernetes model: REGISTER_STATIC_K8S is false")
+			continue
+		}
 		dir := NewModelDir(dirPath)
 		regHelper.Register(dir)
 	}
