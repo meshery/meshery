@@ -29,7 +29,7 @@ func TestQueryRangeResponseSizeLimit(t *testing.T) {
 				_, _ = w.Write([]byte(payload))
 			}))
 			defer srv.Close()
-			body, err := New(srv.URL, "", nil).QueryRange(context.Background(), "up", "1", "2", "15")
+			body, err := NewForTest(srv.URL, "", nil).QueryRange(context.Background(), "up", "1", "2", "15")
 			if size == limit {
 				if err != nil || string(body) != payload {
 					t.Fatalf("at limit: body length %d, error %v", len(body), err)
@@ -70,7 +70,7 @@ func TestHealthReturnsVersion(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "glsa_token", nil)
+	c := NewForTest(srv.URL, "glsa_token", nil)
 	info, err := c.Health(context.Background())
 	if err != nil {
 		t.Fatalf("Health: %v", err)
@@ -94,7 +94,7 @@ func TestHealthUnparseableStillReachable(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	info, err := New(srv.URL, "", nil).Health(context.Background())
+	info, err := NewForTest(srv.URL, "", nil).Health(context.Background())
 	if err != nil {
 		t.Fatalf("Health: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestHealthSurfacesNon2xx(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := New(srv.URL, "bad", nil).Health(context.Background())
+	_, err := NewForTest(srv.URL, "bad", nil).Health(context.Background())
 	if err == nil {
 		t.Fatal("expected error on 401, got nil")
 	}
@@ -129,7 +129,7 @@ func TestMetricNamesFiltersAndLimits(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 
 	all, err := c.MetricNames(context.Background(), "", 0)
 	if err != nil {
@@ -169,7 +169,7 @@ func TestLabelNamesDecodesData(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	names, err := New(srv.URL, "", nil).LabelNames(context.Background(), "up")
+	names, err := NewForTest(srv.URL, "", nil).LabelNames(context.Background(), "up")
 	if err != nil {
 		t.Fatalf("LabelNames: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestLabelValuesDecodesData(t *testing.T) {
 				_, _ = w.Write([]byte(`{"status":"success","data":["node","prometheus"]}`))
 			}))
 			defer srv.Close()
-			values, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "up")
+			values, err := NewForTest(srv.URL, "", nil).LabelValues(context.Background(), label, "up")
 			if err != nil || !reflect.DeepEqual(values, []string{"node", "prometheus"}) {
 				t.Fatalf("LabelValues = %v, %v; want [node prometheus], nil", values, err)
 			}
@@ -250,7 +250,7 @@ func TestLabelValuesRequestPath(t *testing.T) {
 			})
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
-			values, err := New(srv.URL, "", nil).LabelValues(context.Background(), tc.label, "workload_info")
+			values, err := NewForTest(srv.URL, "", nil).LabelValues(context.Background(), tc.label, "workload_info")
 			if err != nil || !reflect.DeepEqual(values, []string{"checkout"}) {
 				t.Fatalf("LabelValues = %v, %v; want [checkout], nil", values, err)
 			}
@@ -269,7 +269,7 @@ func TestLabelValuesAmbiguousNameRequiresKnownDecoder(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	for _, label := range []string{"U__6a__", "U__service.tier", "service/\U00100000"} {
-		_, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
+		_, err := NewForTest(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
 		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("cannot safely look up label %q", label)) {
 			t.Errorf("expected a compatibility error for %q, got %v", label, err)
 		}
@@ -296,7 +296,7 @@ func TestLabelValuesRejectsUnsupportedEncoding(t *testing.T) {
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
 			for _, label := range tc.labels {
-				_, err := New(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
+				_, err := NewForTest(srv.URL, "", nil).LabelValues(context.Background(), label, "workload_info")
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Errorf("label %q: expected error containing %q, got %v", label, tc.wantError, err)
 				}
@@ -322,7 +322,7 @@ func TestQueryRangePassthrough(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	body, err := New(srv.URL, "admin:pass", nil).QueryRange(context.Background(), "up", "1", "2", "15")
+	body, err := NewForTest(srv.URL, "admin:pass", nil).QueryRange(context.Background(), "up", "1", "2", "15")
 	if err != nil {
 		t.Fatalf("QueryRange: %v", err)
 	}
@@ -348,7 +348,7 @@ func TestQueryPassthrough(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	body, err := New(srv.URL, "", nil).Query(context.Background(), "up", "12345")
+	body, err := NewForTest(srv.URL, "", nil).Query(context.Background(), "up", "12345")
 	if err != nil {
 		t.Fatalf("Query: %v", err)
 	}
@@ -380,7 +380,7 @@ func TestQueryRangeBatch(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 	queries := []BatchQuery{
 		{ID: "1", Query: "up"},
 		{ID: "2", Query: "bad"},
@@ -440,7 +440,7 @@ func TestQueryRangeBatchLongQuery(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := New(srv.URL+"/prometheus", "test-token", nil)
+	client := NewForTest(srv.URL+"/prometheus", "test-token", nil)
 	queries := []BatchQuery{{ID: "short", Query: "up"}, {ID: "long", Query: longQuery}}
 	for i, result := range client.QueryRangeBatch(context.Background(), "0", "1", "1", queries) {
 		if result.ID != queries[i].ID || result.Err != nil || string(result.Body) != promResp {
@@ -467,7 +467,7 @@ func TestInstantQueryFormFallback(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(response))
 		}))
-		body, err := New(srv.URL, "", nil).Query(context.Background(), query, ts)
+		body, err := NewForTest(srv.URL, "", nil).Query(context.Background(), query, ts)
 		srv.Close()
 		if err != nil || string(body) != response {
 			t.Fatalf("time %q: got %s, %v", ts, body, err)
@@ -488,7 +488,7 @@ func TestQueryFallbackSharesDeadline(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				start := time.Now()
-				client := New("http://prometheus.test", "", nil)
+				client := NewForTest("http://prometheus.test", "", nil)
 				var methods []string
 				client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					methods = append(methods, r.Method)
@@ -543,7 +543,7 @@ func TestQueryRangeSameHostRedirect(t *testing.T) {
 		_, _ = w.Write([]byte("ok"))
 	}))
 	defer srv.Close()
-	body, err := New(srv.URL+"/prom/", "token", nil).QueryRange(context.Background(), query, "0", "1", "1")
+	body, err := NewForTest(srv.URL+"/prom/", "token", nil).QueryRange(context.Background(), query, "0", "1", "1")
 	if err != nil || string(body) != "ok" {
 		t.Fatalf("got %q, %v", body, err)
 	}
@@ -559,7 +559,7 @@ func TestQueryRejectsBaseURLQueryAndFragment(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("invalid base URL sent a request") }))
 	defer srv.Close()
 	for _, suffix := range []string{"/prom?tenant=x", "/prom#section", "/prom?", "/prom#"} {
-		client := New(srv.URL+suffix, "token", nil)
+		client := NewForTest(srv.URL+suffix, "token", nil)
 		if _, err := client.Query(context.Background(), "up", ""); err == nil || !strings.Contains(err.Error(), "base URL") {
 			t.Errorf("instant query with %q: %v", suffix, err)
 		}
@@ -582,7 +582,7 @@ func TestQueryFallbackRedirectDestination(t *testing.T) {
 		{"different DNS labels", "https://σ.example", "https://ς.example/query", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client := New(tc.base, "token", nil)
+			client := NewForTest(tc.base, "token", nil)
 			client.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.Method == http.MethodGet {
 					return &http.Response{StatusCode: http.StatusRequestURITooLong, Body: http.NoBody}, nil
@@ -627,7 +627,7 @@ func TestQueryFallbackFailureClassification(t *testing.T) {
 				_, _ = w.Write([]byte(`{"status":"error","errorType":"bad_data","error":"invalid expression"}`))
 			}))
 			defer srv.Close()
-			_, err := New(srv.URL+"/prom%23etheus", "", nil).Query(context.Background(), "up", "")
+			_, err := NewForTest(srv.URL+"/prom%23etheus", "", nil).Query(context.Background(), "up", "")
 			if StatusCode(err) != status || !strings.Contains(err.Error(), "HTTP 414") {
 				t.Fatalf("wanted status %d and original HTTP 414, got %v", status, err)
 			}
@@ -665,7 +665,7 @@ func TestQueryRangeFallbackStopsCrossHostRedirects(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			client := New(srv.URL, "", nil)
+			client := NewForTest(srv.URL, "", nil)
 			if _, err := client.QueryRange(context.Background(), "up", "1", "2", "15"); StatusCode(err) != status || !strings.Contains(err.Error(), "414") {
 				t.Errorf("expected the fallback redirect status %d, got %v", status, err)
 			}
@@ -677,7 +677,7 @@ func TestQueryRangeFallbackStopsCrossHostRedirects(t *testing.T) {
 }
 
 func TestQueryRangeBatchEmpty(t *testing.T) {
-	c := New("http://example.invalid", "", nil)
+	c := NewForTest("http://example.invalid", "", nil)
 	if got := c.QueryRangeBatch(context.Background(), "1", "2", "15", nil); len(got) != 0 {
 		t.Errorf("empty batch = %v, want no results", got)
 	}
@@ -696,7 +696,7 @@ func TestQueryRangeBatchConcurrencyKeepsAllResults(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 	const n = 25 // > batchConcurrency (8)
 	queries := make([]BatchQuery, n)
 	for i := 0; i < n; i++ {
@@ -742,7 +742,7 @@ func TestMetadataPassthrough(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	body, err := New(srv.URL, "", nil).Metadata(context.Background(), "up")
+	body, err := NewForTest(srv.URL, "", nil).Metadata(context.Background(), "up")
 	if err != nil {
 		t.Fatalf("Metadata: %v", err)
 	}
@@ -792,7 +792,7 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 	results := c.QueryRangeBatch(context.Background(), "1", "2", "15", []BatchQuery{
 		{ID: "q_ok", Query: "ok"},
 		{ID: "q_ok_ws", Query: "ok_ws"},
@@ -842,4 +842,49 @@ func itoa(i int) string {
 		i /= 10
 	}
 	return string(b[pos:])
+}
+
+func TestNewSafeHTTPClientSSRF(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"success","data":{"version":"2.51.0","revision":"abc"}}`))
+	}))
+	defer srv.Close()
+
+	// New uses NewSafeHTTPClientWithAllowPrivate with allowPrivate=false,
+	// which forbids loopback destinations.
+	c := New(srv.URL, "", nil)
+	_, err := c.Health(context.Background())
+	if err == nil {
+		t.Fatal("expected request to loopback server via New to fail due to SSRF protection, but got nil error")
+	}
+}
+
+func TestNormalizeBaseURL(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"http://example.com:9090", "http://example.com:9090"},
+		{"http://example.com:9090/", "http://example.com:9090"},
+		{"http://example.com:9090/sub/path/", "http://example.com:9090/sub/path"},
+		{"https://alice:secret@example.com/sub", "https://example.com/sub"},
+		{"http://example.com:9090/team%2Fmetrics/", "http://example.com:9090/team%2Fmetrics"},
+		{"  https://prometheus.internal.net/api/v1  ", "https://prometheus.internal.net/api/v1"},
+	}
+	for _, tc := range cases {
+		c := NewForTest(tc.input, "", nil)
+		if c.BaseURL() != tc.want {
+			t.Errorf("BaseURL(%q) = %q, want %q", tc.input, c.BaseURL(), tc.want)
+		}
+	}
+	for _, bad := range []string{
+		"http://example.com:9090/sub?foo=bar",
+		"http://example.com:9090/sub?",
+		"http://example.com:9090/#/dashboard",
+	} {
+		c := NewForTest(bad, "", nil)
+		if c.baseURLErr == nil {
+			t.Errorf("expected baseURLErr for %q, got nil", bad)
+		}
+	}
 }

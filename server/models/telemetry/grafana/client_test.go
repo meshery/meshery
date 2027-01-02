@@ -27,7 +27,7 @@ func TestQueryRangeResponseSizeLimit(t *testing.T) {
 				_, _ = w.Write([]byte(payload))
 			}))
 			defer srv.Close()
-			body, err := New(srv.URL, "", nil).QueryRange(context.Background(), "ds1", nil)
+			body, err := NewForTest(srv.URL, "", nil).QueryRange(context.Background(), "ds1", nil)
 			if size == limit {
 				if err != nil || string(body) != payload {
 					t.Fatalf("at limit: body length %d, error %v", len(body), err)
@@ -69,7 +69,7 @@ func TestQueryRangeFallbackPreservesSizeErrors(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			c := New(srv.URL, "", nil)
+			c := NewForTest(srv.URL, "", nil)
 			body, err := c.QueryRange(context.Background(), "prometheus", url.Values{"query": {"bad"}})
 			if body != nil || !errors.Is(err, ErrResponseTooLarge) || StatusCode(err) != tc.wantStatus {
 				t.Fatalf("single query: body length %d, error %v", len(body), err)
@@ -115,7 +115,7 @@ func TestSearchBoards(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "glsa_token", nil)
+	c := NewForTest(srv.URL, "glsa_token", nil)
 	boards, err := c.SearchBoards(context.Background(), "node")
 	if err != nil {
 		t.Fatalf("SearchBoards: %v", err)
@@ -183,7 +183,7 @@ func TestSearchBoardsPagination(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(hits)
 			}))
 			defer srv.Close()
-			boards, err := New(srv.URL, "", nil).SearchBoards(context.Background(), "Operations")
+			boards, err := NewForTest(srv.URL, "", nil).SearchBoards(context.Background(), "Operations")
 			if calls != tc.pages {
 				t.Errorf("requests = %d, want %d", calls, tc.pages)
 			}
@@ -241,7 +241,7 @@ func TestSearchBoardsResponseBudget(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			boards, err := New(srv.URL, "", nil).SearchBoards(context.Background(), "")
+			boards, err := NewForTest(srv.URL, "", nil).SearchBoards(context.Background(), "")
 			if tc.status != http.StatusOK && !tc.oversized {
 				var upstream *apiError
 				if boards != nil || !errors.As(err, &upstream) || upstream.StatusCode != tc.status || upstream.Body != tc.secondPage || errors.Is(err, ErrResponseTooLarge) {
@@ -289,7 +289,7 @@ func TestGetBoardNormalizesPanelsAndDatasources(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 	board, err := c.GetBoard(context.Background(), "abc")
 	if err != nil {
 		t.Fatalf("GetBoard: %v", err)
@@ -329,7 +329,7 @@ func TestGetBoardSkipsHiddenTargets(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "node-exporter")
+	board, err := NewForTest(srv.URL, "", nil).GetBoard(context.Background(), "node-exporter")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +437,7 @@ func TestNormalizeBoardCollapsedRow(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	board, err := NewForTest(srv.URL, "", nil).GetBoard(context.Background(), "abc")
 	if err != nil {
 		t.Fatalf("GetBoard: %v", err)
 	}
@@ -476,7 +476,7 @@ func TestConsecutiveUnpositionedGrafanaRows(t *testing.T) {
 		_, _ = w.Write([]byte(body))
 	}))
 	defer srv.Close()
-	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	board, err := NewForTest(srv.URL, "", nil).GetBoard(context.Background(), "abc")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestNormalizeBoardCollapsedRowLayout(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	board, err := NewForTest(srv.URL, "", nil).GetBoard(context.Background(), "abc")
 	if err != nil {
 		t.Fatalf("GetBoard: %v", err)
 	}
@@ -552,7 +552,7 @@ func TestNormalizeBoardCollapsedRowDefaultPanelHeight(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	board, err := NewForTest(srv.URL, "", nil).GetBoard(context.Background(), "abc")
 	if err != nil {
 		t.Fatalf("GetBoard: %v", err)
 	}
@@ -585,7 +585,7 @@ func TestNormalizeBoardCollapsedRowWithTiedSibling(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	board, err := NewForTest(srv.URL, "", nil).GetBoard(context.Background(), "abc")
 	if err != nil {
 		t.Fatalf("GetBoard: %v", err)
 	}
@@ -627,7 +627,7 @@ func TestNormalizeBoardTemplateVars(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "abc")
+	board, err := NewForTest(srv.URL, "", nil).GetBoard(context.Background(), "abc")
 	if err != nil {
 		t.Fatalf("GetBoard: %v", err)
 	}
@@ -671,7 +671,7 @@ func TestQueryRangeProxiesVerbatim(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "admin:pass", nil)
+	c := NewForTest(srv.URL, "admin:pass", nil)
 	params := url.Values{}
 	params.Set("query", "up")
 	params.Set("start", "1")
@@ -719,7 +719,7 @@ func TestQueryRangeResolvesDatasourceName(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 	body, err := c.QueryRange(context.Background(), "dev-cortex", url.Values{})
 	if err != nil {
 		t.Fatalf("QueryRange: %v", err)
@@ -749,7 +749,7 @@ func TestQueryRangeValidUIDNoResolution(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 	if _, err := c.QueryRange(context.Background(), "good-uid", url.Values{}); err != nil {
 		t.Fatalf("QueryRange: %v", err)
 	}
@@ -771,7 +771,7 @@ func TestQueryRangeUnresolvableSurfacesOriginalError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 	_, err := c.QueryRange(context.Background(), "ghost", url.Values{})
 	if err == nil {
 		t.Fatal("expected error for unresolvable datasource, got nil")
@@ -819,7 +819,7 @@ func TestQueryRangeBatch(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 	queries := []BatchQuery{
 		{ID: "1:A", DS: "good-uid", Query: "up"},    // valid uid, direct success
 		{ID: "2:B", DS: "dev-cortex", Query: "mem"}, // name -> resolves to abc123
@@ -866,7 +866,7 @@ func TestQueryRangeBatchValidUIDSkipsDiscovery(t *testing.T) {
 		_, _ = w.Write([]byte(data))
 	}))
 	defer srv.Close()
-	results := New(srv.URL, "", nil).QueryRangeBatch(context.Background(), "1", "2", "1", []BatchQuery{{ID: "A", DS: "prom-main", Query: "up"}})
+	results := NewForTest(srv.URL, "", nil).QueryRangeBatch(context.Background(), "1", "2", "1", []BatchQuery{{ID: "A", DS: "prom-main", Query: "up"}})
 	if len(results) != 1 || results[0].Err != nil || string(results[0].Body) != data {
 		t.Fatalf("unexpected results: %+v", results)
 	}
@@ -942,7 +942,7 @@ func TestQueryRangeBatchProxiesUIDWhileDiscoveryIsBlocked(t *testing.T) {
 	}
 	done := make(chan []BatchResult, 1)
 	go func() {
-		done <- New(srv.URL, "", nil).QueryRangeBatch(ctx, "1", "2", "1", queries)
+		done <- NewForTest(srv.URL, "", nil).QueryRangeBatch(ctx, "1", "2", "1", queries)
 	}()
 
 	// Hold the first wave open so an extra proxy call would exceed the limit.
@@ -993,7 +993,7 @@ func TestQueryRangeCanceledAfterSuccessfulDiscovery(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 	_, err := c.queryRangeWith(ctx, "missing", nil, func() ([]Datasource, error) {
 		cancel()
 		return nil, nil
@@ -1018,7 +1018,7 @@ func TestQueryRangeCanceledDuringDiscovery(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			c := New(srv.URL, "", nil)
+			c := NewForTest(srv.URL, "", nil)
 			if mode == "single" {
 				_, err := c.QueryRange(ctx, "missing", nil)
 				if !errors.Is(err, context.Canceled) {
@@ -1042,7 +1042,7 @@ func TestQueryRangeCanceledDuringDiscovery(t *testing.T) {
 }
 
 func TestQueryRangeBatchEmpty(t *testing.T) {
-	c := New("http://example.invalid", "", nil)
+	c := NewForTest("http://example.invalid", "", nil)
 	if got := c.QueryRangeBatch(context.Background(), "1", "2", "15", nil); len(got) != 0 {
 		t.Errorf("empty batch = %v, want no results", got)
 	}
@@ -1055,7 +1055,7 @@ func TestDoSurfacesNon2xx(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "bad", nil)
+	c := NewForTest(srv.URL, "bad", nil)
 	if _, err := c.Health(context.Background()); err == nil {
 		t.Fatal("expected error on 401, got nil")
 	}
@@ -1067,7 +1067,7 @@ func TestHealthReturnsVersion(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "glsa_token", nil)
+	c := NewForTest(srv.URL, "glsa_token", nil)
 	info, err := c.Health(context.Background())
 	if err != nil {
 		t.Fatalf("Health: %v", err)
@@ -1137,7 +1137,7 @@ func TestQueryRangeFallbackPreservesNon404RetryErrors(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			c := New(srv.URL, "", nil)
+			c := NewForTest(srv.URL, "", nil)
 			params := url.Values{"query": {"bad(("}, "start": {"1"}, "end": {"2"}, "step": {"15"}}
 
 			body, err := c.QueryRange(context.Background(), "dev-cortex", params)
@@ -1193,7 +1193,7 @@ func TestQueryRangeFallbackPreservesTransportRetryError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 	_, err := c.QueryRange(context.Background(), "dev-cortex", url.Values{"query": {"up"}})
 	if err == nil {
 		t.Fatal("single query: expected transport error, got nil")
@@ -1231,7 +1231,7 @@ func TestQueryRangeFallbackStillReturnsNotFoundWhenResolvedUID404s(t *testing.T)
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 	_, err := c.QueryRange(context.Background(), "dev-cortex", url.Values{"query": {"up"}})
 	var dsErr *DatasourceNotFoundError
 	if !errors.As(err, &dsErr) || dsErr.Ref != "dev-cortex" {
@@ -1288,7 +1288,7 @@ func TestQueryRangeBatchIsolatesInvalidJSONBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "", nil)
+	c := NewForTest(srv.URL, "", nil)
 	results := c.QueryRangeBatch(context.Background(), "1", "2", "15", []BatchQuery{
 		{ID: "q_ok", DS: "prom-uid", Query: "ok"},
 		{ID: "q_ok_ws", DS: "prom-uid", Query: "ok_ws"},
@@ -1347,7 +1347,7 @@ func TestGetBoardStatCalculation(t *testing.T) {
 		]}}`))
 	}))
 	defer srv.Close()
-	board, err := New(srv.URL, "", nil).GetBoard(context.Background(), "uptime")
+	board, err := NewForTest(srv.URL, "", nil).GetBoard(context.Background(), "uptime")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1377,6 +1377,44 @@ func TestGetBoardStatCalculation(t *testing.T) {
 		}
 		if _, present := response.Panels[i]["reduceOptions"]; present {
 			t.Errorf("panel %d exposes reduceOptions", i)
+		}
+	}
+}
+
+func TestNewSafeHTTPClientSSRF(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"commit":"abc","database":"ok","version":"10.4.2"}`))
+	}))
+	defer srv.Close()
+
+	// New uses NewSafeHTTPClientWithAllowPrivate with allowPrivate=false,
+	// which forbids loopback destinations.
+	c := New(srv.URL, "", nil)
+	_, err := c.Health(context.Background())
+	if err == nil {
+		t.Fatal("expected request to loopback server via New to fail due to SSRF protection, but got nil error")
+	}
+}
+
+func TestNormalizeBaseURL(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"http://example.com:3000", "http://example.com:3000"},
+		{"http://example.com:3000/", "http://example.com:3000"},
+		{"http://example.com:3000/sub/path/", "http://example.com:3000/sub/path"},
+		{"http://example.com:3000/sub?foo=bar#frag", "http://example.com:3000/sub"},
+		{"http://example.com:3000/sub?", "http://example.com:3000/sub"},
+		{"https://alice:secret@example.com/sub", "https://example.com/sub"},
+		{"http://example.com:3000/team%2Fmetrics/", "http://example.com:3000/team%2Fmetrics"},
+		{"http://example.com:3000/#/dashboard", "http://example.com:3000"},
+		{"  https://grafana.internal.net/api/v1  ", "https://grafana.internal.net/api/v1"},
+	}
+	for _, tc := range cases {
+		c := NewForTest(tc.input, "", nil)
+		if c.BaseURL() != tc.want {
+			t.Errorf("BaseURL(%q) = %q, want %q", tc.input, c.BaseURL(), tc.want)
 		}
 	}
 }
