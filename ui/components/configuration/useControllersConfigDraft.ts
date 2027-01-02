@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { EVENT_TYPES } from 'lib/event-types';
+import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 import { useNotification } from '@/utils/hooks/useNotification';
 import type { ControllersConfigDoc, VersionedControllersConfigDoc } from './ControllersConfigForm';
+
+const stripTrailingPeriod = (text: string) => text.replace(/\.$/, '');
 
 /** Drops the server-stamped schemaVersion, which is not part of the editable document. */
 export const stripSchemaVersion = (
@@ -16,7 +19,7 @@ export const stripSchemaVersion = (
 type ControllersConfigDraftMessages = {
   /** Notified once per failed load of the persisted document. */
   loadError: string;
-  /** Notified when the save request fails; the server error is attached as details. */
+  /** Notified when the save request fails; the server error reason is appended to the message. */
   saveError: string;
   /** Notified after the document is persisted. */
   saveSuccess: string;
@@ -104,7 +107,10 @@ export const useControllersConfigDraft = ({
     if (loadError) {
       if (lastNotifiedLoadErrorRef.current !== loadError) {
         lastNotifiedLoadErrorRef.current = loadError;
-        notify({ message: messages.loadError, event_type: EVENT_TYPES.ERROR });
+        notify({
+          message: formatApiErrorWithContext(loadError, stripTrailingPeriod(messages.loadError)),
+          event_type: EVENT_TYPES.ERROR,
+        });
       }
     } else if (isLoaded) {
       lastNotifiedLoadErrorRef.current = null;
@@ -138,9 +144,8 @@ export const useControllersConfigDraft = ({
         onSaved?.();
       } catch (err) {
         notify({
-          message: messages.saveError,
+          message: formatApiErrorWithContext(err, stripTrailingPeriod(messages.saveError)),
           event_type: EVENT_TYPES.ERROR,
-          details: String((err as { data?: unknown })?.data ?? err),
         });
       }
     },

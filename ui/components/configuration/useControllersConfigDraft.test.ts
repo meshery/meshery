@@ -205,4 +205,132 @@ describe('useControllersConfigDraft', () => {
       expect(result.current.draft).toEqual({ meshsync: { version: 'v0.8.6', replicas: 6 } });
     });
   });
+
+  describe('error notifications', () => {
+    const punctuatedMessages = {
+      loadError: 'Failed to load controllers configuration defaults.',
+      saveError: 'Failed to save controllers configuration defaults.',
+      saveSuccess: 'Saved controllers config',
+    };
+    const stableSource = { meshsync: { version: 'v0.8.6' } } as any;
+
+    it('surfaces the API error reason on save failure without trailing period before colon', async () => {
+      const save = vi.fn().mockRejectedValue({
+        status: 500,
+        data: { message: 'database unavailable' },
+      });
+      const { result } = renderHook(() =>
+        useControllersConfigDraft({
+          isLoaded: true,
+          source: stableSource,
+          loadError: null,
+          save,
+          messages: punctuatedMessages,
+        }),
+      );
+
+      await act(async () => {
+        await result.current.save();
+      });
+
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+      expect(notifyMock).toHaveBeenCalledWith({
+        message: 'Failed to save controllers configuration defaults: database unavailable',
+        event_type: 'error',
+      });
+    });
+
+    it('surfaces the API error reason on load failure without trailing period before colon', () => {
+      const loadError = { status: 403, data: { message: 'permission denied' } };
+      renderHook(() =>
+        useControllersConfigDraft({
+          isLoaded: false,
+          source: null,
+          loadError,
+          save: vi.fn(),
+          messages: punctuatedMessages,
+        }),
+      );
+
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+      expect(notifyMock).toHaveBeenCalledWith({
+        message: 'Failed to load controllers configuration defaults: permission denied',
+        event_type: 'error',
+      });
+    });
+
+    it('falls back cleanly without duplicate context for missing or malformed errors', async () => {
+      const save = vi
+        .fn()
+        .mockRejectedValueOnce({ status: 500, data: {} })
+        .mockRejectedValueOnce(null)
+        .mockRejectedValueOnce('timeout')
+        .mockRejectedValueOnce({
+          data: { message: 'Failed to save controllers configuration defaults' },
+        });
+      const { result } = renderHook(() =>
+        useControllersConfigDraft({
+          isLoaded: true,
+          source: stableSource,
+          loadError: null,
+          save,
+          messages: punctuatedMessages,
+        }),
+      );
+
+      await act(async () => {
+        await result.current.save();
+        await result.current.save();
+        await result.current.save();
+        await result.current.save();
+      });
+
+      expect(notifyMock).toHaveBeenNthCalledWith(1, {
+        message: 'Failed to save controllers configuration defaults',
+        event_type: 'error',
+      });
+      expect(notifyMock).toHaveBeenNthCalledWith(2, {
+        message: 'Failed to save controllers configuration defaults',
+        event_type: 'error',
+      });
+      expect(notifyMock).toHaveBeenNthCalledWith(3, {
+        message: 'Failed to save controllers configuration defaults: timeout',
+        event_type: 'error',
+      });
+      expect(notifyMock).toHaveBeenNthCalledWith(4, {
+        message: 'Failed to save controllers configuration defaults',
+        event_type: 'error',
+      });
+    });
+
+    it('preserves context with MeshKit error markdown on save failure', async () => {
+      const save = vi.fn().mockRejectedValue({
+        status: 500,
+        meshkit: {
+          message: 'Unable to persist defaults',
+          code: 'meshery-server-1001',
+          suggestedRemediation: ['Retry the request'],
+        },
+      });
+      const { result } = renderHook(() =>
+        useControllersConfigDraft({
+          isLoaded: true,
+          source: stableSource,
+          loadError: null,
+          save,
+          messages: punctuatedMessages,
+        }),
+      );
+
+      await act(async () => {
+        await result.current.save();
+      });
+
+      expect(notifyMock).toHaveBeenCalledWith({
+        message:
+          'Failed to save controllers configuration defaults: **Unable to persist defaults**\n\n*Try:*\n- Retry the request\n\n`meshery-server-1001`',
+        event_type: 'error',
+      });
+    });
+  });
 });
