@@ -2,6 +2,7 @@ import { useDeletePatternMutation } from '@/rtk-query/design';
 import { usePublishFilterMutation } from '@/rtk-query/filter';
 import { useUnassignDesignFromWorkspaceMutation } from '@/rtk-query/workspace';
 import { useNotification, useNotificationHandlers } from '@/utils/hooks/useNotification';
+import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 import { EVENT_TYPES } from 'lib/event-types';
 import _ from 'lodash';
 import { useRouter } from 'next/router';
@@ -26,7 +27,7 @@ export const useDeletePattern = () => {
       })
       .catch((error) =>
         notify({
-          message: error?.data?.error || 'Error deleting design',
+          message: formatApiErrorWithContext(error, 'Error deleting design'),
           event_type: EVENT_TYPES.ERROR,
         }),
       );
@@ -60,7 +61,7 @@ export const useDeletePattern = () => {
       })
       .catch((error) =>
         notify({
-          message: error?.data?.error || 'Error removing design from workspace',
+          message: formatApiErrorWithContext(error, 'Error removing design from workspace'),
           event_type: EVENT_TYPES.ERROR,
         }),
       );

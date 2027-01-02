@@ -56,6 +56,7 @@ const reject = (error: any) => ({
 describe('useDeletePattern', () => {
   beforeEach(() => {
     notify.mockReset();
+    notifyApiError.mockReset();
     deletePatternByIdMock.mockReset();
     unassignDesignFromWorkspaceMock.mockReset();
     routerPushMock.mockReset();
@@ -77,7 +78,7 @@ describe('useDeletePattern', () => {
     expect(routerPushMock).toHaveBeenCalledWith({ pathname: '/catalog/my-designs' });
   });
 
-  it('surfaces deletion errors via the notify hook', async () => {
+  it('surfaces deletion errors with operation context and reason', async () => {
     deletePatternByIdMock.mockReturnValue(reject({ data: { error: 'nope' } }));
 
     const { result } = renderHook(() => useDeletePattern());
@@ -86,23 +87,57 @@ describe('useDeletePattern', () => {
       await result.current.deletePattern({ id: 'p-1', name: 'pat' });
     });
 
+    expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith({
-      message: 'nope',
+      message: 'Error deleting design: nope',
       event_type: 'ERROR',
     });
   });
 
-  it('surfaces generic deletion errors with default message', async () => {
-    deletePatternByIdMock.mockReturnValue(reject({}));
+  it.each([
+    [
+      'data.message',
+      { status: 500, data: { message: 'database unavailable' } },
+      'database unavailable',
+    ],
+    ['data.error', { status: 403, data: { error: 'forbidden' } }, 'forbidden'],
+    [
+      'MeshKit envelope',
+      {
+        status: 500,
+        meshkit: {
+          message: 'Unable to delete design',
+          code: 'meshery-server-1001',
+          suggestedRemediation: ['Retry the request'],
+        },
+      },
+      '**Unable to delete design**\n\n*Try:*\n- Retry the request\n\n`meshery-server-1001`',
+    ],
+    ['standard Error', new Error('network down'), 'network down'],
+    ['string rejection', 'Server Error', 'Server Error'],
+    ['empty object', {}, undefined],
+    ['null', null, undefined],
+  ])('preserves context for %s errors on delete and unassign', async (_label, error, reason) => {
+    deletePatternByIdMock.mockReturnValue(reject(error));
+    unassignDesignFromWorkspaceMock.mockReturnValue(reject(error));
 
     const { result } = renderHook(() => useDeletePattern());
 
     await act(async () => {
       await result.current.deletePattern({ id: 'p-1', name: 'pat' });
     });
+    expect(notify).toHaveBeenLastCalledWith({
+      message: reason ? `Error deleting design: ${reason}` : 'Error deleting design',
+      event_type: 'ERROR',
+    });
 
-    expect(notify).toHaveBeenCalledWith({
-      message: 'Error deleting design',
+    await act(async () => {
+      await result.current.handleWorkspaceDesignDeleteModal('d-1', 'ws-1');
+    });
+    expect(notify).toHaveBeenLastCalledWith({
+      message: reason
+        ? `Error removing design from workspace: ${reason}`
+        : 'Error removing design from workspace',
       event_type: 'ERROR',
     });
   });
@@ -172,7 +207,7 @@ describe('useDeletePattern', () => {
 
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith({
-      message: 'boom',
+      message: 'Error removing design from workspace: boom',
       event_type: 'ERROR',
     });
   });
