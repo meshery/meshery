@@ -76,6 +76,65 @@ describe('DynamicFullScreenLoader', () => {
     expect(resetMessage).toHaveBeenCalled();
   });
 
+  it('calls hide and resetMessage when unmounted while loading', () => {
+    const { unmount } = render(
+      <DynamicFullScreenLoader isLoading={true} message="Loading extension...">
+        <div>nope</div>
+      </DynamicFullScreenLoader>,
+    );
+
+    hide.mockClear();
+    resetMessage.mockClear();
+
+    unmount();
+
+    expect(resetMessage).toHaveBeenCalledTimes(1);
+    expect(hide).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not call hide when message updates while still loading', () => {
+    const { rerender } = render(
+      <DynamicFullScreenLoader isLoading={true} message="Step 1">
+        <div>nope</div>
+      </DynamicFullScreenLoader>,
+    );
+
+    hide.mockClear();
+    resetMessage.mockClear();
+
+    rerender(
+      <DynamicFullScreenLoader isLoading={true} message="Step 2">
+        <div>nope</div>
+      </DynamicFullScreenLoader>,
+    );
+
+    expect(setMessage).toHaveBeenCalledWith('Step 2');
+    expect(hide).not.toHaveBeenCalled();
+  });
+
+  it('does not call hide again on unmount after loading has finished', () => {
+    const { rerender, unmount } = render(
+      <DynamicFullScreenLoader isLoading={true} message="Step 1">
+        <div>nope</div>
+      </DynamicFullScreenLoader>,
+    );
+
+    rerender(
+      <DynamicFullScreenLoader isLoading={false}>
+        <div>visible</div>
+      </DynamicFullScreenLoader>,
+    );
+
+    expect(hide).toHaveBeenCalledTimes(1);
+    hide.mockClear();
+    resetMessage.mockClear();
+
+    unmount();
+
+    expect(hide).not.toHaveBeenCalled();
+    expect(resetMessage).not.toHaveBeenCalled();
+  });
+
   it('handles missing window.Loader gracefully', () => {
     delete window.Loader;
     expect(() =>

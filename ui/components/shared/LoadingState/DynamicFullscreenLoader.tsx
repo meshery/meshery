@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 
 type Loader = {
   show?: () => void;
@@ -24,14 +24,18 @@ export const DynamicFullScreenLoader = ({
   isLoading,
   message,
 }: DynamicFullScreenLoaderProps) => {
+  const activeLoaderRef = useRef<Loader | null>(null);
+
   useEffect(() => {
     const loader = window.Loader;
     if (!loader) {
+      activeLoaderRef.current = null;
       return;
     }
 
     if (isLoading) {
-      loader.show();
+      loader.show?.();
+      activeLoaderRef.current = loader;
       if (message) {
         loader.setMessage?.(message);
       } else {
@@ -40,9 +44,22 @@ export const DynamicFullScreenLoader = ({
       return;
     }
 
+    activeLoaderRef.current = null;
     loader.resetMessage?.();
-    loader.hide();
+    loader.hide?.();
   }, [isLoading, message]);
+
+  useEffect(() => {
+    return () => {
+      const loader = activeLoaderRef.current;
+      if (!loader) {
+        return;
+      }
+      activeLoaderRef.current = null;
+      loader.resetMessage?.();
+      loader.hide?.();
+    };
+  }, []);
 
   if (!isLoading) return children;
 
