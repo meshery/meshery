@@ -114,24 +114,29 @@ type fakeComposeClient struct {
 	upCalls   int
 	psCalls   int
 	logsCalls int
+	// ctxs holds the context of each Up, Ps and Logs call, in call order.
+	ctxs []context.Context
 }
 
-func (f *fakeComposeClient) Up(_ context.Context, _ string) error {
+func (f *fakeComposeClient) Up(ctx context.Context, _ string) error {
 	f.upCalls++
+	f.ctxs = append(f.ctxs, ctx)
 	return f.upErr
 }
 
-func (f *fakeComposeClient) Ps(_ context.Context, _ string) ([]api.ContainerSummary, error) {
+func (f *fakeComposeClient) Ps(ctx context.Context, _ string) ([]api.ContainerSummary, error) {
 	call := f.psCalls
 	f.psCalls++
+	f.ctxs = append(f.ctxs, ctx)
 	if f.psFn != nil {
 		return f.psFn(call)
 	}
 	return nil, nil
 }
 
-func (f *fakeComposeClient) Logs(_ context.Context, _ string, _ utils.LogsOptions, _ io.Writer, _ ...string) error {
+func (f *fakeComposeClient) Logs(ctx context.Context, _ string, _ utils.LogsOptions, _ io.Writer, _ ...string) error {
 	f.logsCalls++
+	f.ctxs = append(f.ctxs, ctx)
 	return f.logsErr
 }
 
@@ -142,7 +147,7 @@ func TestStartDockerComposeSpinnerReportsSuccessOnlyOnSuccess(t *testing.T) {
 		capture := captureSystemSpinners(t)
 		client := &fakeComposeClient{}
 
-		err := startDockerCompose(client)
+		err := startDockerCompose(context.Background(), client)
 		require.NoError(t, err)
 		assert.Equal(t, 1, client.upCalls)
 		assert.Equal(t, 1, strings.Count(capture.out.String(), successMsg))
@@ -154,7 +159,7 @@ func TestStartDockerComposeSpinnerReportsSuccessOnlyOnSuccess(t *testing.T) {
 		upErr := errors.New("compose up failed")
 		client := &fakeComposeClient{upErr: upErr}
 
-		err := startDockerCompose(client)
+		err := startDockerCompose(context.Background(), client)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, upErr)
 		assert.NotContains(t, capture.out.String(), successMsg)
@@ -174,7 +179,7 @@ func TestWaitForMesheryContainerSpinnerReportsSuccessOnlyOnSuccess(t *testing.T)
 			},
 		}
 
-		err := waitForMesheryContainer(client)
+		err := waitForMesheryContainer(context.Background(), client)
 		require.NoError(t, err)
 		assert.Equal(t, 1, client.psCalls)
 		assert.Equal(t, []time.Duration{5 * time.Second}, sleeps.durations)
@@ -192,7 +197,7 @@ func TestWaitForMesheryContainerSpinnerReportsSuccessOnlyOnSuccess(t *testing.T)
 			},
 		}
 
-		err := waitForMesheryContainer(client)
+		err := waitForMesheryContainer(context.Background(), client)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, psErr)
 		assert.Equal(t, 1, client.psCalls)
@@ -211,7 +216,7 @@ func TestWaitForMesheryContainerSpinnerReportsSuccessOnlyOnSuccess(t *testing.T)
 			},
 		}
 
-		err := waitForMesheryContainer(client)
+		err := waitForMesheryContainer(context.Background(), client)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "timeout: Meshery container did not start")
 		assert.Equal(t, 61, client.psCalls)
@@ -243,7 +248,7 @@ func TestWaitForMesheryContainerSpinnerReportsSuccessOnlyOnSuccess(t *testing.T)
 			},
 		}
 
-		err := waitForMesheryContainer(client)
+		err := waitForMesheryContainer(context.Background(), client)
 		require.NoError(t, err)
 		assert.Equal(t, 8, client.psCalls)
 		assert.Len(t, sleeps.durations, 8)
@@ -274,7 +279,7 @@ func TestWaitForMesheryContainerFailsWhenTheContainerStops(t *testing.T) {
 				},
 			}
 
-			err := waitForMesheryContainer(client)
+			err := waitForMesheryContainer(context.Background(), client)
 			require.Error(t, err)
 			assert.Equal(t, ErrMesheryContainerStoppedCode, meshkiterrors.GetCode(err))
 			assert.Contains(t, err.Error(), "Exit code: 3")
@@ -296,7 +301,7 @@ func TestWaitForMesheryContainerFailsWhenTheContainerStops(t *testing.T) {
 			},
 		}
 
-		err := waitForMesheryContainer(client)
+		err := waitForMesheryContainer(context.Background(), client)
 		assert.Equal(t, ErrMesheryContainerStoppedCode, meshkiterrors.GetCode(err))
 		assert.Contains(t, logBuf.String(), "no logs")
 	})
@@ -329,7 +334,7 @@ func TestWaitForMesheryContainerKeepsWaitingForALiveContainer(t *testing.T) {
 				},
 			}
 
-			require.NoError(t, waitForMesheryContainer(client))
+			require.NoError(t, waitForMesheryContainer(context.Background(), client))
 			assert.Equal(t, 3, client.psCalls)
 		})
 	}
@@ -361,7 +366,7 @@ func TestWaitForMesheryEndpointSpinnerReportsSuccessOnlyOnSuccess(t *testing.T) 
 		logBuf := utils.SetupMeshkitLoggerTesting(t, false)
 		endpoint, requests := serveReadyAfter(t, 0)
 
-		err := waitForMesheryEndpoint(&fakeComposeClient{psFn: running}, endpoint)
+		err := waitForMesheryEndpoint(context.Background(), &fakeComposeClient{psFn: running}, endpoint)
 
 		require.NoError(t, err)
 		assert.Equal(t, int32(1), requests.Load())
@@ -376,7 +381,7 @@ func TestWaitForMesheryEndpointSpinnerReportsSuccessOnlyOnSuccess(t *testing.T) 
 		capture := captureSystemSpinners(t)
 		endpoint, requests := serveReadyAfter(t, 2)
 
-		err := waitForMesheryEndpoint(&fakeComposeClient{psFn: running}, endpoint)
+		err := waitForMesheryEndpoint(context.Background(), &fakeComposeClient{psFn: running}, endpoint)
 
 		require.NoError(t, err)
 		assert.Equal(t, int32(3), requests.Load())
@@ -396,7 +401,7 @@ func TestWaitForMesheryEndpointSpinnerReportsSuccessOnlyOnSuccess(t *testing.T) 
 			capture := captureSystemSpinners(t)
 			logBuf := utils.SetupMeshkitLoggerTesting(t, false)
 
-			err := waitForMesheryEndpoint(&fakeComposeClient{psFn: psFn}, unansweredEndpoint(t))
+			err := waitForMesheryEndpoint(context.Background(), &fakeComposeClient{psFn: psFn}, unansweredEndpoint(t))
 
 			require.NoError(t, err)
 			assert.Len(t, sleeps.durations, 30)
@@ -426,7 +431,7 @@ func TestWaitForMesheryEndpointSpinnerReportsSuccessOnlyOnSuccess(t *testing.T) 
 			},
 		}
 
-		err := waitForMesheryEndpoint(client, unansweredEndpoint(t))
+		err := waitForMesheryEndpoint(context.Background(), client, unansweredEndpoint(t))
 
 		require.Error(t, err)
 		assert.Equal(t, ErrMesheryContainerStoppedCode, meshkiterrors.GetCode(err))
@@ -552,5 +557,141 @@ func TestStartKubernetesDeploymentSpinnerReportsSuccessOnlyOnSuccess(t *testing.
 		assert.ErrorIs(t, err, clientErr)
 		assert.Empty(t, capture.spinners)
 		assert.NotContains(t, capture.out.String(), successMsg)
+	})
+}
+
+type ctxKey struct{}
+
+// assertAllCallsUseContext checks that every compose call got the given context.
+func assertAllCallsUseContext(t *testing.T, client *fakeComposeClient, want context.Context) {
+	t.Helper()
+	require.NotEmpty(t, client.ctxs)
+	for i, got := range client.ctxs {
+		assert.Equal(t, want, got, "compose call %d did not get the caller's context", i)
+	}
+}
+
+func TestDockerComposeHelpersUseCallerContext(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ctxKey{}, "caller")
+	running := func(int) ([]api.ContainerSummary, error) {
+		return []api.ContainerSummary{{Service: "meshery", State: "running"}}, nil
+	}
+	exited := func(int) ([]api.ContainerSummary, error) {
+		return []api.ContainerSummary{{Service: "meshery", State: "exited", ExitCode: 1}}, nil
+	}
+	created := func(int) ([]api.ContainerSummary, error) {
+		return []api.ContainerSummary{{Service: "meshery", State: "created"}}, nil
+	}
+
+	t.Run("startDockerCompose", func(t *testing.T) {
+		captureSystemSpinners(t)
+		client := &fakeComposeClient{}
+		require.NoError(t, startDockerCompose(ctx, client))
+		assertAllCallsUseContext(t, client, ctx)
+	})
+
+	t.Run("waitForMesheryContainer", func(t *testing.T) {
+		stubSleep(t)
+		captureSystemSpinners(t)
+		client := &fakeComposeClient{psFn: running}
+		require.NoError(t, waitForMesheryContainer(ctx, client))
+		assertAllCallsUseContext(t, client, ctx)
+	})
+
+	t.Run("waitForMesheryContainer when the container stops", func(t *testing.T) {
+		stubSleep(t)
+		captureSystemSpinners(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		client := &fakeComposeClient{psFn: exited}
+		require.Error(t, waitForMesheryContainer(ctx, client))
+		assert.Equal(t, 1, client.logsCalls)
+		assertAllCallsUseContext(t, client, ctx)
+	})
+
+	t.Run("waitForMesheryContainer on timeout", func(t *testing.T) {
+		stubSleep(t)
+		captureSystemSpinners(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		client := &fakeComposeClient{psFn: created}
+		require.Error(t, waitForMesheryContainer(ctx, client))
+		assert.Equal(t, 1, client.logsCalls)
+		assertAllCallsUseContext(t, client, ctx)
+	})
+
+	t.Run("waitForMesheryEndpoint", func(t *testing.T) {
+		stubSleep(t)
+		captureSystemSpinners(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		client := &fakeComposeClient{psFn: running}
+		require.NoError(t, waitForMesheryEndpoint(ctx, client, unansweredEndpoint(t)))
+		assertAllCallsUseContext(t, client, ctx)
+	})
+
+	t.Run("waitForMesheryEndpoint when the container stops", func(t *testing.T) {
+		stubSleep(t)
+		captureSystemSpinners(t)
+		utils.SetupMeshkitLoggerTesting(t, false)
+		client := &fakeComposeClient{psFn: exited}
+		require.Error(t, waitForMesheryEndpoint(ctx, client, unansweredEndpoint(t)))
+		assert.Equal(t, 1, client.logsCalls)
+		assertAllCallsUseContext(t, client, ctx)
+	})
+}
+
+func TestDockerComposeWaitsStopWhenContextIsCanceled(t *testing.T) {
+	running := func(int) ([]api.ContainerSummary, error) {
+		return []api.ContainerSummary{{Service: "meshery", State: "created"}}, nil
+	}
+
+	t.Run("waitForMesheryContainer", func(t *testing.T) {
+		stubSleep(t)
+		capture := captureSystemSpinners(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		client := &fakeComposeClient{
+			psFn: func(call int) ([]api.ContainerSummary, error) {
+				cancel()
+				return running(call)
+			},
+		}
+
+		err := waitForMesheryContainer(ctx, client)
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, 1, client.psCalls)
+		assert.Zero(t, client.logsCalls)
+		assertAllSpinnersStopped(t, capture)
+	})
+
+	t.Run("waitForMesheryContainer with a context that is already canceled", func(t *testing.T) {
+		stubSleep(t)
+		capture := captureSystemSpinners(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		client := &fakeComposeClient{psFn: running}
+
+		err := waitForMesheryContainer(ctx, client)
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Zero(t, client.psCalls)
+		assertAllSpinnersStopped(t, capture)
+	})
+
+	t.Run("waitForMesheryEndpoint", func(t *testing.T) {
+		sleeps := stubSleep(t)
+		capture := captureSystemSpinners(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		client := &fakeComposeClient{
+			psFn: func(call int) ([]api.ContainerSummary, error) {
+				cancel()
+				return running(call)
+			},
+		}
+
+		err := waitForMesheryEndpoint(ctx, client, unansweredEndpoint(t))
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, 1, client.psCalls)
+		assert.Len(t, sleeps.durations, 2)
+		assertAllSpinnersStopped(t, capture)
 	})
 }
