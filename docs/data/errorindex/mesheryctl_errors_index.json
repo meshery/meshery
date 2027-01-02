@@ -1082,7 +1082,7 @@
         "The platform is not supported for the deployment of Meshery"
       ],
       "suggestedRemediation": [
-        "Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`"
+        "Use `docker` or `kubernetes` as the platform. If you passed `--platform`, correct its value. Otherwise, set `platform` in your meshconfig for the context you are using. To see its current value, run `mesheryctl system context view`"
       ]
     },
     {
@@ -4987,6 +4987,49 @@
       ],
       "suggestedRemediation": [
         "Use an https:// endpoint that does not redirect to http://; check the current context with `mesheryctl system context view`"
+      ]
+    },
+    {
+      "code": "mesheryctl-1313",
+      "moniker": "ErrAuditCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1313",
+      "severity": "alert",
+      "shortDescription": "Unable to audit registry definitions",
+      "probableCause": [
+        "The registry spreadsheet or local CSV export could not be read",
+        "The models directory is missing or unreadable",
+        "The Google Sheets credential or API access is invalid",
+        "A --sync cell update could not be applied"
+      ],
+      "suggestedRemediation": [
+        "Check the --spreadsheet-id, --spreadsheet-cred, --directory, and --input values",
+        "Export the Models, Components, and Relationships tabs as CSV when auditing offline",
+        "Re-run the audit after fixing the reported source error"
+      ]
+    },
+    {
+      "code": "mesheryctl-1314",
+      "moniker": "ErrAuditDriftCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1314",
+      "severity": "alert",
+      "shortDescription": "Registry definitions are out of sync with the spreadsheet",
+      "probableCause": [
+        "Repository definitions under models/ differ from the registry spreadsheet",
+        "Spreadsheet-backed definitions are missing from the repository",
+        "Pull request changes are not backed by spreadsheet rows"
+      ],
+      "suggestedRemediation": [
+        "Run `mesheryctl registry audit` to see the difference details",
+        "Update the spreadsheet rows or the repository files so both sources agree",
+        "Re-run `mesheryctl registry audit --sync` to apply one-way GitHub-to-spreadsheet updates where supported"
       ]
     }
   ],

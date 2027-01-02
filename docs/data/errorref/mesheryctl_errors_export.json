@@ -568,7 +568,7 @@
         "long_description": "The provided platform is not supported.",
         "short_description": "Unsupported platform",
         "probable_cause": "The platform is not supported for the deployment of Meshery",
-        "suggested_remediation": "Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`"
+        "suggested_remediation": "Use `docker` or `kubernetes` as the platform. If you passed `--platform`, correct its value. Otherwise, set `platform` in your meshconfig for the context you are using. To see its current value, run `mesheryctl system context view`"
       },
       "1068": {
         "name": "ErrRetrievingCurrentContextCode",
@@ -2612,6 +2612,24 @@
         "short_description": "Refused redirect downgrade from HTTPS to HTTP",
         "probable_cause": "The Meshery Server endpoint in the current mesheryctl context redirects from https:// to http://",
         "suggested_remediation": "Use an https:// endpoint that does not redirect to http://; check the current context with `mesheryctl system context view`"
+      },
+      "1313": {
+        "name": "ErrAuditCode",
+        "code": "1313",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to audit registry definitions",
+        "probable_cause": "The registry spreadsheet or local CSV export could not be read\nThe models directory is missing or unreadable\nThe Google Sheets credential or API access is invalid\nA --sync cell update could not be applied",
+        "suggested_remediation": "Check the --spreadsheet-id, --spreadsheet-cred, --directory, and --input values\nExport the Models, Components, and Relationships tabs as CSV when auditing offline\nRe-run the audit after fixing the reported source error"
+      },
+      "1314": {
+        "name": "ErrAuditDriftCode",
+        "code": "1314",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Registry definitions are out of sync with the spreadsheet",
+        "probable_cause": "Repository definitions under models/ differ from the registry spreadsheet\nSpreadsheet-backed definitions are missing from the repository\nPull request changes are not backed by spreadsheet rows",
+        "suggested_remediation": "Run `mesheryctl registry audit` to see the difference details\nUpdate the spreadsheet rows or the repository files so both sources agree\nRe-run `mesheryctl registry audit --sync` to apply one-way GitHub-to-spreadsheet updates where supported"
       }
     }
   }

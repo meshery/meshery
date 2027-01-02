@@ -25,7 +25,7 @@ import (
 )
 
 var (
-	availableSubcommands = []*cobra.Command{generateCmd, publishCmd, updateCmd, purgeCmd, initCmd}
+	availableSubcommands = []*cobra.Command{generateCmd, publishCmd, updateCmd, purgeCmd, initCmd, auditCmd}
 
 	spreadsheeetID          string
 	spreadsheeetCred        string
@@ -40,7 +40,7 @@ var (
 var RegistryCmd = &cobra.Command{
 	Use:   "registry",
 	Short: "Manage the capability registry",
-	Long: `Scaffold, generate, publish, update, and purge models and components in Meshery's capability registry.
+	Long: `Scaffold, generate, publish, update, purge, and audit models and components in Meshery's capability registry.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/registry`,
 	Example: `
 // Scaffold a model-source.yaml for a new model
@@ -61,6 +61,9 @@ mesheryctl registry purge --dry-run
 
 // Purge older model versions, retaining the latest 2 versions per model
 mesheryctl registry purge --retain 2
+
+// Audit repository definitions for drift from the registry spreadsheet
+mesheryctl registry audit --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [base64-encoded-google-service-account-credential]
 `,
 
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
