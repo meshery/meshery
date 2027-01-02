@@ -28,3 +28,12 @@ func TestErrValidMeshNameFormat(t *testing.T) {
 		t.Errorf("probable cause %q still contains a literal format verb", cause)
 	}
 }
+
+func TestErrSMIConformanceTestsFailedHasCauseAndRemedy(t *testing.T) {
+	if meshkiterrors.GetCause(ErrSMIConformanceTestsFailed) == "" {
+		t.Error("probable cause is empty")
+	}
+	if meshkiterrors.GetRemedy(ErrSMIConformanceTestsFailed) == "" {
+		t.Error("suggested remediation is empty")
+	}
+}

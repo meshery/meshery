@@ -21,8 +21,22 @@ describe('performance-handlers: URL validation state', () => {
   const setDisableTest = vi.fn();
   const setUrlError = vi.fn();
 
-  const buildHandler = (additionalOptions = '', url = '', getUrl?: () => string) =>
-    createPerformanceFormChangeHandler({
+  const buildHandler = (
+    additionalOptions = '',
+    url = '',
+    getUrl?: () => string,
+    editGuard?: {
+      beginAdditionalOptionsEdit: () => number;
+      isAdditionalOptionsEditCurrent: (version: number) => boolean;
+    },
+  ) => {
+    let editVersion = 0;
+    let caCertificateEditVersion = 0;
+    const guard = editGuard ?? {
+      beginAdditionalOptionsEdit: () => ++editVersion,
+      isAdditionalOptionsEditCurrent: (version: number) => version === editVersion,
+    };
+    return createPerformanceFormChangeHandler({
       setProfileName,
       setMeshName,
       setC,
@@ -41,7 +55,11 @@ describe('performance-handlers: URL validation state', () => {
       url,
       getUrl,
       additionalOptions,
+      beginCaCertificateEdit: () => ++caCertificateEditVersion,
+      isCaCertificateEditCurrent: (version: number) => version === caCertificateEditVersion,
+      ...guard,
     });
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -242,6 +260,94 @@ describe('performance-handlers: URL validation state', () => {
     } finally {
       globalThis.FileReader = originalFileReader;
     }
+  });
+
+  const withPendingFileReader = (
+    run: (readers: Array<{ onload: ((event: any) => void) | null }>) => void,
+  ) => {
+    const originalFileReader = globalThis.FileReader;
+    const readers: Array<{ onload: ((event: any) => void) | null }> = [];
+    class PendingFileReaderMock {
+      onload: ((event: any) => void) | null = null;
+      readAsText() {
+        readers.push(this);
+      }
+    }
+    globalThis.FileReader = PendingFileReaderMock as any;
+    try {
+      run(readers);
+    } finally {
+      globalThis.FileReader = originalFileReader;
+    }
+  };
+
+  const selectAdditionalOptionsFile = (
+    handleChange: (name: string) => (event: any) => void,
+    name: string,
+  ) =>
+    handleChange('additional_options')({
+      target: { value: '', files: [{ name }], getAttribute: () => 'file' },
+    });
+
+  it('keeps the newest additional-options file when reads complete out of order', () => {
+    withPendingFileReader((readers) => {
+      const handleChange = buildHandler('', 'https://example.com');
+      selectAdditionalOptionsFile(handleChange, 'older.json');
+      selectAdditionalOptionsFile(handleChange, 'newer.json');
+
+      readers[1].onload?.({ target: { result: '{"requestPerSecond":20}' } });
+      readers[0].onload?.({ target: { result: '{"requestPerSecond":5}' } });
+
+      expect(setAdditionalOptions).toHaveBeenCalledTimes(1);
+      expect(setAdditionalOptions).toHaveBeenCalledWith('{"requestPerSecond":20}');
+      expect(setJsonError).toHaveBeenCalledWith(false);
+      expect(setDisableTest).toHaveBeenCalledWith(false);
+    });
+  });
+
+  it('ignores a pending file read after a newer invalid manual edit', () => {
+    withPendingFileReader((readers) => {
+      const handleChange = buildHandler('', 'https://example.com');
+      selectAdditionalOptionsFile(handleChange, 'options.json');
+      handleChange('additional_options')({
+        target: { value: '{', getAttribute: () => 'text' },
+      });
+
+      expect(setAdditionalOptions).toHaveBeenCalledWith('{');
+      expect(setJsonError).toHaveBeenCalledWith(true);
+      expect(setDisableTest).toHaveBeenCalledWith(true);
+      vi.clearAllMocks();
+
+      readers[0].onload?.({ target: { result: '{"requestPerSecond":5}' } });
+
+      expect(setAdditionalOptions).not.toHaveBeenCalled();
+      expect(setJsonError).not.toHaveBeenCalled();
+      expect(setDisableTest).not.toHaveBeenCalled();
+    });
+  });
+
+  it('keeps the guard across handlers recreated by a render', () => {
+    withPendingFileReader((readers) => {
+      let latestEditVersion = 0;
+      const editGuard = {
+        beginAdditionalOptionsEdit: () => ++latestEditVersion,
+        isAdditionalOptionsEditCurrent: (version: number) => version === latestEditVersion,
+      };
+      const beforeRender = buildHandler('', 'https://example.com', undefined, editGuard);
+      selectAdditionalOptionsFile(beforeRender, 'options.json');
+
+      const afterRender = buildHandler('', 'https://example.com', undefined, editGuard);
+      afterRender('additional_options')({
+        target: { value: '{', getAttribute: () => 'text' },
+      });
+      vi.clearAllMocks();
+
+      readers[0].onload?.({ target: { result: '{"requestPerSecond":5}' } });
+
+      expect(setAdditionalOptions).not.toHaveBeenCalled();
+      expect(setJsonError).not.toHaveBeenCalled();
+      expect(setDisableTest).not.toHaveBeenCalled();
+    });
   });
 
   it('disables test for whitespace-only, non-string additionalOptions, or invalid nonempty URLs without throwing', () => {

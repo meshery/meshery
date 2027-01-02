@@ -31,7 +31,7 @@ Use this guide to measure the latency and throughput of a service with Meshery. 
     - **Technology**: the infrastructure the service runs on, if any.
     - **URL to test**: the endpoint to send load to.
     - **Concurrent requests**, **Queries per second**, and **Duration**: the shape of the load. Duration defaults to 30 seconds. **Run Test** and **Save Profile** need a whole number above zero followed by one unit, `h`, `m` or `s` in either case, such as `90s`, `5m` or `2h`. Other values, including `1.5m` and `1h30m`, are refused and the form stays open with the field marked. Leave queries per second empty to send as many as possible.
-    - **Advanced Options** (optional): request headers, cookies, body, and content type as JSON, additional load generator options, and a CA certificate for HTTPS endpoints.
+    - **Advanced Options** (optional): request headers, cookies, body, and content type as JSON, additional load generator options, and a CA certificate for HTTPS endpoints. Request headers and cookies must be a JSON object of string values (for example, `{"host":"bookinfo.meshery.io"}`) or left blank; other values, including `null` or non-string entries, are rejected by the server with HTTP 400 naming the invalid parameter (`headers` or `cookies`). In Meshery UI, that 400 currently appears as a generic disconnection message instead of naming the field.
     - **Load generator**: Meshery UI runs tests with fortio.
 
     <a href="images/running-tests.png"><img alt="Performance Test Configuration" src="images/running-tests.png" /></a>
@@ -45,6 +45,8 @@ Use this guide to measure the latency and throughput of a service with Meshery. 
     <a href="images/result-chart.png"><img alt="Performance test results" src="images/result-chart.png" /></a>
 
 To run a saved profile again, click the run icon on the profile in **Performance → Profiles**. Every run is stored under its profile.
+
+CA certificate contents are kept with the profile for test execution, but Meshery removes them from profile responses. Other profile metadata remains available.
 
 ### Compare results
 

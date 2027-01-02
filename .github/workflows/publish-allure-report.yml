@@ -85,6 +85,38 @@ jobs:
           fi
           make project-results-sync RESULTS_DIR="./${RESULTS_SUBDIR}" PROJECT="${PROJECT}"
 
+      # Playwright traces of failed tests that run into the timeout can reach
+      # hundreds of MB. GitHub rejects the whole push for any file over 100 MB,
+      # so replace attachments over 50 MB with a note that points to the run's
+      # playwright-traces-* artifacts, where the full trace is still available.
+      - name: Replace oversized attachments
+        working-directory: qa
+        env:
+          PROJECT: ${{ inputs.project }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          set -o noclobber
+          [ -d "./${PROJECT}-results" ] || exit 0
+          find "./${PROJECT}-results" -type f -size +50M -print0 |
+            while IFS= read -r -d '' f; do
+              mb=$(( ($(stat -c %s "$f") + 1048575) / 1048576 ))
+              note="$f.oversized.txt"
+              n=1
+              while [[ -e "$note" || -L "$note" ]]; do
+                note="$f.oversized.$n.txt"
+                n=$((n + 1))
+              done
+              printf '%s (%s MB) was larger than 50 MB and was not published.\nFull Playwright traces: %s (playwright-traces-* artifacts)\n' \
+                "${f##*/}" "$mb" "$RUN_URL" > "$note"
+              rm -f "$f"
+              path=${f#./}
+              path=${path//'%'/'%25'}
+              path=${path//$'\r'/'%0D'}
+              path=${path//$'\n'/'%0A'}
+              printf '::warning::Replaced oversized Allure attachment %s (%s MB) with a link to %s\n' "$path" "$mb" "$RUN_URL"
+            done
+
       # The qa repo can receive a push from go-testing-ci.yml between the pull
       # above and the commit below; integrate again so the publish push is a
       # fast-forward. --autostash keeps the just-written results intact.

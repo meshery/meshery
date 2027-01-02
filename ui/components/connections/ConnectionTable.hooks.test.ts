@@ -64,3 +64,49 @@ describe('useConnectionActions – saveEnvironment', () => {
     });
   });
 });
+
+describe('useConnectionActions – renameConnection', () => {
+  beforeEach(() => {
+    notify.mockReset();
+    updateConnectionByIdMutator.mockReset();
+  });
+
+  const prometheus = { id: 'conn-1', kind: 'prometheus', status: 'connected' };
+  const cluster = {
+    ...prometheus,
+    kind: 'kubernetes',
+    metadata: { name: 'kind-dev', server: 's' },
+  };
+
+  // Every kind sends only the name: no cached metadata (the server sets a kubernetes
+  // connection's metadata.name on the stored copy), and no status that would rerun its machine.
+  it.each([
+    ['a prometheus connection', prometheus],
+    ['a kubernetes connection', cluster],
+  ])('renames %s with the trimmed name only', async (_, connection) => {
+    updateConnectionByIdMutator.mockReturnValue({ unwrap: () => Promise.resolve({}) });
+    const { result } = renderHook(() => useConnectionActions({}));
+
+    await expect(result.current.renameConnection(connection, ' staging ')).resolves.toBe(true);
+
+    expect(updateConnectionByIdMutator).toHaveBeenCalledWith({
+      connectionId: 'conn-1',
+      body: { name: 'staging' },
+    });
+    expect(notify).toHaveBeenCalledWith({
+      message: 'Connection renamed to "staging"',
+      event_type: EVENT_TYPES.SUCCESS,
+    });
+  });
+
+  it('reports a failed save and resolves to false', async () => {
+    updateConnectionByIdMutator.mockReturnValue({
+      unwrap: () => Promise.reject({ status: 500, data: 'boom' }),
+    });
+    const { result } = renderHook(() => useConnectionActions({}));
+
+    await expect(result.current.renameConnection(prometheus, 'prod')).resolves.toBe(false);
+
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ event_type: EVENT_TYPES.ERROR }));
+  });
+});

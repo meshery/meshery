@@ -1,66 +1,148 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import React from 'react';
+import { describe, expect, it, vi, beforeEach, afterEach, afterAll } from 'vitest';
+import { renderHook, act, waitFor } from '@testing-library/react';
 
-// ---------------------------------------------------------------------------
-// Unit tests for rtk-query/meshResult.ts — exposes a single getResults query.
-// The endpoint accepts an "endpoint" field (defaulting to /perf/profile/result)
-// plus pagination/search/sortOrder params, all forwarded as `?page=…&order=…`.
-// ---------------------------------------------------------------------------
-
-describe('meshResult – module', () => {
-  it('exports useGetResultsQuery and useLazyGetResultsQuery hooks', async () => {
-    const mod = await import('../meshResult');
-    expect(typeof mod.useGetResultsQuery).toBe('function');
-    expect(typeof mod.useLazyGetResultsQuery).toBe('function');
-  });
+const { previousEndpointPrefix } = vi.hoisted(() => {
+  const previous = process.env.RTK_MESHERY_ENDPOINT_PREFIX;
+  process.env.RTK_MESHERY_ENDPOINT_PREFIX = 'http://localhost';
+  return { previousEndpointPrefix: previous };
 });
 
-describe('meshResult – default endpoint', () => {
+afterAll(() => {
+  if (previousEndpointPrefix === undefined) {
+    delete process.env.RTK_MESHERY_ENDPOINT_PREFIX;
+  } else {
+    process.env.RTK_MESHERY_ENDPOINT_PREFIX = previousEndpointPrefix;
+  }
+});
+
+const okResponse = (body: unknown = {}) => ({
+  ok: true,
+  status: 200,
+  redirected: false,
+  headers: new Headers({ 'content-type': 'application/json' }),
+  url: '',
+  text: () => Promise.resolve(JSON.stringify(body)),
+  json: () => Promise.resolve(body),
+  clone() {
+    return this;
+  },
+});
+
+const setup = async () => {
+  vi.resetModules();
+  const apiMod = await import('../index');
+  const meshResultMod = await import('../meshResult');
+  const { configureStore } = await import('@reduxjs/toolkit');
+  const { Provider } = await import('react-redux');
+
+  const store = configureStore({
+    reducer: { [apiMod.api.reducerPath]: apiMod.api.reducer },
+    middleware: (g) => g().concat(apiMod.api.middleware),
+  });
+
+  const wrapper = ({ children }: { children: React.ReactNode }) =>
+    React.createElement(Provider, { store }, children);
+
+  return { meshResultMod, wrapper };
+};
+
+describe('meshResult – schemas wrapper hooks', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
   beforeEach(() => {
-    vi.clearAllMocks();
-    global.fetch = vi.fn();
+    fetchMock = vi.spyOn(globalThis, 'fetch') as unknown as ReturnType<typeof vi.fn>;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('uses /perf/profile/result when no endpoint override is provided', async () => {
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
-      ok: true,
-      status: 200,
-      text: () =>
-        Promise.resolve(JSON.stringify({ results: [], page: 0, pagesize: 10, total_count: 0 })),
-    });
-
-    const resp = await fetch('/perf/profile/result?page=0&pagesize=10&order=desc');
-
-    expect(global.fetch).toHaveBeenCalledWith('/perf/profile/result?page=0&pagesize=10&order=desc');
-    expect(resp.ok).toBe(true);
+  it('exports useGetResultsQuery and useLazyGetResultsQuery hooks', async () => {
+    const mod = await import('../meshResult');
+    expect(typeof mod.useGetResultsQuery).toBe('function');
+    expect(typeof mod.useLazyGetResultsQuery).toBe('function');
   });
 
-  it('uses the caller-provided endpoint when supplied', async () => {
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
-      ok: true,
-      status: 200,
-      text: () => Promise.resolve('{}'),
+  it('useGetResultsQuery delegates to /api/performance/results and maps sortOrder to order', async () => {
+    const payload = { results: [], page: 2, page_size: 25, total_count: 0 };
+    fetchMock.mockResolvedValue(okResponse(payload));
+    const { meshResultMod, wrapper } = await setup();
+
+    const { result } = renderHook(
+      () =>
+        meshResultMod.useGetResultsQuery({
+          page: 2,
+          pagesize: 25,
+          search: 'app',
+          sortOrder: 'asc',
+          from: '2026-01-01',
+          to: '2026-01-31',
+        }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    const req = fetchMock.mock.calls[0][0] as Request;
+    const url = new URL(req.url);
+    expect(req.method).toBe('GET');
+    expect(url.pathname).toBe('/api/performance/results');
+    expect(url.searchParams.get('page')).toBe('2');
+    expect(url.searchParams.get('pagesize')).toBe('25');
+    expect(url.searchParams.get('search')).toBe('app');
+    expect(url.searchParams.get('order')).toBe('asc');
+    expect(url.searchParams.get('from')).toBe('2026-01-01');
+    expect(url.searchParams.get('to')).toBe('2026-01-31');
+    expect(result.current.data).toEqual(payload);
+  });
+
+  it('useLazyGetResultsQuery forwards mapped params and supports unwrap()', async () => {
+    const payload = { results: [{ name: 'test-1' }], page: 0, page_size: 10, total_count: 1 };
+    fetchMock.mockResolvedValue(okResponse(payload));
+    const { meshResultMod, wrapper } = await setup();
+
+    const { result } = renderHook(() => meshResultMod.useLazyGetResultsQuery(), { wrapper });
+
+    let unwrapped: unknown;
+    await act(async () => {
+      unwrapped = await result.current[0]({
+        page: 0,
+        pagesize: 10,
+        search: 'mesh',
+        sortOrder: 'name desc',
+      }).unwrap();
     });
 
-    await fetch('/api/perf/custom/endpoint?page=1');
-    expect(global.fetch).toHaveBeenCalledWith('/api/perf/custom/endpoint?page=1');
+    const req = fetchMock.mock.calls[0][0] as Request;
+    const url = new URL(req.url);
+    expect(req.method).toBe('GET');
+    expect(url.pathname).toBe('/api/performance/results');
+    expect(url.searchParams.get('page')).toBe('0');
+    expect(url.searchParams.get('pagesize')).toBe('10');
+    expect(url.searchParams.get('search')).toBe('mesh');
+    expect(url.searchParams.get('order')).toBe('name desc');
+    expect(unwrapped).toEqual(payload);
   });
-});
 
-describe('meshResult – pagination params', () => {
-  it('maps sortOrder onto order when constructing the request', () => {
-    // The endpoint definition maps sortOrder→order. Verify the param naming
-    // contract using URLSearchParams (which mirrors what RTK-Query encodes).
-    const params = new URLSearchParams();
-    const queryArg = { sortOrder: 'asc', page: 2, pagesize: 25, search: 'app' };
-    params.set('page', String(queryArg.page));
-    params.set('pagesize', String(queryArg.pagesize));
-    params.set('search', queryArg.search);
-    params.set('order', queryArg.sortOrder);
+  it('prefers canonical order over sortOrder when both are supplied and falls back when order is empty', async () => {
+    fetchMock.mockResolvedValue(okResponse({ results: [] }));
+    const { meshResultMod, wrapper } = await setup();
 
-    expect(params.toString()).toBe('page=2&pagesize=25&search=app&order=asc');
+    const { result } = renderHook(() => meshResultMod.useLazyGetResultsQuery(), { wrapper });
+
+    await act(async () => {
+      await result.current[0]({ order: 'created_at desc', sortOrder: 'asc' }).unwrap();
+    });
+
+    const req1 = fetchMock.mock.calls[0][0] as Request;
+    expect(new URL(req1.url).searchParams.get('order')).toBe('created_at desc');
+
+    await act(async () => {
+      await result.current[0]({ order: '', sortOrder: 'asc' }).unwrap();
+    });
+
+    const req2 = fetchMock.mock.calls[1][0] as Request;
+    expect(new URL(req2.url).searchParams.get('order')).toBe('asc');
   });
 });

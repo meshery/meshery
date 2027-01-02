@@ -14,6 +14,7 @@ import { FormatId } from '../data-formatter';
 import { iconMedium } from '../../css/icons.styles';
 import { CoreConnectionKinds } from '../../utils/Enum';
 import { TooltipWrappedConnectionChip } from './ConnectionChip';
+import { ConnectionNameEditor } from './ConnectionNameEditor';
 import { ConnectionStatusSelect } from './ConnectionStatusSelect';
 import { DefaultTableCell, SortableTableCell } from './common';
 import { getColumnValue } from '../../utils/utils';
@@ -80,6 +81,7 @@ type UseConnectionColumnsArgs = {
   isEnvironmentsSuccess: boolean;
   updatingConnection: React.MutableRefObject<boolean>;
   handleDeleteConnection: (connectionId: string) => void | Promise<void>;
+  handleRenameConnection: (connectionId: string, newName: string) => Promise<boolean>;
   handleEnvironmentSelect: (
     connectionId: string,
     connName: string,
@@ -114,6 +116,7 @@ export const useConnectionColumns = ({
   isEnvironmentsSuccess,
   updatingConnection,
   handleDeleteConnection,
+  handleRenameConnection,
   handleEnvironmentSelect,
   handleStatusChange,
   handleActionMenuOpen,
@@ -130,6 +133,7 @@ export const useConnectionColumns = ({
   const canCreateEnvironment = useHasPermission(Keys.WorkspaceManagementCreateEnvironment);
   const canCreateAndAssignEnvironment = canAssignConnectionsToEnv && canCreateEnvironment;
   const canChangeConnectionState = useHasPermission(Keys.LifecycleManagementChangeConnectionState);
+  const canEditConnection = useHasPermission(Keys.LifecycleManagementEditConnection);
 
   return useMemo(() => {
     const nextColumns = [
@@ -224,15 +228,28 @@ export const useConnectionColumns = ({
 
             return (
               <>
-                <TooltipWrappedConnectionChip
-                  tooltip={server ? `Server: ${server}` : ''}
-                  title={kind === CoreConnectionKinds.kubernetes ? name : value || name || kind}
-                  status={getColumnValue(tableMeta.rowData, 'status', nextColumns)}
-                  onDelete={() => handleDeleteConnection(connectionId)}
-                  handlePing={handlePing}
-                  iconSrc={iconSrc}
-                  width="12rem"
-                />
+                <ConnectionNameEditor
+                  // Rows are keyed by position: a different connection in this row starts afresh.
+                  key={connectionId}
+                  connectionId={connectionId}
+                  // The name the chip shows: a Kubernetes connection's lives on metadata.name.
+                  name={(kind === CoreConnectionKinds.kubernetes ? name : value || name) || ''}
+                  canRename={
+                    canEditConnection &&
+                    getColumnValue(tableMeta.rowData, 'status', nextColumns) !== 'deleted'
+                  }
+                  onRename={handleRenameConnection}
+                >
+                  <TooltipWrappedConnectionChip
+                    tooltip={server ? `Server: ${server}` : ''}
+                    title={kind === CoreConnectionKinds.kubernetes ? name : value || name || kind}
+                    status={getColumnValue(tableMeta.rowData, 'status', nextColumns)}
+                    onDelete={() => handleDeleteConnection(connectionId)}
+                    handlePing={handlePing}
+                    iconSrc={iconSrc}
+                    width="12rem"
+                  />
+                </ConnectionNameEditor>
                 {kind === 'kubernetes' && (
                   <CustomTextTooltip
                     placement="top"
@@ -587,10 +604,12 @@ export const useConnectionColumns = ({
     canAssignConnectionsToEnv,
     canCreateAndAssignEnvironment,
     canChangeConnectionState,
+    canEditConnection,
     envUrl,
     environmentOptions,
     handleActionMenuOpen,
     handleDeleteConnection,
+    handleRenameConnection,
     handleEnvironmentSelect,
     handleStatusChange,
     isEnvironmentsSuccess,

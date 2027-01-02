@@ -42,7 +42,10 @@ var modelGenerateFlags cmdModelGenerateFlags
 var generateModelCmd = &cobra.Command{
 	Use:   "generate",
 	Short: "Generate models from a file",
-	Long: `Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name
+	Long: `Generate models by specifying the directory, file, or URL. You can also provide a template JSON file and registrant name.
+
+For CSV input, omit --model to generate all publishable models. To generate one model,
+pass its name with --model or -m. Empty or whitespace-only names are rejected.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/model/generate`,
 	Example: ` 
 // Generate a model from a CSV directory
@@ -73,6 +76,11 @@ mesheryctl model generate -f [path-to-csv-directory] -m [model-name]
 
 		if len(args) > 1 {
 			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments\n\n%s", errGenerateUsageMsg))
+		}
+
+		// An empty selector would generate every publishable model in the CSV.
+		if cmd.Flags().Changed("model") && strings.TrimSpace(modelGenerateFlags.Model) == "" {
+			return utils.ErrInvalidArgument(fmt.Errorf("--model must not be blank"))
 		}
 
 		return nil
@@ -163,15 +171,21 @@ func (c *CsvModelGenerator) Generate() error {
 	var err error
 
 	filePaths := []struct {
-		path string
-		data *[]byte
+		path     string
+		data     *[]byte
+		optional bool
 	}{
-		{c.ModelFile, &modelData},
-		{c.ComponentFile, &componentData},
-		{c.RelationshipFile, &relationshipData},
+		{path: c.ModelFile, data: &modelData},
+		{path: c.ComponentFile, data: &componentData},
+		// GetCsv returns no path for the relationships CSV when the directory
+		// has none.
+		{path: c.RelationshipFile, data: &relationshipData, optional: true},
 	}
 
 	for _, f := range filePaths {
+		if f.optional && f.path == "" {
+			continue
+		}
 		*f.data, err = os.ReadFile(f.path)
 		if err != nil {
 			return utils.ErrFileRead(err)

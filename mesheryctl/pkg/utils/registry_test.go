@@ -126,3 +126,70 @@ func TestGenerateMDStyleDocsReturnsMeshKitErrorWithPath(t *testing.T) {
 	assert.Contains(t, err.Error(), "creating model directory")
 	assert.Contains(t, err.Error(), "test-model")
 }
+
+func TestGenerateMDXStyleDocs(t *testing.T) {
+	tmpRoot := t.TempDir()
+	workDir := filepath.Join(tmpRoot, "workdir")
+	require.NoError(t, os.MkdirAll(workDir, 0o755))
+	t.Chdir(workDir)
+
+	modelRelPath := filepath.Join("out", "models")
+	imgRelPath := filepath.Join("out", "imgs")
+	model := meshkitRegistryUtils.ModelCSV{
+		Model:            "Test Model",
+		ModelDisplayName: "Test Model",
+		Category:         "Orchestration & Management",
+		SubCategory:      "Scheduling & Orchestration",
+		SVGColor:         "<svg>color</svg>",
+		SVGWhite:         "<svg>white</svg>",
+	}
+	components := []meshkitRegistryUtils.ComponentCSV{
+		{
+			Component: "TestComp",
+			SVGColor:  "<svg>comp-color</svg>",
+			SVGWhite:  "<svg>comp-white</svg>",
+		},
+	}
+
+	err := GenerateMDXStyleDocs(model, components, modelRelPath, imgRelPath)
+	require.NoError(t, err)
+
+	const expectedModelDir = "test-model"
+	mdxPath := filepath.Join(tmpRoot, modelRelPath, expectedModelDir, "index.mdx")
+	content, err := os.ReadFile(mdxPath)
+	require.NoError(t, err)
+	assert.NotEmpty(t, content)
+
+	colorIconPath := filepath.Join(tmpRoot, imgRelPath, expectedModelDir, "icons", "color", expectedModelDir+"-color.svg")
+	colorSVG, err := os.ReadFile(colorIconPath)
+	require.NoError(t, err)
+	assert.Equal(t, model.SVGColor, string(colorSVG))
+
+	whiteIconPath := filepath.Join(tmpRoot, imgRelPath, expectedModelDir, "icons", "white", expectedModelDir+"-white.svg")
+	whiteSVG, err := os.ReadFile(whiteIconPath)
+	require.NoError(t, err)
+	assert.Equal(t, model.SVGWhite, string(whiteSVG))
+
+	// Regression check: white SVG must be stored under imgDir, never inside modelDir.
+	wrongWhiteIconPath := filepath.Join(tmpRoot, modelRelPath, expectedModelDir, "icons", "white", expectedModelDir+"-white.svg")
+	assert.NoFileExists(t, wrongWhiteIconPath)
+}
+
+func TestGenerateMDXStyleDocsReturnsMeshKitErrorWithPath(t *testing.T) {
+	tmpRoot := t.TempDir()
+	workDir := filepath.Join(tmpRoot, "workdir")
+	require.NoError(t, os.MkdirAll(workDir, 0o755))
+	t.Chdir(workDir)
+
+	// A file where the icons directory should be makes creating imgDir fail.
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpRoot, "out"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpRoot, "out", "imgs"), []byte("not a directory"), 0o644))
+
+	model := meshkitRegistryUtils.ModelCSV{Model: "Test Model", ModelDisplayName: "Test Model"}
+	err := GenerateMDXStyleDocs(model, nil, filepath.Join("out", "models"), filepath.Join("out", "imgs"))
+
+	require.Error(t, err)
+	assert.Equal(t, ErrGenerateModelDocsCode, meshkiterrors.GetCode(err))
+	assert.Contains(t, err.Error(), "creating icons directory")
+	assert.Contains(t, err.Error(), "test-model")
+}

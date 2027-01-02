@@ -10,6 +10,7 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 	"github.com/meshery/meshkit/errors"
 )
 
@@ -64,7 +65,7 @@ func (h *Handler) SaveUserCredential(w http.ResponseWriter, req *http.Request, _
 		if h.log != nil {
 			h.log.Error(ErrSaveUserCredential(err))
 		}
-		writeMeshkitError(w, ErrSaveUserCredential(err), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrSaveUserCredential(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -94,7 +95,7 @@ func (h *Handler) GetUserCredentialByID(w http.ResponseWriter, req *http.Request
 		if h.log != nil {
 			h.log.Error(ErrGetUserCredential(err))
 		}
-		writeMeshkitError(w, ErrGetUserCredential(err), statusCode)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrGetUserCredential(err), err), statusCode)
 		return
 	}
 
@@ -106,6 +107,7 @@ func (h *Handler) GetUserCredentialByID(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(credential); err != nil {
 		if h.log != nil {
 			h.log.Error(ErrEncodeUserCredential(err))
@@ -184,10 +186,11 @@ func (h *Handler) GetUserCredentials(w http.ResponseWriter, req *http.Request, _
 		if h.log != nil {
 			h.log.Error(ErrGetUserCredential(err))
 		}
-		writeMeshkitError(w, ErrGetUserCredential(err), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrGetUserCredential(err), err), providerStatusOrInternal(err))
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(credentialsPage); err != nil {
 		if h.log != nil {
 			h.log.Error(ErrEncodeUserCredential(err))
@@ -250,7 +253,7 @@ func (h *Handler) UpdateUserCredential(w http.ResponseWriter, req *http.Request,
 		if h.log != nil {
 			h.log.Error(ErrUpdateUserCredential(err))
 		}
-		writeMeshkitError(w, ErrUpdateUserCredential(err), http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(ErrUpdateUserCredential(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -305,7 +308,7 @@ func (h *Handler) DeleteUserCredential(w http.ResponseWriter, req *http.Request,
 		if h.log != nil {
 			h.log.Error(deleteErr)
 		}
-		writeMeshkitError(w, deleteErr, http.StatusInternalServerError)
+		writeMeshkitError(w, httputil.PreserveProviderResponseMetadata(deleteErr, err), providerStatusOrInternal(err))
 		return
 	}
 

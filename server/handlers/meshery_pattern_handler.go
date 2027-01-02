@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
@@ -173,6 +174,9 @@ type DesignPostPayload struct {
 	UserID      *core.Uuid           `json:"userId,omitempty"`
 	Visibility  string               `json:"visibility"`
 	CatalogData v1alpha1.CatalogData `json:"catalogData,omitempty"`
+	// ExpectedUpdatedAt is the updatedAt of the copy the client edited. When
+	// set, the save answers 412 if the stored design has changed since.
+	ExpectedUpdatedAt *time.Time `json:"expectedUpdatedAt,omitempty"`
 
 	// designFilePresent records whether the request carried any design-file
 	// key. A zero DesignFile cannot tell an omitted key from an empty design.
@@ -282,11 +286,28 @@ func buildDesignSavedEventMetadata(designFile design.PatternFile, serverURL stri
 	return metadata
 }
 
+// savedDesignVersion returns the version in the design a save returned, which
+// can differ from the submitted one. It falls back to submitted when the
+// response has none, for example from a provider that omits the design file.
+func savedDesignVersion(saved []byte, submitted string) string {
+	var designs []models.MesheryPattern
+	if err := json.Unmarshal(saved, &designs); err != nil || len(designs) == 0 {
+		return submitted
+	}
+	var file struct {
+		Version string `json:"version" yaml:"version"`
+	}
+	if err := encoding.Unmarshal([]byte(designs[0].PatternFile), &file); err != nil || file.Version == "" {
+		return submitted
+	}
+	return file.Version
+}
+
 // designSaveError renders a failed design save as the MeshKit error and HTTP
 // status to answer with. A provider's tagged status is preserved, the response
 // body's MeshKit error is preferred when the provider sent one, and an
 // untagged failure becomes 400 only when its code names a client validation
-// failure.
+// failure, or 412 when the design changed since the copy the client edited.
 func designSaveError(body []byte, err error) (status int, saveErr error) {
 	saveErr = ErrSavePattern(err)
 	status = providerStatusOrInternal(err)
@@ -296,8 +317,12 @@ func designSaveError(body []byte, err error) (status int, saveErr error) {
 	if len(body) > 0 && errorParsingToMeshkitError == nil {
 		hasCode := meshkitErr.Code != "" && meshkitErr.Code != "None"
 		if hasCode {
-			if _, tagged := httputil.ProviderStatusCode(err); !tagged && isDesignSaveValidationCode(meshkitErr.Code) {
-				status = http.StatusBadRequest
+			if _, tagged := httputil.ProviderStatusCode(err); !tagged {
+				if meshkitErr.Code == models.ErrDesignChangedCode {
+					status = http.StatusPreconditionFailed
+				} else if isDesignSaveValidationCode(meshkitErr.Code) {
+					status = http.StatusBadRequest
+				}
 			}
 		}
 		hasShortDescription := false
@@ -468,6 +493,7 @@ func (h *Handler) handlePatternPOST(
 		// An existing design keeps its stored design file when the request
 		// carried none; a new design still stores the empty one.
 		PatternFileOmitted: !requestPayload.designFilePresent,
+		ExpectedUpdatedAt:  requestPayload.ExpectedUpdatedAt,
 	}
 
 	savedDesignByt, err := provider.SaveMesheryPattern(token, &mesheryPatternRecord)
@@ -482,6 +508,7 @@ func (h *Handler) handlePatternPOST(
 	} else {
 		eventBuilder = eventBuilder.WithAction(models.Create)
 	}
+	requestPayload.DesignFile.Version = savedDesignVersion(savedDesignByt, requestPayload.DesignFile.Version)
 	description := fmt.Sprintf("Design %s saved at version %s", requestPayload.DesignFile.Name, requestPayload.DesignFile.Version)
 	event := eventBuilder.
 		WithDescription(description).
@@ -843,7 +870,7 @@ func (h *Handler) GetMesheryPatternsHandler(
 		if h.log != nil {
 			h.log.Error(ErrFetchPattern(err))
 		}
-		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -891,7 +918,7 @@ func (h *Handler) GetCatalogMesheryPatternsHandler(
 		if h.log != nil {
 			h.log.Error(ErrFetchPattern(err))
 		}
-		writeMeshkitError(rw, ErrFetchPattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrFetchPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -957,7 +984,7 @@ func (h *Handler) DeleteMesheryPatternHandler(
 			"error": errPatternDelete,
 		}).WithDescription("Error: Could not delete design.").Build()
 		h.persistAndPublish(provider, token, userID, event)
-		writeMeshkitError(rw, errPatternDelete, providerStatusOrInternal(err))
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(errPatternDelete, err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1536,9 +1563,15 @@ func (h *Handler) CloneMesheryPatternHandler(
 	}
 
 	var parsedBody *models.MesheryClonePatternRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&parsedBody); err != nil {
+	body, status, err := readBoundedBody(rw, r, maxCatalogPatternPayloadSize)
+	if err == nil {
+		if err = json.Unmarshal(body, &parsedBody); err != nil {
+			status = http.StatusBadRequest
+		}
+	}
+	if err != nil {
 		h.log.Error(ErrRequestBody(err))
-		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(rw, ErrRequestBody(err), status)
 		return
 	}
 
@@ -1557,10 +1590,11 @@ func (h *Handler) CloneMesheryPatternHandler(
 		}).WithDescription(fmt.Sprintf("Failed to fetch meshery pattern \"%s\" with id: %s.", parsedBody.Name, patternID)).Build()
 		h.persistAndPublish(provider, token, userID, event)
 
-		// Answer with the provider's status (403, 429 with its Retry-After, 5xx)
-		// when it reported one. The local provider reports none for a missing
-		// design, so 404 stays the fallback.
-		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), httputil.StatusForProviderError(err, http.StatusNotFound))
+		// Answer with the provider's status (401, 403, 404 from local
+		// ErrResultNotFound or remote 404, 429 with its Retry-After, 5xx) when
+		// it reported one, and fall back to 500 for untagged failures such as
+		// local database errors.
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrGetPattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 
@@ -1703,7 +1737,13 @@ func (h *Handler) PublishCatalogPatternHandler(
 	}
 
 	var parsedBody *models.MesheryCatalogPatternRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&parsedBody); err != nil {
+	body, status, err := readBoundedBody(rw, r, maxCatalogPatternPayloadSize)
+	if err == nil {
+		if err = json.Unmarshal(body, &parsedBody); err != nil {
+			status = http.StatusBadRequest
+		}
+	}
+	if err != nil {
 		h.log.Error(ErrRequestBody(err))
 		e := eventBuilder.WithSeverity(events.Error).
 			WithMetadata(map[string]interface{}{
@@ -1711,7 +1751,7 @@ func (h *Handler) PublishCatalogPatternHandler(
 			}).
 			WithDescription("Error parsing design payload.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(rw, ErrRequestBody(err), status)
 		return
 	}
 
@@ -1806,7 +1846,13 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 	}
 
 	var parsedBody *models.MesheryCatalogPatternRequestBody
-	if err := json.NewDecoder(r.Body).Decode(&parsedBody); err != nil {
+	body, status, err := readBoundedBody(rw, r, maxCatalogPatternPayloadSize)
+	if err == nil {
+		if err = json.Unmarshal(body, &parsedBody); err != nil {
+			status = http.StatusBadRequest
+		}
+	}
+	if err != nil {
 		h.log.Error(ErrRequestBody(err))
 		e := eventBuilder.WithSeverity(events.Error).
 			WithMetadata(map[string]interface{}{
@@ -1814,7 +1860,7 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 			}).
 			WithDescription("Error parsing design payload.").Build()
 		h.persistAndPublish(provider, token, userID, e)
-		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
+		writeMeshkitError(rw, ErrRequestBody(err), status)
 		return
 	}
 
@@ -1869,6 +1915,9 @@ func (h *Handler) UnPublishCatalogPatternHandler(
 // for multi-pattern deletion requests, preventing unbounded memory allocation and denial-of-service
 // vulnerabilities via oversized payloads.
 const maxPatternDeletePayloadSize = 4 << 20 // 4MB
+
+// maxCatalogPatternPayloadSize bounds the clone, publish and unpublish request bodies.
+const maxCatalogPatternPayloadSize = 4 << 20 // 4 MiB
 
 func (h *Handler) DeleteMultiMesheryPatternsHandler(
 	rw http.ResponseWriter,
@@ -1963,7 +2012,7 @@ func (h *Handler) DeleteMultiMesheryPatternsHandler(
 		if h != nil && h.log != nil {
 			h.log.Error(ErrDeletePattern(err))
 		}
-		writeMeshkitError(rw, ErrDeletePattern(err), http.StatusInternalServerError)
+		writeMeshkitError(rw, httputil.PreserveProviderResponseMetadata(ErrDeletePattern(err), err), providerStatusOrInternal(err))
 		return
 	}
 	rw.Header().Set("Content-Type", "application/json")
@@ -2162,7 +2211,7 @@ func (h *Handler) formatPatternOutput(rw http.ResponseWriter, content []byte, fo
 // 	chain := stages.CreateChain()
 // 	chain.
 // 		// Add(stages.Import(sip, sap)). enable this
-// 		Add(stages.Filler(false)).
+// 		Add(stages.Filler()).
 // 		Add(func(data *stages.Data, err error, next stages.ChainStageNextFunction) {
 // 			data.Lock.Lock()
 // 			newp = *data.Pattern
@@ -2296,6 +2345,9 @@ func (h *Handler) handlePatternUpdate(
 		String: sourcetype,
 		Valid:  true,
 	}
+	// Same as POST: an existing design keeps its stored design file when the
+	// request carried none.
+	mesheryPattern.PatternFileOmitted = mesheryPattern.PatternFile == ""
 	resp, err := provider.SaveMesheryPattern(token, mesheryPattern)
 	if err != nil {
 		status, errPatternSave := designSaveError(resp, err)

@@ -59,6 +59,10 @@ var createContextCmd = &cobra.Command{
 	Use:   "create context-name",
 	Short: "Create a new context (a named Meshery deployment)",
 	Long: `Add a new context to Meshery config.yaml file.
+New contexts use the default token name. If that token is not listed under
+tokens in your meshconfig, the context is still created and mesheryctl
+prints a warning. Assign an existing token with:
+mesheryctl system token set [token-name] --context [context-name]
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/context/create`,
 	Example: `
 // Create new context
@@ -118,6 +122,14 @@ mesheryctl system context create [context-name] --components [meshery-nsm] --pla
 		}
 
 		utils.Log.Infof("Added `%s` context", contextName)
+
+		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
+		if err != nil {
+			return err
+		}
+		if _, err := mctlCfg.GetTokenForContext(contextName); err != nil {
+			utils.Log.Warnf("Token %q of context %q is not listed under tokens. Assign an existing one with: mesheryctl system token set <token-name> --context %s", tempCntxt.Token, contextName, contextName)
+		}
 		return nil
 	},
 }

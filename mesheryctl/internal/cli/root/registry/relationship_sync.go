@@ -677,7 +677,7 @@ func loadExistingRelationshipsFromCSV(csvPath, modelFilter string) (*relationshi
 	}
 	defer func() { _ = f.Close() }()
 
-	reader := csv.NewReader(f)
+	reader := utils.NewCSVReader(f)
 	reader.FieldsPerRecord = -1
 	rows, err := reader.ReadAll()
 	if err != nil {

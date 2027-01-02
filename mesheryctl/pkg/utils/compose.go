@@ -170,6 +170,16 @@ func (c *ComposeClient) Stop(ctx context.Context, composefile string) error {
 		return err
 	}
 
+	// With no containers there is nothing to stop, and compose-go has a data race
+	// when Compose builds the project from an empty container list.
+	containers, err := c.service.Ps(ctx, project.Name, api.PsOptions{All: true})
+	if err != nil {
+		return err
+	}
+	if len(containers) == 0 {
+		return nil
+	}
+
 	stopOptions := api.StopOptions{}
 
 	return c.service.Stop(ctx, project.Name, stopOptions)
@@ -338,7 +348,7 @@ func (c *ComposeClient) GetPsOutput(ctx context.Context, composefile string) (st
 			"name":  "meshery",
 			"label": "com.docker.compose.project",
 		}
-		containersSummary, err := dockerClient.ContainerList(context.Background(), container.ListOptions{All: true, Filters: setContainerListOptionsFilter(listOptionFilters)})
+		containersSummary, err := dockerClient.ContainerList(ctx, container.ListOptions{All: true, Filters: setContainerListOptionsFilter(listOptionFilters)})
 		if err != nil {
 			return "", err
 		}

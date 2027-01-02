@@ -87,12 +87,17 @@ Use `writeMeshkitError(w, err, status)` in `server/handlers/utils.go`:
 ```go
 resp, err := provider.SaveEnvironment(req, &environment, "", false)
 if err != nil {
-    handlerErr := ErrSaveEnvironment(err)
+    handlerErr := httputil.PreserveProviderResponseMetadata(ErrSaveEnvironment(err), err)
     h.log.Error(handlerErr)
     writeMeshkitError(w, handlerErr, providerStatus(err))
     return
 }
 ```
+
+`ErrSaveEnvironment` builds a new error from the text of `err`, so on its own it
+drops the provider's status and `Retry-After` delay.
+`httputil.PreserveProviderResponseMetadata` copies both onto the new error. Call
+it whenever a new MeshKit error replaces one that came from the provider.
 
 For bare-string errors without a MeshKit code, use `writeJSONError(w, msg, status)`.
 Every bare-string error is a candidate for promotion to a MeshKit error -
@@ -111,14 +116,17 @@ result | Probable Cause: Result Identifier provided is not valid...`, sending
 maintainers into the wrong subsystem. Add a code for your operation; see
 [Contributing to Meshery Error Codes]({{< ref "project/contributing/contributing-error.md" >}}).
 
-**Never hardcode the HTTP status of a provider failure.** Those same handlers
-answered every failure with `http.StatusNotFound`, so a remote-provider 403
-reached the browser as a 404 - a response the UI did not recognise as a failure
-at all, which is how a rejected "Create Environment" produced a success toast.
+**Never hardcode the HTTP status of a provider failure.** Remote provider
+errors carrying response metadata preserve the upstream status through the
+server's error wrappers, so handlers can return the actual 4xx or 5xx status.
+For a tagged 429, Meshery also forwards the provider's valid `Retry-After`
+delay; when it is missing or invalid, the response uses the API's one-second
+default. Errors without provider status metadata use the handler's fallback.
 
-`models.ErrFetch` and `models.ErrPost` tag the error with the status the
-provider actually returned (`httputil.WithProviderStatus`). Handlers read it
-back with the `providerStatus` helper:
+The provider's status is carried on errors with
+`httputil.WithProviderStatus` and, for 429 responses, the retry delay with
+`httputil.WithProviderRetryAfter`. Handlers read the status with the
+`providerStatus` helper:
 
 ```go
 // server/handlers/utils.go
@@ -127,10 +135,10 @@ func providerStatus(err error) int {
 }
 ```
 
-The fallback is `502 Bad Gateway`, not `404`: when the provider produced no
-status of its own the failure is still an upstream one, and "not found" is a
-claim about the resource for which there is no evidence. Choose a different
-fallback only when the handler genuinely knows better.
+Use `providerStatusOrInternal` where the same handler can fail through either
+the remote or local provider: it preserves a tagged upstream status and uses
+`500 Internal Server Error` when there is no provider status. For
+remote-only paths, `providerStatus` uses `502 Bad Gateway` as its fallback.
 
 Do not use `http.Error` in handlers or provider code. It writes
 `Content-Type: text/plain` and strips MeshKit metadata, which crashes

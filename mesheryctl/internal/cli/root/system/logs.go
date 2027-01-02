@@ -17,6 +17,7 @@ package system
 import (
 	"bufio"
 	"context"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"math"
@@ -79,6 +80,10 @@ func printLogStream(stream io.Reader, source string) error {
 // a followed stream.
 func streamPodLogs(ctx context.Context, client kubernetes.Interface, namespace, podName string, opts *apiCorev1.PodLogOptions) (io.ReadCloser, error) {
 	return client.CoreV1().Pods(namespace).GetLogs(podName, opts).Stream(ctx)
+}
+
+func isLogStreamCancellation(ctx context.Context, err error) bool {
+	return errors.Is(err, ctx.Err()) || errors.Is(err, context.Cause(ctx))
 }
 
 func formatLogSource(podName, containerName string) string {
@@ -158,6 +163,12 @@ var logsCmd = &cobra.Command{
 Pass a component name to print only that component's logs.
 If a component name matches multiple Kubernetes pods, use the full pod name.
 
+With --follow on Kubernetes, healthy streams continue after another stream fails to open or read.
+When active streams end, the command reports all read errors with their pod/container names.
+Open errors are reported as they occur. If only opens failed, the command exits with a summary.
+Press Ctrl-C to cancel log requests while they are opening or streaming. The command exits successfully after a clean end or request cancellation if no stream failed.
+Kubernetes credential helpers run outside request cancellation. If a helper fails during an interrupt, the command reports the open error.
+
 Use --tail to limit the number of existing lines and --since to print only recent logs.
 The --tail limit applies to each container, not to the whole output.
 The --since limit works in whole seconds, so it can also print lines up to a second older.`,
@@ -232,6 +243,9 @@ mesheryctl system logs --tail 20 --follow meshery
 		}
 
 		currPlatform := currCtx.GetPlatform()
+		if err := validatePlatform(currPlatform); err != nil {
+			return err
+		}
 
 		// switch statement for multiple platform
 		switch currPlatform {
@@ -306,9 +320,19 @@ mesheryctl system logs --tail 20 --follow meshery
 			}
 
 			utils.Log.Info("Starting Meshery logging...")
-			wg := &sync.WaitGroup{}
+			streamCtx := cmd.Context()
+			if systemLogsFlags.Follow {
+				var stop context.CancelFunc
+				streamCtx, stop = interruptibleContext(streamCtx)
+				defer stop()
+			}
+			var wg sync.WaitGroup
+			var readMu sync.Mutex
+			var readErrors []error
+			var openErr error
 
 			// List all the pods similar to kubectl get pods -n MesheryNamespace
+		pods:
 			for _, pod := range podList.Items {
 
 				// Get the values from the pod status
@@ -325,19 +349,31 @@ mesheryctl system logs --tail 20 --follow meshery
 				// If a pod has multiple containers, get the logs from all the containers
 				for container := range pod.Spec.Containers {
 					containerName := pod.Spec.Containers[container].Name
+					source := formatLogSource(name, containerName)
 
 					// Get the logs from a container within the pod
 					podLogOpts := podLogOptions(containerName, systemLogsFlags)
 
-					logs, err := streamPodLogs(cmd.Context(), client.KubeClient, utils.MesheryNamespace, name, podLogOpts)
+					logs, err := streamPodLogs(streamCtx, client.KubeClient, utils.MesheryNamespace, name, podLogOpts)
 					if err != nil {
-						return err
+						if !systemLogsFlags.Follow {
+							return err
+						}
+						if isLogStreamCancellation(streamCtx, err) {
+							break pods
+						}
+						sourceErr := fmt.Errorf("%s: %w", source, err)
+						utils.Log.Error(errLogStreamOpen(sourceErr))
+						if openErr == nil {
+							openErr = sourceErr
+						}
+						continue
 					}
 					if !systemLogsFlags.Follow {
-						err := printLogStream(logs, formatLogSource(name, containerName))
+						err := printLogStream(logs, source)
 						_ = logs.Close()
 						if err != nil {
-							return utils.ErrReadResponseBody(err)
+							return errLogStreamRead(fmt.Errorf("%s: %w", source, err))
 						}
 					} else {
 						wg.Add(1)
@@ -345,14 +381,23 @@ mesheryctl system logs --tail 20 --follow meshery
 							defer wg.Done()
 							defer func() { _ = stream.Close() }()
 							// A cancelled command context ends the stream; it is not a failure.
-							if err := printLogStream(stream, source); err != nil && !errors.Is(err, context.Canceled) {
-								utils.Log.Errorf("error occurred while processing logs %v", err)
+							if err := printLogStream(stream, source); err != nil && !isLogStreamCancellation(streamCtx, err) {
+								sourceErr := fmt.Errorf("%s: %w", source, err)
+								readMu.Lock()
+								readErrors = append(readErrors, sourceErr)
+								readMu.Unlock()
 							}
-						}(logs, formatLogSource(name, containerName))
+						}(logs, source)
 					}
 				}
 			}
 			wg.Wait()
+			if readErr := stderrors.Join(readErrors...); readErr != nil {
+				return errLogStreamRead(readErr)
+			}
+			if openErr != nil {
+				return errLogStreamOpenSummary(openErr)
+			}
 		}
 		return nil
 	},

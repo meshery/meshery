@@ -61,6 +61,7 @@ import { toggleCatalogContent, updateProgress } from '@/store/slices/mesheryUi';
 import { Keys } from '@meshery/schemas/permissions';
 import DefaultError from '../general/error-404/index';
 import { CATALOG_CONTENT_PREFERENCE_KEY } from '@/utils/hooks/useSyncCatalogContentPreference';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 interface ThemeComponentProps {
   mode: 'light' | 'dark';
@@ -345,12 +346,12 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
 
   const RemoteProviderInfoTab = () => {
     const [copied, setCopied] = useState<string | null>(null);
+    const [openTooltip, setOpenTooltip] = useState<string | null>(null);
     const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const requestIdRef = useRef<number>(0);
-    const copyToClipboard = (text: string, key: string): void => {
+    const copyToClipboard = (text: string, key: string, container: HTMLElement | null): void => {
       const requestId = ++requestIdRef.current;
-      navigator.clipboard
-        .writeText(text)
+      copyTextToClipboard(text, container ?? undefined)
         .then(() => {
           if (requestId !== requestIdRef.current) {
             return;
@@ -367,6 +368,10 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
         })
         .catch((error) => {
           console.error('error copying to clipboard:', error);
+          notify({
+            message: `Failed to copy ${convertToTitleCase(key)}`,
+            event_type: EVENT_TYPES.ERROR,
+          });
         });
     };
 
@@ -456,6 +461,12 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                             <CustomTooltip
                               title={copied === providerName ? 'Copied!' : 'Copy'}
                               placement="top"
+                              // The HTTP copy fallback blurs the button, which would close the tooltip.
+                              open={copied === providerName || openTooltip === providerName}
+                              onOpen={() => setOpenTooltip(providerName)}
+                              onClose={() =>
+                                setOpenTooltip((prev) => (prev === providerName ? null : prev))
+                              }
                               describeChild
                             >
                               <IconButton
@@ -464,7 +475,13 @@ const UserPreference: React.FC<UserPreferenceProps> = (props) => {
                                     ? `Copied ${convertToTitleCase(providerName)}`
                                     : `Copy ${convertToTitleCase(providerName)}`
                                 }
-                                onClick={() => copyToClipboard(provider, providerName)}
+                                onClick={(event) =>
+                                  copyToClipboard(
+                                    provider,
+                                    providerName,
+                                    event.currentTarget.parentElement,
+                                  )
+                                }
                                 style={{ padding: '0.25rem', float: 'right' }}
                               >
                                 <CopyIcon />

@@ -22,10 +22,13 @@ import (
 	"github.com/meshery/meshery/server/machines/kubernetes"
 	"github.com/meshery/meshery/server/models"
 	"github.com/meshery/meshery/server/models/connections"
+	"github.com/meshery/meshery/server/models/httputil"
+	"github.com/meshery/meshkit/database"
 	meshkiterrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/models/events"
 	"github.com/meshery/schemas/models/core"
 	"github.com/spf13/viper"
+	"gorm.io/gorm"
 )
 
 // TestK8sEventMetadataHasError guards the decision that raises a Kubernetes
@@ -426,6 +429,172 @@ func TestKubeconfigDiscoveryPayloadStaysAnArrayUnlessAsked(t *testing.T) {
 	}
 	if len(skipped) != 1 || skipped[0]["name"] != "eks" {
 		t.Fatalf("skipped = %#v, want eks", skipped)
+	}
+}
+
+type pingFailingK8sContextProvider struct {
+	*models.DefaultLocalProvider
+	err error
+}
+
+func (p *pingFailingK8sContextProvider) GetK8sContext(_, _ string) (models.K8sContext, error) {
+	return models.K8sContext{}, p.err
+}
+
+func TestKubernetesPingHandler_PreservesContextLookupStatus(t *testing.T) {
+	h := newTestHandler(t, map[string]models.Provider{}, "")
+	base := &models.DefaultLocalProvider{}
+
+	for _, tc := range []struct {
+		name           string
+		err            error
+		wantStatus     int
+		wantRetryAfter string
+	}{
+		{"unauthorized", httputil.WithProviderStatus(fmt.Errorf("unauthorized"), http.StatusUnauthorized), http.StatusUnauthorized, ""},
+		{"forbidden", httputil.WithProviderStatus(fmt.Errorf("forbidden"), http.StatusForbidden), http.StatusForbidden, ""},
+		{"remote not found", httputil.WithProviderStatus(fmt.Errorf("not found"), http.StatusNotFound), http.StatusNotFound, ""},
+		{"rate limited", httputil.WithProviderRetryAfter(httputil.WithProviderStatus(fmt.Errorf("rate limited"), http.StatusTooManyRequests), "7"), http.StatusTooManyRequests, "7"},
+		{"rate limited without delay", httputil.WithProviderStatus(fmt.Errorf("rate limited"), http.StatusTooManyRequests), http.StatusTooManyRequests, "1"},
+		{"bad gateway", httputil.WithProviderStatus(fmt.Errorf("bad gateway"), http.StatusBadGateway), http.StatusBadGateway, ""},
+		{"gorm record not found", gorm.ErrRecordNotFound, http.StatusNotFound, ""},
+		{"models ErrResultNotFound", models.ErrResultNotFound(fmt.Errorf("context not found")), http.StatusNotFound, ""},
+		{"untagged error", fmt.Errorf("unexpected context error"), http.StatusInternalServerError, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &pingFailingK8sContextProvider{DefaultLocalProvider: base, err: tc.err}
+			connID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodGet, "/api/system/kubernetes/ping?connectionId="+connID, nil)
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rec := httptest.NewRecorder()
+
+			h.KubernetesPingHandler(rec, req, nil, nil, provider)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if got := rec.Header().Get("Retry-After"); got != tc.wantRetryAfter {
+				t.Errorf("Retry-After = %q, want %q", got, tc.wantRetryAfter)
+			}
+			decoded := decodeErrorBody(t, rec.Body.Bytes())
+			if decoded.Code != ErrInvalidKubeContextCode {
+				t.Errorf("error code = %q, want %q (body: %s)", decoded.Code, ErrInvalidKubeContextCode, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestKubernetesPingHandler_LocalProviderContextErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		nilPersist bool
+		closeDB    bool
+		wantStatus int
+	}{
+		{"missing context returns 404", false, false, http.StatusNotFound},
+		{"closed database returns 500", false, true, http.StatusInternalServerError},
+		{"nil persister returns 500", true, false, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			var provider *models.DefaultLocalProvider
+			if tc.nilPersist {
+				provider = &models.DefaultLocalProvider{}
+			} else {
+				db, err := database.New(database.Options{Engine: database.SQLITE, Filename: filepath.Join(t.TempDir(), "k8s-ping.db")})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = db.DBClose() })
+				if err := db.AutoMigrate(models.K8sContext{}); err != nil {
+					t.Fatal(err)
+				}
+				if tc.closeDB {
+					if err := db.DBClose(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				provider = &models.DefaultLocalProvider{
+					MesheryK8sContextPersister: &models.MesheryK8sContextPersister{DB: &db},
+					GenericPersister:           &db,
+				}
+			}
+
+			connID := uuid.Must(uuid.NewV4()).String()
+			req := httptest.NewRequest(http.MethodGet, "/api/system/kubernetes/ping?connectionId="+connID, nil)
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rec := httptest.NewRecorder()
+
+			h.KubernetesPingHandler(rec, req, nil, nil, provider)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			decoded := decodeErrorBody(t, rec.Body.Bytes())
+			if decoded.Code != ErrInvalidKubeContextCode {
+				t.Errorf("error code = %q, want %q (body: %s)", decoded.Code, ErrInvalidKubeContextCode, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestKubernetesPingHandler_RemoteProviderPreservesStatusAndRetryAfter(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		connID         string
+		remoteStatus   int
+		retryAfter     string
+		wantStatus     int
+		wantRetryAfter string
+	}{
+		{"malformed connectionId returns 400", "not-a-uuid", http.StatusOK, "", http.StatusBadRequest, ""},
+		{"rate limited forwards delay", "", http.StatusTooManyRequests, "9", http.StatusTooManyRequests, "9"},
+		{"service unavailable forwards status", "", http.StatusServiceUnavailable, "", http.StatusServiceUnavailable, ""},
+		{"not found stays 404", "", http.StatusNotFound, "", http.StatusNotFound, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+				w.WriteHeader(tc.remoteStatus)
+			}))
+			defer srv.Close()
+
+			h := newTestHandler(t, map[string]models.Provider{}, "")
+			remote := &models.RemoteProvider{
+				RemoteProviderURL: srv.URL,
+				TokenStore:        make(map[string]string),
+				Log:               newTestLogger(t),
+				ProviderProperties: models.ProviderProperties{
+					ProviderName: "test-remote",
+					Capabilities: models.Capabilities{
+						{Feature: models.PersistConnection, Endpoint: "/api/integrations/connections"},
+					},
+				},
+			}
+
+			connID := tc.connID
+			if connID == "" {
+				connID = uuid.Must(uuid.NewV4()).String()
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/system/kubernetes/ping?connectionId="+connID, nil)
+			req = req.WithContext(context.WithValue(req.Context(), models.TokenCtxKey, "test-token"))
+			rec := httptest.NewRecorder()
+
+			h.KubernetesPingHandler(rec, req, nil, nil, remote)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if got := rec.Header().Get("Retry-After"); got != tc.wantRetryAfter {
+				t.Errorf("Retry-After = %q, want %q", got, tc.wantRetryAfter)
+			}
+			decoded := decodeErrorBody(t, rec.Body.Bytes())
+			if decoded.Code != ErrInvalidKubeContextCode {
+				t.Errorf("error code = %q, want %q (body: %s)", decoded.Code, ErrInvalidKubeContextCode, rec.Body.String())
+			}
+		})
 	}
 }
 

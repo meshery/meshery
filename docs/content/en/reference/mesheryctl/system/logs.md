@@ -19,6 +19,12 @@ Print existing Meshery logs. Use --follow to continue streaming new log entries.
 Pass a component name to print only that component's logs.
 If a component name matches multiple Kubernetes pods, use the full pod name.
 
+With --follow on Kubernetes, healthy streams continue after another stream fails to open or read.
+When active streams end, the command reports all read errors with their pod/container names.
+Open errors are reported as they occur. If only opens failed, the command exits with a summary.
+Press Ctrl-C to cancel log requests while they are opening or streaming. The command exits successfully after a clean end or request cancellation if no stream failed.
+Kubernetes credential helpers run outside request cancellation. If a helper fails during an interrupt, the command reports the open error.
+
 Use --tail to limit the number of existing lines and --since to print only recent logs.
 The --tail limit applies to each container, not to the whole output.
 The --since limit works in whole seconds, so it can also print lines up to a second older.

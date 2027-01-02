@@ -6,9 +6,9 @@ import { FILE_OPS } from '../../../utils/Enum';
 import { EVENT_TYPES } from '../../../lib/event-types';
 import downloadContent from '../../../utils/fileDownloader';
 import { updateProgress } from '@/store/slices/mesheryUi';
-import { formatApiError } from '../../../utils/helpers/meshkitError';
 import { buildImportDesignRequestBody } from '../import-design-request';
 import { ACTION_TYPES } from './MesheryPatterns.constants';
+import { formatApiError } from '@/utils/helpers/meshkitError';
 
 /**
  * Factory that returns the full set of CRUD / publish / clone / download
@@ -250,7 +250,15 @@ export function createPatternsActions(deps) {
     return response;
   }
 
-  async function handleSubmit({ data, id, name, type, metadata, catalogData }) {
+  async function handleSubmit({
+    data,
+    id,
+    name,
+    type,
+    metadata,
+    catalogData,
+    expectedUpdatedAt = undefined,
+  }) {
     if (type === FILE_OPS.DELETE) {
       const response = await showModal(1, name);
       if (!response || response === 'CANCEL') {
@@ -288,24 +296,25 @@ export function createPatternsActions(deps) {
       }
       updateProgress({ showProgress: true });
 
-      // Resolves to the file the server stored, or undefined when the save failed.
+      // Resolves to the design the server stored, or undefined when the save failed.
       return updatePattern({
         updateBody: JSON.stringify({
           id,
           name,
           designFile: design,
           catalogData,
+          expectedUpdatedAt,
         }),
       })
         .unwrap()
         .then((savedDesigns) => {
           updateProgress({ showProgress: false });
           notify({ message: `"${name}" Design updated`, event_type: EVENT_TYPES.SUCCESS });
-          return savedDesigns?.[0]?.patternFile;
+          return savedDesigns?.[0];
         })
         .catch((error) => {
           updateProgress({ showProgress: false });
-          handleError(ACTION_TYPES.UPDATE_PATTERN)(error);
+          handleError(ACTION_TYPES.UPDATE_PATTERN)(formatApiError(error).message);
         });
     }
 

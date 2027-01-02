@@ -19,6 +19,7 @@ func TestErrHealthCheckFailedSeparatesCause(t *testing.T) {
 func TestErrorSentencesAreNotSplit(t *testing.T) {
 	platformErr := ErrUnsupportedPlatform("foo", "/tmp/config.yaml")
 	assert.Equal(t, "The platform is not supported for the deployment of Meshery. Platform: foo", errors.GetCause(platformErr))
+	assert.Contains(t, errors.GetRemedy(platformErr), "Use `docker` or `kubernetes` as the platform. If you passed `--platform`, correct its value. Otherwise, set `platform` in your meshconfig")
 	assert.Contains(t, errors.GetRemedy(platformErr), "`mesheryctl system context view`. Meshconfig: /tmp/config.yaml")
 
 	manifestErr := ErrApplyManifest(fmt.Errorf("boom"), false, true)
@@ -37,6 +38,13 @@ func TestErrorSentencesAreNotSplit(t *testing.T) {
 	assert.Equal(t, "Error occurred while creating Docker client from config file. Cause: boom", errors.GetLDescription(clientErr))
 }
 
+func TestErrMesheryContainerStoppedNamesTheExitCode(t *testing.T) {
+	err := ErrMesheryContainerStopped(137)
+
+	assert.Equal(t, ErrMesheryContainerStoppedCode, errors.GetCode(err))
+	assert.Equal(t, "The Meshery container stopped while starting. Exit code: 137", errors.GetLDescription(err))
+}
+
 // The port-forward errors put the cause after their description, and their
 // causes and remediations do not run together.
 func TestPortForwardErrorsKeepPartsApart(t *testing.T) {
@@ -53,4 +61,11 @@ func TestPortForwardErrorsKeepPartsApart(t *testing.T) {
 	portErr := ErrFailedGetEphemeralPort(cause)
 	assert.Equal(t, `Failed to start port-forwarding: pods "meshery" not found`, errors.GetLDescription(portErr))
 	assert.Equal(t, "Ensure your Meshery Server is running. Ensure mesheryctl is connected to kubernetes cluster with `mesheryctl system check`", errors.GetRemedy(portErr))
+}
+
+func TestErrCreateDirHasCauseAndRemedy(t *testing.T) {
+	err := ErrCreateDir(fmt.Errorf("boom"), "/tmp/meshery")
+
+	assert.NotEmpty(t, errors.GetCause(err))
+	assert.NotEmpty(t, errors.GetRemedy(err))
 }

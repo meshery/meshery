@@ -23,6 +23,7 @@ jobs:
       group: mesheryctl-docs-update-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       # Pull before deleting/regenerating docs so a concurrent master push does not fail on a dirty working tree.

@@ -9,8 +9,9 @@
 //     which release-drafter writes for bot contributors. The link text may hold
 //     one level of nested brackets.
 //   - code spans, where Markdown shows a backslash instead of dropping it.
+//   - existing bracket escapes and backslash pairs (preserve escape parity).
 const KEEP_OR_BRACKET =
-  /(`[^`\n]+`|\[(?:[^[\]\n]|\[[^[\]\n]*\])*\]\(https?:\/\/[^\s()]+\))|[[\]]/g;
+  /(`[^`\n]+`|\[(?:[^[\]\n]|\[[^[\]\n]*\])*\]\(https?:\/\/[^\s()]+\)|\\[\\[\]])|[[\]]/g;
 
 function escapeBrackets(body) {
   return body.replace(KEEP_OR_BRACKET, (match, keep) => keep ?? `\\${match}`);

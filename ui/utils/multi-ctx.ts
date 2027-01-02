@@ -55,12 +55,20 @@ export function ctxUrl(url, ctx) {
   if (Array.isArray(ctx) && ctx.length) {
     const contextQuery = ctx
       .filter((context) => typeof context === 'string' && context !== '')
-      .map((context) => `contexts=${context}`)
+      .map((context) => `contexts=${encodeURIComponent(context)}`)
       .join('&');
     if (!contextQuery) {
       return url;
     }
-    return `${url}?${contextQuery}`;
+    const hashIndex = url.indexOf('#');
+    const base = hashIndex === -1 ? url : url.slice(0, hashIndex);
+    const hash = hashIndex === -1 ? '' : url.slice(hashIndex);
+    const separator = !base.includes('?')
+      ? '?'
+      : base.endsWith('?') || base.endsWith('&')
+        ? ''
+        : '&';
+    return `${base}${separator}${contextQuery}${hash}`;
   }
   return url;
 }

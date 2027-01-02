@@ -32,7 +32,7 @@ Also see: [Install Meshery on Kubernetes]({{< ref "installation/kubernetes/_inde
     - [Installation: Using Helm](#installation-using-helm)
   - [Post-Installation Steps](#post-installation-steps)
 
-# In-cluster Installation
+## In-cluster Installation
 
 Follow the steps below to install Meshery in your AKS cluster.
 

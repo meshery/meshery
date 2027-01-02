@@ -13,6 +13,7 @@ import {
 import { Close as CloseIcon, Delete as DeleteIcon, Save as SaveIcon } from '@/assets/icons';
 import { UnControlled as CodeMirror } from '../../general/CodeMirror';
 import { FILE_OPS } from '../../../utils/Enum';
+import { useGuardedDesignSave } from '@/utils/hooks/useGuardedDesignSave';
 
 import { Keys } from '@meshery/schemas/permissions';
 import { YamlDialogTitle, YamlDialogTitleText } from './MesheryPatterns.styled';
@@ -30,6 +31,7 @@ const FullScreenCodeMirrorWrapper = styled('div', {
 function YAMLEditor({ pattern, onClose, onSubmit, isReadOnly = false }) {
   const [yaml, setYaml] = useState(pattern.patternFile);
   const [fullScreen, setFullScreen] = useState(false);
+  const { guardedSave } = useGuardedDesignSave(pattern);
 
   useEffect(() => {
     setYaml(pattern.patternFile);
@@ -107,13 +109,16 @@ function YAMLEditor({ pattern, onClose, onSubmit, isReadOnly = false }) {
                 aria-label="Update"
                 permissionKey={Keys.CatalogManagementEditDesign}
                 onClick={() =>
-                  onSubmit({
-                    data: yaml,
-                    id: pattern.id,
-                    name: pattern.name,
-                    type: FILE_OPS.UPDATE,
-                    catalogData: pattern.catalogData,
-                  })
+                  guardedSave((expectedUpdatedAt) =>
+                    onSubmit({
+                      data: yaml,
+                      id: pattern.id,
+                      name: pattern.name,
+                      type: FILE_OPS.UPDATE,
+                      catalogData: pattern.catalogData,
+                      expectedUpdatedAt,
+                    }),
+                  )
                 }
               >
                 <SaveIcon />

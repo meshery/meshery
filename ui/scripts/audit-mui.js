@@ -202,11 +202,11 @@ function findMuiImports(file, src) {
       matches.push(node.moduleReference.expression.text);
     }
 
-    // Detect CommonJS require() calls.
+    // Detect dynamic import() and CommonJS require() calls.
     if (
       ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === 'require' &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === 'require')) &&
       node.arguments.length > 0 &&
       ts.isStringLiteralLike(node.arguments[0]) &&
       isMuiModuleSpecifier(node.arguments[0].text)

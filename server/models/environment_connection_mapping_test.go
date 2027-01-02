@@ -51,6 +51,10 @@ func TestEnvironmentRemoveDeletesStoredDuplicates(t *testing.T) {
 	ep := &EnvironmentPersister{DB: db}
 	envID, connID := mustUUID(t), mustUUID(t)
 
+	// Drop the partial unique index to simulate duplicate rows stored before migration.
+	if err := db.Exec("DROP INDEX IF EXISTS idx_env_conn_mappings_active_unique").Error; err != nil {
+		t.Fatalf("drop active unique index: %v", err)
+	}
 	insert := "INSERT INTO environment_connection_mappings (id, environment_id, connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
 	for i := 1; i <= 2; i++ {
 		if err := db.Exec(insert, mustUUID(t), envID, connID, time.Now(), time.Now()).Error; err != nil {

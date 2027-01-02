@@ -128,12 +128,11 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 			}
 			version := "unknown"
 			if len(objspec.Containers) > 0 {
-				if imgParts := strings.Split(objspec.Containers[0].Image, ":"); len(imgParts) > 1 {
-					version = imgParts[1]
+				if v := extractImageVersion(objspec.Containers[0].Image); v != "" {
+					version = v
 				}
 			}
 			component := strings.Split(obj.KubernetesResourceMeta.GenerateName, "-")[0]
-			trimmedVersion := strings.Split(version, "@")[0]
 			for _, meshType := range nsToMeshTypes[obj.KubernetesResourceMeta.Namespace] {
 				if len(controlPlaneImageOrgs[meshType]) != 0 && !haveCommonElements(controlPlaneImageOrgs[meshType], imageOrgs) {
 					continue
@@ -141,7 +140,7 @@ func BatchGetControlPlaneStateDetailed(ctx context.Context, selectors []MeshType
 				clusterBuckets[meshType] = append(clusterBuckets[meshType], &ControlPlaneMember{
 					Name:      obj.KubernetesResourceMeta.Name,
 					Component: component,
-					Version:   trimmedVersion,
+					Version:   version,
 					Namespace: obj.KubernetesResourceMeta.Namespace,
 				})
 			}

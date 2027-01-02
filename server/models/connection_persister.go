@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/meshery/schemas/models/core"
+	"github.com/meshery/schemas/models/v1beta3"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/helpers/utils"
@@ -20,6 +21,10 @@ import (
 	"gorm.io/gorm"
 )
 
+// ConnectionSortColumns are the connections columns a caller may sort on: one
+// for each sortable column of the Connections table.
+var ConnectionSortColumns = []string{"created_at", "updated_at", "name", "kind", "type", "sub_type", "status", "id"}
+
 // ConnectionPersister is the persister for persisting
 // connections on the database
 type ConnectionPersister struct {
@@ -28,7 +33,7 @@ type ConnectionPersister struct {
 
 // GetConnections returns all of the connections
 func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSize int, filter string, status []string, kind []string, connType []string, name string) (*connections.ConnectionPage, error) {
-	order = SanitizeOrderInput(order, []string{"created_at", "updated_at", "name"})
+	order = SanitizeOrderInput(order, ConnectionSortColumns)
 
 	if order == "" {
 		order = defaultOrderUpdatedAtDesc
@@ -113,17 +118,21 @@ func (cp *ConnectionPersister) GetConnections(search, order string, page, pageSi
 			Joins("LEFT JOIN environments ON environments.id = environment_connection_mappings.environment_id").
 			Select("environments.*, environment_connection_mappings.connection_id").
 			Where("environment_connection_mappings.connection_id IN ?", connectionIDs).
+			Where("environment_connection_mappings.deleted_at IS NULL").
 			Find(&envMappings).Error; err != nil {
 			return nil, fmt.Errorf("error fetching environments for connections: %v", err)
 		}
 
 		envsByConnID := make(map[core.Uuid][]*environments.EnvironmentData)
 		for i := range envMappings {
+			envMappings[i].SchemaVersion = environmentSchemaVersion
 			connID := envMappings[i].ConnectionID
 			envsByConnID[connID] = append(envsByConnID[connID], &envMappings[i].EnvironmentData)
 		}
 
 		for _, conn := range connectionsFetched {
+			// Required by the API contract, but not stored.
+			conn.SchemaVersion = v1beta3.ConnectionSchemaVersion
 			conn.Environments = envsByConnID[conn.ID]
 			if conn.Environments == nil {
 				conn.Environments = []*environments.EnvironmentData{}
@@ -743,6 +752,7 @@ func (cp *ConnectionPersister) UpdateConnectionByID(connection *connections.Conn
 	}
 
 	*connection = updatedConnection
+	connection.SchemaVersion = v1beta3.ConnectionSchemaVersion
 	return connection, nil
 }
 
@@ -773,5 +783,6 @@ func (cp *ConnectionPersister) getConnection(id core.Uuid, kind string, includeD
 		query = query.Where("kind = ?", kind)
 	}
 	err := query.First(&connection).Error
+	connection.SchemaVersion = v1beta3.ConnectionSchemaVersion
 	return &connection, err
 }

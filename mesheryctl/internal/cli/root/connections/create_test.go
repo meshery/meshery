@@ -2,8 +2,12 @@ package connections
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 )
 
 // TestConnectionIDForContext exercises the connection-id resolution that backs
@@ -183,6 +187,32 @@ func TestCreateConnectionArgs(t *testing.T) {
 				t.Fatalf("Args() error = %v, wantErr = %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestRegisterEKSContextNativeSkipsUpload(t *testing.T) {
+	// Simulate legacy provisioning replacing the same context after native setup.
+	provisioned := utils.EKSProvisionResult{ContextName: "team"}
+	t.Setenv("MESHERYCTL_EKS_AUTH_MODE", "aws")
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	const data = `apiVersion: v1
+kind: Config
+contexts:
+- name: team
+  context: {cluster: team, user: team}
+users:
+- name: team
+  user:
+    exec:
+      command: aws
+      args: [eks, get-token]
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := RegisterEKSContext(path, provisioned)
+	if id != "" || err == nil || !strings.Contains(err.Error(), "kubeconfig was not uploaded") {
+		t.Fatalf("unexpected result: id=%q err=%v", id, err)
 	}
 }
 

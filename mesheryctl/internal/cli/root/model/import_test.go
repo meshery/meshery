@@ -2,6 +2,7 @@ package model
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	// this import will be kept during the /api/meshmodels deprecation window
 	// https://github.com/meshery/schemas/blob/1ff443e239d14d2a4415e4dca2bdfa4e306b52e2/build/lib/config.js#L116
 	"github.com/meshery/meshery/server/models"
+	schemav1beta1 "github.com/meshery/schemas/models/v1beta1"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -218,6 +220,94 @@ func TestImportModelTrimsWhitespaceInputs(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Equal(t, "urlImport", capturedUploadType)
 			assert.Equal(t, tc.expectedURL, capturedURL)
+		})
+	}
+}
+
+// The relationships CSV is optional, so both commands have to send a directory
+// that holds only the models and components CSVs.
+func TestModelFromCSVDirectory(t *testing.T) {
+	tests := []struct {
+		name    string
+		command string
+		files   []string
+	}{
+		{
+			name:    "import with a relationships CSV",
+			command: "import",
+			files:   []string{"Models.csv", "Components.csv", "Relationships.csv"},
+		},
+		{
+			name:    "import without a relationships CSV",
+			command: "import",
+			files:   []string{"Models.csv", "Components.csv"},
+		},
+		{
+			name:    "generate with a relationships CSV",
+			command: "generate",
+			files:   []string{"Models.csv", "Components.csv", "Relationships.csv"},
+		},
+		{
+			name:    "generate without a relationships CSV",
+			command: "generate",
+			files:   []string{"Models.csv", "Components.csv"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			testContext, _ := setupModelImportTest(t)
+
+			dir := t.TempDir()
+			sent := map[string]string{}
+			for _, file := range tc.files {
+				data, err := os.ReadFile(filepath.Join("fixtures", "templates", "template-csvs", file))
+				assert.NoError(t, err)
+				assert.NoError(t, os.WriteFile(filepath.Join(dir, file), data, 0o600))
+				sent[file] = base64.StdEncoding.EncodeToString(data)
+			}
+
+			var request schemav1beta1.ImportRequest
+			httpmock.RegisterResponder("POST", testContext.BaseURL+"/api/registry/register",
+				func(req *http.Request) (*http.Response, error) {
+					if err := json.NewDecoder(req.Body).Decode(&request); err != nil {
+						return nil, err
+					}
+					return httpmock.NewStringResponse(200, `{"entityCount":{"modelCount":1},"entityTypeSummary":{"successfulModels":[{"DisplayName":"Test","Model":"test","Version":"v1.0.0"}]},"modelName":["test"]}`), nil
+				})
+
+			ModelCmd.SetArgs([]string{tc.command, "--file", dir})
+
+			assert.NoError(t, ModelCmd.Execute())
+			assert.Equal(t, "csv", request.UploadType)
+			assert.Equal(t, "data:text/csv;base64,"+sent["Models.csv"], request.ImportBody.ModelCsv)
+			assert.Equal(t, "data:text/csv;base64,"+sent["Components.csv"], request.ImportBody.ComponentCsv)
+			assert.Equal(t, "data:text/csv;base64,"+sent["Relationships.csv"], request.ImportBody.RelationshipCSV)
+		})
+	}
+}
+
+// Only a missing relationships CSV is fine. One that is there but cannot be
+// read has to stop both commands before anything is sent.
+func TestModelFromCSVDirectoryWithUnreadableRelationships(t *testing.T) {
+	for _, command := range []string{"import", "generate"} {
+		t.Run(command, func(t *testing.T) {
+			setupModelImportTest(t)
+
+			dir := t.TempDir()
+			for _, file := range []string{"Models.csv", "Components.csv"} {
+				data, err := os.ReadFile(filepath.Join("fixtures", "templates", "template-csvs", file))
+				assert.NoError(t, err)
+				assert.NoError(t, os.WriteFile(filepath.Join(dir, file), data, 0o600))
+			}
+			// An empty file has no header to read. GetCsv skips directories, so
+			// a directory with this name would count as no relationships CSV.
+			assert.NoError(t, os.WriteFile(filepath.Join(dir, "Relationships.csv"), nil, 0o600))
+
+			ModelCmd.SetArgs([]string{command, "--file", dir})
+
+			assert.Error(t, ModelCmd.Execute())
+			assert.Equal(t, 0, httpmock.GetTotalCallCount())
 		})
 	}
 }
@@ -491,6 +581,90 @@ func TestDisplaySuccessfulRelationships_PanicGuards(t *testing.T) {
 			for _, unexpected := range tt.unexpectedStrings {
 				assert.NotContains(t, output, unexpected)
 			}
+		})
+	}
+}
+
+func TestBuildDescription(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	tests := []struct {
+		name  string
+		input interface{}
+		want  string
+	}{
+		{
+			name:  "normal text",
+			input: []interface{}{"first", "second"},
+			want:  "first second",
+		},
+		{
+			name:  "empty list",
+			input: []interface{}{},
+			want:  "",
+		},
+		{
+			name:  "missing description",
+			input: nil,
+			want:  "",
+		},
+		{
+			name:  "item that is not a string",
+			input: []interface{}{"first", 42, nil, "second"},
+			want:  "first second",
+		},
+		{
+			name:  "value that is not a list",
+			input: "plain text",
+			want:  "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, buildDescription(tt.input, "description"))
+		})
+	}
+}
+
+func TestBuildDescriptionList(t *testing.T) {
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	tests := []struct {
+		name  string
+		input interface{}
+		want  string
+	}{
+		{
+			name:  "normal text",
+			input: []interface{}{"first", "second"},
+			want:  "- first\n  - second",
+		},
+		{
+			name:  "empty list",
+			input: []interface{}{},
+			want:  "",
+		},
+		{
+			name:  "missing description",
+			input: nil,
+			want:  "",
+		},
+		{
+			name:  "item that is not a string",
+			input: []interface{}{"first", 42, nil, "second"},
+			want:  "- first\n  - second",
+		},
+		{
+			name:  "value that is not a list",
+			input: map[string]interface{}{"first": "second"},
+			want:  "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, buildDescriptionList(tt.input, "description"))
 		})
 	}
 }

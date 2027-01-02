@@ -240,7 +240,7 @@ func (arh *AutoRegistrationHelper) handleRegistrationSafely(sysID *core.Uuid, da
 func (arh *AutoRegistrationHelper) handleRegistration(sysID *core.Uuid, data models.MeshSyncRegistrationData) {
 	userID := data.MeshsyncDataHandler.UserID
 	compMetadata := data.Obj.ComponentMetadata
-	compCapabilites, ok := compMetadata["capabilities"].(map[string]interface{})
+	compCapabilites, ok := compMetadata[models.ConnectionCapabilitiesKey].(map[string]interface{})
 	if !ok {
 		return
 	}

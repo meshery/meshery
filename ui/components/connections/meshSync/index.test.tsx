@@ -514,7 +514,11 @@ describe('MeshSyncTable', () => {
       if (col.name === 'id') return 'resource-uuid-123';
       if (col.name === 'metadata') return { name: 'pod-a', uid: 'k8s-uid' };
       if (col.name === 'component_metadata') {
-        return { capabilities: { connection: true }, metadata: '{"host":"10.0.0.1"}' };
+        return {
+          capabilities: [{ kind: 'action' }],
+          connectionCapabilities: { connection: true, urls: ['http://10.0.0.1:9090'] },
+          metadata: '{"host":"10.0.0.1"}',
+        };
       }
       return null;
     });
@@ -526,10 +530,27 @@ describe('MeshSyncTable', () => {
     });
 
     expect(registerConnectionModalProps.connectionData).toEqual({
-      capabilities: { connection: true },
+      capabilities: { connection: true, urls: ['http://10.0.0.1:9090'] },
       metadata: { host: '10.0.0.1' },
       resourceID: 'resource-uuid-123',
     });
+  });
+
+  it('enables the status dropdown only for resources MeshSync marked as connectable', () => {
+    const registryCapabilities = [{ kind: 'action' }];
+    render(<MeshSyncTable />);
+    const statusCol = dataTableProps.columns.find((col) => col.name === 'status');
+
+    getColumnValue.mockReturnValue({
+      capabilities: registryCapabilities,
+      connectionCapabilities: { connection: true, urls: [] },
+    });
+    render(statusCol.options.customBodyRender('discovered', { rowData: [], rowIndex: 0 }));
+    expect(statusSelectProps.disabled).toBe(false);
+
+    getColumnValue.mockReturnValue({ capabilities: registryCapabilities });
+    render(statusCol.options.customBodyRender('discovered', { rowData: [], rowIndex: 0 }));
+    expect(statusSelectProps.disabled).toBe(true);
   });
 
   it('does not throw when componentMetadata is undefined during status onChange', () => {

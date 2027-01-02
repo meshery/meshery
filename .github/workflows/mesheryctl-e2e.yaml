@@ -240,9 +240,14 @@ jobs:
         run: |
           make mesheryctl-bats-results-sync MESHERYCTL_BATS_RESULTS_PATH=../mesheryctl/allure-results
 
+      - name: Pull latest qa changes
+        if: ${{ !cancelled() && github.event_name == 'push' && matrix.publish_to_qa == true }}
+        working-directory: qa
+        run: git pull --rebase --autostash origin master
+
       - name: Commit & push to qa
         if: ${{ !cancelled() && github.event_name == 'push' && matrix.publish_to_qa == true }}
-        uses: stefanzweifel/git-auto-commit-action@v5
+        uses: stefanzweifel/git-auto-commit-action@v7
         with:
           commit_message: "[mesheryctl] Sync mesheryctl E2E Test Results - ${{ github.sha }}"
           commit_options: "--signoff"
@@ -419,4 +424,4 @@ jobs:
         run: |
           echo | mesheryctl adapter deploy meshery-istio --namespace istio-system -t "$RUNNER_TEMP/auth.json" ISTIO
           sleep 50
-        shell: '/bin/bash {0}'
+        shell: bash

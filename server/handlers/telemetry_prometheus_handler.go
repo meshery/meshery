@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gofrs/uuid"
 	"github.com/gorilla/mux"
@@ -207,6 +208,13 @@ func (h *Handler) PrometheusTelemetryLabelsHandler(w http.ResponseWriter, req *h
 //
 // GET /api/telemetry/prometheus/{connectionID}/label_values?label=&match=
 func (h *Handler) PrometheusTelemetryLabelValuesHandler(w http.ResponseWriter, req *http.Request, _ *models.Preference, _ *models.User, p models.Provider) {
+	q := req.URL.Query()
+	label := strings.TrimSpace(q.Get("label"))
+	if label == "" {
+		writeMeshkitError(w, ErrQueryGet("label"), http.StatusBadRequest)
+		return
+	}
+
 	token, _ := req.Context().Value(models.TokenCtxKey).(string)
 	connectionID := uuid.FromStringOrNil(mux.Vars(req)["connectionID"])
 
@@ -215,8 +223,7 @@ func (h *Handler) PrometheusTelemetryLabelValuesHandler(w http.ResponseWriter, r
 		writeMeshkitError(w, err, statusCode)
 		return
 	}
-	q := req.URL.Query()
-	values, err := client.LabelValues(req.Context(), q.Get("label"), q.Get("match"))
+	values, err := client.LabelValues(req.Context(), label, q.Get("match"))
 	if err != nil {
 		writeMeshkitError(w, ErrTelemetryPrometheus(err, "label value discovery"), http.StatusBadGateway)
 		return

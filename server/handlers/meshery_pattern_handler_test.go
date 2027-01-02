@@ -899,7 +899,7 @@ func TestHandleProviderPatternSaveError_InvalidVersionReturnsBadRequest(t *testi
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	assert.Equal(t, "Invalid design version", payload["error"])
 	assert.Equal(t, models.ErrInvalidDesignVersionCode, payload["code"])
-	assert.Equal(t, []any{"Set the design file's version to a semver string such as 0.0.1 and save again"}, payload["suggestedRemediation"])
+	assert.Equal(t, []any{"Set the design file's version to a semver string such as 0.0.1 and save again", "If the patch number is the highest possible, set a higher minor or major version"}, payload["suggestedRemediation"])
 }
 
 func TestHandleProviderPatternSaveError_SanitizesBodyWithoutShortDescription(t *testing.T) {

@@ -4,6 +4,7 @@ import { COMPONENTS } from '../../constants/navigator';
 import StyledTreeItem from './StyledTreeItem';
 import { useGetComponentsFromModalQuery } from '@/rtk-query/meshModel';
 import { useNotification } from '@/utils/hooks/useNotification';
+import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 import { EVENT_TYPES } from 'lib/event-types';
 import { useRegistryRouter } from './hooks';
 
@@ -66,7 +67,7 @@ const VersionedModelComponentTree = ({
   useEffect(() => {
     if (isError) {
       notify({
-        message: `There was an error fetching components data: ${error?.data}`,
+        message: formatApiErrorWithContext(error, 'There was an error fetching components data'),
         event_type: EVENT_TYPES.ERROR,
       });
     }

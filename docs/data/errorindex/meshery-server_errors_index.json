@@ -8534,6 +8534,23 @@
       "suggestedRemediation": [
         "Ensure a valid provider is attached to the context before running the state machine action."
       ]
+    },
+    {
+      "code": "meshery-server-1553",
+      "moniker": "ErrResultsDateBoundCode",
+      "component": {
+        "name": "meshery-server",
+        "type": "component"
+      },
+      "numericCode": "1553",
+      "severity": "alert",
+      "shortDescription": "Ignoring an invalid performance results date",
+      "probableCause": [
+        "The caller sent a date in another format, such as a full timestamp or a locale date"
+      ],
+      "suggestedRemediation": [
+        "Send from and to as dates in YYYY-MM-DD form, for example 2027-01-31"
+      ]
     }
   ],
   "schemaVersion": 2

@@ -77,3 +77,22 @@ test('only treats a missing branch or file as a first run', async () => {
   assert.equal(await read(404), '');
   await assert.rejects(read(403), { status: 403 });
 });
+
+test('preserves already escaped brackets in release bodies', () => {
+  const body = String.raw`- \[Docs\] Fix a caption, then [CI] repair the workflow`;
+  assert.equal(escapeBrackets(body), String.raw`- \[Docs\] Fix a caption, then \[CI\] repair the workflow`);
+});
+
+test('does not escape release notes a second time', () => {
+  const body = '[UI] See [the guide](https://docs.meshery.io/guides) and `items[0]`';
+  assert.equal(escapeBrackets(escapeBrackets(body)), escapeBrackets(body));
+});
+
+test('preserves backslash parity when escaping brackets', () => {
+  assert.equal(escapeBrackets(String.raw`\\[tag\\]`), String.raw`\\\[tag\\\]`);
+  assert.equal(escapeBrackets(String.raw`\\\[tag\\\]`), String.raw`\\\[tag\\\]`);
+  assert.equal(
+    escapeBrackets(String.raw`\\[the guide](https://docs.meshery.io/guides)`),
+    String.raw`\\[the guide](https://docs.meshery.io/guides)`,
+  );
+});

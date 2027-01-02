@@ -83,7 +83,7 @@ func newDiscoveryFlow(t *testing.T) *discoveryFlow {
 				Kind:                   "Service",
 				KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{Name: objName},
 				ComponentMetadata: map[string]interface{}{
-					"capabilities": map[string]interface{}{
+					models.ConnectionCapabilitiesKey: map[string]interface{}{
 						"connection": true,
 						"urls":       []interface{}{grafana.URL},
 					},

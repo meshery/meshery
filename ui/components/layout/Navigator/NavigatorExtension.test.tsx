@@ -108,6 +108,10 @@ vi.mock('../../designs/lifecycle/DeployStepper', () => ({
   UnDeployStepper: () => null,
 }));
 
+vi.mock('../../designs/lifecycle/DryRunStepper', () => ({
+  DryRunStepper: () => null,
+}));
+
 vi.mock('machines/validator/designValidator', () => ({
   designValidationMachine: { id: 'design-validator' },
 }));

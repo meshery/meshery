@@ -2,9 +2,10 @@ import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockListeners, mockStepperState } = vi.hoisted(() => ({
+const { mockListeners, mockStepperState, mockDispatch } = vi.hoisted(() => ({
   mockListeners: new Set<(event: unknown) => void>(),
   mockStepperState: { activeStep: 0 },
+  mockDispatch: vi.fn(),
 }));
 
 vi.mock('@sistent/sistent', () => ({
@@ -13,7 +14,12 @@ vi.mock('@sistent/sistent', () => ({
   ModalButtonPrimary: ({ children, ...props }: any) => <button {...props}>{children}</button>,
   ModalButtonSecondary: ({ children, ...props }: any) => <button {...props}>{children}</button>,
   Box: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  Typography: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Button: ({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) => (
+    <button onClick={onClick}>{children}</button>
+  ),
+  Typography: ({ children, variant }: { children: React.ReactNode; variant?: string }) => (
+    <div data-variant={variant}>{children}</div>
+  ),
   BasicMarkdown: ({ content }: { content: string }) => <div data-testid="markdown">{content}</div>,
   CustomizedStepper: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   EnvironmentIcon: () => null,
@@ -64,7 +70,7 @@ vi.mock('../../layout/NotificationCenter', () => ({
   }),
 }));
 vi.mock('../../layout/NotificationCenter/constants', () => ({
-  SEVERITY: { SUCCESS: 'success', ERROR: 'error' },
+  SEVERITY: { INFO: 'informational', SUCCESS: 'success', ERROR: 'error' },
 }));
 vi.mock('../../layout/NotificationCenter/formatters/design_event_metadata', () => ({
   getDesignEventIdentity: (metadata?: Record<string, unknown>) => ({
@@ -91,7 +97,17 @@ vi.mock('@/assets/icons/DeploymentSelectorIcon', () => ({ DeploymentSelectorIcon
 vi.mock('@/assets/icons/CheckIcon', () => ({ default: () => null }));
 vi.mock('@/assets/icons/FinishFlagIcon', () => ({ default: () => null }));
 vi.mock('next/router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock('react-redux', () => ({ useSelector: (sel: any) => sel({ ui: {} }) }));
+vi.mock('react-redux', () => ({
+  useSelector: (sel: any) => sel({ ui: {} }),
+  useDispatch: () => mockDispatch,
+}));
+vi.mock('@/store/slices/events', () => ({
+  openNotificationCenter: (payload: unknown) => ({
+    type: 'events/openNotificationCenter',
+    payload,
+  }),
+}));
+vi.mock('../../../lib/data-fetch', () => ({ getLoginRedirectUrl: () => '/user/login' }));
 
 import { openViewScopedToDesignInOperator } from '@/utils/utils';
 import { DeployStepper, FinishDeploymentStep, UnDeployStepper } from './DeployStepper';
@@ -100,6 +116,7 @@ beforeEach(() => {
   mockListeners.clear();
   mockStepperState.activeStep = 0;
   vi.mocked(openViewScopedToDesignInOperator).mockClear();
+  mockDispatch.mockClear();
 });
 
 describe('DeployStepper / UnDeployStepper', () => {
@@ -151,7 +168,11 @@ describe('DeployStepper / UnDeployStepper', () => {
     await waitFor(() => expect(screen.queryByTestId('loading')).toBeNull());
     expect(handleUndeploy).toHaveBeenCalledWith({ design, selectedK8sContexts: [] });
     expect(screen.getByText('Error undeploying design')).toBeTruthy();
-    expect(screen.getByTestId('markdown').textContent).toBe('TypeError: Failed to fetch');
+    // A string RTK status (FETCH_ERROR) never surfaces the raw TypeError text.
+    expect(screen.getByTestId('markdown').textContent).toBe(
+      'A network error occurred. Please check your connection and try again.',
+    );
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 });
 
@@ -176,10 +197,11 @@ describe('FinishDeploymentStep', () => {
     );
 
     await waitFor(() => expect(screen.queryByTestId('loading')).toBeNull());
-    expect(screen.getByText('Error deploying design')).toBeTruthy();
+    expect(screen.getByText('Error deploying design').getAttribute('data-variant')).toBe('h6');
     expect(screen.getByTestId('markdown').textContent).toBe(
       '**Failed to parse design**\n\n`meshery-server-1002`',
     );
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
   it('clears loading and renders undeploy error when perform_deployment rejects', async () => {
@@ -199,7 +221,11 @@ describe('FinishDeploymentStep', () => {
 
     await waitFor(() => expect(screen.queryByTestId('loading')).toBeNull());
     expect(screen.getByText('Error undeploying design')).toBeTruthy();
-    expect(screen.getByTestId('markdown').textContent).toBe('TypeError: Failed to fetch');
+    // A string RTK status (FETCH_ERROR) never surfaces the raw TypeError text.
+    expect(screen.getByTestId('markdown').textContent).toBe(
+      'A network error occurred. Please check your connection and try again.',
+    );
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
   it('preserves DeploymentSummaryFormatter when matching error event arrives before rejection', async () => {
@@ -448,5 +474,82 @@ describe('FinishDeploymentStep', () => {
 
     await waitFor(() => expect(screen.queryByTestId('loading')).toBeNull());
     expect(screen.getByTestId('summary').textContent).toBe('Deployment completed');
+  });
+  it('auto-opens the view when a matching informational deploy event arrives', async () => {
+    const performDeployment = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <FinishDeploymentStep
+        design={{ id: 'design-1' }}
+        perform_deployment={performDeployment}
+        deployment_type="deploy"
+        autoOpenView={true}
+      />,
+    );
+
+    await waitFor(() => expect(performDeployment).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      mockListeners.forEach((cb) =>
+        cb({
+          data: {
+            event: {
+              action: 'deploy',
+              severity: 'informational',
+              description: 'Deployment completed',
+              metadata: { designId: 'design-1', designName: 'Design 1' },
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => expect(screen.getByTestId('summary')).toBeTruthy());
+    expect(openViewScopedToDesignInOperator).toHaveBeenCalledWith(
+      'Design 1',
+      'design-1',
+      expect.anything(),
+    );
+  });
+
+  it('matches a server event by actedUpon when metadata carries no design id', async () => {
+    const performDeployment = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <FinishDeploymentStep
+        design={{ id: 'design-1' }}
+        perform_deployment={performDeployment}
+        deployment_type="undeploy"
+        autoOpenView={false}
+      />,
+    );
+
+    act(() => {
+      mockListeners.forEach((cb) => {
+        cb({
+          data: {
+            event: {
+              action: 'undeploy',
+              severity: 'success',
+              description: 'Other design undeployed',
+              actedUpon: 'design-other',
+            },
+          },
+        });
+        cb({
+          data: {
+            event: {
+              action: 'undeploy',
+              severity: 'success',
+              description: 'Undeployment completed',
+              actedUpon: 'design-1',
+            },
+          },
+        });
+      });
+    });
+
+    await waitFor(() => expect(screen.queryByTestId('loading')).toBeNull());
+    expect(screen.getByTestId('summary').textContent).toBe('Undeployment completed');
   });
 });

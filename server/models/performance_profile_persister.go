@@ -1,9 +1,11 @@
 package models
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/meshery/meshkit/database"
@@ -22,6 +24,12 @@ type PerformanceProfilePersister struct {
 // types Owner as a non-null UUID, so NULL owner values need a scan-safe
 // fallback.
 const nilUUIDString = "00000000-0000-0000-0000-000000000000"
+
+const performanceProfileCertificateSaveAttempts = 5
+
+type performanceProfileCertificateSnapshot struct {
+	Metadata sql.NullString
+}
 
 // The column lists below MUST name the columns AutoMigrate derives from the
 // schemas PerformanceProfile - notably `owner`, from its Owner field. They named
@@ -129,6 +137,86 @@ func (ppp *PerformanceProfilePersister) SavePerformanceProfile(_ core.Uuid, prof
 		return ErrDBCreate(err)
 	}
 	return nil
+}
+
+// SavePerformanceProfilePreservingCACertificate atomically merges a previously
+// stored certificate file into an edit that omits it. The metadata predicate
+// makes the update a database-level compare-and-swap, so a concurrent certificate
+// change forces a fresh read instead of allowing a stale file to overwrite it.
+func (ppp *PerformanceProfilePersister) SavePerformanceProfilePreservingCACertificate(profile *PerformanceProfile) error {
+	if ppp == nil || ppp.DB == nil {
+		return ErrDBConnection
+	}
+	if profile == nil {
+		return ErrInvalidPerformanceProfile(fmt.Errorf("performance profile cannot be nil"))
+	}
+
+	incomingCert, ok := profile.Metadata["ca_certificate"].(map[string]interface{})
+	if !ok {
+		return ppp.SavePerformanceProfile(profile.ID, profile)
+	}
+	incomingName, _ := incomingCert["name"].(string)
+	if incomingName == "" {
+		return ppp.SavePerformanceProfile(profile.ID, profile)
+	}
+	if _, hasFile := incomingCert["file"]; hasFile {
+		return ppp.SavePerformanceProfile(profile.ID, profile)
+	}
+
+	sawConcurrentUpdate := false
+	for attempt := 0; attempt < performanceProfileCertificateSaveAttempts; attempt++ {
+		var snapshot performanceProfileCertificateSnapshot
+		result := ppp.DB.Table("performance_profiles").
+			Select("metadata").
+			Where("id = ?", profile.ID).
+			Take(&snapshot)
+		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
+			return ppp.SavePerformanceProfile(profile.ID, profile)
+		}
+		if result.Error != nil {
+			return ErrDBRead(result.Error)
+		}
+
+		var existingMetadata core.Map
+		if snapshot.Metadata.Valid {
+			if err := json.Unmarshal([]byte(snapshot.Metadata.String), &existingMetadata); err != nil {
+				return ErrDBRead(err)
+			}
+		}
+		existingCert, _ := existingMetadata["ca_certificate"].(map[string]interface{})
+		existingName, _ := existingCert["name"].(string)
+		existingFile, _ := existingCert["file"].(string)
+
+		if sawConcurrentUpdate && existingFile != "" && existingName != incomingName {
+			return ErrDBPut(fmt.Errorf("performance profile %s changed concurrently; retry the save", profile.ID))
+		}
+
+		updatedProfile := *profile
+		updatedProfile.Metadata = maps.Clone(profile.Metadata)
+		if existingName == incomingName && existingFile != "" {
+			updatedCert := maps.Clone(incomingCert)
+			updatedCert["file"] = existingFile
+			updatedProfile.Metadata["ca_certificate"] = updatedCert
+		}
+
+		update := ppp.DB.Model(&PerformanceProfile{}).Where("id = ?", profile.ID)
+		if snapshot.Metadata.Valid {
+			update = update.Where("metadata = ?", snapshot.Metadata.String)
+		} else {
+			update = update.Where("metadata IS NULL")
+		}
+		result = update.Select("*").Omit("created_at").Updates(&updatedProfile)
+		if result.Error != nil {
+			return ErrDBPut(result.Error)
+		}
+		if result.RowsAffected > 0 {
+			*profile = updatedProfile
+			return nil
+		}
+		sawConcurrentUpdate = true
+	}
+
+	return ErrDBPut(fmt.Errorf("performance profile %s changed concurrently; retry the save", profile.ID))
 }
 
 // GetPerformanceProfile returns a performance profile by ID. When no profile

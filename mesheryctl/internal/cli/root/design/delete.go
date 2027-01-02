@@ -160,7 +160,7 @@ mesheryctl design delete -f [file | URL]
 
 		res, err := utils.MakeRequest(req)
 		if err != nil {
-			return utils.ErrRequestResponse(err)
+			return err
 		}
 
 		defer func() { _ = res.Body.Close() }()

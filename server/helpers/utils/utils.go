@@ -299,30 +299,39 @@ func SliceContains(elements []string, name string) bool {
 	return false
 }
 
-func GetPlatform() string {
-	// local means running Meshery Server locally
-	platform := "local"
+// Filesystem markers used by GetPlatform. They are variables so tests can
+// point them at fixtures instead of depending on the host.
+var (
+	kubernetesServiceAccountPath = "/var/run/secrets/kubernetes.io/serviceaccount"
+	dockerMarkerPath             = "/.dockerenv"
+)
 
-	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount"); err == nil &&
+func GetPlatform() string {
+	// A Pod satisfies the container check as well: it may carry /.dockerenv
+	// when the node runs a Docker runtime or the Pod mounts a Docker socket.
+	// The Kubernetes markers therefore win, so adapter deploy and undeploy
+	// keep using the Kubernetes lifecycle.
+	if _, err := os.Stat(kubernetesServiceAccountPath); err == nil &&
 		os.Getenv("KUBERNETES_SERVICE_HOST") != "" &&
 		os.Getenv("KUBERNETES_SERVICE_PORT") != "" {
 
 		// kubernetes means running Meshery Server inside a Kubernetes cluster
-		platform = "kubernetes"
+		return "kubernetes"
 	}
 
 	if isRunningInContainer() {
 		// docker means running Meshery Server inside a Docker container
-		platform = "docker"
+		return "docker"
 	}
 
-	return platform
+	// local means running Meshery Server locally
+	return "local"
 }
 
 // isRunningInContainer returns true if the process is running inside a container
 // this code is taken from https://github.com/moby/libnetwork/blob/master/drivers/bridge/setup_bridgenetfiltering.go
 func isRunningInContainer() bool {
-	_, err := os.Stat("/.dockerenv")
+	_, err := os.Stat(dockerMarkerPath)
 	return !os.IsNotExist(err)
 }
 

@@ -14,7 +14,7 @@ do
         echo "Deleting namespace $ns"
         timeout 1m kubectl delete ns "$ns"
 
-        ns_status=$(kubectl get namespace "$ns" -o jsonpath='{.status.phase}')
+        ns_status=$(kubectl get namespace "$ns" -o jsonpath='{.status.phase}' --ignore-not-found)
         # Check if the namespace is in the "Terminating" state
         if [ "$ns_status" == "Terminating" ]; then
             echo "Namespace $ns is stuck in 'Terminating' state. Patching finalizers field..."

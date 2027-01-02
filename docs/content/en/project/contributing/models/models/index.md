@@ -13,7 +13,7 @@ weight: 5
 
 Meshery uses a logical object model to describe the infrastructure and capabilities it manages in a consistent and extensible way.
 
-#### What Are Meshery Models?
+### What Are Meshery Models?
 
 At the core of this system are **Meshery Models** - packages that define a specific type of infrastructure, application, or capability. These models include:
 
@@ -26,7 +26,7 @@ Models can describe traditional technologies (like Kubernetes workloads), or mor
 
 > Learn more: [What are Meshery Models?]({{< ref "concepts/logical/models/index.md" >}})
 
-#### What Is the Model Schema?
+### What Is the Model Schema?
 
 Each model includes a set of entities (in the form of definitions) that Meshery can manage. Models are defined and versioned using the [Model Schema](https://github.com/meshery/schemas/blob/master/schemas/constructs/v1beta1/model/model.yaml).
 

@@ -25,10 +25,39 @@ import (
 
 	dockerconfig "github.com/docker/cli/cli/config"
 	dockerclient "github.com/docker/docker/client"
+	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshkit/errors"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 )
+
+func TestSystemCheckPreflightFlags(t *testing.T) {
+	original := systemCheckFlags
+	t.Cleanup(func() { systemCheckFlags = original })
+	cmd := &cobra.Command{}
+	mesheryctlflags.InitValidators(cmd)
+
+	for _, pre := range []cmdSystemCheckFlags{{Pre: true}, {Preflight: true}} {
+		for _, target := range []cmdSystemCheckFlags{
+			{ComponentsFlag: true}, {OperatorsFlag: true}, {AdaptersFlag: true}, {Adapter: "meshery-istio"},
+		} {
+			systemCheckFlags = target
+			systemCheckFlags.Pre, systemCheckFlags.Preflight = pre.Pre, pre.Preflight
+			err := checkCmd.PreRunE(cmd, nil)
+			if assert.Error(t, err, "flags: %+v", systemCheckFlags) {
+				assert.Equal(t, utils.ErrInvalidArgumentCode, errors.GetCode(err))
+			}
+		}
+	}
+	for _, valid := range []cmdSystemCheckFlags{
+		{}, {Pre: true}, {Preflight: true}, {Pre: true, Preflight: true},
+		{ComponentsFlag: true, OperatorsFlag: true}, {AdaptersFlag: true}, {Adapter: "meshery-istio"},
+	} {
+		systemCheckFlags = valid
+		assert.NoError(t, checkCmd.PreRunE(cmd, nil), "flags: %+v", valid)
+	}
+}
 
 func TestSystemCheckFlagTagsMatchCobraFlags(t *testing.T) {
 	flagStructType := reflect.TypeOf(cmdSystemCheckFlags{})

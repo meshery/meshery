@@ -79,8 +79,11 @@ const ABSENT_STATES = new Set<string>([
   CONTROLLER_STATES.DISABLED,
 ]);
 
+export const isControllerAbsent = (state: unknown): boolean =>
+  typeof state === 'string' && ABSENT_STATES.has(state.toUpperCase());
+
 export const controllerHasLogs = (state: unknown): boolean =>
-  typeof state === 'string' && state !== '' && !ABSENT_STATES.has(state.toUpperCase());
+  typeof state === 'string' && state !== '' && !isControllerAbsent(state);
 
 /** Whether a capabilities request failed because the target does not exist. */
 export const isTargetNotFound = (error: unknown): boolean => {

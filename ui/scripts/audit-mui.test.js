@@ -307,6 +307,60 @@ test('MUI require calls are reported', (t) => {
   assert.equal(result.json.matches, 1);
 });
 
+test('dynamic imports report only direct literal MUI specifiers', (t) => {
+  const fixture = createFixture(t);
+  writeFile(
+    fixture,
+    'ui/components/lazy.tsx',
+    [
+      "await import('@mui/material');",
+      "const Button = lazy(() => import(/* chunk */ '@mui/material/Button'));",
+      "import('@material-ui/core', { with: {} });",
+      'import(`@rjsf/mui`);',
+      'import(packageName);',
+      "import('@mui/' + component);",
+      'import(`@mui/${component}`);',
+      "import(('@mui/material'));",
+      "import('@mui/material' as string);",
+      "import('react');",
+      "import('@sistent/sistent');",
+      "import('@rjsf/mui-extra');",
+      "loader.import('@mui/material');",
+      "obj.require('@mui/material');",
+      'const example = "import(\'@mui/material\')";',
+      "// import('@mui/material');",
+    ].join('\n'),
+  );
+
+  const result = runAudit(fixture, ['--fail-on-new']);
+
+  assert.equal(result.status, 1);
+  assert.equal(result.json.scanComplete, true);
+  assert.equal(result.json.files, 1);
+  assert.equal(result.json.matches, 4);
+  assert.deepEqual(result.json.scans[0].offenders[0].imports, [
+    '@mui/material',
+    '@mui/material/Button',
+    '@material-ui/core',
+    '@rjsf/mui',
+  ]);
+
+  const human = runAuditHuman(fixture);
+  assert.equal(human.status, 0);
+  assert.match(human.stdout, /AUDIT mui files=1 matches=4\n$/);
+});
+
+test('dynamic imports in approved wrappers keep the allowlist entry active', (t) => {
+  const fixture = createFixture(t);
+  writeFile(fixture, 'ui/theme/index.ts', "const styles = import('@mui/material/styles');\n");
+
+  const result = runAudit(fixture, ['--fail-on-new']);
+
+  assert.equal(result.status, 0);
+  assert.equal(result.json.matches, 0);
+  assert.deepEqual(result.json.scans[0].allowlistStatus.active, ['theme/index.ts']);
+});
+
 test('TypeScript import-equals MUI imports are reported', (t) => {
   const fixture = createFixture(t);
 

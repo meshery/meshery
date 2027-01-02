@@ -44,6 +44,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     if: ${{github.event_name == 'pull_request'}}
     steps:
     - uses: actions/checkout@v6
@@ -87,6 +88,7 @@ jobs:
       run: helm lint install/kubernetes/helm/meshery-operator --with-subcharts
   release-chart:
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     if: ${{ github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@v6

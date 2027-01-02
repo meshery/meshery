@@ -110,6 +110,10 @@ jobs:
         if: github.event.action != 'closed'
         run: node --test docs/tests/skip-link.test.js
 
+      - name: Test the current page link in the docs sidebar
+        if: github.event.action != 'closed'
+        run: node --test docs/tests/sidebar.test.js
+
       - name: Test validation fields in the HTML and Markdown API references
         if: github.event.action != 'closed'
         run: node --test docs/tests/validation-reference.test.js
@@ -117,6 +121,42 @@ jobs:
       - name: Check the Markdown permission reference against the synced keys
         if: github.event.action != 'closed'
         run: python3 docs/tests/test_permission_keys.py
+
+      - name: Check internal links
+        id: links
+        if: github.event.action != 'closed'
+        # Records the result so the build artifact still uploads. The last step
+        # fails the job when links are broken.
+        env:
+          HTMLTEST_VERSION: v0.17.0
+          PREVIEW_PATH: docs-preview/pr-preview/pr-${{ github.event.pull_request.number }}
+        run: |
+          set -eu
+          GOBIN="${RUNNER_TEMP}" go install "github.com/wjdp/htmltest@${HTMLTEST_VERSION}"
+          # Generated links start with the preview path and hand-written ones
+          # with /, so hard-link the site at both places to resolve either.
+          site="${RUNNER_TEMP}/site"
+          mkdir -p "${site}/${PREVIEW_PATH}"
+          cp -al docs/public/. "${site}/"
+          cp -al docs/public/. "${site}/${PREVIEW_PATH}/"
+          if "${RUNNER_TEMP}/htmltest" --conf docs/.htmltest.yml "${site}" > links.log 2>&1; then
+            echo "No broken internal links." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "broken=true" >> "$GITHUB_OUTPUT"
+          # Drop the colors: left at the start of a line, they hide the warning below.
+          sed -i 's/\x1b\[[0-9;]*m//g' links.log
+          cat links.log
+          echo
+          echo "::warning title=Docs links::The docs site has broken internal links. See the job summary."
+          {
+            echo "### Broken internal links"
+            echo '```'
+            grep -e ' --- ' -e ' errors\? in ' links.log | head -n 200 || true
+            echo '```'
+            echo
+            echo 'To check them locally, build the site and run `make check-links` in `docs/`.'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Stage preview artifact
         # upload-artifact v4 flattens a path list of one directory, so a closed
@@ -143,3 +183,11 @@ jobs:
           name: docs-preview-build
           path: docs-preview-artifact
           if-no-files-found: error
+          retention-days: 7
+
+      - name: Fail on broken internal links
+        # Runs after the upload, so the build artifact is kept for a look at the broken pages.
+        if: steps.links.outputs.broken == 'true'
+        run: |
+          echo "::error title=Docs links::The docs site has broken internal links. See the job summary."
+          exit 1

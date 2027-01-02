@@ -116,3 +116,38 @@ func TestReadDesignFile(t *testing.T) {
 		}
 	})
 }
+
+func TestEnsureDesignContent(t *testing.T) {
+	for name, content := range map[string]string{
+		"empty":           "",
+		"whitespace only": " \n\t \n",
+		"comments only":   "# comment\n# another\n",
+		"yaml null":       "null\n",
+		"yaml tilde":      "~\n",
+		"json null":       "null",
+		"empty document":  "---\n",
+		"empty documents": "---\n---\nnull\n",
+	} {
+		t.Run("rejects "+name, func(t *testing.T) {
+			err := ensureDesignContent([]byte(content))
+			if meshkiterrors.GetCode(err) != ErrInvalidDesignFileCode {
+				t.Fatalf("got %v, want %s", err, ErrInvalidDesignFileCode)
+			}
+		})
+	}
+
+	for name, content := range map[string]string{
+		"design with no components": "name: blank\n",
+		"empty object":              "{}\n",
+		"json design":               `{"name":"blank"}`,
+		"empty first document":      "---\n# Source: a\n---\napiVersion: v1\nkind: Service\n",
+		// Malformed content is left to the caller's parser, which reports it.
+		"malformed yaml": "components: [\n",
+	} {
+		t.Run("accepts "+name, func(t *testing.T) {
+			if err := ensureDesignContent([]byte(content)); err != nil {
+				t.Fatalf("got %v, want nil", err)
+			}
+		})
+	}
+}

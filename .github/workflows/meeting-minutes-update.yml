@@ -11,6 +11,7 @@ permissions:
 jobs:
   update-meeting-minutes:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     if: github.repository == 'meshery/meshery'
     steps:
       - name: Checkout
@@ -18,6 +19,9 @@ jobs:
         with:
           token: ${{ secrets.COMMUNITY_MANAGER_TOKEN }}
       
+      - name: Test meeting topic selection
+        run: python3 -m unittest discover -s .github/scripts -p 'meeting_minutes_selection_test.py'
+
       - name: Fetch latest meeting minutes
         env:
           DISCOURSE_URL: ${{ secrets.DISCOURSE_URL }}

@@ -21,6 +21,7 @@ jobs:
     name: Fetch Keys
     if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Check out code
         uses: actions/checkout@v6

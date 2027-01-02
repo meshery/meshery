@@ -1577,3 +1577,82 @@ func TestPersistStoreUpdateRecoversMissingRegistryMetadata(t *testing.T) {
 	require.NoError(t, newHandler().persistStoreUpdate(resource("101", "snapshot")))
 	assert.Equal(t, recovered, read(), "an equal replay must preserve existing enrichment")
 }
+
+// The registry's own "capabilities" must not erase the connection details
+// MeshSync discovered, whichever path saves the resource.
+func TestConnectionCapabilitiesSurviveRegistryMerge(t *testing.T) {
+	resource := func(version string, metadata map[string]interface{}) *meshsyncmodel.KubernetesResource {
+		return &meshsyncmodel.KubernetesResource{
+			APIVersion: "v1", Kind: "Service", ClusterID: "cluster",
+			ComponentMetadata: metadata,
+			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{
+				Name: "prometheus", Namespace: "monitoring", UID: "uid", ResourceVersion: version,
+			},
+		}
+	}
+	discovered := func() map[string]interface{} {
+		return map[string]interface{}{
+			"capabilities": map[string]interface{}{
+				"connection": true,
+				"urls":       []interface{}{"http://10.0.0.1:9090"},
+			},
+		}
+	}
+	event := func(eventType meshkitBroker.EventType) func(*MeshsyncDataHandler, *meshsyncmodel.KubernetesResource) error {
+		return func(mh *MeshsyncDataHandler, obj *meshsyncmodel.KubernetesResource) error {
+			return mh.meshsyncEventsAccumulator(&meshkitBroker.Message{EventType: eventType, Object: obj})
+		}
+	}
+	snapshot := (*MeshsyncDataHandler).persistStoreUpdate
+
+	for _, tt := range []struct {
+		name     string
+		existing bool
+		equal    bool
+		stored   map[string]interface{}
+		metadata map[string]interface{}
+		save     func(*MeshsyncDataHandler, *meshsyncmodel.KubernetesResource) error
+		want     interface{}
+	}{
+		{name: "add", metadata: discovered(), save: event(meshkitBroker.Add), want: discovered()["capabilities"]},
+		{name: "add for a stored resource", existing: true, metadata: discovered(), save: event(meshkitBroker.Add), want: discovered()["capabilities"]},
+		{name: "update", existing: true, metadata: discovered(), save: event(meshkitBroker.Update), want: discovered()["capabilities"]},
+		{name: "snapshot of a new resource", metadata: discovered(), save: snapshot, want: discovered()["capabilities"]},
+		{name: "snapshot of a changed resource", existing: true, metadata: discovered(), save: snapshot, want: discovered()["capabilities"]},
+		{name: "equal snapshot restores discovered capabilities", existing: true, equal: true, metadata: discovered(), save: snapshot, want: discovered()["capabilities"]},
+		{name: "equal snapshot with nothing discovered", existing: true, equal: true, save: snapshot},
+		{name: "equal snapshot keeps stored connection capabilities", existing: true, equal: true,
+			stored:   map[string]interface{}{ConnectionCapabilitiesKey: map[string]interface{}{"connection": false}},
+			metadata: discovered(), save: snapshot, want: map[string]interface{}{"connection": false}},
+		{name: "nothing discovered", save: event(meshkitBroker.Add)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := newMeshSyncTestDB(t)
+			require.NoError(t, db.AutoMigrate(&modelv1beta2.ModelDefinition{}, &component.ComponentDefinition{}))
+			modelID := uuid.FromStringOrNil("11111111-1111-1111-1111-111111111111")
+			require.NoError(t, db.Create(&modelv1beta2.ModelDefinition{ID: modelID, Name: "kubernetes"}).Error)
+			require.NoError(t, db.Create(&component.ComponentDefinition{
+				ID:           uuid.FromStringOrNil("22222222-2222-2222-2222-222222222222"),
+				ModelID:      &modelID,
+				Component:    component.Component{Kind: "Service", Version: "v1"},
+				Capabilities: &[]capabilityv1beta1.Capability{{Kind: "action", DisplayName: "Connect"}},
+			}).Error)
+			handler := newTestMeshsyncHandler(t, nil, nil)
+			handler.dbHandler = *db
+
+			if tt.existing {
+				require.NoError(t, handler.persistStoreUpdate(resource("101", tt.stored)))
+			}
+			version := "102"
+			if tt.equal {
+				version = "101"
+			}
+			require.NoError(t, tt.save(handler, resource(version, tt.metadata)))
+
+			var stored meshsyncmodel.KubernetesResource
+			require.NoError(t, db.First(&stored).Error)
+			assert.Equal(t, tt.want, stored.ComponentMetadata[ConnectionCapabilitiesKey])
+			assert.Len(t, stored.ComponentMetadata["capabilities"], 1, "the registry's list must be kept")
+		})
+	}
+}

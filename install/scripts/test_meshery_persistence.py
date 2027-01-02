@@ -119,6 +119,33 @@ class MesheryPersistenceTest(unittest.TestCase):
                 self.assertLessEqual(len(claim["metadata"]["name"]), 63)
                 self.assert_uses_claim(deployment, claim["metadata"]["name"])
 
+    def test_generated_claims_with_a_shared_prefix(self):
+        for prefix_length in (55, 56):
+            names = []
+            for suffix in ("a", "b"):
+                fullname = "r" * prefix_length + suffix
+                release = "team-" + suffix
+                deployment, (claim,) = self.render({
+                    "nameOverride": release, "fullnameOverride": fullname,
+                    "serviceAccount": {"name": release}, "persistence": {"enabled": True},
+                }, release=release)
+                name = claim["metadata"]["name"]
+                self.assert_uses_claim(deployment, name)
+                self.assertLessEqual(len(name), 63)
+                if prefix_length == 55:
+                    self.assertEqual(name, fullname + "-config")
+                names.append(name)
+            self.assertNotEqual(*names)
+
+    def test_offline_upgrade_can_keep_the_managed_claim(self):
+        fullname = "r" * 57
+        legacy = fullname[:56] + "-config"
+        deployment, (claim,) = self.render({
+            "fullnameOverride": fullname, "persistence": {"enabled": True, "claimName": legacy},
+        })
+        self.assertEqual(claim["metadata"]["name"], legacy)
+        self.assert_uses_claim(deployment, legacy)
+
     def test_existing_claim(self):
         deployment, claims = self.render({"persistence": {"enabled": True, "existingClaim": "my-claim"}})
         self.assertEqual(claims, [])

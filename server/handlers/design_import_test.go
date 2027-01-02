@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -428,5 +429,74 @@ func TestLowerFileExtension(t *testing.T) {
 		if got := lowerFileExtension(in); got != want {
 			t.Errorf("lowerFileExtension(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestDesignFileImportHandler_AcceptsLargeUIFileArrayImport(t *testing.T) {
+	rm, _ := newTestRegistryDB(t)
+	seedTestComponentOfKind(t, rm, "Deployment", "apps/v1")
+
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+	h := &Handler{
+		registryManager: rm,
+		config:          &models.HandlerConfig{EventBroadcaster: &models.Broadcast{}},
+	}
+	provider := &recordingImportProvider{responseID: uuid.Must(uuid.NewV4())}
+
+	// A 4 MiB raw manifest: the largest file size the 16 MiB body cap is meant
+	// to accept in the UI's number-array encoding.
+	const rawFileSize = 4 << 20
+	base := deploymentTemplate("api", "api:1")
+	manifest := base + "#" + strings.Repeat("a", rawFileSize-len(base)-2) + "\n"
+	if len(manifest) != rawFileSize {
+		t.Fatalf("expected %d raw bytes, got %d", rawFileSize, len(manifest))
+	}
+
+	// Encode `file` exactly like the UI does (getUnit8ArrayDecodedFile): a JSON
+	// array with one 0-255 number per byte instead of base64.
+	var payload bytes.Buffer
+	payload.WriteString(`{"name":"large","fileName":"large.yaml","file":[`)
+	for i, b := range manifest {
+		if i > 0 {
+			payload.WriteByte(',')
+		}
+		payload.WriteString(strconv.Itoa(int(b)))
+	}
+	payload.WriteString(`]}`)
+	if payload.Len() > maxDesignImportPayloadSize {
+		t.Fatalf("UI-encoded %d-byte manifest is %d bytes, larger than the %d-byte body cap", len(manifest), payload.Len(), maxDesignImportPayloadSize)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(payload.Bytes()))
+	rec := httptest.NewRecorder()
+	h.DesignFileImportHandler(rec, req, nil, user, provider)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for a %d-byte manifest in UI number-array encoding (%d-byte body), got %d: %s", len(manifest), payload.Len(), rec.Code, rec.Body.String())
+	}
+	var saved []models.MesheryPattern
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
+		t.Fatalf("decode saved design: %v", err)
+	}
+	if len(saved) != 1 || !bytes.Equal(saved[0].SourceContent, []byte(manifest)) {
+		t.Fatalf("expected the saved design to keep the %d-byte source content, got %d records", len(manifest), len(saved))
+	}
+}
+
+func TestDesignFileImportHandler_OversizedBody_ReturnsRequestEntityTooLarge(t *testing.T) {
+	h := &Handler{}
+	oversized := bytes.Repeat([]byte("a"), maxDesignImportPayloadSize+1)
+	req := httptest.NewRequest(http.MethodPost, "/api/pattern/import", bytes.NewReader(oversized))
+	rec := httptest.NewRecorder()
+	user := &models.User{ID: uuid.Must(uuid.NewV4())}
+
+	h.DesignFileImportHandler(rec, req, nil, user, &mockImportProvider{})
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 RequestEntityTooLarge for an oversized body, got %d", rec.Code)
+	}
+	decoded := decodeErrorBody(t, rec.Body.Bytes())
+	if decoded.Code != ErrRequestBodyCode {
+		t.Fatalf("expected error code %s, got %s", ErrRequestBodyCode, decoded.Code)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/meshery/meshery/server/models"
 	pCore "github.com/meshery/meshery/server/models/pattern/core"
 	"github.com/meshery/meshkit/encoding"
+	mesherrors "github.com/meshery/meshkit/errors"
 	"github.com/meshery/meshkit/files"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/events"
@@ -29,7 +30,19 @@ import (
 	"github.com/meshery/schemas/models/core"
 	pattern "github.com/meshery/schemas/models/v1beta3/design"
 	"helm.sh/helm/v3/pkg/chart"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
+
+// maxDesignImportPayloadSize bounds the import request body. Design files are
+// materialized in memory before the import pipeline runs, so an unbounded
+// decode lets one request pin as much memory as it sends.
+//
+// The UI uploads files as a JSON number array (each raw byte becomes 0-255),
+// which takes up to ~4 bytes per file byte on the wire (three digits plus a
+// comma), not base64's 4/3. Size the cap from the largest raw design, manifest,
+// or Helm chart payload we intend to accept (~4 MiB) times that 4x expansion:
+// 16 MiB allows ~4 MiB files in the UI's number-array encoding.
+const maxDesignImportPayloadSize = 16 << 20 // 16 MiB (~4 MiB raw file as a JSON byte array)
 
 // FileToImport is the internal tuple of bytes + filename that the
 // import pipeline works with after the request-body variant has been
@@ -246,7 +259,19 @@ func convertFileToDesign(ctx context.Context, fileToImport FileToImport, registr
 
 	now := time.Now()
 	// NOTE: the FileName must also have extension
-	sanitizedFile, err := files.SanitizeFile(fileToImport.Data, lowerFileExtension(fileToImport.FileName), tempDir, validImportExtensions)
+	name := lowerFileExtension(fileToImport.FileName)
+	sanitizedFile, err := files.SanitizeFile(fileToImport.Data, name, tempDir, validImportExtensions)
+	if path.Ext(name) == ".tar" && err != nil && mesherrors.GetCode(err) == utils.ErrUnsafeArchiveEntryCode {
+		// Only the parsing copy changes. Keep the uploaded bytes for source downloads.
+		if image := regularOCIArchive(fileToImport.Data); image != nil {
+			clean, cleanErr := files.SanitizeFile(image, name, tempDir, validImportExtensions)
+			if cleanErr != nil {
+				return emptyDesign, "", nil, cleanErr
+			}
+			design, parseErr := files.ParseFileAsMesheryDesign(clean)
+			return design, core.MesheryDesign, nil, parseErr
+		}
+	}
 	trackTime(logger, now, "SanitizeFile")
 
 	if err != nil {
@@ -412,7 +437,16 @@ func (h *Handler) DesignFileImportHandler(
 
 	var importBody pattern.MesheryPatternImportRequestBody
 
-	if err := json.NewDecoder(r.Body).Decode(&importBody); err != nil {
+	body, statusCode, err := readBoundedBody(rw, r, maxDesignImportPayloadSize)
+	if err != nil {
+		requestBodyErr := ErrRequestBody(err)
+		if h.log != nil {
+			h.log.Error(requestBodyErr)
+		}
+		writeMeshkitError(rw, requestBodyErr, statusCode)
+		return
+	}
+	if err := json.Unmarshal(body, &importBody); err != nil {
 		h.logErrorParsingRequestBody(rw, provider, err, userID, eventBuilder)
 		return
 	}
@@ -519,6 +553,11 @@ func (h *Handler) DesignFileImportHandler(
 		eventBuilder.ActedUpon(savedDesignID)
 	}
 
+	if helmIncomplete != nil {
+		// The body is the saved design, so a client that does not read the
+		// events, such as mesheryctl, learns about the gap from the header.
+		setWarningHeader(rw.Header(), helmIncompleteWarning)
+	}
 	_, _ = rw.Write(savedDesignByt)
 
 	description := fmt.Sprintf("Imported design '%s' of type '%s'", design.Name, sourceFileType)
@@ -527,13 +566,29 @@ func (h *Handler) DesignFileImportHandler(
 		// The design is saved, but the user would not notice what it lacks.
 		// Only a chart is searched, so importing the saved design again does
 		// not repeat the warning.
-		description += ". Some of the chart's disabled resources may be missing from it."
+		description += ". " + helmIncompleteMessage
 		severity = events.Warning
 		eventBuilder.WithMetadata(map[string]interface{}{"helmDiscoveryError": helmDiscoveryEventReason(helmIncomplete)})
 	}
 	event := eventBuilder.WithSeverity(severity).WithDescription(description).Build()
 	h.persistAndPublish(provider, token, userID, event)
 
+}
+
+const helmIncompleteMessage = "Some of the chart's disabled resources may be missing from it."
+
+// helmIncompleteWarning is sent in a response header, which proxies and access
+// logs may record. It is fixed text on purpose: a Helm error can quote the
+// chart and its values, so the reason stays in the event and the server log.
+const helmIncompleteWarning = helmIncompleteMessage + " Open the import notification in Meshery to see why."
+
+// setWarningHeader adds text as a standard HTTP Warning header, the way the
+// Kubernetes API server sends warnings to kubectl. NewWarningHeader rejects
+// text with line breaks or other control characters.
+func setWarningHeader(header http.Header, text string) {
+	if value, err := utilnet.NewWarningHeader(299, "-", text); err == nil {
+		header.Add("Warning", value)
+	}
 }
 
 // Keep the discovery reason in the event even when the full Helm error is

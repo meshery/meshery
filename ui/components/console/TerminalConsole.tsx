@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, CircularProgress, Typography } from '@sistent/sistent';
 import { consoleSocketUrl } from 'lib/console/protocol';
-import { useConsoleSocket } from 'lib/console/useConsoleSocket';
+import { useConsoleSocket, type UseConsoleSocket } from 'lib/console/useConsoleSocket';
 import { describeConsoleClosed } from 'lib/console/errors';
 import ConsoleErrorAlert from './ConsoleErrorAlert';
+import { RESET_TERMINAL } from './terminal-reset';
 import { useXTerm } from './useXTerm';
 import { useConsoleContainer, type ConsoleContainerProps } from './useConsoleContainer';
 import ConsoleControls from './ConsoleControls';
@@ -28,9 +29,9 @@ const encoder = new TextEncoder();
  * An interactive shell in the target container.
  *
  * The socket is opened once per (connection, target) pair and closed when the
- * pane unmounts or goes inactive. There is no reconnect: the remote shell dies
- * with its socket, and quietly replacing it would give the user a fresh shell
- * still showing the dead one's scrollback.
+ * pane unmounts or goes inactive. There is no reconnect: a shell cannot be
+ * reattached once its socket closes, and quietly replacing it would give the
+ * user a fresh shell still showing the old one's scrollback.
  */
 const TerminalConsole: React.FC<TerminalConsoleProps> = (props) => {
   const {
@@ -64,19 +65,16 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = (props) => {
     [active, connectionId, resource, namespace, name, socketContainer],
   );
 
-  // The socket is created first so its stable `send`/`resize` can back the
-  // terminal's input handlers. `write` is likewise stable, so passing it as the
-  // socket's data sink below does not churn the socket.
-  const terminalRef = useRef<((chunk: Uint8Array) => void) | null>(null);
-  const onData = useCallback((chunk: Uint8Array) => terminalRef.current?.(chunk), []);
-
-  const { status, closed, send, resize } = useConsoleSocket({ url, onData });
-  const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
-
-  const handleInput = useCallback((data: string) => send(encoder.encode(data)), [send]);
+  // The terminal is created first, because the socket waits for it. Its input
+  // handlers reach the socket through this ref.
+  const socketRef = useRef<Pick<UseConsoleSocket, 'send' | 'resize'> | null>(null);
+  const handleInput = useCallback(
+    (data: string) => socketRef.current?.send(encoder.encode(data)),
+    [],
+  );
   const handleResize = useCallback(
-    ({ cols, rows }: { cols: number; rows: number }) => resize(cols, rows),
-    [resize],
+    ({ cols, rows }: { cols: number; rows: number }) => socketRef.current?.resize(cols, rows),
+    [],
   );
 
   const { containerRef, write, writeln, fit, getGeometry, search, ready } = useXTerm({
@@ -84,7 +82,18 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = (props) => {
     onResize: handleResize,
     scrollback: 5000,
   });
-  terminalRef.current = write;
+
+  // Each url is a different shell, so clear what the previous one left behind.
+  useEffect(() => {
+    if (ready && url) write(RESET_TERMINAL);
+  }, [ready, url, write]);
+
+  // Output that arrives before the terminal exists is lost, so open the shell
+  // only once the terminal is ready.
+  const { status, closed, send, resize } = useConsoleSocket({ url, enabled: ready, onData: write });
+  socketRef.current = { send, resize };
+  const failure = useMemo(() => describeConsoleClosed(closed, name), [closed, name]);
+  const opening = status === 'connecting' || (Boolean(url) && !ready);
 
   // The remote pty is created at a default 80x24, so it must be told the real
   // geometry once the console attaches. fit() alone is not enough: it only
@@ -131,7 +140,7 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = (props) => {
               ? socketContainer
                 ? `Attached to ${socketContainer}`
                 : 'Attached (container unconfirmed)'
-              : status === 'closed'
+              : status === 'closed' && !opening
                 ? `Exited${closed?.exitCode !== undefined ? ` (${closed.exitCode})` : ''}`
                 : 'Connecting…'}
         </StatusText>
@@ -149,7 +158,7 @@ const TerminalConsole: React.FC<TerminalConsoleProps> = (props) => {
 
       <ConsoleSurface>
         <TerminalMount ref={containerRef} />
-        {status === 'connecting' && (
+        {opening && (
           <Box
             sx={{
               position: 'absolute',

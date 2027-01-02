@@ -49,6 +49,7 @@ If any changed path falls outside those, the PR is not exempt and needs a green 
 | --- | --- | --- | --- |
 | Require no-mistakes | `no-mistakes-required.yml` | every PR; `merge_group` | PR went through the no-mistakes gate (or is exempt) |
 | Golang Unit and Integration Tests | `go-testing-ci.yml` | PR touching `**.go`, `**.golden`, `go.mod`, `go.sum`, `server/tools/go.mod`, `server/tools/go.sum`, `.github/.golangci.yml`, or the workflow file itself | `go test` for the server and `mesheryctl`, plus `golangci-lint` |
+| API Contract Tests | `api-contract-tests.yml` | PR touching `server/**.go`, `server/internal/apicontract/**`, `docs/data/openapi.yml`, `go.mod`, `go.sum`, or the workflow file itself | server responses match `docs/data/openapi.yml`, apart from the mismatches recorded in `server/internal/apicontract/testdata/baseline.yml` |
 | Meshery Build And Test | `build-and-test.yml` | PR (skips `docs/**`, `mesheryctl/**`, `*.md`, `Makefile`, and inert `.github/` paths; changes under `.github/workflows/`, `.github/actions/`, `.github/scripts/` still build) | server and UI build |
 | E2E tests for K8s components | `e2etest.yaml` | every PR (the `pull_request` trigger has no path filter; the `paths-ignore` list applies only to `push`) | end-to-end tests against Kubernetes components |
 | eslint-check | `eslint-gh.yml` | PR touching `ui/**` or `provider-ui/**` | ESLint for the UI and provider UI |
@@ -57,10 +58,12 @@ If any changed path falls outside those, the PR is not exempt and needs a green 
 | Install Artifacts Drift Check | `check-install.yml` | PR touching `install/**` and related generated files | generated install artifacts match their sources |
 | Release Charts | `helm-chart-releaser.yml` | PR touching `install/kubernetes/**` | Helm chart lint and tests |
 | GraphQL Docs Sync Check | `graphql-docs-sync-check.yml` | PR touching the GraphQL schema or its docs | GraphQL reference docs match `schema.graphql` |
-| Build Docs Preview | `build-docs-preview.yml` | PR touching `docs/**` (except `docs/meetings/**`) or `mesheryctl/doc/**` | docs site builds; preview is posted back |
+| Build Docs Preview | `build-docs-preview.yml` | PR touching `docs/**` (except `docs/meetings/**`) or `mesheryctl/doc/**` | docs site builds and passes its browser tests; preview is posted back |
 | Docs clipboard / regression tests | `docs-clipboard-test.yml`, `docs-regression-tests.yml` | PR touching the relevant `docs/**` assets | docs behavior and rendering |
 | Pull Request Labeler | `labeler.yml` | `pull_request_target` | applies labels from changed paths |
 | Trivy Container Image Scan | `image-scan.yml` | `pull_request_target` (skips `docs/**`, `mesheryctl/**`, `*.md`, `.github/**`, `Makefile`); `push` | container image vulnerability scan |
+
+Every test in `docs/tests/` and its subfolders must be run by a workflow. The check finds tests named `*.test.js`, `*.spec.js`, `test_*.py` or `*_test.py`, so use one of those names. When you add a test, add a step that runs it with `node --test` or `python3`, or the **Docs Regression Tests** workflow fails.
 
 ## Fork pull requests
 
@@ -116,6 +119,15 @@ govulncheck ./...                                  # e.g. the root module
 
 **Error codes** (the `MeshKit Error Codes Utility` workflow) - CI builds the MeshKit `errorutil` and regenerates the error export; if your change adds or edits an error, regenerate and commit it. See [Contributing to Error Handling]({{< ref "project/contributing/contributing-error.md" >}}) for the full workflow.
 
+**Docs links** - the `Build Docs Preview` workflow fails when the site has broken internal links and lists them in its job summary. The build artifact is still uploaded, but the preview is not deployed until the links are fixed. To run the same check:
+
+```bash
+# from the docs/ directory
+make check-links
+```
+
+External links are checked once a week by the `Docs External Links` workflow, which never fails. It keeps one open `area/docs` issue, "Broken external links on docs.meshery.io", with the latest list, and closes it when none are left, so broken links are triaged like any other docs issue. Maintainers can also start it from the Actions tab.
+
 **Docs site** (the docs build and preview workflows).
 
 Local dev preview (starts a foreground server, so run it on its own):
@@ -132,8 +144,22 @@ The production build CI runs (reproduces `build:production` failures):
 npm ci && npm run build:production
 ```
 
+**Docs regression tests** (the `Docs Regression Tests` workflow) - run the file in `docs/tests/` that covers your change. Most of them need only Node.js or Python:
+
+```bash
+# from the repository root
+node --test docs/tests/terminal.test.js docs/tests/terminal-progress.test.js
+python3 docs/tests/test_version_navigation.py
+```
+
 For end-to-end tests, see the [`mesheryctl` tests]({{< ref "project/contributing/cli/tests/index.md" >}}) and the Meshery Test Plan referenced in [Build &amp; Release (CI)]({{< ref "project/contributing/build-and-release.md" >}}).
 
 ## Automation and scheduled workflows
 
 Many workflows under `.github/workflows/` are not part of a pull request's feedback loop - they build and release artifacts, deploy the CNCF playground, update generated data on a schedule, or run security baselines. They are triggered by `push` to `master`, `release`, `schedule`, `workflow_dispatch`, or `workflow_call` rather than by your PR. If you see one of these in the repository and are unsure whether it affects your change, check its `on:` block. Note that `pull_request_target` (used by the labeler) and `workflow_run` (used to post results back onto a PR) also fire in the context of a PR even though they are not the `pull_request` event.
+
+### Pull request triage
+
+[`pr-triage.yml`](https://github.com/meshery/meshery/blob/master/.github/workflows/pr-triage.yml) runs daily and lists open pull requests that need attention: `pr/needs-triage` for 7 days or more without a reviewer or an assignee, and `pr/stale` for 30 days or more without a person commenting, reviewing, pushing a commit, or reopening the pull request. Commit timestamps count even when a bot authored the commit. Drafts, pull requests opened by bots, and pull requests labeled `pr/hold` or `pr/do-not-merge` are left alone, and nothing is ever closed.
+
+By default it only writes a report to the job summary. Maintainers turn on labels, or labels and reminder comments, for scheduled runs by setting the repository variable `PR_TRIAGE_MODE` to `label` or `comment`; manual runs always report only. A label is removed on the next run once it no longer applies.

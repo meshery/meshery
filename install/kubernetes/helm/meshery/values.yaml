@@ -79,6 +79,8 @@ persistence:
   enabled: false
   # -- Use this existing PersistentVolumeClaim in the release namespace instead of creating one.
   existingClaim: ""
+  # -- Name of the chart-managed database claim. Empty generates a name.
+  claimName: ""
   # -- StorageClass of the created claim. Empty uses the cluster's default.
   storageClass: ""
   # -- Access modes of the created claim.

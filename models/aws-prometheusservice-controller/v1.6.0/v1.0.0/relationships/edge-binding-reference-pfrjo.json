@@ -46,11 +46,13 @@
               "version": ""
             },
             "patch": {
-              "mutatorRef": [
+              "mutatedRef": [
                 [
                   "configuration",
                   "spec",
-                  "workspaceARN"
+                  "workspaceRef",
+                  "from",
+                  "name"
                 ]
               ],
               "patchStrategy": "replace"
@@ -76,12 +78,9 @@
               "version": ""
             },
             "patch": {
-              "mutatedRef": [
+              "mutatorRef": [
                 [
-                  "configuration",
-                  "status",
-                  "ackResourceMetadata",
-                  "arn"
+                  "displayName"
                 ]
               ],
               "patchStrategy": "replace"

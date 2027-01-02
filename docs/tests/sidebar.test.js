@@ -1,5 +1,5 @@
-// With Hugo Extended and Chrome installed, from docs/ run:
-// npm install --no-save --package-lock=false playwright jquery@3
+// With Chrome installed, from docs/ run:
+// npm ci
 // node --test tests/sidebar.test.js
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
@@ -7,7 +7,7 @@ const { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = re
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
 
 const localHugo = join(__dirname, '../node_modules/.bin/hugo');
 
@@ -54,16 +54,16 @@ sidebar_cache_limit = ${cached ? 1 : 2000}
                 for (const path of ['/guide/', '/guide/a/', '/guide/b/', '/guide/alias/', '/guide/ref/']) {
                     await page.goto('http://docs.test' + path);
                     const nav = page.locator('#td-section-nav');
-                    assert.equal(await nav.evaluate(el => el.hasAttribute('data-sidebar-src')), cached);
+                    assert.equal(await nav.evaluate(el => el.hasAttribute('data-sidebar-src')), cached, path);
                     await nav.locator('a.active').waitFor({ state: 'attached', timeout: 5000 });
                     const current = nav.locator('a[aria-current]');
                     if (path === '/guide/alias/' || path === '/guide/ref/') {
-                        assert.equal(await current.count(), 0);
+                        assert.equal(await current.count(), 0, path);
                     } else {
-                        assert.equal(await current.count(), 1);
-                        assert.equal(await current.getAttribute('aria-current'), 'page');
-                        assert.equal(await current.getAttribute('href'), path);
-                        assert.ok(await current.evaluate(el => el.classList.contains('active')));
+                        assert.equal(await current.count(), 1, path);
+                        assert.equal(await current.getAttribute('aria-current'), 'page', path);
+                        assert.equal(await current.getAttribute('href'), path, path);
+                        assert.ok(await current.evaluate(el => el.classList.contains('active')), path);
                     }
                 }
                 await page.close();

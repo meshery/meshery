@@ -330,6 +330,7 @@ const InfoModal_: FC<InfoModalProps> = React.memo((props) => {
       designFile,
       id: selectedResource.id,
       visibility: visibility,
+      expectedUpdatedAt: selectedResource.updatedAt,
     });
 
     updatePattern({ updateBody: body })

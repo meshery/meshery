@@ -14,7 +14,7 @@ Generate relationships documents
 
 ## Synopsis
 
-Generate relationships documents from a CSV file or Google Spreadsheet.
+Generate relationships documents from the repository models directory, a CSV file, or a Google Spreadsheet.
 	
 <pre class='codeblock-pre'>
 <div class='codeblock'>
@@ -26,6 +26,16 @@ mesheryctl relationship generate [flags]
 </pre> 
 
 ## Examples
+
+Generate relationships documents from the repository models directory
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl relationship generate --models-dir ./models
+
+</div>
+</div>
+</pre> 
 
 Generate relationships documents from a CSV file
 <pre class='codeblock-pre'>
@@ -63,6 +73,7 @@ mesheryctl relationship generate --spreadsheet-id [Spreadsheet ID] --spreadsheet
 <div class='codeblock'>
   -f, --file string               path to the relationships CSV file
   -h, --help                      help for generate
+  -d, --models-dir string         path to the repository models directory containing relationship definitions
   -o, --output string             path to the output JSON file (default: docs/data/RelationshipsData.json in the repository root)
       --spreadsheet-cred string   base64 encoded credential to download the spreadsheet
       --spreadsheet-id string     spreadsheet ID for the integration spreadsheet

@@ -764,6 +764,7 @@ describe('InfoModal', () => {
         const updateBody = updatePatternMock.mock.calls[0]![0].updateBody;
         expect(JSON.parse(updateBody)).toMatchObject({
           catalogData: baseSelectedResource.catalogData,
+          expectedUpdatedAt: baseSelectedResource.updatedAt,
           visibility: 'private',
         });
         expect(patternFetcher).toHaveBeenCalledTimes(1);

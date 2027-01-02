@@ -3,6 +3,7 @@ package models
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -489,6 +490,128 @@ func TestSaveMesheryPattern_BumpsVersionOnUpdate(t *testing.T) {
 
 	if got := storedDesignVersion(t, db, id); got != "0.0.2" {
 		t.Errorf("stored version = %q, want 0.0.2", got)
+	}
+}
+
+// Every save of an existing design gets a version above the stored one, also
+// when it starts from an older copy, as an open editor or a second tab does.
+func TestSaveMesheryPattern_VersionStaysAboveStored(t *testing.T) {
+	for _, tc := range []struct {
+		name, stored, submitted, want string
+	}{
+		{"same version", designWithVersion("0.0.5"), designWithVersion("0.0.5"), "0.0.6"},
+		{"older copy", designWithVersion("0.0.5"), designWithVersion("0.0.1"), "0.0.6"},
+		{"older copy compares as numbers", designWithVersion("0.0.10"), designWithVersion("0.0.9"), "0.0.11"},
+		{"newer version supplied", designWithVersion("0.0.5"), designWithVersion("1.2.0"), "1.2.1"},
+		{"no version supplied", designWithVersion("0.0.5"), persisterTestDesignWithoutVersion, "0.0.6"},
+		{"no version supplied as JSON", designWithVersion("0.0.5"), persisterTestDesignJSON, "0.0.6"},
+		{"no version stored", persisterTestDesignWithoutVersion, designWithVersion("0.0.3"), "0.0.4"},
+		{"no version on either side", persisterTestDesignWithoutVersion, persisterTestDesignWithoutVersion, "0.0.1"},
+		{"stored version is not semver", designWithVersion("not-semver"), designWithVersion("0.0.3"), "0.0.4"},
+		{"stored file does not parse", "name: [", designWithVersion("0.0.3"), "0.0.4"},
+	} {
+		for _, converted := range []bool{false, true} {
+			name := tc.name
+			if converted {
+				name += ", converted"
+			}
+			t.Run(name, func(t *testing.T) {
+				db, mpp := newPatternPersisterTestDB(t)
+				id, _ := seedImportedPattern(t, db)
+				if err := db.Model(&MesheryPattern{}).Where("id = ?", id).Update("pattern_file", tc.stored).Error; err != nil {
+					t.Fatalf("set stored design: %v", err)
+				}
+
+				save := mpp.SaveMesheryPattern
+				if converted {
+					save = mpp.SaveConvertedMesheryPattern
+				}
+				if _, err := save(&MesheryPattern{ID: &id, Name: "persister-test", PatternFile: tc.submitted}); err != nil {
+					t.Fatalf("save: %v", err)
+				}
+				if got := storedDesignVersion(t, db, id); got != tc.want {
+					t.Errorf("stored version = %q, want %q", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// The design configurator sends the version it loaded with every save.
+func TestSaveMesheryPattern_RepeatedSavesFromOneCopy(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id, _ := seedImportedPattern(t, db)
+
+	for _, want := range []string{"0.0.2", "0.0.3", "0.0.4"} {
+		if _, err := mpp.SaveMesheryPattern(postStylePattern(id)); err != nil {
+			t.Fatalf("save: %v", err)
+		}
+		if got := storedDesignVersion(t, db, id); got != want {
+			t.Errorf("stored version = %q, want %q", got, want)
+		}
+	}
+}
+
+// Saves running at the same time on separate connections must not read the same
+// stored version: each one has to end up with its own.
+func TestSaveMesheryPattern_ConcurrentSavesGetDistinctVersions(t *testing.T) {
+	dsn := "file:" + filepath.Join(t.TempDir(), "designs.db") + "?cache=private&mode=rwc&_busy_timeout=10000&_journal_mode=WAL"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatalf("get connection pool: %v", err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
+	if err := db.AutoMigrate(&MesheryPattern{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	id, _ := seedImportedPattern(t, db)
+	mpp := &MesheryPatternPersister{DB: &database.Handler{DB: db}}
+
+	const saves = 8
+	versions := make([]string, saves)
+	errs := make([]error, saves)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < saves; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			body, err := mpp.SaveMesheryPattern(postStylePattern(id))
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			var saved []MesheryPattern
+			if errs[i] = json.Unmarshal(body, &saved); errs[i] != nil || len(saved) != 1 {
+				return
+			}
+			var file struct {
+				Version string `yaml:"version"`
+			}
+			errs[i] = encoding.Unmarshal([]byte(saved[0].PatternFile), &file)
+			versions[i] = file.Version
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	seen := map[string]bool{}
+	for i, version := range versions {
+		if errs[i] != nil {
+			t.Fatalf("save %d: %v", i, errs[i])
+		}
+		if version == "" || seen[version] {
+			t.Errorf("save %d got version %q, all versions: %v", i, version, versions)
+		}
+		seen[version] = true
+	}
+	if got := storedDesignVersion(t, db, id); got != "0.0.9" {
+		t.Errorf("stored version = %q, want 0.0.9 after %d saves", got, saves)
 	}
 }
 
@@ -1929,9 +2052,100 @@ func TestSaveMesheryPattern_DatabaseErrorIsMeshKitError(t *testing.T) {
 	}
 	_ = sqlDB.Close()
 
+	// The save opens with a write, so nothing was read yet.
 	_, err = mpp.SaveMesheryPattern(postStylePattern(id))
+	if code := mkerrors.GetCode(err); code != ErrDBPutCode {
+		t.Errorf("error code = %q, want %q (err: %v)", code, ErrDBPutCode, err)
+	}
+}
+
+func TestSaveMesheryPattern_FailedReadIsReadError(t *testing.T) {
+	db, mpp := newPatternPersisterTestDB(t)
+	id, _ := seedImportedPattern(t, db)
+	if err := db.Callback().Query().Before("gorm:query").Register("test:fail_read", func(tx *gorm.DB) {
+		_ = tx.AddError(errors.New("read failed"))
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+
+	_, err := mpp.SaveMesheryPattern(postStylePattern(id))
 	if code := mkerrors.GetCode(err); code != ErrDBReadCode {
 		t.Errorf("error code = %q, want %q (err: %v)", code, ErrDBReadCode, err)
+	}
+}
+
+// Only a save that has a stored version to compare with takes the write lock
+// early, and only once its file is known to parse.
+func TestSaveMesheryPattern_TakesWriteLockOnlyForAnID(t *testing.T) {
+	id := uuid.Must(uuid.NewV4())
+	for _, tc := range []struct {
+		name    string
+		pattern *MesheryPattern
+		want    int
+		wantErr bool
+	}{
+		{"new design", &MesheryPattern{Name: "new", PatternFile: persisterTestDesign}, 0, false},
+		{"design with an ID", postStylePattern(id), 1, false},
+		{"file does not parse", &MesheryPattern{ID: &id, PatternFile: "name: ["}, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mpp := newPatternPersisterTestDB(t)
+			locks := 0
+			if err := db.Callback().Raw().After("gorm:raw").Register("test:count_locks", func(tx *gorm.DB) {
+				if strings.Contains(tx.Statement.SQL.String(), "WHERE 1 = 0") {
+					locks++
+				}
+			}); err != nil {
+				t.Fatalf("register callback: %v", err)
+			}
+			if _, err := mpp.SaveMesheryPattern(tc.pattern); (err != nil) != tc.wantErr {
+				t.Fatalf("save error = %v, want an error: %v", err, tc.wantErr)
+			}
+			if locks != tc.want {
+				t.Errorf("early write locks = %d, want %d", locks, tc.want)
+			}
+		})
+	}
+}
+
+// The highest patch number cannot be bumped. It would wrap around to 0.0.0.
+func TestSaveMesheryPattern_VersionDoesNotWrapAround(t *testing.T) {
+	highest := designWithVersion("0.0.18446744073709551615")
+	for name, submitted := range map[string]string{"older copy": designWithVersion("0.0.1"), "same copy": highest} {
+		t.Run(name, func(t *testing.T) {
+			db, mpp := newPatternPersisterTestDB(t)
+			id, _ := seedImportedPattern(t, db)
+			if err := db.Model(&MesheryPattern{}).Where("id = ?", id).Update("pattern_file", highest).Error; err != nil {
+				t.Fatalf("set stored design: %v", err)
+			}
+			_, err := mpp.SaveMesheryPattern(&MesheryPattern{ID: &id, Name: "persister-test", PatternFile: submitted})
+			if code := mkerrors.GetCode(err); code != ErrInvalidDesignVersionCode {
+				t.Errorf("error code = %q, want %q (err: %v)", code, ErrInvalidDesignVersionCode, err)
+			}
+			if got := loadPattern(t, db, id).PatternFile; got != highest {
+				t.Errorf("pattern_file = %q, want the stored file left unchanged", got)
+			}
+		})
+	}
+}
+
+// A save without a design file does not write it, so the highest patch number
+// must not get it refused.
+func TestSaveMesheryPattern_OmittedFileAtHighestPatchNumber(t *testing.T) {
+	highest := designWithVersion("0.0.18446744073709551615")
+	db, mpp := newPatternPersisterTestDB(t)
+	id, _ := seedImportedPattern(t, db)
+	if err := db.Model(&MesheryPattern{}).Where("id = ?", id).Update("pattern_file", highest).Error; err != nil {
+		t.Fatalf("set stored design: %v", err)
+	}
+
+	if _, err := mpp.SaveMesheryPattern(&MesheryPattern{ID: &id, Name: "renamed", PatternFileOmitted: true}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	got := loadPattern(t, db, id)
+	if got.Name != "renamed" || got.PatternFile != highest {
+		t.Errorf("name = %q, pattern_file = %q, want the new name and the stored file", got.Name, got.PatternFile)
 	}
 }
 
@@ -2032,8 +2246,9 @@ func TestSaveMesheryPattern_DeletedDuringSaveIsError(t *testing.T) {
 	if code := mkerrors.GetCode(err); code != ErrDBPutCode {
 		t.Errorf("error code = %q, want %q (err: %v)", code, ErrDBPutCode, err)
 	}
-	if n := countPatterns(t, db); n != 0 {
-		t.Errorf("rows = %d, want the deleted design to stay deleted", n)
+	// The simulated delete uses the save's transaction, so it rolls back too.
+	if n := countPatterns(t, db); n != 1 {
+		t.Errorf("rows = %d, want 1 after rollback", n)
 	}
 }
 

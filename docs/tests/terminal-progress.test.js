@@ -7,13 +7,13 @@ const vm = require('node:vm');
 const source = readFileSync(join(__dirname, '../static/js/terminal.js'), 'utf8');
 const Termynal = vm.runInNewContext(source + '\nTermynal', { document: {} });
 
-async function renderFrames(options, override = null) {
+async function renderFrames(options, lineAttributes = {}) {
     const container = { getAttribute: () => null, appendChild() {} };
     const terminal = new Termynal(container, { noInit: true, progressLength: 4, ...options });
     terminal._wait = async () => {};
     const frames = [];
     await terminal.progress({
-        getAttribute: key => key === 'data-ty-progressPercent' ? override : null,
+        getAttribute: key => lineAttributes[key] ?? null,
         set textContent(value) {
             if (value) frames.push(value);
         },
@@ -22,17 +22,21 @@ async function renderFrames(options, override = null) {
 }
 
 const fullBar = ['█ 25%', '██ 50%', '███ 75%', '████ 100%'];
-for (const [name, options, override, expected] of [
-    ['default', {}, null, fullBar],
-    ['fractional length', { progressLength: 4.9 }, null, fullBar],
-    ['invalid percentage', { progressPercent: NaN }, null, fullBar],
-    ['exact boundary', { progressPercent: 50 }, null, ['█ 25%', '██ 50%']],
-    ['partial step', { progressPercent: 60 }, null, ['█ 25%', '██ 50%', '██ 60%']],
-    ['zero', { progressPercent: 0 }, null, ['0%']],
-    ['line override', { progressPercent: 75 }, '40', ['█ 25%', '█ 40%']],
+for (const [name, options, lineAttributes, expected] of [
+    ['default', {}, {}, fullBar],
+    ['fractional length', { progressLength: 4.9 }, {}, fullBar],
+    ['invalid percentage', { progressPercent: NaN }, {}, fullBar],
+    ['exact boundary', { progressPercent: 50 }, {}, ['█ 25%', '██ 50%']],
+    ['partial step', { progressPercent: 60 }, {}, ['█ 25%', '██ 50%', '██ 60%']],
+    ['zero', { progressPercent: 0 }, {}, ['0%']],
+    ['line percentage', { progressPercent: 75 }, { 'data-ty-progressPercent': '40' }, ['█ 25%', '█ 40%']],
+    ['percentage above 100', { progressPercent: 150 }, {}, fullBar],
+    ['percentage below zero', { progressPercent: -5 }, {}, ['0%']],
+    ['line length', {}, { 'data-ty-progressLength': '2' }, ['█ 50%', '██ 100%']],
+    ['line character', { progressPercent: 50 }, { 'data-ty-progressChar': '#' }, ['# 25%', '## 50%']],
 ]) {
     test('terminal progress: ' + name, async () => {
-        assert.deepEqual(await renderFrames(options, override), expected);
+        assert.deepEqual(await renderFrames(options, lineAttributes), expected);
     });
 }
 

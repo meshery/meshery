@@ -13,9 +13,11 @@ import (
 	"github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/models/connections"
 	"github.com/meshery/meshkit/database"
+	"github.com/meshery/schemas/models/v1beta3"
 	"github.com/meshery/schemas/models/v1beta3/environment"
 	schemasWorkspace "github.com/meshery/schemas/models/v1beta3/workspace"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // EnvironmentPersister is the persister for persisting
@@ -27,6 +29,12 @@ type EnvironmentPersister struct {
 func (ep *EnvironmentPersister) fetchUserDetails() *User {
 	return LocalProviderUser()
 }
+
+// environmentSchemaVersion is the default schemaVersion in the environment
+// schema, which the schemas module has no constant for. The API contract
+// requires the field and the environments table does not store it, so it is set
+// on every environment that is returned.
+const environmentSchemaVersion = "environments.meshery.io/v1beta3"
 
 // GetEnvironments returns all of the environments
 func (ep *EnvironmentPersister) GetEnvironments(orgID, search, order, page, pageSize, filter string) ([]byte, error) {
@@ -96,6 +104,10 @@ func (ep *EnvironmentPersister) GetEnvironments(orgID, search, order, page, page
 		}
 	}
 
+	for i := range environmentsFetched {
+		environmentsFetched[i].SchemaVersion = environmentSchemaVersion
+	}
+
 	// Prepare the response
 	environmentsPage := &environment.EnvironmentPage{
 		Page:         int(pageUint),
@@ -127,6 +139,7 @@ func (ep *EnvironmentPersister) SaveEnvironment(environment *environment.Environ
 		}
 		environment.ID = id
 	}
+	environment.SchemaVersion = environmentSchemaVersion
 
 	if err := ep.DB.Create(environment).Error; err != nil {
 		return nil, ErrDBCreate(err)
@@ -202,6 +215,7 @@ func (ep *EnvironmentPersister) UpdateEnvironmentByID(env *environment.Environme
 	if err != nil {
 		return nil, ErrDBRead(err)
 	}
+	env.SchemaVersion = environmentSchemaVersion
 	return env, nil
 }
 
@@ -219,6 +233,7 @@ func (ep *EnvironmentPersister) GetEnvironment(id core.Uuid) (*environment.Envir
 		}
 		return nil, ErrDBRead(err)
 	}
+	environment.SchemaVersion = environmentSchemaVersion
 	return &environment, nil
 }
 
@@ -291,6 +306,52 @@ func parseBoolFilter(filterMap map[string]interface{}, keys ...string) (bool, bo
 	return false, false
 }
 
+// restoreEnvironmentConnectionMapping clears deleted_at on existing, isolating
+// the UPDATE in a PostgreSQL savepoint because a unique violation aborts the
+// surrounding transaction. Returns ok=false when the row was deleted
+// concurrently so the caller can insert a fresh mapping.
+func restoreEnvironmentConnectionMapping(
+	tx *gorm.DB,
+	existing *environment.EnvironmentConnectionMapping,
+	activeWhere string,
+	environmentID, connectionID core.Uuid,
+) (environment.EnvironmentConnectionMapping, bool, error) {
+	now := time.Now()
+	useSavepoint := tx.Name() == database.POSTGRES
+	if useSavepoint {
+		if err := tx.SavePoint("restore_active_mapping").Error; err != nil {
+			return environment.EnvironmentConnectionMapping{}, false, ErrDBCreate(err)
+		}
+	}
+
+	res := tx.Model(existing).Updates(map[string]interface{}{
+		"deleted_at": nil,
+		"updated_at": now,
+	})
+	if res.Error != nil {
+		if !isUniqueViolation(res.Error) {
+			return environment.EnvironmentConnectionMapping{}, false, ErrDBCreate(res.Error)
+		}
+		if useSavepoint {
+			if err := tx.RollbackTo("restore_active_mapping").Error; err != nil {
+				return environment.EnvironmentConnectionMapping{}, false, ErrDBCreate(err)
+			}
+		}
+		var active environment.EnvironmentConnectionMapping
+		if err := tx.Where(activeWhere, environmentID, connectionID).First(&active).Error; err != nil {
+			return environment.EnvironmentConnectionMapping{}, false, ErrDBRead(err)
+		}
+		return active, true, nil
+	}
+	if res.RowsAffected == 0 {
+		return environment.EnvironmentConnectionMapping{}, false, nil
+	}
+
+	existing.DeletedAt = core.NullTime{}
+	existing.UpdatedAt = core.Time(now)
+	return *existing, true, nil
+}
+
 // AddConnectionToEnvironment adds a connection to an environment. Adding one the
 // environment already has returns the existing mapping instead of a second row.
 // If a soft-deleted mapping exists, it is restored so the connection becomes active again.
@@ -298,56 +359,67 @@ func (ep *EnvironmentPersister) AddConnectionToEnvironment(environmentID, connec
 	if ep == nil || ep.DB == nil {
 		return nil, ErrDBConnection
 	}
-	var existing environment.EnvironmentConnectionMapping
-	found := ep.DB.Where("environment_id = ? AND connection_id = ?", environmentID, connectionID).Limit(1).Find(&existing)
-	if found.Error != nil {
-		return nil, ErrDBRead(found.Error)
-	}
-	if found.RowsAffected > 0 {
-		if existing.DeletedAt.Valid {
-			now := time.Now()
-			res := ep.DB.Model(&existing).Updates(map[string]interface{}{
-				"deleted_at": nil,
-				"updated_at": now,
-			})
-			if res.Error != nil {
-				return nil, ErrDBCreate(res.Error)
-			}
-			if res.RowsAffected > 0 {
-				existing.DeletedAt = core.NullTime{}
-				existing.UpdatedAt = core.Time(now)
-				return json.Marshal(existing)
-			}
-			// If RowsAffected == 0, the row was deleted concurrently; fall through to create a new mapping.
-		} else {
-			return json.Marshal(existing)
+
+	var result environment.EnvironmentConnectionMapping
+	activeWhere := "environment_id = ? AND connection_id = ? AND deleted_at IS NULL"
+	err := withSerializedWriteTransaction(ep.DB, func(tx *gorm.DB) error {
+		var existing environment.EnvironmentConnectionMapping
+		found := tx.Where("environment_id = ? AND connection_id = ?", environmentID, connectionID).
+			Order("CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END, created_at ASC, id ASC").
+			Limit(1).
+			Find(&existing)
+		if found.Error != nil {
+			return ErrDBRead(found.Error)
 		}
-	}
+		if found.RowsAffected > 0 {
+			if !existing.DeletedAt.Valid {
+				result = existing
+				return nil
+			}
+			restored, ok, err := restoreEnvironmentConnectionMapping(tx, &existing, activeWhere, environmentID, connectionID)
+			if err != nil {
+				return err
+			}
+			if ok {
+				result = restored
+				return nil
+			}
+			// If !ok, the row was deleted concurrently; fall through to create a new mapping.
+		}
 
-	envConMapping := environment.EnvironmentConnectionMapping{
-		ConnectionID:  &connectionID,
-		EnvironmentID: &environmentID,
-		CreatedAt:     time.Now(),
-		UpdatedAt:     time.Now(),
-	}
+		id, err := uuid.NewV4()
+		if err != nil {
+			return ErrGenerateUUID(err)
+		}
+		now := time.Now()
+		envConMapping := environment.EnvironmentConnectionMapping{
+			ID:            id,
+			ConnectionID:  &connectionID,
+			EnvironmentID: &environmentID,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}
 
-	id, err := uuid.NewV4()
-	if err != nil {
-		return nil, ErrGenerateUUID(err)
-	}
-	envConMapping.ID = id
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&envConMapping)
+		if res.Error != nil {
+			return ErrDBCreate(res.Error)
+		}
+		if res.RowsAffected == 0 {
+			if err := tx.Where(activeWhere, environmentID, connectionID).
+				First(&result).Error; err != nil {
+				return ErrDBRead(err)
+			}
+			return nil
+		}
 
-	// Add connection to environment
-	if err := ep.DB.Create(envConMapping).Error; err != nil {
-		return nil, ErrDBCreate(err)
-	}
-
-	envJSON, err := json.Marshal(envConMapping)
+		result = envConMapping
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	return envJSON, nil
+	return json.Marshal(result)
 }
 
 // GetEnvironmentConnections returns connections for an environment
@@ -441,6 +513,10 @@ func (ep *EnvironmentPersister) GetEnvironmentConnections(environmentID core.Uui
 			return nil, ErrDBRead(err)
 		}
 	}
+	for _, conn := range connectionsFetched {
+		conn.SchemaVersion = v1beta3.ConnectionSchemaVersion
+	}
+
 	connectionsPage := &connections.ConnectionPage{
 		Page:        int(pageUint),
 		PageSize:    len(connectionsFetched),
@@ -467,7 +543,7 @@ func (ep *EnvironmentPersister) DeleteConnectionFromEnvironment(environmentID, c
 
 	err := ep.DB.Transaction(func(tx *gorm.DB) error {
 		// Find the specific connection mapping
-		if err := tx.Where("environment_id = ? AND connection_id = ?", environmentID, connectionID).First(&envConMapping).Error; err != nil {
+		if err := tx.Where("environment_id = ? AND connection_id = ? AND deleted_at IS NULL", environmentID, connectionID).First(&envConMapping).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrResultNotFound(err)
 			}

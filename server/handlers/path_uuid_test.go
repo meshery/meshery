@@ -199,6 +199,8 @@ type pathUUIDCase struct {
 	body       string
 	provider   string
 	call       pathUUIDHandlerFunc
+	// noContent marks a handler that answers 204 with an empty body, not 200.
+	noContent bool
 }
 
 func pathUUIDCases() []pathUUIDCase {
@@ -270,7 +272,7 @@ func pathUUIDCases() []pathUUIDCase {
 	)
 	return []pathUUIDCase{
 		{name: "GetWorkspaceByIdHandler", httpMethod: http.MethodGet, vars: []string{"id"}, query: "orgId=" + pathUUIDOrgID, provider: "GetWorkspaceByID", call: wsGet},
-		{name: "DeleteWorkspaceHandler", httpMethod: http.MethodDelete, vars: []string{"id"}, provider: "DeleteWorkspace", call: wsDelete},
+		{name: "DeleteWorkspaceHandler", httpMethod: http.MethodDelete, vars: []string{"id"}, provider: "DeleteWorkspace", call: wsDelete, noContent: true},
 		{name: "UpdateWorkspaceHandler", httpMethod: http.MethodPut, vars: []string{"id"}, body: pathUUIDUpdateBody, provider: "UpdateWorkspace", call: wsUpdate},
 		{name: "GetEnvironmentsOfWorkspaceHandler", httpMethod: http.MethodGet, vars: []string{"id"}, provider: "GetEnvironmentsOfWorkspace", call: wsEnvs},
 		{name: "GetDesignsOfWorkspaceHandler", httpMethod: http.MethodGet, vars: []string{"id"}, provider: "GetDesignsOfWorkspace", call: wsDesigns},
@@ -285,7 +287,7 @@ func pathUUIDCases() []pathUUIDCase {
 		{name: "AddTeamToWorkspaceHandler", httpMethod: http.MethodPost, vars: []string{"id", "teamID"}, provider: "AddTeamToWorkspace", call: wsAddTeam},
 		{name: "RemoveTeamFromWorkspaceHandler", httpMethod: http.MethodDelete, vars: []string{"id", "teamID"}, provider: "RemoveTeamFromWorkspace", call: wsRemTeam},
 		{name: "GetEnvironmentByIDHandler", httpMethod: http.MethodGet, vars: []string{"id"}, query: "orgId=" + pathUUIDOrgID, provider: "GetEnvironmentByID", call: envGet},
-		{name: "DeleteEnvironmentHandler", httpMethod: http.MethodDelete, vars: []string{"id"}, provider: "DeleteEnvironment", call: envDelete},
+		{name: "DeleteEnvironmentHandler", httpMethod: http.MethodDelete, vars: []string{"id"}, provider: "DeleteEnvironment", call: envDelete, noContent: true},
 		{name: "UpdateEnvironmentHandler", httpMethod: http.MethodPut, vars: []string{"id"}, body: pathUUIDUpdateBody, provider: "UpdateEnvironment", call: envUpdate},
 		{name: "GetConnectionsOfEnvironmentHandler", httpMethod: http.MethodGet, vars: []string{"environmentID"}, provider: "GetConnectionsOfEnvironment", call: envConns},
 		{name: "AddConnectionToEnvironmentHandler", httpMethod: http.MethodPost, vars: []string{"environmentID", "connectionID"}, provider: "AddConnectionToEnvironment", call: envAddConn},
@@ -532,8 +534,15 @@ func TestWorkspaceAndEnvironmentHandlers_ValidPathUUID_ReachesProvider(t *testin
 
 			rec := hc.run(t, vars, provider)
 
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, http.StatusOK, rec.Body.String())
+			wantStatus := http.StatusOK
+			if hc.noContent {
+				wantStatus = http.StatusNoContent
+			}
+			if rec.Code != wantStatus {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, wantStatus, rec.Body.String())
+			}
+			if hc.noContent && rec.Body.Len() != 0 {
+				t.Errorf("body = %q, want it empty", rec.Body.String())
 			}
 			if !reflect.DeepEqual(provider.calls, []string{hc.provider}) {
 				t.Fatalf("provider calls = %v, want exactly [%s]", provider.calls, hc.provider)
@@ -569,4 +578,3 @@ func TestRequirePathUUID_NilLogger_DoesNotPanic(t *testing.T) {
 		t.Errorf("code = %q, want %q", decoded.Code, models.ErrInvalidUUIDValueCode)
 	}
 }
-

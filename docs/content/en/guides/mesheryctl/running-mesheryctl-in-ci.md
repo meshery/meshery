@@ -37,7 +37,7 @@ mesheryctl system context create ci --url https://meshery.example.com --platform
 
 ### Start Meshery on the runner
 
-Start Meshery Server in Docker. `--skip-browser` keeps `mesheryctl` from trying to open Meshery UI, and `--skip-update` skips the image update check. `mesheryctl` returns before the server is ready, so wait for the version endpoint to answer:
+Start Meshery Server in Docker. `--skip-browser` keeps `mesheryctl` from trying to open Meshery UI, and `--skip-update` skips the image update check. `mesheryctl` fails the step if Meshery Server stops while starting, but only warns and exits 0 if the server is slow to start, so wait for the version endpoint to answer:
 
 ```bash
 mesheryctl system start --platform docker --skip-browser --skip-update --yes

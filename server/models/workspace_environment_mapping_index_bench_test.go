@@ -128,14 +128,17 @@ func BenchmarkWorkspaceEnvironmentMappingWriteOverhead(b *testing.B) {
 				}
 			}
 			workspaceID := uuid.Must(uuid.FromString("10000000-0000-4000-8000-000000000001"))
-			environmentID := uuid.Must(uuid.FromString("20000000-0000-4000-8000-000000000001"))
 			now := time.Now()
+			environmentIDs := make([]uuid.UUID, b.N)
+			for i := range environmentIDs {
+				environmentIDs[i] = uuid.Must(uuid.FromString(fmt.Sprintf("20000000-0000-4000-8000-%012x", i+1)))
+			}
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				mappingID := uuid.Must(uuid.NewV4())
 				if err := db.Exec(
 					"INSERT INTO workspaces_environments_mappings (id, workspace_id, environment_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-					mappingID, workspaceID, environmentID, now, now,
+					mappingID, workspaceID, environmentIDs[i], now, now,
 				).Error; err != nil {
 					b.Fatal(err)
 				}

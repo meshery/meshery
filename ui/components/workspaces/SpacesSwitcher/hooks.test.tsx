@@ -150,6 +150,20 @@ describe('visibility update helpers', () => {
     });
   });
 
+  it('handleUpdatePatternVisibility sends the time of its copy and reports a refused save', async () => {
+    const updatePatterns = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [{ id: 'p-1', updatedAt: 't2' }] })
+      .mockResolvedValueOnce({ error: { status: 412, data: { error: 'The design has changed' } } });
+    const selectedResource = { id: 'p-1', name: 'design', patternFile: '{}', updatedAt: 't1' };
+    const change = () =>
+      handleUpdatePatternVisibility({ value: 'public', updatePatterns, selectedResource });
+
+    await expect(change()).resolves.toEqual({ error: undefined, updatedAt: 't2' });
+    expect(updatePatterns.mock.calls[0][0].updateBody.expectedUpdatedAt).toBe('t1');
+    await expect(change()).resolves.toMatchObject({ error: 'The design has changed' });
+  });
+
   it('handleUpdateViewVisibility calls updateView with id and visibility body', async () => {
     const updateView = vi.fn().mockResolvedValue({});
     await handleUpdateViewVisibility({
@@ -171,6 +185,18 @@ describe('visibility update helpers', () => {
       selectedResource: { id: 'v-1' },
     });
     expect(out.error).toBe('oops');
+  });
+
+  it('returns the message of an HTTP error', async () => {
+    const updateView = vi
+      .fn()
+      .mockResolvedValue({ error: { status: 403, data: { error: 'not allowed' } } });
+    const out = await handleUpdateViewVisibility({
+      value: 'private',
+      updateView,
+      selectedResource: { id: 'v-1' },
+    });
+    expect(out.error).toBe('not allowed');
   });
 });
 

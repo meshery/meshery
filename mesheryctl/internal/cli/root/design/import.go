@@ -32,6 +32,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
 
 var name string
@@ -166,6 +167,9 @@ func importPattern(file string, patternURL string) (*models.MesheryPattern, erro
 		if err != nil {
 			return nil, utils.ErrFileRead(err)
 		}
+		if err := ensureDesignContent(content); err != nil {
+			return nil, err
+		}
 
 		return importDesignFile(patternURL, patternName, fileName, content)
 	}
@@ -270,7 +274,7 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 
 	resp, err := utils.MakeRequest(req)
 	if err != nil {
-		return nil, utils.ErrRequestResponse(err)
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -293,6 +297,16 @@ func postDesignImport(patternURL string, jsonValues []byte) (*models.MesheryPatt
 		return nil, ErrDesignInvalidApiResponse("design import returned no design")
 	}
 
+	// The server saved the design but may have something to say about it, for
+	// example that a Helm chart was only partly read.
+	warnings, errs := utilnet.ParseWarningHeaders(resp.Header.Values("Warning"))
+	for _, err := range errs {
+		utils.Log.Debugf("ignoring a malformed Warning header: %v", err)
+	}
+	for _, warning := range warnings {
+		utils.Log.Warnf("%s", warning.Text)
+	}
+
 	return response[0], nil
 }
 
@@ -307,6 +321,9 @@ func readPatternFromFile(filePath string) (*pattern.PatternFile, error) {
 	fileContent, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, utils.ErrFileRead(err)
+	}
+	if err := ensureSingleDesignContent(fileContent); err != nil {
+		return nil, err
 	}
 
 	patternFile, err := parsePatternForDeploy(string(fileContent))

@@ -14,7 +14,7 @@ setup() {
 @test "[cut=Model][tg=Model Delete] given no model-id provided as an argument when running mesheryctl model delete then an error message is displayed" {
     run $MESHERYCTL_BIN model delete
     assert_failure
-    assert_output --partial "[ model-id ] is required"
+    assert_output --partial "[ model-id | model-name ] is required"
     assert_output --partial "Error"
 }
 

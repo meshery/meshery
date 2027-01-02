@@ -334,6 +334,8 @@ From a `[TC-<n>]` token in the connection block, the converter also emits an All
 
 ##### Failure output in the report
 
+The converter uses the first top-level TAP plan and ignores later plans. If it receives fewer or more results than that plan declares, it writes the available Allure results and attachments, reports the expected and received counts, and exits with status 1. Passed, failed, and skipped tests all count toward the plan. Reports without a top-level plan still convert normally.
+
 The BATS suite runs with `--print-output-on-failure`, so a failing test's captured `mesheryctl` output (`$output`/`$stderr`) is emitted as TAP diagnostics. The converter turns that into debuggable Allure detail on the failed result: a concise headline (`statusDetails.message`), the full transcript (`statusDetails.trace`), and the same transcript as a **text attachment** ("CLI output (bats)"). Passing and skipped tests carry no such attachment. No test needs to opt in - this is automatic for every failure.
 
 #### Test Data

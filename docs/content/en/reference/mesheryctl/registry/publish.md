@@ -108,6 +108,7 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 <div class='codeblock'>
       --dry-run                preview models to add, update, and remove without writing or deleting files
   -h, --help                   help for publish
+      --models-dir string      path to the repository models directory used to load relationships (default: auto-detected repo models directory)
   -o, --output-format string   output format [md | mdx | js]
       --prune                  delete previously published model pages and icons that are no longer in the source data
 

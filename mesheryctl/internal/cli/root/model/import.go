@@ -108,9 +108,14 @@ mesheryctl model import --file [path-to-csv-directory]
 				if err != nil {
 					return utils.ErrFileRead(err)
 				}
-				relationshipData, err := os.ReadFile(relationshipcsvpath)
-				if err != nil {
-					return utils.ErrFileRead(err)
+				// GetCsv returns no path for the optional relationships CSV when
+				// the directory has none.
+				var relationshipData []byte
+				if relationshipcsvpath != "" {
+					relationshipData, err = os.ReadFile(relationshipcsvpath)
+					if err != nil {
+						return utils.ErrFileRead(err)
+					}
 				}
 				err = registerModel(modelData, componentData, relationshipData, "model.csv", "csv", "", "", true)
 				if err != nil {

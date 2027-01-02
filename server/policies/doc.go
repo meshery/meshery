@@ -31,6 +31,24 @@
 // [pattern.Action] for the HTTP response and a [pattern.Trace] is built
 // describing what changed.
 //
+// # Explaining an evaluation
+//
+// The engine can say why a relationship is not in the evaluated design. Both
+// parts are opt-in, so a default evaluation returns the same response as
+// before:
+//
+//   - [WithRemovalReasons] lists each relationship the evaluation removed and
+//     why in Trace.PolicyActions.
+//   - [GoEngine.ExplainUnmatched] lists the pairs of components that a
+//     registered definition considered but did not link, and why. It includes
+//     near misses, where one component has the wrong model or is the
+//     cluster-scoped form of the expected kind.
+//
+// Reasons come from the same checks that make the decision ([pairMismatch],
+// [bindingPairMismatch], [selectorMismatch]), so they can't drift from it.
+// They name components and configuration paths, never configuration values,
+// because a design can hold credentials.
+//
 // # The RelationshipPolicy interface
 //
 // Each built-in policy implements [RelationshipPolicy]:
@@ -104,6 +122,9 @@
 //     of rebuilding selector traversal.
 //  4. Seed relationship IDs with [staticUUID] over a canonical map. Do not
 //     include pointers or unsorted slices in the seed.
-//  5. Add coverage in engine_test.go and, for hot policies, in
+//  5. If the policy compares pairs of components, implement
+//     unmatchedExplainer (explain.go) so it can report why a pair did not
+//     match.
+//  6. Add coverage in engine_test.go and, for hot policies, in
 //     bench_test.go.
 package policies

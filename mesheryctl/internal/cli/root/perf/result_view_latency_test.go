@@ -27,6 +27,11 @@ func TestResultViewPrintsLatenciesInMilliseconds(t *testing.T) {
 	assert.Contains(t, output, "Latencies _ms: Avg: 2, Max: 10, Min: 1, P50: 1.5, P90: 3, P99: 8")
 }
 
+func TestResultViewPrintsElapsedDuration(t *testing.T) {
+	output := runResultView(t, `[]`, `{}`)
+	assert.Contains(t, output, "Test run duration: 6.398s\n")
+}
+
 // TestResultViewMissingPercentiles verifies that missing P50/P90/P99
 // percentiles render as "N/A" rather than "0", while genuine 0 ms measurements
 // still render as "0".
@@ -59,6 +64,14 @@ func TestResultViewMissingPercentiles(t *testing.T) {
 			assert.Contains(t, output, tc.want)
 		})
 	}
+}
+
+// TestResultViewShowsFailedRequests checks that --view tells how many requests
+// failed, and says nothing when the result has no status counts.
+func TestResultViewShowsFailedRequests(t *testing.T) {
+	assert.Contains(t, runResultView(t, `[]`, `{"-1": 5689}`), "Failed requests: 5689 of 5689 (no response: 5689)")
+	assert.Contains(t, runResultView(t, `[]`, `{"200": 5, "503": 2}`), "Failed requests: 2 of 7 (200: 5, 503: 2)")
+	assert.NotContains(t, runResultView(t, `[]`, `{}`), "Failed requests")
 }
 
 // TestResultViewStandardizedTimestamp verifies that a valid testStartTime
@@ -110,6 +123,7 @@ func TestResultViewToleratesNilTestStartTime(t *testing.T) {
 	require.NoError(t, runErr)
 
 	assert.Contains(t, buf.String(), "Start Time: None")
+	assert.Contains(t, buf.String(), "Test run duration: N/A")
 }
 
 // TestPerformanceResultsToStringArrays_NilStartTime verifies that
@@ -125,7 +139,9 @@ func TestPerformanceResultsToStringArrays_NilStartTime(t *testing.T) {
 	data, expanded := performanceResultsToStringArrays(results)
 	require.Len(t, data, 1)
 	require.Len(t, expanded, 1)
-	assert.Equal(t, "None", data[0][6])
+	assert.Equal(t, "-", data[0][4], "no status counts")
+	assert.Equal(t, "None", data[0][7])
+	assert.Len(t, resultPromptHeader, len(data[0])+1, "the picker adds an index column")
 	assert.Nil(t, expanded[0].StartTime)
 }
 
@@ -149,6 +165,11 @@ func TestResultViewMatchesPercentilesByField(t *testing.T) {
 // and returns the captured stdout.
 func runResultViewWithPercentiles(t *testing.T, percentilesJSON string) string {
 	t.Helper()
+	return runResultView(t, percentilesJSON, `{}`)
+}
+
+func runResultView(t *testing.T, percentilesJSON, retCodesJSON string) string {
+	t.Helper()
 	testContext := utils.InitTestEnvironment(t)
 	defer utils.StopMockery(t)
 	_ = utils.SetupMeshkitLoggerTesting(t, false)
@@ -168,6 +189,9 @@ func runResultViewWithPercentiles(t *testing.T, percentilesJSON string) string {
 			"name": "my-result",
 			"testStartTime": "2026-11-06T10:00:00Z",
 			"runnerResults": {
+				"RequestedDuration": "5s",
+				"ActualDuration": 6397944100,
+				"RetCodes": `+retCodesJSON+`,
 				"DurationHistogram": {
 					"Avg": 0.002, "Max": 0.01, "Min": 0.001,
 					"Percentiles": `+percentilesJSON+`
@@ -188,4 +212,21 @@ func runResultViewWithPercentiles(t *testing.T, percentilesJSON string) string {
 	require.NoError(t, runErr)
 
 	return buf.String()
+}
+
+func TestFormatRunDuration(t *testing.T) {
+	for _, tc := range []struct {
+		ns   uint64
+		want string
+	}{
+		{0, "N/A"},
+		{1, "0s"},
+		{500_000_000, "0.5s"},
+		{999_499_999, "0.999s"},
+		{999_500_000, "1s"},
+		{125_300_000_000, "125.3s"},
+		{^uint64(0), "18446744073.71s"},
+	} {
+		assert.Equal(t, tc.want, formatRunDuration(tc.ns), "ns=%d", tc.ns)
+	}
 }

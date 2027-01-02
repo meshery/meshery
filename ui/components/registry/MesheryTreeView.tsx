@@ -137,7 +137,7 @@ const MesheryTreeView = React.memo(
     };
 
     const handleSelect = (_event: unknown, nodeIds: string | string[] | null) => {
-      if (nodeIds !== null && (Array.isArray(nodeIds) ? nodeIds.length : 1) >= 0) {
+      if (nodeIds !== null && (Array.isArray(nodeIds) ? nodeIds[0] : nodeIds)) {
         const nodeIdList = Array.isArray(nodeIds) ? nodeIds : [nodeIds];
         const selectedIdArr = nodeIdList[0].split('.');
         let indx = data.findIndex((item) => item.id === selectedIdArr[0]);

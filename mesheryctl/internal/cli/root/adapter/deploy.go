@@ -24,6 +24,9 @@ import (
 	"github.com/spf13/viper"
 )
 
+// deploySuccessText leaves room for a version, as in "mesh 1.29.0 is now installed".
+const deploySuccessText = "is now installed"
+
 var linkDocMeshDeploy = map[string]string{
 	"link":    "![mesh-deploy-usage](../../../images/deploy-mesh.png)",
 	"caption": "Usage of mesheryctl adapter deploy",
@@ -76,7 +79,7 @@ mesheryctl adapter deploy linkerd --watch
 
 			if watch {
 				utils.Log.Info("Verifying Operation")
-				_, err = waitForDeployResponse(mctlCfg, "mesh is now installed", operationIDFromResponse(response))
+				_, err = waitForDeployResponse(mctlCfg, deploySuccessText, operationIDFromResponse(response))
 				if err != nil {
 					return err
 				}

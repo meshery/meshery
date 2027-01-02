@@ -504,3 +504,72 @@ func TestParseDesignImportURLRequiresHostname(t *testing.T) {
 		assert.Equal(t, "a", parsed.Hostname())
 	}
 }
+
+// The server saves a Helm chart it could only partly read and says so in a
+// Warning header. Every command that imports goes through postDesignImport.
+func TestPostDesignImportPrintsServerWarnings(t *testing.T) {
+	const warning = "Some of the chart's disabled resources may be missing from it. Open the import notification in Meshery to see why."
+	const saved = `[{"id":"3817ec9a-1d83-4f6f-9154-0fd4408ba9f0","name":"shop"}]`
+	for _, tc := range []struct {
+		name    string
+		body    string
+		headers []string
+		want    string
+		wantErr bool
+	}{
+		{"warning", saved, []string{`299 - "` + warning + `"`}, warning, false},
+		{"no warning", saved, nil, "", false},
+		{"malformed warning", saved, []string{"broken"}, "", false},
+		{"no warning for a response that cannot be read", "<html>", []string{`299 - "` + warning + `"`}, "", true},
+		{"no warning when no design was saved", "[]", []string{`299 - "` + warning + `"`}, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testContext := utils.InitTestEnvironment(t)
+			logs := utils.SetupMeshkitLoggerTesting(t, false)
+			defer utils.StopMockery(t)
+			utils.TokenFlag = utils.GetToken(t)
+			patternURL := testContext.BaseURL + "/api/pattern/import"
+			httpmock.RegisterResponder("POST", patternURL, func(*http.Request) (*http.Response, error) {
+				resp := httpmock.NewStringResponse(200, tc.body)
+				resp.Header = http.Header{"Warning": tc.headers}
+				return resp, nil
+			})
+
+			imported, err := postDesignImport(patternURL, []byte("{}"))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error = %v, want an error: %v", err, tc.wantErr)
+			}
+			if !tc.wantErr {
+				assert.Equal(t, "shop", imported.Name)
+			}
+			if tc.want == "" {
+				assert.Empty(t, logs.String())
+			} else {
+				assert.Contains(t, logs.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestPostDesignImportPreservesMakeRequestError(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+		resetVariables()
+	})
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	importURL := testContext.BaseURL + "/api/pattern/import"
+	httpmock.Reset()
+	httpmock.RegisterResponder(http.MethodPost, importURL,
+		httpmock.NewStringResponder(http.StatusInternalServerError, "server boom"))
+
+	_, err := postDesignImport(importURL, []byte(`{"url":"https://example.com/design.yaml"}`))
+	if assert.Error(t, err) {
+		assert.NotContains(t, err.Error(), "Unable to create a response from request")
+		assert.Contains(t, err.Error(), "server boom")
+		assert.Equal(t, utils.ErrMesheryServerInternalErrorCode, meshkiterrors.GetCode(err))
+	}
+	assert.Equal(t, 1, httpmock.GetCallCountInfo()["POST "+importURL])
+}

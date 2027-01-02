@@ -8,6 +8,7 @@ import {
 import { NoSsr } from '@sistent/sistent';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import MesheryPatternGrid from './MesheryPatternGridView';
+import { useDesignEdits } from './useDesignEdits';
 import _PromptComponent from '../../general/PromptComponent';
 import LoadingScreen from '../../shared/LoadingState/LoadingComponent';
 import { FILE_OPS, MesheryPatternsCatalog } from '../../../utils/Enum';
@@ -20,6 +21,7 @@ import { updateVisibleColumns } from '../../../utils/responsive-column';
 import { useWindowDimensions } from '../../../utils/dimension';
 import { useTableUrlState } from '@/utils/hooks/useTableUrlState';
 import { useColumnVisibilityPreference } from '@/utils/hooks/useColumnVisibilityPreference';
+import { useTableColumnsForRows } from '@/utils/hooks/useTableColumnsForRows';
 import InfoModal from '../../shared/Modal/Information/InfoModal';
 import DefaultError from '../../general/error-404/index';
 
@@ -112,6 +114,7 @@ function MesheryPatterns({
   const modalRef = useRef();
   const [selectedRowData, setSelectedRowData] = useState(null);
   const [selectedPattern, setSelectedPattern] = useState(resetSelectedPattern());
+  const designEdits = useDesignEdits();
   const [meshModels, setMeshModels] = useState([]);
   const [selectedFilters, setSelectedFilters] = useState(() => ({
     ...initialFilters,
@@ -372,8 +375,6 @@ function MesheryPatterns({
     }
   });
 
-  const [tableCols, updateCols] = useState(columns);
-
   const responsiveColDefaults = (() => {
     const showCols = updateVisibleColumns(PATTERN_COL_VIEWS, width);
     const initialVisibility = {};
@@ -387,6 +388,8 @@ function MesheryPatterns({
 
   const { columnVisibility, setColumnVisibilityByUser, setColumnVisibilityByResponsive } =
     useColumnVisibilityPreference('designs', responsiveColDefaults);
+
+  const [tableCols, updateCols] = useTableColumnsForRows(columns, columnVisibility, patterns);
 
   useEffect(() => {
     setColumnVisibilityByResponsive(responsiveColDefaults);
@@ -530,6 +533,7 @@ function MesheryPatterns({
                 openDeployModal={openDeployModal}
                 hideVisibility={hideVisibility}
                 arePatternsReadOnly={arePatternsReadOnly}
+                designEdits={designEdits}
               />
             )}
 

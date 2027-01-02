@@ -1598,6 +1598,7 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	}
 
 	// Same-name ServiceAccounts across namespaces: identification must match kind/name/namespace on the same element.
+	roleA := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "a"}})
 	saSameA := makeComp("ServiceAccount", "same", map[string]any{"metadata": map[string]any{"namespace": "a"}})
 	rbTwoNS := makeComp("RoleBinding", "rb-two-ns", map[string]any{
 		"metadata": map[string]any{"namespace": "a"},
@@ -1610,7 +1611,7 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	nsResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
 		SchemaVersion: "designs.meshery.io/v1beta1",
 		Name:          "homji-same-name-multi-ns",
-		Components:    []*component.ComponentDefinition{role, saSameA, rbTwoNS},
+		Components:    []*component.ComponentDefinition{roleA, saSameA, rbTwoNS},
 	}, []*relationship.RelationshipDefinition{&relDef})
 	if err != nil {
 		t.Fatalf("EvaluateDesign same-name multi-ns failed: %v", err)
@@ -1773,6 +1774,7 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	}
 
 	// #27325 (1): ServiceAccount omitting metadata.namespace defaults to "default" in discovery, forward match, and reverse cleanup.
+	roleDef := makeComp("Role", "role-a", map[string]any{"metadata": map[string]any{"namespace": "default"}})
 	saNoNS := makeComp("ServiceAccount", "sa-def", map[string]any{"metadata": map[string]any{}})
 	rbDef := makeComp("RoleBinding", "rb-def", map[string]any{
 		"metadata": map[string]any{"namespace": "default"},
@@ -1785,7 +1787,7 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	defResp, err := NewGoEngine(log).EvaluateDesign(context.Background(), pattern.PatternFile{
 		SchemaVersion: "designs.meshery.io/v1beta1",
 		Name:          "homji-sa-no-ns",
-		Components:    []*component.ComponentDefinition{role, saNoNS, rbDef},
+		Components:    []*component.ComponentDefinition{roleDef, saNoNS, rbDef},
 	}, []*relationship.RelationshipDefinition{&relDef})
 	if err != nil {
 		t.Fatalf("EvaluateDesign sa without namespace failed: %v", err)
@@ -1803,12 +1805,12 @@ func TestEdgeBindingHomji_MixedSubjectsAndMultiSACleanup(t *testing.T) {
 	delDef := deepCopyRelDef(&relDef)
 	setRelStatus(delDef, StatusDeleted)
 	df0, dt0 = &(*delDef.Selectors)[0].Allow.From[0], &(*delDef.Selectors)[0].Allow.To[0]
-	df0.ID, df0.Kind, (*df0.Match.From)[0].ID, (*df0.Match.To)[0].ID = &role.ID, &roleKind, &role.ID, &rbDef.ID
+	df0.ID, df0.Kind, (*df0.Match.From)[0].ID, (*df0.Match.To)[0].ID = &roleDef.ID, &roleKind, &roleDef.ID, &rbDef.ID
 	dt0.ID, dt0.Kind, (*dt0.Match.From)[0].ID, (*dt0.Match.To)[0].ID = &saNoNS.ID, &saKind, &rbDef.ID, &saNoNS.ID
 	defDesign := &pattern.PatternFile{
 		SchemaVersion: "designs.meshery.io/v1beta1",
 		Name:          "homji-sa-no-ns-del",
-		Components:    []*component.ComponentDefinition{role, saNoNS, rbDef},
+		Components:    []*component.ComponentDefinition{roleDef, saNoNS, rbDef},
 		Relationships: []*relationship.RelationshipDefinition{delDef},
 	}
 	defUpd, defErrs := applyActionsToDesign(defDesign, patchBindingMatchFields(delDef, defDesign))

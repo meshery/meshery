@@ -1396,3 +1396,29 @@ func TestApplyControllersConfigToConnection_EmbeddedRestartDeferredBehindSlowExi
 		t.Fatalf("expected the redrive to start run 2, got %d runs", got)
 	}
 }
+
+// TestUpdateConnectionControllersConfig_ModeChangeBeforeConnectionIsTracked pins
+// that changing the mode right after a server restart, when no state machine
+// tracks the connection yet, saves the mode and answers with the new document.
+func TestUpdateConnectionControllersConfig_ModeChangeBeforeConnectionIsTracked(t *testing.T) {
+	h, provider := newControllersConfigTestHandler(t)
+	h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{}
+	connID := seedKubernetesConnection(provider, nil)
+
+	rec := putConnectionConfig(h, provider, connID.String(), `{"operator":{"deploymentMode":"embedded"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	if got := decodeLayered(t, rec).Effective.Operator; got == nil || got.DeploymentMode == nil || string(*got.DeploymentMode) != "embedded" {
+		t.Fatalf("effective operator config = %+v, want embedded mode", got)
+	}
+	if mode := connections.MeshsyncDeploymentModeFromMetadata(provider.stored[connID].Metadata); mode != connections.MeshsyncDeploymentModeEmbedded {
+		t.Errorf("saved mode = %q, want embedded", mode)
+	}
+	for _, event := range provider.events {
+		if event.Severity == events.Error {
+			t.Errorf("unexpected error event: %s", event.Description)
+		}
+	}
+}

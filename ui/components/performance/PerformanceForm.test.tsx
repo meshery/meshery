@@ -61,4 +61,10 @@ describe('PerformanceForm upload controls', () => {
     expect(certificateUpload.querySelector('input[type="file"]')).toHaveAttribute('accept', '.crt');
     expect(screen.queryByRole('button', { name: 'Upload Button' })).toBeNull();
   });
+
+  it('does not render an unknown loadGenerator HTML element', () => {
+    const { container } = renderForm();
+
+    expect(container.querySelector('loadGenerator')).toBeNull();
+  });
 });

@@ -90,7 +90,7 @@ Meshery Server running in the cluster connects to it automatically. If the conne
 
 {{< code code="mesheryctl connection create --type minikube" >}}
 
-`mesheryctl connection create --type minikube` flattens your kubeconfig (the file `KUBECONFIG` names, or `~/.kube/config` when it is not set; if `KUBECONFIG` lists several files, only the first one that exists is used), writes it to `~/.meshery/kubeconfig.yaml`, and uploads it to Meshery Server. It replaces the deprecated `mesheryctl system config minikube`.
+`mesheryctl connection create --type minikube` flattens your kubeconfig (the file `KUBECONFIG` names, or `~/.kube/config` when it is not set; if `KUBECONFIG` lists several files, only the first one that exists is used), writes it to `~/.meshery/kubeconfig.yaml`, and uploads a [filtered copy]({{< ref "guides/infrastructure-management/registering-a-connection.md#registering-connections-from-the-cli" >}}) to Meshery Server. It replaces the deprecated `mesheryctl system config minikube`.
 
 <a href="images/minikube-upload.png"><img alt="Minikube KubeConfig Upload" style="width:500px;height:auto;" src="images/minikube-upload.png" /></a>
 

@@ -186,6 +186,9 @@ func TestSetMeshsyncMode_FailedRedeployEmitsOnlyErrorEvent(t *testing.T) {
 		h.ConnectionToStateMachineInstanceTracker = &machines.ConnectionToStateMachineInstanceTracker{
 			ConnectToInstanceMap: map[core.Uuid]*machines.StateMachine{},
 		}
+		// An untracked connection is no longer a failure, so fail the redeploy
+		// through the missing system id instead.
+		h.SystemID = nil
 		provider := &lockedEventsProvider{controllersConfigFakeProvider: fake}
 		connID := seedKubernetesConnection(fake, nil)
 		user := testUser()

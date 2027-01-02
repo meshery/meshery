@@ -6,6 +6,7 @@ import {
   CustomColumnVisibilityControl,
   DeleteIcon,
   EditIcon,
+  FormattedTime,
   IconButton,
   LockIcon,
   PROMPT_VARIANTS,
@@ -48,6 +49,7 @@ import { useSelector } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import type { RootState } from '../store';
 import type { MUIDataTableColumn, MUIDataTableMeta } from '@sistent/mui-datatables';
+import { useTableColumnsForRows } from '@/utils/hooks/useTableColumnsForRows';
 
 const CredentialIcon = styled('img')({
   width: '24px',
@@ -313,6 +315,8 @@ const MesheryCredentialComponent: React.FC = () => {
     ['actions', 'xs'],
   ];
 
+  const renderDate = (value?: string) => (value ? <FormattedTime date={value} /> : null);
+
   const columns: MUIDataTableColumn[] = [
     {
       name: 'name',
@@ -346,8 +350,9 @@ const MesheryCredentialComponent: React.FC = () => {
       },
     },
     {
-      // Named after the camelCase wire fields so the cell gets a value;
-      // Sistent's ResponsiveDataTable formats createdAt/updatedAt itself.
+      // Named after the camelCase wire fields so the cell gets a value.
+      // ResponsiveDataTable adds its own date renderer only when column
+      // visibility changes, so the columns refreshed on a page change need one.
       name: 'createdAt',
       label: 'Creation Date',
       options: {
@@ -356,6 +361,7 @@ const MesheryCredentialComponent: React.FC = () => {
         searchable: true,
         sortDescFirst: true,
         customHeadRender: renderSortableHead,
+        customBodyRender: renderDate,
       },
     },
     {
@@ -367,6 +373,7 @@ const MesheryCredentialComponent: React.FC = () => {
         searchable: true,
         sortDescFirst: true,
         customHeadRender: renderSortableHead,
+        customBodyRender: renderDate,
       },
     },
     {
@@ -522,12 +529,16 @@ const MesheryCredentialComponent: React.FC = () => {
     }
   };
 
-  const [tableCols, updateCols] = useState(columns);
-
   const [columnVisibility, setColumnVisibility] = useState<Record<string, boolean>>(() => {
     const showCols = updateVisibleColumns(colViews, width);
     return Object.fromEntries(columns.map((col) => [col.name, showCols[col.name]]));
   });
+
+  const [tableCols, updateCols] = useTableColumnsForRows(
+    columns,
+    columnVisibility,
+    credentialsData?.credentials,
+  );
 
   const customInlineStyle = {
     marginBottom: '0.5rem',

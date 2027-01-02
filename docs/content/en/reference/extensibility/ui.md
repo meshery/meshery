@@ -19,7 +19,7 @@ authors should read
 [Ensuring Extension Compatibility]({{< ref "reference/extensibility/verify-compatibility.md" >}}).
 {{% /alert %}}
 
-### Extensibility: Customizing Text-based Forms using RJSF Custom Component
+## Extensibility: Customizing Text-based Forms using RJSF Custom Component
 
 RJSFWrapperComponent provides customizations for RJSF forms, overriding the default behavior of meshery-ui rjsf forms. The [Rjsf forms are wrapped](https://github.com/meshery/meshery/blob/0bc68d1cd0ba80a565afa68bce80899c22db9a2e/ui/components/MesheryMeshInterface/PatternService/RJSF.js#L66) in this component to receive custom props from a Meshery extension.
 {{< code code=`<RJSFWrapperComponent {...props}>
@@ -35,20 +35,20 @@ RJSFWrapperComponent provides customizations for RJSF forms, overriding the defa
 </RJSFWrapperComponent>` >}}
 See this [RJSF Component](https://github.com/meshery/meshery/blob/0bc68d1cd0ba80a565afa68bce80899c22db9a2e/ui/components/MesheryMeshInterface/PatternService/RJSF.js#L91) as an example of how these properties are received.
 
-### Extensibility: User Accounts
+## Extensibility: User Accounts
 
 Meshery Server uses [Providers]({{< ref "reference/extensibility/providers/index.md" >}}) for identity management. Providers can implement the `account` extension to handle custom user management scenarios. The user avatar behavior, which changes based on the user's status, can be customized by extending the [User Component](https://github.com/meshery/meshery/blob/7de49ef4928f114080f923f2ad261f4433ca91d6/ui/components/User.js#L46).
 
 
-###  Build-Time UI Extensibility
+## Build-Time UI Extensibility
 
 Meshery offers powerful customization options for its web application user interface at build time. This feature allows developers to tailor the UI to specific needs by modifying component behavior, managing routes, and applying custom themes.
 
-##### Configuration File
+### Configuration File
 
 The build-time UI customization is controlled through the `ui.config.js` file. This file supports various configuration options to modify the Meshery UI.
 
-##### Current Features
+### Current Features
 
 *Component Management*
 
@@ -71,7 +71,7 @@ Meshery is continuously expanding its UI extensibility capabilities. The followi
 1. **Redirect Configuration**: Set up custom redirects within the application.
 1. **Custom Theming**: Apply custom themes to personalize the look and feel of the Meshery UI.
 
-#### Usage
+### Usage
 
 To customize the Meshery UI:
 
@@ -79,11 +79,11 @@ To customize the Meshery UI:
 1. Modify the configuration options according to your requirements.
 1. Rebuild the Meshery application to apply your changes.
 
-### Loading Screen Message Persistence
+## Loading Screen Message Persistence
 
 Meshery UI displays a randomly selected loading message while the application initializes. Within a single browser `window` context, the selected message is cached in memory so repeated loader displays and resets reuse the same message until the page is reloaded.
 
-#### How It Works
+### How It Works
 
 Loading messages are defined in `ui/public/loadingMessages.js`, which runs before React mounts and attaches the `window.Loader` controller to the global `window` object:
 
@@ -91,7 +91,7 @@ Loading messages are defined in `ui/public/loadingMessages.js`, which runs befor
 - Subsequent loader resets (`window.Loader.resetMessage()`, triggered after `window.Loader.hide()`) reuse that cached message rather than rolling a new one.
 - Because the message is stored in memory rather than `localStorage` or `sessionStorage`, a full page refresh selects a new random message.
 
-#### Internal Usage & Extension Scope (`window.Loader`)
+### Internal Usage & Extension Scope (`window.Loader`)
 
 `window.Loader` is **internal-only and not a supported extension API**. It is intended for Meshery UI's built-in startup loading screen (`#PRE_REACT_LOADER`) and is scoped to a single browser `window` context:
 
@@ -111,7 +111,7 @@ const freshMessage = window.Loader?.RandomLoadingMessage();
 window.Loader?.setMessage('Initializing Meshery...');
 ```
 
-#### Passing new custom prop to forms:
+### Passing new custom prop to forms:
 
 1.  Pass the new prop from the Meshery Extension in the RJSF Wrapper component used like this:
 
@@ -129,14 +129,14 @@ Extract the props in the [RJSFForm Component](https://github.com/meshery/meshery
 _Extensibility documentation missing?_
 Submit an issue to request more documentation.
 
-### Extension Points by File
+## Extension Points by File
 
 1. **/ui/components/layout/Navigator/NavigatorExtension.tsx** - add custom menu items in Meshery's main navigation menu.
 1. **/ui/pages/extension/[...component].tsx** - resolves the active extension from the path, sets its title and type, and renders the matching remote or navigator component.
 1. **ui/remote-component.config.js** - list of Material UI components made available to Remote Providers and their plugins.
 1. **ui/components/meshery-mesh-interface/PatternServiceFormCore.tsx** - PatternServiceFormCore component which decouples the SettingsForm from its UI representation while keeping the logic coupled. This design lets the Remote Provider amend the design of the components without interfering with Meshery UI's core logic.
 
-### Using React JSON Schema Form
+## Using React JSON Schema Form
 
 Meshery exposes a custom RJSF Form component which is capable of generating "Pattern" YAMLs without being extremely opinionated about the UI. This custom component is available at `ui/components/meshery-mesh-interface/PatternServiceFormCore.tsx`. An example usage of the component which will render the `SettingsForm` in a Material UI `TabPanel`:
 

@@ -958,7 +958,7 @@ func (l *DefaultLocalProvider) FetchResults(_, page, pageSize, _, _, profileID s
 }
 
 // FetchAllResults - fetches results from provider backend
-func (l *DefaultLocalProvider) FetchAllResults(_, page, pageSize, _, _, _, _ string) ([]byte, error) {
+func (l *DefaultLocalProvider) FetchAllResults(_, page, pageSize, _, _, from, to string) ([]byte, error) {
 	if page == "" {
 		page = "0"
 	}
@@ -974,7 +974,7 @@ func (l *DefaultLocalProvider) FetchAllResults(_, page, pageSize, _, _, _, _ str
 		return nil, ErrPageSize(err)
 	}
 
-	return l.ResultPersister.GetAllResults(pg, pgs, l.Log)
+	return l.ResultPersister.GetAllResults(pg, pgs, from, to, l.Log)
 }
 
 // GetResult - fetches result from provider backend for the given result id
@@ -1399,7 +1399,7 @@ func (l *DefaultLocalProvider) GetMesheryPatterns(_, page, pageSize, search, ord
 
 // GetCatalogMesheryPatterns gives the catalog patterns stored with the provider
 func (l *DefaultLocalProvider) GetCatalogMesheryPatterns(_, page, pageSize, search, order, _ string, populate, class, technology, patternType, orgID, workspaceID, userid []string) ([]byte, error) {
-	return l.MesheryPatternPersister.GetMesheryCatalogPatterns(page, pageSize, search, order)
+	return l.MesheryPatternPersister.GetMesheryCatalogPatterns(page, pageSize, search, order, class, technology, patternType)
 }
 
 // PublishCatalogPattern publishes pattern to catalog
@@ -1676,7 +1676,7 @@ func (l *DefaultLocalProvider) SavePerformanceProfile(_ string, performanceProfi
 		performanceProfile.Metadata = core.Map{}
 	}
 
-	if err := l.PerformanceProfilesPersister.SavePerformanceProfile(performanceProfile.ID, performanceProfile); err != nil {
+	if err := l.PerformanceProfilesPersister.SavePerformanceProfilePreservingCACertificate(performanceProfile); err != nil {
 		return nil, err
 	}
 

@@ -2,13 +2,16 @@ package filter
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jarcoal/httpmock"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
@@ -333,5 +336,36 @@ func TestFormatFilterTime(t *testing.T) {
 				t.Errorf("formatFilterTime() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestFetchFiltersPreservesMakeRequestError(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+	})
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	endpoint := testContext.BaseURL + "/api/filter?pagesize=25&page=0"
+	httpmock.Reset()
+	httpmock.RegisterResponder(http.MethodGet, endpoint,
+		httpmock.NewStringResponder(http.StatusInternalServerError, "server boom"))
+
+	_, err := fetchFilters(testContext.BaseURL, false, "", 25, 0)
+	if err == nil {
+		t.Fatal("expected error from fetchFilters")
+	}
+	if strings.Contains(err.Error(), "Unable to create a response from request") {
+		t.Fatalf("fetchFilters wrapped MakeRequest error in ErrRequestResponse: %v", err)
+	}
+	if !strings.Contains(err.Error(), "server boom") {
+		t.Fatalf("fetchFilters error = %q, want it to contain %q", err.Error(), "server boom")
+	}
+	if got := meshkiterrors.GetCode(err); got != utils.ErrMesheryServerInternalErrorCode {
+		t.Fatalf("fetchFilters error code = %q, want %q (error: %v)", got, utils.ErrMesheryServerInternalErrorCode, err)
+	}
+	if count := httpmock.GetCallCountInfo()["GET "+endpoint]; count != 1 {
+		t.Fatalf("GET %s call count = %d, want 1", endpoint, count)
 	}
 }

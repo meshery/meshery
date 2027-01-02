@@ -1,0 +1,148 @@
+name: Docs External Links
+
+# Weekly report of broken external links on docs.meshery.io. Internal links
+# are checked on every docs pull request by build-docs-preview.yml. This run
+# only reports: an external site can be down for a day, so it never fails.
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+  # Runs when this workflow changes, so the change is tried before it merges.
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/docs-external-links.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-external-links-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.repository == 'meshery/meshery'
+    runs-on: ubuntu-24.04
+    # The link check ran for over 40 minutes on the first try: 1325
+    # discuss.meshery.io links at one request per second take the longest.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      # Only to open, update and close the tracking issue.
+      issues: write
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
+        with:
+          egress-policy: audit
+
+      - name: Checkout docs source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          # Same inputs as the docs.meshery.io build in hugo.yml.
+          filter: blob:none
+          sparse-checkout: |
+            install
+            docs
+          sparse-checkout-cone-mode: true
+
+      - name: Install Dart Sass
+        env:
+          DART_SASS_VERSION: 1.79.5
+        run: |
+          set -eu
+          cd "${RUNNER_TEMP}"
+          curl -fsSL -o dart-sass.tar.gz "https://github.com/sass/dart-sass/releases/download/${DART_SASS_VERSION}/dart-sass-${DART_SASS_VERSION}-linux-x64.tar.gz"
+          sudo tar -xzf dart-sass.tar.gz -C /usr/local/lib
+          sudo ln -sf /usr/local/lib/dart-sass/sass /usr/local/bin/sass
+          sudo ln -sf /usr/local/lib/dart-sass/sass /usr/local/bin/dart-sass
+          dart-sass --version
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Install Node.js dependencies
+        run: |
+          cd docs
+          npm ci
+
+      - name: Build with Hugo
+        env:
+          HUGO_ENVIRONMENT: production
+          HUGO_ENV: production
+        run: make -C docs build-production
+
+      - name: Check external links
+        id: lychee
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          # Report only. failIfEmpty stays on, so a build with no links still fails.
+          fail: false
+          jobSummary: true
+          # Only http(s) links: internal links are local files, checked elsewhere.
+          # --root-dir resolves root-relative links such as /favicon.png to
+          # those local files, so they are skipped instead of reported.
+          # Skipped: the archived v0.8 and v0.9 sites, links GitHub builds for
+          # every page (edit this page, new file, new issue), and numbered
+          # issues, pull requests and release tags, which are not removed.
+          # One request per second per host keeps github.com and
+          # discuss.meshery.io from rate limiting the run; 429 is accepted.
+          args: >-
+            --no-progress
+            --root-dir '${{ github.workspace }}/docs/public'
+            --scheme https
+            --scheme http
+            --exclude-all-private
+            --exclude-path '(^|/)v0\.[89]/'
+            --exclude '^https://github\.com/meshery/meshery/(edit|new)/'
+            --exclude '^https://github\.com/[^/]+/[^/]+/issues/new'
+            --exclude '^https://github\.com/[^/]+/[^/]+/(issues|pull)/[0-9]+'
+            --exclude '^https://github\.com/[^/]+/[^/]+/releases/tag/'
+            --max-concurrency 16
+            --host-concurrency 2
+            --host-request-interval 1s
+            --max-retries 2
+            --timeout 30
+            --accept '100..=103,200..=299,429'
+            docs/public
+
+      - name: Track broken links in an issue
+        # Scheduled and manual runs keep one open issue with the latest report,
+        # so docs triage picks broken links up like any other area/docs issue.
+        # It is closed once a run finds none. Pull request runs only report.
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LYCHEE_EXIT: ${{ steps.lychee.outputs.exit_code }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: Broken external links on docs.meshery.io
+        run: |
+          set -eu
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label area/docs \
+            --search "in:title \"$TITLE\"" --json number,title \
+            --jq "map(select(.title == env.TITLE))[0].number // empty")"
+          if [ "$LYCHEE_EXIT" = "0" ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "No broken external links in [this run]($RUN_URL)."
+            fi
+            exit 0
+          fi
+          {
+            echo "The weekly [external link check]($RUN_URL) found broken links on docs.meshery.io. Fix or remove each one; this issue is updated every week and closed when none are left."
+            echo
+            # Issue bodies are limited to 65536 characters.
+            head -c 60000 lychee/out.md
+          } > body.md
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --body-file body.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --label area/docs --body-file body.md
+          fi

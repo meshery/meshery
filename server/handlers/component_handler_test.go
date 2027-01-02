@@ -1158,3 +1158,49 @@ func TestExportModelRejectsInvalidBooleanQueryParams(t *testing.T) {
 		assert.NotEmpty(t, body["error"], "query=%s", query)
 	}
 }
+
+func TestRegisterMeshmodels_BodySizeLimit(t *testing.T) {
+	const maxBytes = 36 << 20 // 36 MiB
+
+	t.Run("over limit returns 413", func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		oversized := `{"uploadType":"` + strings.Repeat("a", maxBytes+1) + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(oversized))
+		rec := httptest.NewRecorder()
+
+		h.RegisterMeshmodels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
+		}
+	})
+
+	t.Run("at exact limit does not return 413", func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		const prefix = `{"uploadType":"`
+		const suffix = `"}`
+		atLimit := prefix + strings.Repeat("a", maxBytes-len(prefix)-len(suffix)) + suffix
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(atLimit))
+		rec := httptest.NewRecorder()
+
+		h.RegisterMeshmodels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+		}
+	})
+
+	t.Run("trailing data over limit returns 413", func(t *testing.T) {
+		h, provider := newDeleteConnectionFixture(t)
+		base := `{"uploadType":"unknown"}`
+		trailing := strings.Repeat(" ", maxBytes+1-len(base))
+		req := httptest.NewRequest(http.MethodPost, "/api/meshmodels/register", strings.NewReader(base+trailing))
+		rec := httptest.NewRecorder()
+
+		h.RegisterMeshmodels(rec, req, nil, &models.User{ID: uuid.Must(uuid.NewV4())}, provider)
+
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want %d; body: %s", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
+		}
+	})
+}

@@ -49,7 +49,10 @@ vi.mock('../lib/chartjs-formatter', async (importOriginal) => ({
     options: {
       scales: { xAxes: [], yAxes: [] },
       title: { text: ['title-line'] },
-      metadata: { qps: { display: { value: 'rps 100' } } },
+      metadata: {
+        qps: { display: { value: 'rps 100' } },
+        numberOfConnections: { display: { key: 'Number Of Connections', value: 8 } },
+      },
     },
     percentiles: [
       { Percentile: 50, Value: 0.1 },
@@ -229,6 +232,11 @@ describe('MesheryChart', () => {
     render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
     expect(screen.getByText(/rps 100/)).toBeInTheDocument();
     expect(screen.queryByText('Result A')).not.toBeInTheDocument();
+  });
+
+  it('shows the number of connections', () => {
+    const { container } = render(<MesheryChart rawdata={{}} hideTitle data={[{ StartTime: 1 }]} />);
+    expect(container.textContent).toContain('Number Of Connections: 8');
   });
 
   it('renders without crashing when data is undefined', () => {

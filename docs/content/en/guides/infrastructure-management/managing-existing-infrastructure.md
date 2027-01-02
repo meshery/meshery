@@ -103,7 +103,7 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
 ## Walkthrough: bringing a live cluster under management
 
 1. **(Optional) Rehearse discovery offline.** MeshSync's file output mode captures a point-in-time snapshot of a cluster to local YAML with nothing installed and no Broker involved - a zero-commitment preview of exactly what discovery would collect. The [kubectl meshsync snapshot]({{< ref "extensions/extensions/kubectl-meshsync-snapshot/index.md" >}}) plugin packages this.
-2. **Connect the cluster.** In the Meshery UI (**Lifecycle → Connections → Create Connection → Kubernetes**), upload your kubeconfig, select the contexts to import, and choose each context's MeshSync deployment mode - embedded if you are not ready to install anything into a production cluster, operator for in-cluster, event-streamed discovery. Full steps: [Registering a Connection]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}). For managed clouds, `mesheryctl connection create --type <type>` (`aks`, `eks`, `gke`, or `minikube`) builds the kubeconfig and uploads it for you, for example `mesheryctl connection create --type gke`.
+2. **Connect the cluster.** In the Meshery UI (**Lifecycle → Connections → Create Connection → Kubernetes**), upload your kubeconfig, select the contexts to import, and choose each context's MeshSync deployment mode - embedded if you are not ready to install anything into a production cluster, operator for in-cluster, event-streamed discovery. Full steps: [Registering a Connection]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}). You can also use the CLI, for example `mesheryctl connection create --type gke`. For EKS, check the [CLI registration limitation]({{< ref "guides/infrastructure-management/registering-a-connection.md#registering-connections-from-the-cli" >}}) first.
 3. **Verify component health.** Confirm the Connection shows **Connected** in the Connections table. In operator mode, verify the in-cluster components:
 
    ```bash
@@ -156,6 +156,8 @@ MeshSync's default watch list includes `secrets.v1.`, and Secret **values are pu
   Meshery is still checking the container, the displayed lines stay in place.
   If **Follow** is still off when Meshery confirms the container, the pane
   loads the selected tail once, replacing the old output.
+- **Switching containers in a terminal starts a new shell.** Meshery
+  disconnects from the previous shell and clears its screen and scrollback.
 - **Pausing pod logs closes the stream.** If you pause before the first
   `ready` frame for the selected log stream, Resume requests the selected
   number of recent lines. After that first `ready`, every resume of the same

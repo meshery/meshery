@@ -4822,6 +4822,15 @@
         "short_description": "Failed to retrieve provider from context",
         "probable_cause": "Provider is not set or is nil in the execution context.",
         "suggested_remediation": "Ensure a valid provider is attached to the context before running the state machine action."
+      },
+      "1553": {
+        "name": "ErrResultsDateBoundCode",
+        "code": "1553",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Ignoring an invalid performance results date",
+        "probable_cause": "The caller sent a date in another format, such as a full timestamp or a locale date",
+        "suggested_remediation": "Send from and to as dates in YYYY-MM-DD form, for example 2027-01-31"
       }
     }
   }

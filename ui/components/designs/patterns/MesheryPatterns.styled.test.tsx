@@ -18,12 +18,14 @@ vi.mock('@sistent/sistent', () => {
 
 vi.mock('@/assets/icons', () => ({
   AddCircleOutlined: () => null,
+  Publish: () => null,
 }));
 
 import {
   AddIconStyled,
   BtnText,
   CreateButton,
+  ImportIconStyled,
   SearchWrapper,
   ViewSwitchButton,
   YamlDialogTitle,
@@ -35,6 +37,7 @@ describe('designs/patterns/MesheryPatterns.styled', () => {
     expect(typeof ViewSwitchButton).toBe('function');
     expect(typeof CreateButton).toBe('function');
     expect(typeof AddIconStyled).toBe('function');
+    expect(typeof ImportIconStyled).toBe('function');
     expect(typeof SearchWrapper).toBe('function');
     expect(typeof BtnText).toBe('function');
     expect(typeof YamlDialogTitle).toBe('function');

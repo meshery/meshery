@@ -29,14 +29,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 1
-        # inspired by .github/workflows/build-ui-and-server.yml
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /usr/local/lib/android
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /opt/hostedtoolcache
-
       - name: Test MeshSync SQLite snapshot export
         run: python3 server/integration-tests/meshsync/infrastructure/test_sqlite_snapshot.py -v
 
@@ -48,12 +40,6 @@ jobs:
         run: make docker-build
 
       - name: file system info 01
-        run: df -h
-
-      - name: Remove dangling images, stopped containers
-        run: docker system prune -f
-
-      - name: file system info 02
         run: df -h
 
       - name: Setup Go
@@ -80,6 +66,7 @@ jobs:
           name: meshery-integration-test-meshsync-mesherydb-file
           path: meshery-integration-test-meshsync-mesherydb.sql
           if-no-files-found: warn
+          retention-days: 7
 
       - name: Integration tests clean up
         run: make server-integration-tests-meshsync-cleanup

@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/meshery/meshery/server/models"
-	"github.com/meshery/meshkit/broker"
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/models/controllers"
 )
@@ -131,35 +130,6 @@ func GetInternalControllerStatus(status controllers.MesheryControllerStatus) Mes
 
 	case controllers.Connected:
 		return MesheryControllerStatusConnected
-	}
-	return ""
-}
-
-func CheckIfBrokerEventExistsInArray(event broker.EventType, events []broker.EventType) bool {
-	for _, e := range events {
-		if e == event {
-			return true
-		}
-	}
-	return false
-}
-
-func GetMesheryBrokerEventTypesFromArray(events []MeshSyncEventType) []broker.EventType {
-	var brokerEvents []broker.EventType
-	for _, event := range events {
-		brokerEvents = append(brokerEvents, GetMesheryBrokerEventTypes(event))
-	}
-	return brokerEvents
-}
-
-func GetMesheryBrokerEventTypes(event MeshSyncEventType) broker.EventType {
-	switch event {
-	case MeshSyncEventTypeAdded:
-		return broker.Add
-	case MeshSyncEventTypeDeleted:
-		return broker.Delete
-	case MeshSyncEventTypeModified:
-		return broker.Update
 	}
 	return ""
 }

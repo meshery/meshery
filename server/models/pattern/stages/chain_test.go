@@ -182,7 +182,7 @@ func runChain(t *testing.T, act *stubActionProvider, components ...map[string]in
 
 	CreateChain().
 		Add(Format()).
-		Add(Filler(true)).
+		Add(Filler()).
 		Add(Validator(&stubInfoProvider{}, act, false)).
 		Add(Provision(&stubInfoProvider{}, act, log)).
 		Process(data)
@@ -614,7 +614,7 @@ func TestUndeploySkipsIgnoredComponents(t *testing.T) {
 			undeploy := &stubInfoProvider{isDelete: true}
 			CreateChain().
 				Add(Format()).
-				Add(Filler(true)).
+				Add(Filler()).
 				Add(Validator(undeploy, act, false)).
 				Add(Provision(undeploy, act, log)).
 				Process(data)
@@ -671,7 +671,7 @@ func TestDryRunWithoutIgnoredComponents(t *testing.T) {
 				Pattern:                       decodeDesign(t, chainComponent("api", dependency), chainComponent("worker")),
 				DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
 			}
-			CreateChain().Add(Format()).Add(FillerFor(prov, true)).
+			CreateChain().Add(Format()).Add(FillerFor(prov)).
 				Add(Validator(prov, act, false)).Add(DryRun(prov, act)).Process(data)
 			if act.terminated != nil || !reflect.DeepEqual(act.dryRun, []string{"api", "worker"}) {
 				t.Fatalf("dry run reached %v with error %v, want both components", act.dryRun, act.terminated)
@@ -700,7 +700,7 @@ func TestDryRunChecksDependencies(t *testing.T) {
 				Pattern:                       decodeDesign(t, chainComponent("api", tt.dependency), worker),
 				DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
 			}
-			CreateChain().Add(Format()).Add(FillerFor(prov, true)).
+			CreateChain().Add(Format()).Add(FillerFor(prov)).
 				Add(Validator(prov, act, false)).Add(DryRun(prov, act)).Process(data)
 			if tt.wantErr {
 				if act.terminated == nil || len(act.dryRun) != 0 {
@@ -731,7 +731,7 @@ func TestUndeployReadsIgnoredDeclaration(t *testing.T) {
 		DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{},
 		Other:                         map[string]interface{}{},
 	}
-	CreateChain().Add(Format()).Add(FillerFor(prov, true)).
+	CreateChain().Add(Format()).Add(FillerFor(prov)).
 		Add(Validator(prov, act, false)).Add(Provision(prov, act, log)).Process(data)
 	if got := act.order(); act.terminated != nil || !reflect.DeepEqual(got, []string{"api"}) {
 		t.Fatalf("undeployed %v with error %v, want only api", got, act.terminated)
@@ -779,7 +779,7 @@ func TestUndeployDependencyOnIgnoredComponent(t *testing.T) {
 			undeploy := &stubInfoProvider{isDelete: true}
 			CreateChain().
 				Add(Format()).
-				Add(FillerFor(undeploy, true)).
+				Add(FillerFor(undeploy)).
 				Add(Validator(undeploy, act, false)).
 				Add(Provision(undeploy, act, log)).
 				Process(data)
@@ -803,7 +803,7 @@ func TestDryRunProtectsIgnoredDependency(t *testing.T) {
 	worker := chainComponent("worker", "api")
 	worker["status"] = "ignored"
 	data := &Data{Pattern: decodeDesign(t, chainComponent("api"), worker), DeclartionToDefinitionMapping: map[core.Uuid]component.ComponentDefinition{}}
-	CreateChain().Add(Format()).Add(FillerFor(prov, true)).Add(Validator(prov, act, false)).Add(DryRun(prov, act)).Process(data)
+	CreateChain().Add(Format()).Add(FillerFor(prov)).Add(Validator(prov, act, false)).Add(DryRun(prov, act)).Process(data)
 	if len(act.dryRun) != 0 || act.terminated == nil || !strings.Contains(act.terminated.Error(), "api") || !strings.Contains(act.terminated.Error(), "worker") {
 		t.Fatalf("dry run reached %v with %v, want both names and no cluster requests", act.dryRun, act.terminated)
 	}

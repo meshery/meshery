@@ -13,6 +13,7 @@ jobs:
     if: github.repository == 'meshery/meshery'
     name: Generate and Update Components
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: read
     defaults:
@@ -48,6 +49,7 @@ jobs:
           ./mesheryctl registry generate \
             --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" \
             --spreadsheet-cred "$CRED" \
+            --skip-relationships \
             2>&1 | tee "$RUNNER_TEMP/generate.log"
           exit "${PIPESTATUS[0]}"
 
@@ -74,8 +76,9 @@ jobs:
           CRED: ${{ secrets.INTEGRATION_SPREADSHEET_CRED }}
         run: |
           cd mesheryctl
-          # --sync-relationships is left out because the Relationships tab lacks the
-          # headers it needs (schemaVersion). Re-add it when step 3 of #25623 lands.
+          # --sync-relationships is intentionally left out: relationships are now
+          # maintained in the repo (meshery/meshery#25623) and the Relationships tab
+          # lacks the schemaVersion header required by the sync.
           ./mesheryctl registry update \
             -i ../models \
             --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdwizOJmeMw" \

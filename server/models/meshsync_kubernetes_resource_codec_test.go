@@ -5,17 +5,19 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/meshery/meshkit/logger"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
-	testSnakeClusterID   = "11111111-1111-4111-8111-111111111111"
-	testCamelClusterID   = "22222222-2222-4222-8222-222222222222"
-	testSnakePatternID   = "33333333-3333-4333-8333-333333333333"
-	testCamelPatternID   = "44444444-4444-4444-8444-444444444444"
-	testSnakeLabelUID    = "snake-label-uid"
-	testCamelLabelUID    = "camel-label-uid"
-	testSnakeAnnotUID    = "snake-annot-uid"
-	testCamelAnnotUID    = "camel-annot-uid"
+	testSnakeClusterID = "11111111-1111-4111-8111-111111111111"
+	testCamelClusterID = "22222222-2222-4222-8222-222222222222"
+	testSnakePatternID = "33333333-3333-4333-8333-333333333333"
+	testCamelPatternID = "44444444-4444-4444-8444-444444444444"
+	testSnakeLabelUID  = "snake-label-uid"
+	testCamelLabelUID  = "camel-label-uid"
+	testSnakeAnnotUID  = "snake-annot-uid"
+	testCamelAnnotUID  = "camel-annot-uid"
 )
 
 func TestUnmarshalKubernetesResource_SnakeCaseOnly(t *testing.T) {
@@ -304,4 +306,18 @@ func TestMeshsyncDataHandler_UnmarshalMarshalError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when utils.Marshal fails on unsupported channel value, got nil")
 	}
+}
+
+func TestUnmarshalKubernetesResource_DropsNullLabelsAndAnnotations(t *testing.T) {
+	// "Annotations" covers keys that differ only in case, which the decoder accepts.
+	got, err := UnmarshalKubernetesResource([]byte(`{"metadata":{
+		"labels":[null,{"key":"app","value":"web"},null],
+		"Annotations":[null]
+	}}`))
+	require.NoError(t, err)
+	require.NotNil(t, got.KubernetesResourceMeta)
+
+	require.Len(t, got.KubernetesResourceMeta.Labels, 1)
+	assert.Equal(t, "app", got.KubernetesResourceMeta.Labels[0].Key)
+	assert.Empty(t, got.KubernetesResourceMeta.Annotations)
 }

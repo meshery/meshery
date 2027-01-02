@@ -7,6 +7,7 @@ import { TooltipWrappedConnectionChip } from '../../../connections/ConnectionChi
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
+import { getJobCompletions, getJobStatus } from './job-status';
 
 export const buildJobColumns = ({
   switchView,
@@ -15,17 +16,8 @@ export const buildJobColumns = ({
   connectionMetadataState,
   workloadType,
   ping,
-}) => ({
-  name: 'Job',
-  colViews: [
-    ['id', 'na'],
-    ['metadata.name', 'xs'],
-    ['apiVersion', 'na'],
-    ['metadata.namespace', 'm'],
-    ['cluster_id', 'xs'],
-    ['metadata.creationTimestamp', 'l'],
-  ],
-  columns: [
+}) => {
+  const columns = [
     {
       name: 'id',
       label: 'ID',
@@ -71,6 +63,32 @@ export const buildJobColumns = ({
               onSort={() => sortColumn(index)}
             />
           );
+        },
+      },
+    },
+    {
+      name: 'status.attribute',
+      label: 'Status',
+      options: {
+        sort: false,
+        customHeadRender: function CustomHead({ ...column }) {
+          return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(value) {
+          return <>{getJobStatus(value)}</>;
+        },
+      },
+    },
+    {
+      name: 'spec.attribute',
+      label: 'Completions',
+      options: {
+        sort: false,
+        customHeadRender: function CustomHead({ ...column }) {
+          return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(value, tableMeta) {
+          return <>{getJobCompletions(value, tableMeta.rowData[statusColumnIndex])}</>;
         },
       },
     },
@@ -130,5 +148,21 @@ export const buildJobColumns = ({
         },
       },
     },
-  ],
-});
+  ];
+  const statusColumnIndex = columns.findIndex(({ name }) => name === 'status.attribute');
+
+  return {
+    name: 'Job',
+    colViews: [
+      ['id', 'na'],
+      ['metadata.name', 'xs'],
+      ['apiVersion', 'na'],
+      ['status.attribute', 's'],
+      ['spec.attribute', 's'],
+      ['metadata.namespace', 'm'],
+      ['cluster_id', 'xs'],
+      ['metadata.creationTimestamp', 'l'],
+    ],
+    columns,
+  };
+};

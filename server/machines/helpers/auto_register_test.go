@@ -164,7 +164,7 @@ func TestProcessRegistrationBoundedWorkersEmptyDefsAndStop(t *testing.T) {
 				Name: "prometheus-server",
 			},
 			ComponentMetadata: map[string]interface{}{
-				"capabilities": map[string]interface{}{
+				models.ConnectionCapabilitiesKey: map[string]interface{}{
 					"connection": true,
 					"urls":       []interface{}{},
 				},
@@ -236,7 +236,7 @@ func TestAutoRegistrationHelperStopCancelsRemainingQueuedItems(t *testing.T) {
 				Name: "prometheus-server",
 			},
 			ComponentMetadata: map[string]interface{}{
-				"capabilities": map[string]interface{}{
+				models.ConnectionCapabilitiesKey: map[string]interface{}{
 					"connection": true,
 					"urls":       []interface{}{},
 				},
@@ -336,7 +336,7 @@ func TestHandleRegistrationSafelyRecoversPanicWithNilLogger(t *testing.T) {
 				Name: "grafana",
 			},
 			ComponentMetadata: map[string]interface{}{
-				"capabilities": map[string]interface{}{
+				models.ConnectionCapabilitiesKey: map[string]interface{}{
 					"connection": true,
 				},
 			},
@@ -396,7 +396,7 @@ func TestAutoRegistrationHelperStopUnblocksIdleWorkersWithOpenChannel(t *testing
 					Kind:                   "Service",
 					KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{Name: "prometheus-server"},
 					ComponentMetadata: map[string]interface{}{
-						"capabilities": map[string]interface{}{
+						models.ConnectionCapabilitiesKey: map[string]interface{}{
 							"connection": true,
 							"urls":       []interface{}{},
 						},
@@ -431,7 +431,7 @@ func TestAutoRegistrationHelperStopUnblocksIdleWorkersWithOpenChannel(t *testing
 				Kind:                   "Service",
 				KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{Name: "prometheus-server"},
 				ComponentMetadata: map[string]interface{}{
-					"capabilities": map[string]interface{}{
+					models.ConnectionCapabilitiesKey: map[string]interface{}{
 						"connection": true,
 						"urls":       []interface{}{},
 					},
@@ -545,7 +545,7 @@ func TestAutoRegistrationHelperStopHaltsRemainingURLs(t *testing.T) {
 			Kind:                   "Service",
 			KubernetesResourceMeta: &meshsyncmodel.KubernetesResourceObjectMeta{Name: objName},
 			ComponentMetadata: map[string]interface{}{
-				"capabilities": map[string]interface{}{
+				models.ConnectionCapabilitiesKey: map[string]interface{}{
 					"connection": true,
 					"urls":       []interface{}{url1, url2},
 				},

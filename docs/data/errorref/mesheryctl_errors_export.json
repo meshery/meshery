@@ -72,8 +72,8 @@
         "severity": "Alert",
         "long_description": "Error processing config",
         "short_description": "Error processing config",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "The config file has a value of the wrong type, or was written for an older version of mesheryctl",
+        "suggested_remediation": "Correct the value named in the error. Or run `mesheryctl version`, with the same --config flag if you used one, and accept the prompt, which backs up the config file and creates a new one"
       },
       "1011": {
         "name": "ErrCreatingConfigFileCode",
@@ -90,8 +90,8 @@
         "severity": "Alert",
         "long_description": "Unable to add token to config",
         "short_description": "Unable to add token to config",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "mesheryctl could not read or write the new config file",
+        "suggested_remediation": "Make sure you can write to the config file and its folder. Then rename the newest backup in that folder (its name ends in .bak.yaml, or in a number such as .bak.1.yaml) back to the config file name and run `mesheryctl version` again, with the same --config flag if you used one"
       },
       "1013": {
         "name": "ErrAddingContextToConfigCode",
@@ -99,8 +99,8 @@
         "severity": "Alert",
         "long_description": "Unable to add context to config",
         "short_description": "Unable to add context to config",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "mesheryctl could not read or write the new config file",
+        "suggested_remediation": "Make sure you can write to the config file and its folder. Then rename the newest backup in that folder (its name ends in .bak.yaml, or in a number such as .bak.1.yaml) back to the config file name and run `mesheryctl version` again, with the same --config flag if you used one"
       },
       "1014": {
         "name": "ErrUnmarshallingConfigFileCode",
@@ -108,8 +108,8 @@
         "severity": "Alert",
         "long_description": "Error processing json in config file",
         "short_description": "Error processing json in config file",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "The new config file was changed by another program, or has a value of the wrong type",
+        "suggested_remediation": "Rename the newest backup in the config file's folder (its name ends in .bak.yaml, or in a number such as .bak.1.yaml) back to the config file name, then run `mesheryctl version` again, with the same --config flag if you used one"
       },
       "1015": {
         "name": "ErrGettingRequestContextCode",
@@ -117,8 +117,8 @@
         "severity": "Fatal",
         "long_description": "Unable to get request context",
         "short_description": "Unable to get request context",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "The endpoint of the current context is not a valid URL",
+        "suggested_remediation": "Check the endpoint with `mesheryctl system context view`, with the same --config flag if you used one, and correct it in the config file"
       },
       "1016": {
         "name": "ErrUnmarshallingAPIDataCode",
@@ -126,8 +126,8 @@
         "severity": "Fatal",
         "long_description": "Error processing json API data",
         "short_description": "Error processing json API data",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "The endpoint of the current context did not return Meshery version data. Another service or a proxy may have answered instead",
+        "suggested_remediation": "Check with `mesheryctl system context view`, with the same --config flag if you used one, that the endpoint points to your Meshery server"
       },
       "1017": {
         "name": "ErrConnectingToServerCode",
@@ -135,7 +135,7 @@
         "severity": "Fatal",
         "long_description": "Unable to communicate with Meshery server",
         "short_description": "Unable to communicate with Meshery server",
-        "probable_cause": "",
+        "probable_cause": "Meshery server is not running, or the endpoint of the current context does not point to it",
         "suggested_remediation": "See https://docs.meshery.io for help getting started with Meshery"
       },
       "1018": {
@@ -270,7 +270,7 @@
         "severity": "Fatal",
         "long_description": "SMI conformance tests failed",
         "short_description": "SMI conformance tests failed",
-        "probable_cause": "",
+        "probable_cause": "The adapter reported an error while it ran the SMI conformance tests",
         "suggested_remediation": "Join https://mesheryio.slack.com/archives/C010H0HE2E6"
       },
       "1033": {
@@ -558,8 +558,8 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "Error creating directory",
-        "probable_cause": "",
-        "suggested_remediation": ""
+        "probable_cause": "You do not have permission to write to this path, the disk is full or read-only, or a file with the same name is in the way",
+        "suggested_remediation": "Check the permissions on the path and the free disk space, and move any file that is in the way. Then run the command again"
       },
       "1067": {
         "name": "ErrUnsupportedPlatformCode",
@@ -568,7 +568,7 @@
         "long_description": "The provided platform is not supported.",
         "short_description": "Unsupported platform",
         "probable_cause": "The platform is not supported for the deployment of Meshery",
-        "suggested_remediation": "Supported platforms are:\n\n- docker\n- kubernetes\n\nVerify this setting in your meshconfig or by running `mesheryctl system context view`"
+        "suggested_remediation": "Use `docker` or `kubernetes` as the platform. If you passed `--platform`, correct its value. Otherwise, set `platform` in your meshconfig for the context you are using. To see its current value, run `mesheryctl system context view`"
       },
       "1068": {
         "name": "ErrRetrievingCurrentContextCode",
@@ -1467,7 +1467,7 @@
         "severity": "Alert",
         "long_description": "",
         "short_description": "",
-        "probable_cause": "",
+        "probable_cause": "The value passed to --type is not a supported connection type",
         "suggested_remediation": ""
       },
       "1183": {
@@ -2567,6 +2567,87 @@
         "short_description": "Design security analysis reported findings",
         "probable_cause": "One or more components or evaluated relationships in the design matched a pre-deploy security rule",
         "suggested_remediation": "Review the reported findings and remediations, update the design, and re-run `mesheryctl design analyze -f <design>`"
+      },
+      "1308": {
+        "name": "ErrLogStreamOpenCode",
+        "code": "1308",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to open Kubernetes container logs",
+        "probable_cause": "The container log request could not be completed",
+        "suggested_remediation": "Check the named pod and container status and verify access to pods/log in the Meshery namespace."
+      },
+      "1309": {
+        "name": "ErrLogStreamOpenSummaryCode",
+        "code": "1309",
+        "severity": "Alert",
+        "long_description": "Failed to open one or more Kubernetes log streams",
+        "short_description": "",
+        "probable_cause": "",
+        "suggested_remediation": ""
+      },
+      "1310": {
+        "name": "ErrLogStreamReadCode",
+        "code": "1310",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Failed to read Kubernetes container logs",
+        "probable_cause": "The Kubernetes API log stream failed while reading container logs.",
+        "suggested_remediation": "Check connectivity to the Kubernetes API server and retry logs for the named pod and container."
+      },
+      "1311": {
+        "name": "ErrMesheryContainerStoppedCode",
+        "code": "1311",
+        "severity": "Alert",
+        "long_description": "The Meshery container stopped while starting",
+        "short_description": "Meshery failed to start",
+        "probable_cause": "Meshery Server exited, for example because of an invalid provider or environment variable in the current context",
+        "suggested_remediation": "Check the Meshery logs for the reason. Review the current context with `mesheryctl system context view`, correct it, and run `mesheryctl system start` again"
+      },
+      "1312": {
+        "name": "ErrHTTPSDowngradeRedirectCode",
+        "code": "1312",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Refused redirect downgrade from HTTPS to HTTP",
+        "probable_cause": "The Meshery Server endpoint in the current mesheryctl context redirects from https:// to http://",
+        "suggested_remediation": "Use an https:// endpoint that does not redirect to http://; check the current context with `mesheryctl system context view`"
+      },
+      "1313": {
+        "name": "ErrReadModelVersionsCode",
+        "code": "1313",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to list model versions",
+        "probable_cause": "The directory is not readable\nThe models directory was modified while the command was running",
+        "suggested_remediation": "Ensure the directory and everything in it is readable\nRemove the version directories created by the failed run, if any, then rerun the command"
+      },
+      "1314": {
+        "name": "ErrReadModelFilesCode",
+        "code": "1314",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to read a model definition",
+        "probable_cause": "The file or directory is not readable\nThe file is not a valid component or relationship definition",
+        "suggested_remediation": "Ensure the file or directory is readable\nCorrect the definition, or remove it if it is not needed"
+      },
+      "1315": {
+        "name": "ErrWriteRelationshipsCode",
+        "code": "1315",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Unable to write inherited relationships",
+        "probable_cause": "Insufficient filesystem permissions\nThere is not enough free disk space\nA file or directory with the same name already exists",
+        "suggested_remediation": "Ensure the models directory is writable and has free disk space\nRemove any file or directory that is in the way"
+      },
+      "1316": {
+        "name": "ErrIncompleteVersionCode",
+        "code": "1316",
+        "severity": "Alert",
+        "long_description": "",
+        "short_description": "Model version is missing relationships",
+        "probable_cause": "Relationships could not be carried forward to this version, or to an older one generated in the same run",
+        "suggested_remediation": "Resolve the errors reported before this one, starting with the oldest version, then remove the incomplete version directory and rerun the command"
       }
     }
   }

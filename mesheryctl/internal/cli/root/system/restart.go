@@ -15,6 +15,7 @@
 package system
 
 import (
+	"errors"
 	"fmt"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
@@ -83,7 +84,11 @@ mesheryctl system restart --skip-update
 		return err
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return withRestartStartFlags(restart)
+		err := withRestartStartFlags(restart)
+		if errors.Is(err, errRestartAborted) {
+			return nil
+		}
+		return err
 	},
 }
 
@@ -99,6 +104,8 @@ func withRestartStartFlags(run func() error) error {
 	}()
 	return run()
 }
+
+var errRestartAborted = errors.New("restart aborted")
 
 func restart() error {
 	// Get viper instance used for context
@@ -140,12 +147,12 @@ func restart() error {
 				// ask user for confirmation
 				userResponse, err = utils.AskForConfirmation("Meshery deployments will be deleted from your cluster. Are you sure you want to continue")
 				if err != nil {
-					return err
+					return unansweredPromptError{err}
 				}
 			}
 			if !userResponse {
 				utils.Log.Info("Restart aborted.")
-				return nil
+				return errRestartAborted
 			}
 			// skips asking for confirmation in the stop() function
 			utils.SilentFlag = true
@@ -172,3 +179,8 @@ func init() {
 	restartCmd.Flags().BoolVarP(&systemRestartFlags.SkipUpdate, "skip-update", "", false, "(optional) skip checking for new Meshery's container images.")
 	restartCmd.Flags().StringVar(&systemRestartFlags.Provider, "provider", "", "Provider to use with the Meshery server")
 }
+
+// unansweredPromptError means the restart prompt could not be read.
+type unansweredPromptError struct{ error }
+
+func (e unansweredPromptError) Unwrap() error { return e.error }

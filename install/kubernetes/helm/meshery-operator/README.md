@@ -181,12 +181,12 @@ to opt out.
 | image.repository | string | `"meshery/meshery-operator"` |  |
 | image.tag | string | `"1.0.7"` | Pinned operator release, stamped by the sync workflow. Kept explicit because server-release chart publishing re-stamps appVersion with the server tag; empty falls back to the chart appVersion |
 | imagePullSecrets | list | `[]` | Image pull secrets used by the operator manager and its Helm hook Jobs. |
-| ingress.annotations | object | `{}` |  |
-| ingress.enabled | bool | `false` |  |
+| ingress.annotations | object | `{}` | Configure HTTPS from the ingress controller to the operator metrics Service. For ingress-nginx, set `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`. For other controllers, use their HTTPS backend setting. |
+| ingress.enabled | bool | `false` | Enabling Ingress routes `/metrics` through the configured host. Restrict a public ingress to your scrapers, for example with a source IP allowlist. Scrape over HTTPS using a bearer token for a ServiceAccount bound to `meshery-metrics-reader`. |
 | ingress.hosts[0].host | string | `"chart-example.local"` |  |
-| ingress.hosts[0].paths | list | `[]` | Path strings (for example, `/metrics`). Each path routes to the operator Service on `service.port`, using the Service name resolved by the chart. |
+| ingress.hosts[0].paths | list | `["/metrics"]` | Path strings (for example, `/metrics`). Each path routes to the operator Service on `service.port`, using the Service name resolved by the chart. |
 | ingress.pathType | string | `"ImplementationSpecific"` | On Kubernetes 1.18 and later, sets the [path matching type](https://kubernetes.io/docs/concepts/services-networking/ingress/#path-types) for all hosts and paths. The chart omits this field on earlier versions. |
-| ingress.tls | list | `[]` |  |
+| ingress.tls | list | `[]` | Configure a TLS certificate for the ingress host to protect the scraper’s bearer token in transit. |
 | leaderElection.enabled | bool | `true` | Leader election (adds the leases Role/RoleBinding and `--enable-leader-election`) |
 | meshery-broker.enabled | bool | `true` |  |
 | meshery-broker.fullnameOverride | string | `"meshery-broker"` |  |

@@ -101,6 +101,7 @@ mesheryctl registry generate --spreadsheet-id "1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tu
       --registrant-cred string    path pointing to the registrant credential definition (not yet supported)
       --registrant-def string     path pointing to the registrant connection definition (not yet supported)
       --relationship-csv string   path to the relationship CSV file (optional)
+      --skip-relationships        skip reading relationships from the spreadsheet or CSV and skip relationship sheet write-back
       --spreadsheet-cred string   base64 encoded credential to download the spreadsheet
       --spreadsheet-id string     spreadsheet ID for the integration spreadsheet
       --timeout duration          timeout duration for generating each model (e.g., 5m, 10m, 1h), default: 5m (default 5m0s)

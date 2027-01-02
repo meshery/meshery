@@ -1,18 +1,19 @@
 package resolver
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/schemas/models/core"
 	"github.com/sirupsen/logrus"
-
-	"github.com/meshery/meshkit/logger"
 )
 
 // perfStubProvider serves a fixed performance profile page in the provider's REST format.
@@ -169,3 +170,63 @@ func TestGetPerformanceProfilesKeepsEmptyListsNonNil(t *testing.T) {
 }
 
 func intPtr(i int) *int { return &i }
+
+type perfProfilesStubProvider struct {
+	models.Provider
+	getProfilesPayload []byte
+}
+
+func (p *perfProfilesStubProvider) GetPerformanceProfiles(_, _, _, _, _ string) ([]byte, error) {
+	return p.getProfilesPayload, nil
+}
+
+func TestGetPerformanceProfilesRedactsCertificateFile(t *testing.T) {
+	const certSecret = "-----BEGIN CERTIFICATE-----\nSECRET-CERT-DATA\n-----END CERTIFICATE-----"
+	payload := []byte(`{"page":0,"page_size":10,"total_count":1,"profiles":[` +
+		`{"id":"abcdefab-abcd-abcd-abcd-abcdefabcdef","name":"tls-profile",` +
+		`"metadata":{"additional_options":["-k"],"ca_certificate":{"name":"ca.crt","file":` +
+		mustJSONString(t, certSecret) +
+		`}}}]}`)
+
+	provider := &perfProfilesStubProvider{getProfilesPayload: payload}
+	ctx := context.WithValue(context.Background(), models.ProviderCtxKey, provider)
+	ctx = context.WithValue(ctx, models.TokenCtxKey, "valid-token")
+
+	res, err := (&Resolver{}).Query().GetPerformanceProfiles(ctx, model.PageFilter{Page: "0", PageSize: "10"})
+	if err != nil {
+		t.Fatalf("GetPerformanceProfiles: %v", err)
+	}
+	if len(res.Profiles) != 1 {
+		t.Fatalf("profiles length = %d, want 1", len(res.Profiles))
+	}
+	metadata := res.Profiles[0].Metadata
+	caCert, ok := metadata["ca_certificate"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected ca_certificate metadata, got %+v", metadata)
+	}
+	if _, exists := caCert["file"]; exists {
+		t.Fatalf("expected certificate file data to be redacted, got %+v", caCert)
+	}
+	if caCert["name"] != "ca.crt" {
+		t.Fatalf("certificate name = %v, want ca.crt", caCert["name"])
+	}
+	if _, exists := metadata["additional_options"]; !exists {
+		t.Fatalf("expected unrelated metadata preserved, got %+v", metadata)
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		t.Fatalf("marshal response: %v", err)
+	}
+	if strings.Contains(string(raw), "SECRET-CERT-DATA") {
+		t.Fatalf("GraphQL response leaked certificate file data: %s", raw)
+	}
+}
+
+func mustJSONString(t *testing.T, value string) string {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("marshal string: %v", err)
+	}
+	return string(raw)
+}

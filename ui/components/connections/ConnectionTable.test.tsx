@@ -2,6 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Keys } from '@meshery/schemas/permissions';
 import ConnectionTable from './ConnectionTable';
 
 const notify = vi.fn();
@@ -18,6 +19,10 @@ const saveEnvironmentMutator = vi.fn();
 const refetchConnections = vi.fn();
 const getConnectionsQuery = vi.fn();
 const getEnvironmentsQuery = vi.fn();
+const permissionOverrides = new Map<string, boolean>();
+const useHasPermissionMock = vi.fn(
+  (key?: { id?: string }) => permissionOverrides.get(key?.id ?? '') ?? true,
+);
 const updateVisibleColumns = vi.fn();
 let dataTableProps: any;
 let windowWidth = 1280;
@@ -81,7 +86,7 @@ vi.mock('@sistent/sistent', () => ({
     </button>
   ),
   Typography: ({ children }) => <span>{children}</span>,
-  useHasPermission: () => true,
+  useHasPermission: (...args: [{ id?: string }?]) => useHasPermissionMock(...args),
   Table: ({ children }) => <div>{children}</div>,
   Grid2: ({ children }) => <div>{children}</div>,
   Button: ({ children, onClick, disabled, ...props }) => (
@@ -298,6 +303,11 @@ describe('ConnectionTable', () => {
     saveEnvironmentMutator.mockReset();
     getConnectionsQuery.mockReset();
     getEnvironmentsQuery.mockReset();
+    permissionOverrides.clear();
+    useHasPermissionMock.mockReset();
+    useHasPermissionMock.mockImplementation(
+      (key?: { id?: string }) => permissionOverrides.get(key?.id ?? '') ?? true,
+    );
     updateVisibleColumns.mockReset();
     windowWidth = 1280;
 
@@ -1009,5 +1019,70 @@ describe('ConnectionTable', () => {
     );
     expect(dataTableProps.data[2].kindLogo).toBe('static/img/custom-k8s.svg');
     expect(dataTableProps.data[3].kindLogo).toBeUndefined();
+  });
+
+  it('skips useGetEnvironmentsQuery and renders the connections table when WorkspaceManagementViewEnvironment is denied', async () => {
+    permissionOverrides.set(Keys.WorkspaceManagementViewEnvironment.id, false);
+    getEnvironmentsQuery.mockReturnValue({
+      data: undefined,
+      isSuccess: false,
+      isError: false,
+      error: undefined,
+    });
+
+    render(<ConnectionTable />);
+
+    await waitFor(() => {
+      expect(dataTableProps?.data).toHaveLength(2);
+    });
+
+    expect(getEnvironmentsQuery).toHaveBeenCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: true }),
+    );
+    expect(screen.getByTestId('responsive-data-table')).toBeInTheDocument();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('runs useGetEnvironmentsQuery without skip when WorkspaceManagementViewEnvironment and orgId are present', () => {
+    render(<ConnectionTable />);
+
+    expect(getEnvironmentsQuery).toHaveBeenCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: false }),
+    );
+  });
+
+  it('hides the Environments select and clears cached options when permission is revoked after a successful fetch', () => {
+    getEnvironmentsQuery.mockReturnValue({
+      data: { environments: [{ id: 'env-1', name: 'dev' }] },
+      isSuccess: true,
+      isError: false,
+      error: undefined,
+    });
+
+    const { rerender } = render(<ConnectionTable />);
+
+    const environmentsSelectIsRendered = () => {
+      const envColumn = dataTableProps.tableCols.find((col) => col.name === 'environments');
+      const { container, unmount } = render(
+        <>{envColumn.options.customBodyRender([], { rowData: [] })}</>,
+      );
+      const present = !!container.querySelector('[data-testid="multi-select-wrapper"]');
+      unmount();
+      return present;
+    };
+
+    expect(environmentsSelectIsRendered()).toBe(true);
+
+    // Simulate RTK Query keeping cached data/isSuccess after `skip` turns true.
+    permissionOverrides.set(Keys.WorkspaceManagementViewEnvironment.id, false);
+    rerender(<ConnectionTable />);
+
+    expect(getEnvironmentsQuery).toHaveBeenLastCalledWith(
+      { orgId: 'org-1', pagesize: 'all' },
+      expect.objectContaining({ skip: true }),
+    );
+    expect(environmentsSelectIsRendered()).toBe(false);
   });
 });

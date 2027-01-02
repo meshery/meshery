@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -419,12 +420,21 @@ func TestDryRun_InDesignNamespaces(t *testing.T) {
 		}
 	})
 
-	t.Run("does not substitute when target namespace was not declared in design", func(t *testing.T) {
+	t.Run("does not substitute when deploy could not create the undeclared namespace", func(t *testing.T) {
 		mapper := newTestRESTMapper()
-		callCount := 0
+		var requestedPaths []string
 
 		rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
-			callCount++
+			requestedPaths = append(requestedPaths, req.URL.Path)
+			if req.URL.Path == "/api/v1/namespaces" {
+				return jsonResponse(http.StatusForbidden, metav1.Status{
+					TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+					Status:   metav1.StatusFailure,
+					Message:  "namespaces is forbidden",
+					Reason:   metav1.StatusReasonForbidden,
+					Code:     http.StatusForbidden,
+				})
+			}
 			status := metav1.Status{
 				TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
 				Status:   metav1.StatusFailure,
@@ -455,12 +465,57 @@ func TestDryRun_InDesignNamespaces(t *testing.T) {
 			},
 		}
 
-		_, success, _ := dryRun(rClient, resource, "undeclared-ns", false, opts)
+		st, success, _ := dryRun(rClient, resource, "undeclared-ns", false, opts)
 		if success {
-			t.Fatalf("expected failure when namespace was not declared, got success")
+			t.Fatalf("expected failure when deploy could not create the namespace, got success")
 		}
-		if callCount != 1 {
-			t.Errorf("expected exactly 1 call (no fallback), got %d", callCount)
+		if st["reason"] != string(metav1.StatusReasonNotFound) {
+			t.Errorf("expected the original NotFound, got %v", st)
+		}
+		want := []string{"/apis/networking.k8s.io/v1/namespaces/undeclared-ns/ingresses", "/api/v1/namespaces"}
+		if !slices.Equal(requestedPaths, want) {
+			t.Errorf("requests = %v, want %v (no retry in default)", requestedPaths, want)
+		}
+	})
+
+	t.Run("substitutes default when deploy would create the undeclared namespace", func(t *testing.T) {
+		var requestedPaths []string
+		rClient := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+			requestedPaths = append(requestedPaths, req.URL.Path)
+			if req.URL.Query().Get("dryRun") != "All" {
+				t.Errorf("%s %s would change the cluster", req.Method, req.URL)
+			}
+			if req.URL.Path == "/apis/networking.k8s.io/v1/namespaces/undeclared-ns/ingresses" {
+				return jsonResponse(http.StatusNotFound, metav1.Status{
+					TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"},
+					Status:   metav1.StatusFailure,
+					Reason:   metav1.StatusReasonNotFound,
+					Code:     http.StatusNotFound,
+					Details:  &metav1.StatusDetails{Name: "undeclared-ns", Kind: "namespaces"},
+				})
+			}
+			body, err := io.ReadAll(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			return jsonResponse(http.StatusCreated, json.RawMessage(body))
+		})
+
+		_, success, err := dryRun(rClient, map[string]interface{}{
+			"apiVersion": "networking.k8s.io/v1",
+			"kind":       "Ingress",
+			"metadata":   map[string]interface{}{"name": "my-ingress", "namespace": "undeclared-ns"},
+		}, "undeclared-ns", false, DryRunOptions{RESTMapper: newTestRESTMapper()})
+		if err != nil || !success {
+			t.Fatalf("success = %v, err = %v, want the dry run to pass like the deploy does", success, err)
+		}
+		want := []string{
+			"/apis/networking.k8s.io/v1/namespaces/undeclared-ns/ingresses",
+			"/api/v1/namespaces",
+			"/apis/networking.k8s.io/v1/namespaces/default/ingresses",
+		}
+		if !slices.Equal(requestedPaths, want) {
+			t.Errorf("requests = %v, want %v", requestedPaths, want)
 		}
 	})
 }
@@ -1639,5 +1694,88 @@ func TestWaitUntilServedPassesOnAConnectionThatFails(t *testing.T) {
 	}
 	if long := meshkiterrors.GetLDescription(err); !strings.Contains(long, address) {
 		t.Errorf("the error does not name the address that could not be reached, %s: %s", address, long)
+	}
+}
+
+// TestDryRunNamespaceCheckAnswers pins what each answer to the check of a missing namespace leads to, and that only a
+// final answer is remembered for the next component.
+func TestDryRunNamespaceCheckAnswers(t *testing.T) {
+	const (
+		workloads  = "/apis/networking.k8s.io/v1/namespaces/team/ingresses"
+		namespaces = "/api/v1/namespaces"
+		inDefault  = "/apis/networking.k8s.io/v1/namespaces/default/ingresses"
+	)
+	failure := func(code int32, reason metav1.StatusReason, message string) *metav1.Status {
+		return &metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: metav1.StatusFailure, Code: code, Reason: reason, Message: message}
+	}
+	for _, tc := range []struct {
+		name        string
+		answer      *metav1.Status // nil accepts the namespace
+		unreachable bool
+		wantSuccess bool
+		wantReason  metav1.StatusReason
+		wantErr     string
+		wantFirst   []string
+		wantSecond  []string
+	}{
+		{name: "accepted", wantSuccess: true,
+			wantFirst: []string{workloads, namespaces, inDefault}, wantSecond: []string{workloads, inDefault}},
+		{name: "forbidden", answer: failure(403, metav1.StatusReasonForbidden, "no"), wantReason: metav1.StatusReasonNotFound,
+			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads}},
+		{name: "invalid name", answer: failure(422, metav1.StatusReasonInvalid, "no"), wantReason: metav1.StatusReasonNotFound,
+			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads}},
+		{name: "server error", answer: failure(500, metav1.StatusReasonInternalError, "etcd is down"), wantErr: "etcd is down",
+			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads, namespaces}},
+		{name: "no reason given", answer: failure(200, "", ""), wantErr: "gave no reason",
+			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads, namespaces}},
+		{name: "connection lost", unreachable: true, wantErr: "connection reset",
+			wantFirst: []string{workloads, namespaces}, wantSecond: []string{workloads, namespaces}},
+		{name: "created in the meantime", answer: failure(409, metav1.StatusReasonAlreadyExists, "exists"), wantSuccess: true,
+			wantFirst: []string{workloads, namespaces, workloads}, wantSecond: []string{workloads}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests []string
+			exists := false
+			client := newFakeRESTClient(func(req *http.Request) (*http.Response, error) {
+				requests = append(requests, req.URL.Path)
+				switch {
+				case req.URL.Path == namespaces && tc.unreachable:
+					return nil, fmt.Errorf("connection reset")
+				case req.URL.Path == namespaces && tc.answer != nil:
+					exists = tc.answer.Reason == metav1.StatusReasonAlreadyExists
+					return jsonResponse(int(tc.answer.Code), tc.answer)
+				case req.URL.Path == workloads && !exists:
+					missing := failure(404, metav1.StatusReasonNotFound, `namespaces "team" not found`)
+					missing.Details = &metav1.StatusDetails{Name: "team", Kind: "namespaces"}
+					return jsonResponse(http.StatusNotFound, missing)
+				}
+				body, err := io.ReadAll(req.Body)
+				if err != nil {
+					return nil, err
+				}
+				return jsonResponse(http.StatusCreated, json.RawMessage(body))
+			})
+			opts := DryRunOptions{RESTMapper: newTestRESTMapper(), CreatableNamespaces: map[string]bool{}}
+			for i, want := range [][]string{tc.wantFirst, tc.wantSecond} {
+				requests = nil
+				st, success, err := dryRun(client, map[string]interface{}{
+					"apiVersion": "networking.k8s.io/v1",
+					"kind":       "Ingress",
+					"metadata":   map[string]interface{}{"name": "web", "namespace": "team"},
+				}, "team", false, opts)
+				if success != tc.wantSuccess {
+					t.Errorf("component %d: success = %v, want %v", i+1, success, tc.wantSuccess)
+				}
+				if tc.wantReason != "" && st["reason"] != string(tc.wantReason) {
+					t.Errorf("component %d: status = %v, want reason %s", i+1, st, tc.wantReason)
+				}
+				if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+					t.Errorf("component %d: err = %v, want %q", i+1, err, tc.wantErr)
+				}
+				if !slices.Equal(requests, want) {
+					t.Errorf("component %d: requests = %v, want %v", i+1, requests, want)
+				}
+			}
+		})
 	}
 }

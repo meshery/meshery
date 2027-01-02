@@ -2,7 +2,7 @@
 title: Open Policy Agent (OPA)
 subtitle: Collaborative and visual infrastructure as design for Open Policy Agent (OPA)
 image: /extensions/models/open-policy-agent-(opa)/icons/color/open-policy-agent-(opa)-color.svg
-docURL: https://docs.meshery.io/extensibility/integrations/open policy agent (opa)
+docURL: https://docs.meshery.io/extensibility/integrations/open-policy-agent-%28opa%29
 description: 
 integrations-category: Security & Compliance
 integrations-subcategory: Security & Compliance

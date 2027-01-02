@@ -46,6 +46,7 @@ var errLintFailed = errors.New("design lint failed")
 type lintDesignFlags struct {
 	OutputFormat string `json:"output-format" validate:"required,oneof=text json"`
 	Strict       bool   `json:"strict"        validate:"boolean"`
+	ModelsDir    string `json:"models-dir"    validate:"omitempty"`
 }
 
 var lintFlags = lintDesignFlags{OutputFormat: "text"}
@@ -63,8 +64,8 @@ type lintReport struct {
 	File     string `json:"file"`
 	Errors   int    `json:"errors"`
 	Warnings int    `json:"warnings"`
-	// ComponentsWithoutSchema counts components that embed no schema, so
-	// their configuration was not checked.
+	// ComponentsWithoutSchema counts components that embed no schema and have
+	// none in --models-dir, so their configuration was not checked.
 	ComponentsWithoutSchema int           `json:"componentsWithoutSchema"`
 	Findings                []lintFinding `json:"findings"`
 }
@@ -90,7 +91,12 @@ need no Meshery Server:
   - every relationship selector id names a component in the design
   - no two components of the same kind share a name (warning)
 
-Components that embed no schema are counted and skipped by the schema check.
+With --models-dir, each component's kind, model and apiVersion must also exist in
+that directory of model definitions, laid out like models/ in the Meshery
+repository. The configuration is then checked against the schema found there
+instead of the embedded one, as the server does.
+
+Components that have no schema are counted and skipped by the schema check.
 The command exits 1 when any error is found, and also on warnings with --strict.`,
 	Example: `
 // Lint a design file
@@ -101,6 +107,9 @@ mesheryctl design lint design.yaml --output-format json
 
 // Fail on warnings too
 mesheryctl design lint design.yaml --strict
+
+// Also check that every component is defined in a local models directory
+mesheryctl design lint design.yaml --models-dir ./models
 `,
 	Args: cobra.ExactArgs(1),
 	PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -112,12 +121,22 @@ mesheryctl design lint design.yaml --strict
 		if err != nil {
 			return utils.ErrFileRead(err)
 		}
+		if err := ensureSingleDesignContent(content); err != nil {
+			return err
+		}
 		pf, err := core.NewPatternFile(content)
 		if err != nil {
 			return ErrParseDesignFile(err)
 		}
 
-		report := lintDesign(&pf)
+		var registry *lintRegistry
+		if lintFlags.ModelsDir != "" {
+			if registry, err = newLintRegistry(lintFlags.ModelsDir); err != nil {
+				return err
+			}
+		}
+
+		report := lintDesign(&pf, registry)
 		report.File = args[0]
 		if err := writeLintReport(cmd.OutOrStdout(), report, lintFlags.OutputFormat); err != nil {
 			return err
@@ -132,11 +151,13 @@ mesheryctl design lint design.yaml --strict
 func init() {
 	lintCmd.Flags().StringVarP(&lintFlags.OutputFormat, "output-format", "o", "text", "(optional) format to display in [text|json]")
 	lintCmd.Flags().BoolVar(&lintFlags.Strict, "strict", false, "(optional) exit 1 on warnings too")
+	lintCmd.Flags().StringVar(&lintFlags.ModelsDir, "models-dir", "", "(optional) directory of model definitions that components must exist in")
 }
 
 // lintDesign runs the offline checks. Findings are in design order:
-// components first, then relationships.
-func lintDesign(pf *designv1beta3.PatternFile) lintReport {
+// components first, then relationships. A nil registry skips the check that
+// components are defined.
+func lintDesign(pf *designv1beta3.PatternFile, registry *lintRegistry) lintReport {
 	report := lintReport{Findings: []lintFinding{}}
 
 	// Resolve $(#ref...) values first, as the server's Filler stage does
@@ -170,19 +191,37 @@ func lintDesign(pf *designv1beta3.PatternFile) lintReport {
 				names[key] = i
 			}
 		}
-		modelName := c.ModelReference.Name
+		modelName, modelVersion := c.ModelReference.Name, c.ModelReference.Model.Version
 		if c.Model != nil && c.Model.Name != "" {
-			modelName = c.Model.Name
+			modelName, modelVersion = c.Model.Name, c.Model.Model.Version
 		}
 		if modelName == "" {
 			report.add(lintSeverityError, "missing-field", path+"/model", "%s has no model", label)
 		}
+		if registry != nil && c.Component.Version == "" {
+			// The server does not look a component up without one.
+			report.add(lintSeverityError, "missing-field", path+"/component/version", "%s has no apiVersion", label)
+		}
 
-		if c.Component.Schema == "" {
+		schema, schemaSource := c.Component.Schema, "embedded"
+		hasSchema := schema != ""
+		if registry != nil && c.Component.Kind != "" && modelName != "" {
+			definition, found := lintRegistration(&report, registry, path, label, lintComponentRef{
+				model: modelName, modelVersion: modelVersion, kind: c.Component.Kind, apiVersion: c.Component.Version,
+			})
+			// The server validates against the registered definition, so its
+			// schema wins over an embedded one. When it is empty, the server
+			// skips an annotation but fails to load it for anything else.
+			if found {
+				schema, schemaSource = definition.Component.Schema, "registered"
+				hasSchema = schema != "" || !definition.Metadata.IsAnnotation
+			}
+		}
+		if !hasSchema {
 			report.ComponentsWithoutSchema++
 			continue
 		}
-		lintConfiguration(&report, path, label, c.Component.Schema, c.Configuration)
+		lintConfiguration(&report, path, label, schemaSource, schema, c.Configuration)
 	}
 
 	for i, r := range pf.Relationships {
@@ -207,16 +246,16 @@ func lintDesign(pf *designv1beta3.PatternFile) lintReport {
 // server's own Filler stage, and returns the references it cannot resolve.
 func resolveReferences(pf *designv1beta3.PatternFile) error {
 	var resolveErr error
-	stages.Filler(true)(&stages.Data{Pattern: pf}, nil, func(_ *stages.Data, err error) {
+	stages.Filler()(&stages.Data{Pattern: pf}, nil, func(_ *stages.Data, err error) {
 		resolveErr = err
 	})
 	return resolveErr
 }
 
 // lintConfiguration validates a component's configuration against its
-// embedded schema, the same way the server validates it against the
-// registered definition before a deploy.
-func lintConfiguration(report *lintReport, path, label, schema string, configuration map[string]interface{}) {
+// embedded or registered schema, the same way the server validates it against
+// the registered definition before a deploy.
+func lintConfiguration(report *lintReport, path, label, schemaSource, schema string, configuration map[string]interface{}) {
 	config, err := json.Marshal(configuration)
 	if err != nil {
 		report.add(lintSeverityError, "schema", path+"/configuration", "%s: configuration cannot be encoded as JSON: %s", label, err)
@@ -231,7 +270,7 @@ func lintConfiguration(report *lintReport, path, label, schema string, configura
 			report.add(lintSeverityError, "schema", path+"/configuration", "%s: %s", label, problem)
 		}
 	case errors.Is(err, jsonschema.ErrSchemaCreate):
-		report.add(lintSeverityWarning, "schema", path+"/component/schema", "%s: the embedded schema cannot be loaded, so the configuration was not checked: %s", label, err)
+		report.add(lintSeverityWarning, "schema", path+"/component/schema", "%s: the %s schema cannot be loaded, so the configuration was not checked: %s", label, schemaSource, err)
 	default:
 		report.add(lintSeverityError, "schema", path+"/configuration", "%s: %s", label, err)
 	}
@@ -268,7 +307,7 @@ func writeLintReport(w io.Writer, report lintReport, format string) error {
 		}
 	}
 	if report.ComponentsWithoutSchema > 0 {
-		fmt.Fprintf(&b, "%d component(s) embed no schema, so their configuration was not checked.\n", report.ComponentsWithoutSchema)
+		fmt.Fprintf(&b, "%d component(s) have no schema, so their configuration was not checked.\n", report.ComponentsWithoutSchema)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

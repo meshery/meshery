@@ -293,6 +293,55 @@ tokens:
 	assert.Contains(t, onDisk.Contexts, "local")
 }
 
+// TestPrepareStartContextSavesProviderFlag pins the save that a confirmed
+// `system provider switch` relies on: the provider reaches start through its
+// --provider flag, and start writes it to the context before deploying.
+func TestPrepareStartContextSavesProviderFlag(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configPath, []byte(`contexts:
+  local:
+    endpoint: http://localhost:9081
+    token: default
+    platform: docker
+    provider: Meshery
+    channel: stable
+    version: latest
+current-context: local
+tokens:
+  - location: auth.json
+    name: default
+`), 0o600))
+
+	previousCfgFile, previousDefaultPath := utils.CfgFile, utils.DefaultConfigPath
+	utils.CfgFile, utils.DefaultConfigPath = configPath, configPath
+	t.Cleanup(func() {
+		utils.CfgFile, utils.DefaultConfigPath = previousCfgFile, previousDefaultPath
+	})
+	previousSystemStart := systemStart
+	systemStart = cmdSystemStart{Provider: "Local"}
+	t.Cleanup(func() { systemStart = previousSystemStart })
+	previousTempContext := tempContext
+	tempContext = ""
+	t.Cleanup(func() { tempContext = previousTempContext })
+	utils.SetupMeshkitLoggerTesting(t, false)
+
+	viper.SetConfigFile(configPath)
+	require.NoError(t, viper.ReadInConfig())
+
+	_, currCtx, _, _, _, err := prepareStartContext()
+	require.NoError(t, err)
+	assert.Equal(t, "Local", currCtx.GetProvider())
+
+	v := viper.New()
+	v.SetConfigFile(configPath)
+	require.NoError(t, v.ReadInConfig())
+	onDisk, err := config.GetMesheryCtl(v)
+	require.NoError(t, err)
+	assert.Equal(t, "Local", onDisk.Contexts["local"].Provider)
+}
+
 func TestImageRepository(t *testing.T) {
 	tests := []struct {
 		name  string

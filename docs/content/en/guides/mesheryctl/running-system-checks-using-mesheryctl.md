@@ -137,7 +137,7 @@ The check stops before contacting Meshery Server because it cannot find the toke
 
 ### My Kubernetes cluster is running, but Meshery can't reach it and the checks fail. What should I do?
 
-Connect the cluster to Meshery. In Meshery UI, click **Add Cluster** in the context switcher, or go to **Lifecycle** > **Connections** and create a Kubernetes connection, then import your kubeconfig. From the CLI, run `mesheryctl connection create --type <aks|eks|gke|minikube>`. See [Registering a Connection]({{< ref "guides/infrastructure-management/registering-a-connection.md" >}}).
+Connect the cluster to Meshery. In Meshery UI, click **Add Cluster** in the context switcher, or go to **Lifecycle** > **Connections** and create a Kubernetes connection, then import your kubeconfig. For CLI instructions, including the EKS registration limitation, see [Registering Connections from the CLI]({{< ref "guides/infrastructure-management/registering-a-connection.md#registering-connections-from-the-cli" >}}).
 
 ### The Meshery version check says "CLI is not up-to-date". Should I update mesheryctl often?
 

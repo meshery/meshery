@@ -5,23 +5,45 @@ import (
 	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
+// mismatch is the check that kept a relationship from matching. Identification
+// and ExplainUnmatched share the checks that return it, so a reported reason is
+// the one that identification acted on.
+type mismatch int
+
+const (
+	noMismatch mismatch = iota
+	kindMismatch
+	modelMismatch
+	deniedMismatch
+	namespaceMismatch
+	// noRefsMismatch means the selectors declare no fields to compare.
+	noRefsMismatch
+	valueMismatch
+)
+
 // isRelationshipFeasible checks if a selector matches a component (kind + model name).
 func isRelationshipFeasible(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
+	return selectorMismatch(sel, comp) == noMismatch
+}
+
+// selectorMismatch returns the first check, kind or model name, on which a
+// selector rejects a component.
+func selectorMismatch(sel relationship.SelectorItem, comp *component.ComponentDefinition) mismatch {
 	if comp == nil {
-		return false
+		return kindMismatch
 	}
 	selKind := selectorItemKind(sel)
 	if !matchSelectorKind(comp.Component.Kind, selKind) {
-		return false
+		return kindMismatch
 	}
 	if sel.Model != nil {
 		sModelName := sel.Model.Name
 		cModelName := componentModelName(comp)
 		if sModelName != "" && !matchName(cModelName, sModelName) {
-			return false
+			return modelMismatch
 		}
 	}
-	return true
+	return noMismatch
 }
 
 // matchSelectorKind matches a component kind against a selector kind.

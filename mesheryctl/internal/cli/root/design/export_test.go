@@ -708,3 +708,26 @@ func TestExportOwnerNames(t *testing.T) {
 		require.Equal(t, want, counts["GET "+ctx.BaseURL+"/api/user/profile/"+id.String()])
 	}
 }
+
+func TestCenterAlign(t *testing.T) {
+	tests := []struct {
+		name  string
+		text  string
+		width int
+		want  string
+	}{
+		{name: "ASCII text", text: "cat", width: 8, want: "  cat   "},
+		{name: "accented text", text: "café", width: 10, want: "   café   "},
+		{name: "fits in characters but not in bytes", text: "приложение", width: 12, want: " приложение "},
+		{name: "text longer than width", text: "long-name", width: 4, want: "long-name"},
+		{name: "empty text", text: "", width: 4, want: "    "},
+		// Counted as one column each, although terminals draw them as two.
+		{name: "wide characters", text: "设计", width: 6, want: "  设计  "},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, centerAlign(tt.text, tt.width))
+		})
+	}
+}

@@ -342,6 +342,8 @@ describe('useUpdateConnectionByIdMutation wrapper', () => {
       connectionId: 'conn-1',
       body: { status: 'CONNECTED', metadata: undefined },
     });
+    // A status change must not send a `name` key, not even an undefined one.
+    expect(Object.keys(schemasUpdateConnectionTrigger.mock.calls[0][0].body)).not.toContain('name');
   });
 
   it('returns the trigger result untouched so callers keep .unwrap()', () => {
@@ -357,19 +359,19 @@ describe('useUpdateConnectionByIdMutation wrapper', () => {
     expect(typeof (returned as typeof promise).unwrap).toBe('function');
   });
 
-  it('narrows the body to status + metadata', () => {
+  it('narrows the body to status, metadata and name', () => {
     const [trigger] = useUpdateConnectionByIdMutation();
     // @ts-expect-error extra fields are passed on purpose, to prove they are stripped
     trigger({
       connectionId: 'conn-1',
-      body: { status: 'CONNECTED', metadata: { a: 1 }, name: 'nope', kind: 'nope' },
+      body: { status: 'CONNECTED', metadata: { a: 1 }, name: 'renamed', kind: 'nope' },
     });
 
-    // `name`/`kind` must not reach the server: the endpoint only honours status
-    // and metadata, and the local declaration used to strip everything else.
+    // `kind` must not reach the server: the wrapper only forwards the fields
+    // the UI changes, and the local declaration used to strip everything else.
     expect(schemasUpdateConnectionTrigger).toHaveBeenCalledWith({
       connectionId: 'conn-1',
-      body: { status: 'CONNECTED', metadata: { a: 1 } },
+      body: { status: 'CONNECTED', metadata: { a: 1 }, name: 'renamed' },
     });
   });
 });

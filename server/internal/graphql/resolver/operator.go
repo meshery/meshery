@@ -6,6 +6,7 @@ import (
 
 	"github.com/gofrs/uuid"
 	"github.com/meshery/meshery/server/handlers"
+	serverutils "github.com/meshery/meshery/server/helpers/utils"
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	mhelpers "github.com/meshery/meshery/server/machines/helpers"
 	"github.com/meshery/meshery/server/machines/kubernetes"
@@ -226,55 +227,66 @@ func (r *Resolver) changeOperatorStatus(ctx context.Context, provider models.Pro
 	}
 
 	go func(del bool, kubeclient *mesherykube.Client, targetCtxID string) {
-		// SetOperatorDeployment carries the same guard the connect-time path
-		// uses, so an unresolvable chart version is refused identically here
-		// rather than being handed to Helm as an opaque chart-not-found. It also
-		// re-resolves that version first, so clicking deploy again after the
-		// chart repository recovers is a retry that can actually succeed.
-		err := deployOperator(machinectx.MesheryCtrlsHelper, r.Config.OperatorTracker, k8sCtx, !del)
-		if err != nil {
-			if r.Log != nil {
-				r.Log.Error(err)
-			}
-			r.broadcastOperatorStatus(targetCtxID, err, "error")
-			return
-		}
-
-		// Keyed by the connection ID the next attach reads back, not ctxID: ctxID
-		// may be empty (the first context is then used) and a context ID is a
-		// credentials hash. operatorMachineCtx guarantees it is non-empty.
-		r.Config.OperatorTracker.Undeployed(k8sCtx.ConnectionID, del)
-
-		if r.Log != nil {
-			r.Log.Info("Operator operation executed")
-		}
-
-		r.broadcastOperatorStatus(targetCtxID, false, "health")
-		if !del {
-			endpoint, err := subscribeBroker(provider, kubeclient, r.BrokerConn, connectionTrackerSingleton, targetCtxID)
-			if r.Log != nil {
-				r.Log.Debug("Endpoint: ", endpoint)
-			}
+		panicked := serverutils.Guard("graphql-operator-deploy", r.Log, func() {
+			// SetOperatorDeployment carries the same guard the connect-time path
+			// uses, so an unresolvable chart version is refused identically here
+			// rather than being handed to Helm as an opaque chart-not-found. It also
+			// re-resolves that version first, so clicking deploy again after the
+			// chart repository recovers is a retry that can actually succeed.
+			err := deployOperator(machinectx.MesheryCtrlsHelper, r.Config.OperatorTracker, k8sCtx, !del)
 			if err != nil {
 				if r.Log != nil {
 					r.Log.Error(err)
 				}
-				r.broadcastOperatorStatus(targetCtxID, err, "health")
+				r.broadcastOperatorStatus(targetCtxID, err, "error")
 				return
 			}
+
+			// Keyed by the connection ID the next attach reads back, not ctxID: ctxID
+			// may be empty (the first context is then used) and a context ID is a
+			// credentials hash. operatorMachineCtx guarantees it is non-empty.
+			r.Config.OperatorTracker.Undeployed(k8sCtx.ConnectionID, del)
+
 			if r.Log != nil {
-				r.Log.Info("Connected to broker at:", endpoint)
-				connectionTrackerSingleton.Log(r.Log)
+				r.Log.Info("Operator operation executed")
 			}
-		}
 
-		if r.Log != nil {
-			r.Log.Info("Meshsync operation executed")
-		}
+			r.broadcastOperatorStatus(targetCtxID, false, "health")
+			if !del {
+				endpoint, err := subscribeBroker(provider, kubeclient, r.BrokerConn, connectionTrackerSingleton, targetCtxID)
+				if r.Log != nil {
+					r.Log.Debug("Endpoint: ", endpoint)
+				}
+				if err != nil {
+					if r.Log != nil {
+						r.Log.Error(err)
+					}
+					r.broadcastOperatorStatus(targetCtxID, err, "health")
+					return
+				}
+				if r.Log != nil {
+					r.Log.Info("Connected to broker at:", endpoint)
+					connectionTrackerSingleton.Log(r.Log)
+				}
+			}
 
-		// r.operatorChannel <- &model.OperatorStatus{
-		// 	Status: status,
-		// }
+			if r.Log != nil {
+				r.Log.Info("Meshsync operation executed")
+			}
+
+			// r.operatorChannel <- &model.OperatorStatus{
+			// 	Status: status,
+			// }
+		})
+		if panicked {
+			// The 202 already went out, so the client is polling. Surface the
+			// failure through the same channel every other error on this path
+			// uses, so the UI does not hang on StatusProcessing forever. Guard
+			// has logged the panic and stack through utils.ReportRecoveredPanic;
+			// the broadcast carries a short user-facing message rather than the
+			// raw panic value.
+			r.broadcastOperatorStatus(targetCtxID, ErrOperatorDeployPanic(targetCtxID), "error")
+		}
 	}(deleteOperator, kubeclient, effectiveCtxID)
 
 	return model.StatusProcessing, nil

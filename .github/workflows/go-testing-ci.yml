@@ -12,6 +12,8 @@ on:
       - "go.sum"
       - "server/tools/go.mod"
       - "server/tools/go.sum"
+      - "server/gotest-to-allure.js"
+      - "server/gotest-to-allure.test.js"
   pull_request:
     branches:
       - "master"
@@ -24,6 +26,8 @@ on:
       - "go.sum"
       - "server/tools/go.mod"
       - "server/tools/go.sum"
+      - "server/gotest-to-allure.js"
+      - "server/gotest-to-allure.test.js"
   workflow_dispatch:
     inputs:
       logLevel:
@@ -104,7 +108,7 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.12.2
+          version: v2.16.0
           args: --config=../.github/.golangci.yml --timeout=10m
           only-new-issues: ${{ github.event_name == 'pull_request' }}
           working-directory: ./server
@@ -113,7 +117,7 @@ jobs:
       - name: golangci-lint (server/tools module)
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.12.2
+          version: v2.16.0
           args: --config=../../.github/.golangci.yml --timeout=10m
           only-new-issues: ${{ github.event_name == 'pull_request' }}
           working-directory: ./server/tools
@@ -136,22 +140,72 @@ jobs:
         with:
           fetch-depth: 2
       - name: Setup Go
+        id: setup-go
         uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          # setup-go shares one cache between every Go job and never rewrites it,
+          # so it holds whatever the first job to save it happened to build.
+          cache: false
+      - name: Locate Go build cache
+        id: go-cache
+        run: |
+          echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          echo "moddir=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      # cache: false above also turns off setup-go's module cache.
+      - name: Restore Go module cache
+        id: restore-go-mod-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache.outputs.moddir }}
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'server/tools/go.sum') }}
+      - name: Restore Go build cache
+        id: restore-go-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache.outputs.dir }}
+          key: go-race-server-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ steps.go-cache.outputs.week }}
+          restore-keys: |
+            go-race-server-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: 22
+      - name: Test Go-to-Allure converter
+        run: node --test server/gotest-to-allure.test.js
       - name: Run coverage
+        id: coverage
         run: |
-          go test -json --short ./server/... -race -coverprofile=server-coverage.txt -covermode=atomic | tee server-test-output.json
+          go test -json --short -count=1 ./server/... -race -coverprofile=server-coverage.txt -covermode=atomic | tee server-test-output.json
           exit "${PIPESTATUS[0]}"
       - name: Run server/tools tests
         # server/tools is its own Go module (it needs qri-io/jsonschema, which the
         # server no longer uses), so ./server/... above doesn't include it.
         working-directory: ./server/tools
         run: go test --short -race -count=1 ./...
+      # Saved only from master, weekly or when dependencies change, to limit
+      # cache churn.
+      # Pull requests can read master's caches.
+      - name: Save Go build cache
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-hit != 'true' && steps.coverage.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go-cache.outputs.dir }}
+          key: ${{ steps.restore-go-cache.outputs.cache-primary-key }}
+      # Both unit test jobs share this cache, so fetch every module first.
+      - name: Download remaining Go modules
+        id: download-modules
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-mod-cache.outputs.cache-hit != 'true' }}
+        run: |
+          go mod download
+          go -C server/tools mod download
+      - name: Save Go module cache
+        if: ${{ !cancelled() && steps.download-modules.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go-cache.outputs.moddir }}
+          key: ${{ steps.restore-go-mod-cache.outputs.cache-primary-key }}
       - name: Convert Go test results to Allure
         if: ${{ !cancelled() }}
         run: |
@@ -213,7 +267,7 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.12.2
+          version: v2.16.0
           args: --config=../.github/.golangci.yml --timeout=10m
           only-new-issues: ${{ github.event_name == 'pull_request' }}
           working-directory: ./mesheryctl
@@ -227,19 +281,54 @@ jobs:
         with:
           fetch-depth: 2
       - name: Setup Go
+        id: setup-go
         uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          # setup-go shares one cache between every Go job and never rewrites it,
+          # so it holds whatever the first job to save it happened to build.
+          cache: false
+      - name: Locate Go build cache
+        id: go-cache
+        run: |
+          echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          echo "moddir=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      # cache: false above also turns off setup-go's module cache.
+      - name: Restore Go module cache
+        id: restore-go-mod-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache.outputs.moddir }}
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'server/tools/go.sum') }}
+      - name: Restore Go build cache
+        id: restore-go-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache.outputs.dir }}
+          key: go-race-mesheryctl-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ steps.go-cache.outputs.week }}
+          restore-keys: |
+            go-race-mesheryctl-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Run mesheryctl coverage
+        id: coverage
         # GitHub's default Bash shell omits pipefail. Both coverage steps
         # return the go test status because tee can succeed even when tests fail.
         run: |
-          go test -json --short ./mesheryctl/... -race -coverprofile=mesheryctl-coverage.txt -covermode=atomic | tee mesheryctl-test-output.json
+          go test -json --short -count=1 ./mesheryctl/... -race -coverprofile=mesheryctl-coverage.txt -covermode=atomic | tee mesheryctl-test-output.json
           exit "${PIPESTATUS[0]}"
+      # Saved only from master, weekly or when dependencies change, to limit
+      # cache churn.
+      # Pull requests can read master's caches.
+      - name: Save Go build cache
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-hit != 'true' && steps.coverage.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go-cache.outputs.dir }}
+          key: ${{ steps.restore-go-cache.outputs.cache-primary-key }}
       - name: Convert Go test results to Allure
         if: ${{ !cancelled() && github.event_name == 'push' }}
         run: |

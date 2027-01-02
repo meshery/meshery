@@ -10,14 +10,16 @@ aliases:
 
 # mesheryctl design analyze
 
-Run offline security checks on a design
+Run pre-deploy security checks on a design
 
 ## Synopsis
 
-Run offline pre-deploy security analysis on a local Meshery design file without connecting to Meshery Server or a Kubernetes cluster.
+Run pre-deploy security analysis on a local Meshery design file without connecting to a Kubernetes cluster.
 
-Runs the pre-deploy security rules in server/policies/security (currently SEC-RBAC-001 and SEC-NET-001).
-Analyzes the design file as provided; does not run relationship evaluation or mutators, so unevaluated designs can report clean.
+Runs the pre-deploy security rules in server/policies/security (currently SEC-RBAC-001, SEC-NET-001, SEC-SECRET-001, and SEC-POD-001).
+By default, runs offline and analyzes the design file as provided; does not run relationship evaluation or mutators, so unevaluated designs can report clean.
+
+Pass --evaluate to evaluate relationships via Meshery Server in memory before analysis without modifying the local design file; findings from both the original and evaluated designs are merged and deduplicated so evaluation cleanup cannot drop an offline finding.
 
 Exits 0 when no findings are reported, 2 when one or more findings are detected, and 1 when the command fails.
 
@@ -33,11 +35,21 @@ mesheryctl design analyze [flags]
 
 ## Examples
 
-Analyze a design file (table output)
+Analyze a design file offline (table output)
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
 mesheryctl design analyze -f ./my-design.yaml
+
+</div>
+</div>
+</pre> 
+
+Evaluate relationships via Meshery Server in memory, then analyze
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design analyze -f ./my-design.yaml --evaluate
 
 </div>
 </div>
@@ -67,6 +79,7 @@ mesheryctl design analyze -f ./my-design.yaml -o yaml
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+      --evaluate               Evaluate relationships via Meshery Server in memory before analysis (does not modify the file)
   -f, --file string            Path to a local Meshery design file (YAML or JSON)
   -h, --help                   help for analyze
   -o, --output-format string   Output format [table|json|yaml] (default "table")

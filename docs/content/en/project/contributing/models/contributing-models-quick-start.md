@@ -12,11 +12,11 @@ weight: -5
 
 [Meshery Components]({{< ref "concepts/logical/components.md" >}}) are the building blocks of a model. Each component represents a different part of the system or application. Components can be anything from a database to a microservice to a server. Relationships define how components interact with each other. For example, a database component might have a relationship with a microservice component that represents the microservice's dependency on the database.
 
-### Creating your first Meshery Model
+## Creating your first Meshery Model
 
 To get started quickly, check out the [Creating Models]({{< ref "guides/configuration-management/creating-models/index.md" >}})  guide for step-by-step instructions.
 
-### Contributing a Model Definition
+## Contributing a Model Definition
 
 1. Fork and clone the [meshery/meshery](https://github.com/meshery/meshery) repository.
 1. Create a new branch in your fork.
@@ -28,7 +28,7 @@ To get started quickly, check out the [Creating Models]({{< ref "guides/configur
 
 > To package and import an exported model as an OCI image, see [Push or Pull a Model Image]({{< ref "guides/configuration-management/push-pull-model-image.md" >}}) (`mesheryctl model build --path models <model-name>/<model-version>` and `mesheryctl model import`). To publish to the [Meshery Catalog](https://meshery.io/catalog), open the [Model Catalog issue template](https://github.com/meshery/meshery/blob/master/.github/ISSUE_TEMPLATE/model-catalog.md).
 
-### Next Steps
+## Next Steps
 
 To learn more about how to contribute and customize your models, check out the full [Contributing to Models]({{< ref "project/contributing/models/models/index.md" >}}) documentation. We encourage you to get involved in the development of Meshery Models and to share your feedback!
 

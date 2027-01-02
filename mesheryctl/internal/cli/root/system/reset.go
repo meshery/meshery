@@ -178,7 +178,7 @@ func fetchManifests(mctlCfg *config.MesheryCtlConfig) error {
 		utils.Log.Info("...meshconfig has been reset to default settings.")
 
 	default:
-		return ErrUnsupportedPlatform(currCtx.Platform, utils.MesheryFolder)
+		return ErrUnsupportedPlatform(currCtx.Platform, utils.CfgFile)
 	}
 
 	return nil

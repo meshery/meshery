@@ -17,6 +17,7 @@ import (
 	design "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
 
 func TestImportHelmChartEvent(t *testing.T) {
@@ -52,7 +53,7 @@ func TestImportHelmChartEvent(t *testing.T) {
 					"templates/shop.yaml": tc.templates,
 				}),
 			}))
-			saved := postImport(t, f, body)
+			saved, header := postImportWithHeader(t, f, body)
 			var file design.PatternFile
 			require.NoError(t, encoding.Unmarshal([]byte(saved.PatternFile), &file))
 			assert.Len(t, file.Components, tc.components)
@@ -63,8 +64,14 @@ func TestImportHelmChartEvent(t *testing.T) {
 			assert.Equal(t, tc.message, event.Description)
 			if tc.reason == "" {
 				assert.NotContains(t, event.Metadata, "helmDiscoveryError")
+				assert.Empty(t, header.Values("Warning"))
 			} else {
 				assert.Contains(t, event.Metadata["helmDiscoveryError"], tc.reason)
+				warnings, errs := utilnet.ParseWarningHeaders(header.Values("Warning"))
+				require.Empty(t, errs)
+				require.Len(t, warnings, 1)
+				assert.Equal(t, helmIncompleteWarning, warnings[0].Text)
+				assert.NotContains(t, header.Get("Warning"), tc.reason)
 			}
 		})
 	}
@@ -197,6 +204,12 @@ func newImportFixture(t *testing.T) patternPOSTFixture {
 
 func postImport(t *testing.T, f patternPOSTFixture, body design.MesheryPatternImportRequestBody) models.MesheryPattern {
 	t.Helper()
+	saved, _ := postImportWithHeader(t, f, body)
+	return saved
+}
+
+func postImportWithHeader(t *testing.T, f patternPOSTFixture, body design.MesheryPatternImportRequestBody) (models.MesheryPattern, http.Header) {
+	t.Helper()
 	payload, err := json.Marshal(body)
 	require.NoError(t, err)
 	rec := httptest.NewRecorder()
@@ -207,5 +220,5 @@ func postImport(t *testing.T, f patternPOSTFixture, body design.MesheryPatternIm
 	var saved []models.MesheryPattern
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
 	require.Len(t, saved, 1)
-	return saved[0]
+	return saved[0], rec.Result().Header
 }

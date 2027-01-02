@@ -331,4 +331,73 @@ describe('MesherySettingsPerformanceComponent', () => {
       }),
     );
   });
+
+  it.each([
+    [
+      'RTK Query 500 error',
+      { status: 500, data: { message: 'database unavailable' } },
+      'There was an error saving your preferences: database unavailable',
+    ],
+    [
+      'MeshKit error envelope',
+      {
+        status: 500,
+        meshkit: {
+          message: 'Unable to save preferences',
+          code: 'meshery-server-1001',
+          suggestedRemediation: ['Check database connection'],
+        },
+      },
+      'There was an error saving your preferences: **Unable to save preferences**\n\n*Try:*\n- Check database connection\n\n`meshery-server-1001`',
+    ],
+    [
+      'standard JS Error',
+      new Error('network failure'),
+      'There was an error saving your preferences: network failure',
+    ],
+    [
+      'string rejection',
+      'request timed out',
+      'There was an error saving your preferences: request timed out',
+    ],
+    [
+      'error without message',
+      { status: 500, data: {} },
+      'There was an error saving your preferences',
+    ],
+    [
+      'MeshKit envelope with a blank message',
+      { status: 500, meshkit: { message: ' ', code: '' } },
+      '**There was an error saving your preferences**',
+    ],
+    [
+      'MeshKit envelope with remediation but no message',
+      {
+        status: 500,
+        meshkit: {
+          message: '',
+          code: 'meshery-server-1002',
+          suggestedRemediation: ['Retry the request'],
+        },
+      },
+      '**There was an error saving your preferences**\n\n*Try:*\n- Retry the request\n\n`meshery-server-1002`',
+    ],
+  ])(
+    'shows the reason from a %s in the toast when saving preferences fails',
+    async (_label, err, expectedMessage) => {
+      updateLoadTestPrefs.mockImplementationOnce(() => ({
+        unwrap: () => Promise.reject(err),
+      }));
+
+      render(<MesherySettingsPerformanceComponent />);
+      fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+      await waitFor(() => {
+        expect(notify).toHaveBeenCalledWith({
+          message: expectedMessage,
+          event_type: 'error',
+        });
+      });
+    },
+  );
 });

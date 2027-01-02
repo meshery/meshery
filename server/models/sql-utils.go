@@ -12,6 +12,7 @@ import (
 	"github.com/meshery/meshkit/logger"
 	"github.com/meshery/meshkit/utils"
 	"github.com/spf13/viper"
+	"gorm.io/gorm"
 )
 
 // SanitizeOrderInput takes in the "order by" query, a validColums
@@ -138,4 +139,52 @@ func GetNewDBInstance() (*database.Handler, error) {
 
 func GetDBInstance() *database.Handler {
 	return &dbHandler
+}
+
+// withSerializedWriteTransaction runs fn in a transaction that holds SQLite's
+// write lock before its first read. A deferred SQLite WAL transaction cannot
+// upgrade its read snapshot after another writer commits, so concurrent
+// read-then-write callers must serialize on the write lock instead.
+func withSerializedWriteTransaction(db *database.Handler, fn func(tx *gorm.DB) error) error {
+	var callbackErr error
+	run := func(tx *gorm.DB) error {
+		callbackErr = fn(tx)
+		return callbackErr
+	}
+	if db.Name() != database.SQLITE {
+		err := db.Transaction(func(tx *gorm.DB) error {
+			return run(tx.Session(&gorm.Session{SkipDefaultTransaction: true}))
+		})
+		if err != nil && callbackErr == nil {
+			return ErrDBCreate(err)
+		}
+		return err
+	}
+
+	enteredConn := false
+	err := db.Connection(func(conn *gorm.DB) error {
+		enteredConn = true
+		tx := conn.Session(&gorm.Session{SkipDefaultTransaction: true})
+		if err := tx.Exec("BEGIN IMMEDIATE").Error; err != nil {
+			return ErrDBLock(err)
+		}
+		committed := false
+		defer func() {
+			if !committed {
+				_ = tx.Exec("ROLLBACK").Error
+			}
+		}()
+		if err := run(tx); err != nil {
+			return err
+		}
+		if err := tx.Exec("COMMIT").Error; err != nil {
+			return ErrDBCreate(err)
+		}
+		committed = true
+		return nil
+	})
+	if err != nil && !enteredConn {
+		return ErrDBLock(err)
+	}
+	return err
 }

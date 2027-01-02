@@ -2,8 +2,11 @@ package policies
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/meshery/schemas/models/core"
@@ -423,6 +426,42 @@ func TestIdentifyBindingRelationshipsAbsentOrEmptySelectorModel(t *testing.T) {
 			got := identifyBindingRelationships(relDef, design)
 			if len(got) != 1 {
 				t.Fatalf("identified %d relationships, want 1", len(got))
+			}
+		})
+	}
+}
+
+func TestIdentifyBindingRelationshipsFallsBackToModelName(t *testing.T) {
+	tests := []struct {
+		name           string
+		modelReference string
+		modelName      string
+		want           int
+	}{
+		{"empty reference uses model name", "", "kubernetes", 1},
+		{"reference name takes precedence over model name", "istio", "kubernetes", 0},
+		{"foreign fallback model is rejected", "", "istio", 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			design, relDef := buildWildcardBindingFixture(1, map[string]int{})
+			selectorSet := (*relDef.Selectors)[0]
+			selectorSet.Allow.From[0].Model = &modelv1beta1.ModelReference{Name: "kubernetes"}
+			selectorSet.Allow.To[0].Model = &modelv1beta1.ModelReference{Name: "kubernetes"}
+			(*relDef.Selectors)[0] = selectorSet
+
+			for _, comp := range design.Components {
+				comp.ModelReference = modelv1beta1.ModelReference{Name: "kubernetes"}
+				if comp.Component.Kind == "RoleBinding" {
+					comp.ModelReference = modelv1beta1.ModelReference{Name: tt.modelReference}
+					comp.Model = &modelv1beta1.ModelDefinition{Name: tt.modelName}
+				}
+			}
+
+			got := identifyBindingRelationships(relDef, design)
+			if len(got) != tt.want {
+				t.Fatalf("identified %d relationships, want %d", len(got), tt.want)
 			}
 		})
 	}
@@ -999,5 +1038,113 @@ func TestMatchBindingKindUsesRegexCache(t *testing.T) {
 
 	if !hasReused || reusedEntry.re != firstRe {
 		t.Fatalf("expected second matchBindingKind call to reuse cached *regexp.Regexp pointer %p, got has=%v ptr=%p", firstRe, hasReused, reusedEntry.re)
+	}
+}
+
+func resetConcreteKindCache() {
+	concreteKindCache.Clear()
+	concreteKindCacheSize.Store(0)
+}
+
+func TestIsConcreteBindingKindCachedResultMatches(t *testing.T) {
+	resetConcreteKindCache()
+	t.Cleanup(resetConcreteKindCache)
+
+	for kind, want := range map[string]bool{"ConcreteCachedKind": true, ".*": false} {
+		if got := isConcreteBindingKind(kind); got != want {
+			t.Fatalf("isConcreteBindingKind(%q) = %v, want %v", kind, got, want)
+		}
+		if cached, ok := concreteKindCache.Load(kind); !ok || cached != want {
+			t.Fatalf("cache entry for %q = %v, %v, want %v, true", kind, cached, ok, want)
+		}
+		if got := isConcreteBindingKind(kind); got != want {
+			t.Fatalf("cached isConcreteBindingKind(%q) = %v, want %v", kind, got, want)
+		}
+	}
+}
+
+func TestIsConcreteBindingKindSkipsCachingLongKinds(t *testing.T) {
+	resetConcreteKindCache()
+	t.Cleanup(resetConcreteKindCache)
+
+	longKind := strings.Repeat("K", concreteKindCacheMaxKeyLen+1)
+	if !isConcreteBindingKind(longKind) {
+		t.Fatal("expected a long literal kind to be concrete")
+	}
+	if _, ok := concreteKindCache.Load(longKind); ok {
+		t.Fatal("kind longer than the limit was cached")
+	}
+}
+
+func TestIdentifyBindingRelationshipsKeepsInputSelectors(t *testing.T) {
+	design, relDef := buildBindingBenchFixture(10)
+	before, err := json.Marshal(relDef)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	identified := identifyBindingRelationships(relDef, design)
+	if len(identified) == 0 {
+		t.Fatal("expected identified relationships")
+	}
+
+	after, err := json.Marshal(relDef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("input definition changed:\nbefore %s\nafter  %s", before, after)
+	}
+}
+
+func TestIsConcreteBindingKindCacheCapUnderConcurrency(t *testing.T) {
+	resetConcreteKindCache()
+	t.Cleanup(resetConcreteKindCache)
+
+	const (
+		goroutines = 64
+		rounds     = 10
+	)
+	for round := 0; round < rounds; round++ {
+		resetConcreteKindCache()
+		for i := 0; i < concreteKindCacheMaxEntries-1; i++ {
+			if !isConcreteBindingKind(fmt.Sprintf("PrefillKind%d", i)) {
+				t.Fatalf("expected PrefillKind%d to be concrete", i)
+			}
+		}
+
+		start := make(chan struct{})
+		results := make([]bool, goroutines)
+		var wg sync.WaitGroup
+		wg.Add(goroutines)
+		for i := 0; i < goroutines; i++ {
+			i := i
+			go func() {
+				defer wg.Done()
+				kind := fmt.Sprintf("RaceKind%d_%d", round, i)
+				<-start
+				results[i] = isConcreteBindingKind(kind)
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		for i, got := range results {
+			if !got {
+				t.Fatalf("round %d goroutine %d: expected RaceKind%d_%d to be concrete", round, i, round, i)
+			}
+		}
+
+		var count int
+		concreteKindCache.Range(func(_, _ any) bool {
+			count++
+			return true
+		})
+		if count != concreteKindCacheMaxEntries {
+			t.Fatalf("round %d: cache holds %d entries, want %d", round, count, concreteKindCacheMaxEntries)
+		}
+		if size := int(concreteKindCacheSize.Load()); size != count {
+			t.Fatalf("round %d: concreteKindCacheSize = %d, want %d", round, size, count)
+		}
 	}
 }

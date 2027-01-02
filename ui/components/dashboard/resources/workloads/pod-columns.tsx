@@ -8,6 +8,7 @@ import { ResizableCell } from '../../../../utils/utils';
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { getPodRestarts } from './pod-restarts';
+import { getPodSummary } from './pod-status';
 import { FormatId } from '@/components/data-formatter';
 import ConsoleActionsCell from '@/components/console/ConsoleActionsCell';
 
@@ -67,6 +68,39 @@ export const buildPodColumns = ({
               onSort={() => sortColumn(index)}
             />
           );
+        },
+      },
+    },
+    {
+      name: 'status.attribute',
+      label: 'Ready',
+      options: {
+        sort: false,
+        customHeadRender: function CustomHead({ ...column }) {
+          return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(value, tableMeta) {
+          return <>{getPodSummary(tableMeta.rowData[specColumnIndex], value).ready}</>;
+        },
+      },
+    },
+    {
+      // The table can keep these columns while its rows change, so the timestamp has to
+      // come from the row, not from meshSyncResources.
+      name: 'metadata.deletionTimestamp',
+      label: 'Status',
+      options: {
+        sort: false,
+        customHeadRender: function CustomHead({ ...column }) {
+          return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(deletionTimestamp, { rowData }) {
+          const { status } = getPodSummary(
+            rowData[specColumnIndex],
+            rowData[statusColumnIndex],
+            deletionTimestamp,
+          );
+          return <>{status}</>;
         },
       },
     },
@@ -226,6 +260,7 @@ export const buildPodColumns = ({
     },
   ];
   const specColumnIndex = columns.findIndex((column) => column.name === 'spec.attribute');
+  const statusColumnIndex = columns.findIndex((column) => column.name === 'status.attribute');
 
   return {
     name: 'Pod',
@@ -233,6 +268,8 @@ export const buildPodColumns = ({
       ['id', 'na'],
       ['metadata.name', 'xs'],
       ['apiVersion', 'na'],
+      ['status.attribute', 's'],
+      ['metadata.deletionTimestamp', 's'],
       ['status.attribute', 's'],
       ['status.attribute', 's'],
       ['metadata.namespace', 'm'],

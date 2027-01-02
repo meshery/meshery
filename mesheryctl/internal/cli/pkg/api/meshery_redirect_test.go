@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -72,5 +73,68 @@ tokens:
 	}
 	if got := deleteHits.Load(); got != 0 {
 		t.Errorf("DELETE handler ran %d time(s), want 0", got)
+	}
+}
+
+// An HTTPS->HTTP redirect refusal must reach API callers as the refusal, not be
+// rewritten into "Unable to connect to Meshery server".
+func TestAddPreservesHTTPSDowngradeRefusal(t *testing.T) {
+	httpmock.Deactivate()
+
+	var plainHits atomic.Int32
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		plainHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"ok":true}`)
+	}))
+	t.Cleanup(plain.Close)
+
+	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/api/registry/relationships/evaluate", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(tlsServer.Close)
+
+	previousTransport := http.DefaultTransport
+	http.DefaultTransport = tlsServer.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	meshconfig := fmt.Sprintf(`contexts:
+  local:
+    endpoint: %s
+    token: default
+    platform: docker
+current-context: local
+tokens:
+- name: default
+  location: auth.json
+`, tlsServer.URL)
+	if err := os.WriteFile(configPath, []byte(meshconfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	utils.SetupCustomContextEnv(t, configPath)
+	utils.TokenFlag = utils.GetToken(t)
+	t.Cleanup(func() { utils.TokenFlag = "Not Set" })
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+
+	resp, err := Add("api/registry/relationships/evaluate", strings.NewReader(`{"design":{}}`), nil)
+	if resp != nil {
+		_ = resp.Body.Close()
+		t.Errorf("got response %d, want nil", resp.StatusCode)
+	}
+	if err == nil {
+		t.Fatal("Add() error = nil, want HTTPS downgrade refusal")
+	}
+	if got := errors.GetCode(err); got != utils.ErrHTTPSDowngradeRedirectCode {
+		t.Errorf("error code = %q (err: %v), want %q", got, err, utils.ErrHTTPSDowngradeRedirectCode)
+	}
+	if strings.Contains(err.Error(), "Unable to connect to Meshery server") {
+		t.Errorf("error %q was rewritten as a connection failure", err.Error())
+	}
+	if !strings.Contains(err.Error(), "redirect downgrade") {
+		t.Errorf("error %q does not explain the redirect refusal", err.Error())
+	}
+	if got := plainHits.Load(); got != 0 {
+		t.Errorf("plaintext target received %d request(s), want 0", got)
 	}
 }

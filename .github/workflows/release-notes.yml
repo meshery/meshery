@@ -37,6 +37,8 @@ concurrency:
 jobs:
   update_release_notes_docs:
     runs-on: ubuntu-24.04
+    # The checkout took 33 to 59 minutes in the last 18 runs.
+    timeout-minutes: 180
     env:
       MAIL_CONFIGURED: ${{ secrets.MAIL_USERNAME != '' && secrets.MAIL_PASSWORD != '' }}
     steps:

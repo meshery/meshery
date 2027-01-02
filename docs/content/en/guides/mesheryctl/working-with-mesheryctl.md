@@ -14,6 +14,7 @@ description: Guides for common tasks while using Meshery's CLI, mesheryctl.
 - `mesheryctl relationship` - relationship management
 - `mesheryctl registry` - capability registry generation and publishing
 - `mesheryctl connection` - connection management
+- `mesheryctl eks` - [Amazon EKS authentication for Kubernetes clients]({{< ref "installation/kubernetes/eks/index.md#local-eks-kubeconfig" >}})
 - `mesheryctl environment` - environment management
 - `mesheryctl event` - events from the notification center
 - `mesheryctl workspace` - workspace management
@@ -31,7 +32,7 @@ _Meshconfig_ is the `mesheryctl` configuration file at `~/.meshery/config.yaml`.
 
 ### What is the meshconfig?
 
-Meshconfig is to `mesheryctl` what kubeconfig is to `kubectl`. `mesheryctl` reads it from `~/.meshery/config.yaml` by default. Pass the global `--config <path>` flag to any `mesheryctl` command to use a different file.
+Meshconfig is to `mesheryctl` what kubeconfig is to `kubectl`. `mesheryctl` reads it from `~/.meshery/config.yaml` by default. Use `--config <path>` to select a different file.
 
 ### What is a context?
 
@@ -47,7 +48,7 @@ A context configures a Meshery deployment (Meshery Server, its adapters, and its
 
 ### What does a meshconfig look like?
 
-`mesheryctl` creates `~/.meshery/config.yaml` the first time you run it. The file has this shape. Most fields are optional.
+Here is an example meshconfig. Most fields are optional.
 
 ```yaml
 contexts:
@@ -82,7 +83,7 @@ mesheryctl system context view test
 
 ### What does the `--config` flag do?
 
-`--config` is a global flag that every `mesheryctl` command accepts. It points `mesheryctl` at a meshconfig other than `~/.meshery/config.yaml`, which is useful when you keep a separate meshconfig per project or per CI job. The path must name an existing file: if it is missing or is a directory, the command fails with an error that names the path. `help` and `completion` do not read the meshconfig, so they still work. Only the default `~/.meshery/config.yaml` is created for you when it is missing.
+`--config <path>` is a global flag that lets you keep a separate meshconfig per project or per CI job. Only the default `~/.meshery/config.yaml` is created for you when it is missing. If the path you supply is missing or points to a directory, the command fails with an error that names the path. `help`, `completion`, and `eks get-token` skip this check. The EKS plugin neither reads nor creates a meshconfig.
 
 ### How do endpoints work in meshconfig?
 
@@ -90,6 +91,10 @@ The `endpoint` is the URL where `mesheryctl` reaches Meshery Server and where it
 
 - **Docker:** `mesheryctl system start` publishes Meshery on the port in the context's endpoint, for example `http://localhost:9081`.
 - **Kubernetes:** `mesheryctl system dashboard` looks up the Meshery service through the Kubernetes API and writes the address it finds back to the context's endpoint.
+
+`mesheryctl` warns on stderr before sending a request over plaintext `http://` to a non-loopback host, including when a redirect changes the request to a non-loopback `http://` target. The request body and auth cookies would be readable on the network. Loopback endpoints such as `http://localhost:9081` stay silent for local development; use `https://` for remote endpoints.
+
+`mesheryctl` also refuses redirects from an `https://` endpoint to `http://` so credentials and request bodies are not downgraded to plaintext. If a command reports that a redirect downgrade was refused, point the context at the final Meshery Server URL; check it with `mesheryctl system context view`.
 
 ### Can I get an API token using mesheryctl?
 

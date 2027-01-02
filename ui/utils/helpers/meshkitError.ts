@@ -188,3 +188,14 @@ export const formatApiError = (error: unknown, fallbackTitle?: string): Formatte
     return { message: defaultFallback };
   }
 };
+
+/**
+ * Format an error as `<context>: <reason>`. When the error carries no reason,
+ * `formatApiError` already titles the message with the context (bold for a
+ * MeshKit envelope), so it is returned as is rather than repeating the context.
+ */
+export const formatApiErrorWithContext = (error: unknown, context: string): string => {
+  const { message } = formatApiError(error, context);
+  const alreadyTitled = message === context || message.startsWith(`**${context}**`);
+  return alreadyTitled ? message : `${context}: ${message}`;
+};

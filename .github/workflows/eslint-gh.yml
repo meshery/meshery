@@ -161,5 +161,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: ui-unit-tests-report
-          path: ui/test-report.junit.xml
+          path: |
+            ui/test-report.junit.xml
+            ui/test-output.log
           retention-days: 7

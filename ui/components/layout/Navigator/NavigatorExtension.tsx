@@ -18,6 +18,7 @@ import { useDynamicComponent } from '@/utils/context/dynamicContext';
 import { ValidateDesign } from '../../designs/lifecycle/ValidateDesign';
 import { DryRunDesign } from '../../designs/lifecycle/DryRun';
 import { DeployStepper, UnDeployStepper } from '../../designs/lifecycle/DeployStepper';
+import { DryRunStepper } from '../../designs/lifecycle/DryRunStepper';
 import { designValidationMachine } from 'machines/validator/designValidator';
 import CAN from '@/utils/can';
 import { useHasPermission } from '@sistent/sistent';
@@ -139,6 +140,7 @@ export const buildExtensionInjectProps = ({
   ImportModelModal,
   ValidateDesign,
   DryRunDesign,
+  DryRunStepper,
   DeployStepper,
   UnDeployStepper,
   designValidationMachine,

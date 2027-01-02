@@ -7,6 +7,19 @@ import { TooltipWrappedConnectionChip } from '../../../connections/ConnectionChi
 import { DefaultTableCell, SortableTableCell } from '../sortable-table-cell';
 import { CoreConnectionKinds } from '../../../../utils/Enum';
 import { FormatId } from '@/components/data-formatter';
+import { parseAttribute } from './parse-attribute';
+
+// Kubernetes omits numberAvailable when it is zero, so a missing count is 0.
+// Without a readable status or count, the cell stays blank.
+function getPodCount(
+  statusAttribute: string | null | undefined,
+  field: 'desiredNumberScheduled' | 'numberReady' | 'numberAvailable',
+) {
+  const status = parseAttribute(statusAttribute);
+  if (!status) return null;
+  const count = status[field] ?? 0;
+  return typeof count === 'number' ? count : null;
+}
 
 export const buildDaemonSetColumns = ({
   switchView,
@@ -21,6 +34,9 @@ export const buildDaemonSetColumns = ({
     ['id', 'na'],
     ['metadata.name', 'xs'],
     ['apiVersion', 'na'],
+    ['status.attribute', 's'],
+    ['status.attribute', 's'],
+    ['status.attribute', 's'],
     ['spec.attribute', 's'],
     ['metadata.namespace', 'm'],
     ['cluster_id', 'xs'],
@@ -72,6 +88,45 @@ export const buildDaemonSetColumns = ({
               onSort={() => sortColumn(index)}
             />
           );
+        },
+      },
+    },
+    {
+      name: 'status.attribute',
+      label: 'Desired',
+      options: {
+        sort: false,
+        customHeadRender: function CustomHead({ ...column }) {
+          return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(val) {
+          return <>{getPodCount(val, 'desiredNumberScheduled')}</>;
+        },
+      },
+    },
+    {
+      name: 'status.attribute',
+      label: 'Ready',
+      options: {
+        sort: false,
+        customHeadRender: function CustomHead({ ...column }) {
+          return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(val) {
+          return <>{getPodCount(val, 'numberReady')}</>;
+        },
+      },
+    },
+    {
+      name: 'status.attribute',
+      label: 'Available',
+      options: {
+        sort: false,
+        customHeadRender: function CustomHead({ ...column }) {
+          return <DefaultTableCell columnData={column} />;
+        },
+        customBodyRender: function CustomBody(val) {
+          return <>{getPodCount(val, 'numberAvailable')}</>;
         },
       },
     },

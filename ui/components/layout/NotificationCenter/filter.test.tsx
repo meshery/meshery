@@ -48,7 +48,7 @@ describe('NotificationCenter Filter', () => {
     expect(handleFilter).toHaveBeenCalledWith([{ type: 'STATUS', value: 'read' }]);
   });
 
-  it('includes severity, status, action, author, and category filter definitions', () => {
+  it('includes severity, status, action, and category filter definitions', () => {
     render(<Filter handleFilter={vi.fn()} />);
     const schema = JSON.parse(screen.getByTestId('schema-json').textContent || '{}');
 
@@ -62,9 +62,18 @@ describe('NotificationCenter Filter', () => {
     expect(schema.STATUS.values).toEqual(expect.arrayContaining(['read', 'unread']));
     expect(schema.ACTION.value).toBe('action');
     expect(schema.ACTION.values).toEqual([]);
-    expect(schema.AUTHOR.value).toBe('author');
     expect(schema.CATEGORY.value).toBe('category');
     expect(schema.CATEGORY.values).toEqual([]);
+  });
+
+  // The events API has no author filter, so offering one returned the whole
+  // list as if it had been filtered.
+  it('offers only filters the events API applies', () => {
+    render(<Filter handleFilter={vi.fn()} />);
+    const schema = JSON.parse(screen.getByTestId('schema-json').textContent || '{}');
+
+    const keys = Object.values(schema).map((filter) => (filter as { value: string }).value);
+    expect(keys.sort()).toEqual(['action', 'category', 'severity', 'status']);
   });
 
   it('uses action/category values from the RTK query response when available', () => {

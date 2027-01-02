@@ -22,6 +22,8 @@
       - Percentile: 99.9
         Value: 0.16399927896000002
     RequestedDuration: 30s
+    RetCodes:
+      "200": 30
     StartTime: "2021-08-27T19:12:58.29533163Z"
     URL: https://github.com
     load-generator: fortio
@@ -51,6 +53,8 @@
       - Percentile: 99.9
         Value: 0.01175405084
     RequestedDuration: 30s
+    RetCodes:
+      "400": 30
     StartTime: "2021-08-27T02:27:41.155597538+05:30"
     URL: https://localhost:10000
     load-generator: fortio
@@ -80,6 +84,8 @@
       - Percentile: 99.9
         Value: 0.008277952380952401
     RequestedDuration: 30s
+    RetCodes:
+      "400": 94163
     StartTime: "2021-08-27T01:39:59.145839989+05:30"
     URL: https://localhost:10001
     load-generator: fortio
@@ -108,6 +114,8 @@
       - Percentile: 99.9
         Value: 0.00580280769230801
     RequestedDuration: 30s
+    RetCodes:
+      "400": 103127
     StartTime: "2021-08-26T19:26:25.959846751+05:30"
     URL: https://localhost:10000
     load-generator: fortio
@@ -136,6 +144,8 @@
       - Percentile: 99.9
         Value: 0.007562750000000279
     RequestedDuration: 30s
+    RetCodes:
+      "400": 96247
     StartTime: "2021-08-26T19:25:25.124595216+05:30"
     URL: https://localhost:10000
     load-generator: fortio
@@ -164,6 +174,8 @@
       - Percentile: 99.9
         Value: 0.8648617802000002
     RequestedDuration: 15s
+    RetCodes:
+      "200": 34
     StartTime: "2021-08-25T15:25:51.3993485Z"
     URL: https://www.youtube.com/watch?v=-f16Qlg8v6Q&ab_channel=StudyMD
     load-generator: fortio
@@ -223,6 +235,9 @@
       - Percentile: 99.9
         Value: 3.0011938445
     RequestedDuration: 30s
+    RetCodes:
+      "200": 56
+      "204": 2
     StartTime: "2021-08-25T14:59:33.5330002Z"
     URL: https://www.youtube.com/watch?v=-f16Qlg8v6Q&ab_channel=StudyMD
     load-generator: fortio
@@ -251,6 +266,8 @@
       - Percentile: 99.9
         Value: 0.6810993347666667
     RequestedDuration: 10s
+    RetCodes:
+      "200": 23
     StartTime: "2021-08-25T14:58:56.1920145Z"
     URL: https://www.youtube.com/watch?v=-f16Qlg8v6Q&ab_channel=StudyMD
     load-generator: fortio
@@ -279,6 +296,8 @@
       - Percentile: 99.9
         Value: 1.92800000000009
     RequestedDuration: 30s
+    RetCodes:
+      "200": 1072
     StartTime: "2021-08-25T14:58:01.3911481Z"
     URL: https://guides.github.com/features/mastering-markdown/
     load-generator: fortio
@@ -307,6 +326,8 @@
       - Percentile: 99.9
         Value: 1.9490000000000116
     RequestedDuration: 30s
+    RetCodes:
+      "200": 1051
     StartTime: "2021-08-25T14:50:25.4023349Z"
     URL: https://guides.github.com/features/mastering-markdown/
     load-generator: fortio
@@ -335,6 +356,9 @@
       - Percentile: 99.9
         Value: 0.25260920050000213
     RequestedDuration: 30s
+    RetCodes:
+      "200": 76
+      "429": 809
     StartTime: "2021-08-25T14:48:45.0420998Z"
     URL: https://github.com/meshery/meshery/issues/3972
     load-generator: fortio
@@ -362,6 +386,8 @@
       - Percentile: 99.9
         Value: 0.10214840400000001
     RequestedDuration: 5s
+    RetCodes:
+      "200": 5
     StartTime: "2021-08-24T21:43:05.6705234+08:00"
     URL: https://google.com
     load-generator: fortio
@@ -389,6 +415,8 @@
       - Percentile: 99.9
         Value: 1.395756275
     RequestedDuration: 5s
+    RetCodes:
+      "200": 5
     StartTime: "2021-08-24T21:42:40.7894433+08:00"
     URL: https://google.com
     load-generator: fortio
@@ -416,6 +444,8 @@
       - Percentile: 99.9
         Value: 2.7864912458675
     RequestedDuration: 5s
+    RetCodes:
+      "200": 3
     StartTime: "2021-08-24T11:40:32.122358282+05:30"
     URL: https://google.com
     load-generator: fortio
@@ -443,6 +473,8 @@
       - Percentile: 99.9
         Value: 0.5241195959999999
     RequestedDuration: 5s
+    RetCodes:
+      "200": 5
     StartTime: "2021-08-23T14:15:48.2392788+08:00"
     URL: https://google.com
     load-generator: fortio
@@ -470,6 +502,8 @@
       - Percentile: 99.9
         Value: 0.5093604625
     RequestedDuration: 5s
+    RetCodes:
+      "200": 5
     StartTime: "2021-08-23T14:15:35.7451479+08:00"
     URL: https://google.com
     load-generator: fortio
@@ -497,6 +531,8 @@
       - Percentile: 99.9
         Value: 0.517262255
     RequestedDuration: 5s
+    RetCodes:
+      "200": 5
     StartTime: "2021-08-23T14:15:21.8742222+08:00"
     URL: https://google.com
     load-generator: fortio
@@ -524,6 +560,8 @@
       - Percentile: 99.9
         Value: 0.5330439499999999
     RequestedDuration: 5s
+    RetCodes:
+      "200": 5
     StartTime: "2021-08-23T14:14:57.7464438+08:00"
     URL: https://google.com
     load-generator: fortio
@@ -551,6 +589,8 @@
       - Percentile: 99.9
         Value: 0.48963005400000004
     RequestedDuration: 5s
+    RetCodes:
+      "200": 5
     StartTime: "2021-08-23T14:13:32.2774293+08:00"
     URL: https://google.com
     load-generator: fortio
@@ -578,6 +618,8 @@
       - Percentile: 99.9
         Value: 0.5052007655
     RequestedDuration: 5s
+    RetCodes:
+      "200": 5
     StartTime: "2021-08-23T14:13:21.6265863+08:00"
     URL: https://google.com
     load-generator: fortio
@@ -605,6 +647,8 @@
       - Percentile: 99.9
         Value: 0.49744419225
     RequestedDuration: 5s
+    RetCodes:
+      "200": 5
     StartTime: "2021-08-23T14:13:13.399304+08:00"
     URL: https://google.com
     load-generator: fortio
@@ -632,6 +676,8 @@
       - Percentile: 99.9
         Value: 0.3644274005
     RequestedDuration: 5s
+    RetCodes:
+      "200": 5
     StartTime: "2021-08-23T14:12:58.4382741+08:00"
     URL: https://google.com
     load-generator: fortio
@@ -659,6 +705,8 @@
       - Percentile: 99.9
         Value: 1.1817241135
     RequestedDuration: 5s
+    RetCodes:
+      "200": 5
     StartTime: "2021-08-23T14:09:03.4800433+08:00"
     URL: https://google.com
     load-generator: fortio
@@ -686,6 +734,8 @@
       - Percentile: 99.9
         Value: 0.306551876
     RequestedDuration: 5s
+    RetCodes:
+      "200": 5
     StartTime: "2021-08-23T14:04:44.5922649+08:00"
     URL: https://google.com
     load-generator: fortio

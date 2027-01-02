@@ -394,7 +394,7 @@ func GenMarkdownTreeCustom(cmd *cobra.Command, dir string, filePrepender, linkHa
 	if err != nil {
 		return err
 	}
-	return nil
+	return f.Close()
 }
 
 func getManuallyAddedContentMap(filename string) (map[int]string, error) {

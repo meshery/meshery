@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { EVENT_TYPES } from 'lib/event-types';
+import { formatApiErrorWithContext } from '@/utils/helpers/meshkitError';
 import { useNotification } from '@/utils/hooks/useNotification';
 import type { ControllersConfigDoc, VersionedControllersConfigDoc } from './ControllersConfigForm';
+
+const stripTrailingPeriod = (text: string) => text.replace(/\.$/, '');
 
 /** Drops the server-stamped schemaVersion, which is not part of the editable document. */
 export const stripSchemaVersion = (
@@ -16,7 +19,7 @@ export const stripSchemaVersion = (
 type ControllersConfigDraftMessages = {
   /** Notified once per failed load of the persisted document. */
   loadError: string;
-  /** Notified when the save request fails; the server error is attached as details. */
+  /** Notified when the save request fails; the server error reason is appended to the message. */
   saveError: string;
   /** Notified after the document is persisted. */
   saveSuccess: string;
@@ -68,6 +71,13 @@ export const useControllersConfigDraft = ({
   const [draft, setDraft] = useState<ControllersConfigDoc>({});
   const [dirty, setDirty] = useState(false);
 
+  // `dirty` as of the latest edit, readable from the seeding effect and from a
+  // save that resolves after newer edits; state alone would be a render behind.
+  const dirtyRef = useRef(false);
+  // Bumped on every edit, so a save can tell whether the draft changed while
+  // its request was pending.
+  const editCount = useRef(0);
+
   // Seed the draft from the persisted document when that document arrives or
   // changes - never merely because `dirty` went false.
   //
@@ -77,13 +87,18 @@ export const useControllersConfigDraft = ({
   // values for that window, immediately after telling the user the save had
   // succeeded. Keying on the source reference alone means a save updates the
   // draft only when the refreshed document actually arrives.
+  //
+  // The form is editable again as soon as the save resolves, before that
+  // refetch lands. An edit made in between is newer than the refetched
+  // document, so a dirty draft is kept rather than overwritten; Discard still
+  // resets it to the latest persisted document.
   const seededFrom = useRef<VersionedControllersConfigDoc | null | undefined>(undefined);
   useEffect(() => {
     if (!isLoaded) return;
     if (seededFrom.current === source) return;
     seededFrom.current = source;
+    if (dirtyRef.current) return;
     setDraft(stripSchemaVersion(source));
-    setDirty(false);
   }, [isLoaded, source]);
 
   // Notify once per load failure rather than on every render.
@@ -92,7 +107,10 @@ export const useControllersConfigDraft = ({
     if (loadError) {
       if (lastNotifiedLoadErrorRef.current !== loadError) {
         lastNotifiedLoadErrorRef.current = loadError;
-        notify({ message: messages.loadError, event_type: EVENT_TYPES.ERROR });
+        notify({
+          message: formatApiErrorWithContext(loadError, stripTrailingPeriod(messages.loadError)),
+          event_type: EVENT_TYPES.ERROR,
+        });
       }
     } else if (isLoaded) {
       lastNotifiedLoadErrorRef.current = null;
@@ -103,24 +121,31 @@ export const useControllersConfigDraft = ({
     draft,
     dirty,
     onChange: (next) => {
+      editCount.current += 1;
+      dirtyRef.current = true;
       setDraft(next);
       setDirty(true);
     },
     discard: () => {
+      dirtyRef.current = false;
       setDraft(stripSchemaVersion(source));
       setDirty(false);
     },
     save: async () => {
+      const editsAtSave = editCount.current;
       try {
         await save(draft);
-        setDirty(false);
+        // Edits made while the request was pending were not saved.
+        if (editCount.current === editsAtSave) {
+          dirtyRef.current = false;
+          setDirty(false);
+        }
         notify({ message: messages.saveSuccess, event_type: EVENT_TYPES.SUCCESS });
         onSaved?.();
       } catch (err) {
         notify({
-          message: messages.saveError,
+          message: formatApiErrorWithContext(err, stripTrailingPeriod(messages.saveError)),
           event_type: EVENT_TYPES.ERROR,
-          details: String((err as { data?: unknown })?.data ?? err),
         });
       }
     },

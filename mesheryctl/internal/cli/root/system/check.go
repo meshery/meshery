@@ -61,6 +61,10 @@ type cmdSystemCheckFlags struct {
 	Adapter        string `json:"adapter" validate:"omitempty"`
 }
 
+func (f cmdSystemCheckFlags) hasTargetedChecks() bool {
+	return f.OperatorsFlag || f.AdaptersFlag || f.Adapter != "" || f.ComponentsFlag
+}
+
 var systemCheckFlags cmdSystemCheckFlags
 
 type HealthCheckOptions struct {
@@ -148,6 +152,7 @@ var checkCmd = &cobra.Command{
 	Use:   "check",
 	Short: "Pre-deployment and post-deployment healthchecks for Meshery",
 	Long: `Verify environment pre/post-deployment of Meshery.
+Run --preflight (or --pre) separately from --components, --operator, --adapters, and --adapter.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/check`,
 	Args: func(_ *cobra.Command, args []string) error {
 		if len(args) != 0 {
@@ -177,7 +182,13 @@ mesheryctl system check --operator
 	`,
 	Annotations: linkDocCheck,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
-		return mesheryctlflags.ValidateCmdFlags(cmd, &systemCheckFlags)
+		if err := mesheryctlflags.ValidateCmdFlags(cmd, &systemCheckFlags); err != nil {
+			return err
+		}
+		if (systemCheckFlags.Pre || systemCheckFlags.Preflight) && systemCheckFlags.hasTargetedChecks() {
+			return utils.ErrInvalidArgument(errors.New("run --preflight or --pre separately from --components, --operator, --adapters, and --adapter"))
+		}
+		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		hco := &HealthCheckOptions{
@@ -246,8 +257,7 @@ mesheryctl system check --operator
 			}
 		}
 
-		skipFullCheck := systemCheckFlags.OperatorsFlag || systemCheckFlags.AdaptersFlag || systemCheckFlags.Adapter != "" || systemCheckFlags.ComponentsFlag
-		if skipFullCheck {
+		if systemCheckFlags.hasTargetedChecks() {
 			return nil
 		}
 

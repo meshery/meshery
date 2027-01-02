@@ -412,3 +412,30 @@ func TestDeleteExactNameBeatsIDPrefix(t *testing.T) {
 		assert.Zero(t, httpmock.GetCallCountInfo()["DELETE "+testContext.BaseURL+"/api/pattern/deploy"])
 	})
 }
+
+func TestDeletePreservesMakeRequestError(t *testing.T) {
+	testContext := utils.InitTestEnvironment(t)
+	t.Cleanup(func() {
+		utils.StopMockery(t)
+		utils.ResetCommandFlags(DesignCmd, t)
+		resetVariables()
+	})
+	_ = utils.SetupMeshkitLoggerTesting(t, false)
+	utils.TokenFlag = utils.GetToken(t)
+
+	_, filename, _, ok := runtime.Caller(0)
+	require.True(t, ok)
+	designPath := filepath.Join(filepath.Dir(filename), "fixtures", "sampleDesign.golden")
+
+	deployURL := testContext.BaseURL + "/api/pattern/deploy"
+	httpmock.Reset()
+	httpmock.RegisterResponder(http.MethodDelete, deployURL,
+		httpmock.NewStringResponder(http.StatusInternalServerError, "server boom"))
+
+	DesignCmd.SetArgs([]string{"delete", "-f", designPath})
+	err := DesignCmd.Execute()
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "Unable to create a response from request")
+	assert.Contains(t, err.Error(), "server boom")
+	assert.Equal(t, 1, httpmock.GetCallCountInfo()["DELETE "+deployURL])
+}

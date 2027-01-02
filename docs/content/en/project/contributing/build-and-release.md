@@ -39,18 +39,23 @@ Some portions of the workflow require secrets to accomplish their tasks. These s
 - `IMAGE_NAME`: appropriate image name for each of the Docker container images. All are under the `meshery` org.
 - `SLACK_BOT_TOKEN`: Used for notification of new GitHub stars given to the Meshery repo.
 - `GLOBAL_TOKEN`: Used for securely transmitting performance test results for the None Provider.
-- `NPM_TOKEN`: npm authentication token, used to perform authentication against the npm registry in meshery deployment workflow.
+- `COMMUNITY_MANAGER_TOKEN`: GitHub token for the meeting workflows. It commits meeting minutes (`meeting-minutes-update.yml`) and newcomers meeting directories (`auto-newcomers-meet-dir.yml`), and approves and enables queued auto-merge for meeting minutes pull requests (`auto-merge-meeting-minutes.yml`).
+- `COPILOT_GITHUB_TOKEN`: Authenticates GitHub Copilot, which runs the pull request reviewer (`pull-request-reviewer.lock.yml`).
+- `DISCOURSE_URL`: Address of the Discourse forum that meeting minutes are fetched from (`meeting-minutes-update.yml`). Defaults to `https://discuss.meshery.io` when it is not set.
 - `GH_ACCESS_TOKEN`: GitHub access token for various operations
+- `GH_AW_GITHUB_MCP_SERVER_TOKEN`: Optional token for the GitHub tools of the pull request reviewer (`pull-request-reviewer.lock.yml`). Falls back to `GH_AW_GITHUB_TOKEN`, then `GITHUB_TOKEN`.
+- `GH_AW_GITHUB_TOKEN`: Optional token that the pull request reviewer posts its comments with. Falls back to `GITHUB_TOKEN`.
 - `INTEGRATION_SPREADSHEET_CRED`: Credentials for integration spreadsheet access
 - `MAIL_PASSWORD`: Password for email notifications
 - `MAIL_USERNAME`: Username for email notifications
-- `MESHERY_PROVIDER_TOKEN`: Token for Meshery provider authentication
-- `MESHERY_TOKEN`: General Meshery authentication token
+- `MESHERY_CI`: GitHub token for CI automation. It updates the mesheryctl Homebrew formula in a manual release (`build-and-release-ctl.yml`), pushes refreshed discussion feeds (`discussions-data-files-update.yml`) and downloads the E2E test report (`comment-e2e-test.yml`).
 - `METAL_AUTH_TOKEN`: Authentication token for metal provider
-- `METAL_SERVER1`: Configuration for metal server 1
-- `PLAYGROUND_CONFIG`: Configuration for playground environments
+- `OCI_BASTION_HOST`: Address of the bastion host that the playground workflows connect to over SSH (`cncf-playground-deploy-meshery.yaml`, `cncf-staging-playground-deploy-meshery.yaml`, `cncf-playground-reset.yaml`).
+- `OCI_BASTION_USERNAME`: SSH username for the bastion host.
+- `OCI_BASTION_KEY`: SSH private key for the bastion host.
+- `OCI_BASTION_FINGERPRINT`: Fingerprint of the bastion host's SSH key, checked by `cncf-playground-reset.yaml`.
 - `PROVIDER_TOKEN`: Legacy static remote-provider token, last refreshed 2024-03-08 and expired. Do not use it to authenticate against a remote provider - use `REMOTE_PROVIDER_TEST_USER_TOKEN`. Still referenced by the adapter workflows (`e2etest.yaml`, `mesheryctl-e2e.yaml`).
-- `RELEASEDRAFTER_PAT`: Personal access token for Release Drafter, used for release notes generation
+- `RELEASE_NOTES_PAT`: Personal access token that GoReleaser uses to build and publish mesheryctl (`build-and-release-stable.yml`, `build-and-release-ctl.yml`, `goreleaser-test.yml`).
 - `REMOTE_PROVIDER_TEST_USER_TOKEN`: Maintained session token for the purpose-built remote-provider CI test user. This is the token the E2E workflow (`test-e2e.yml`, as `PROVIDER_TOKEN`) and the mesheryctl BATS suite (`mesheryctl-e2e.yaml`, as `MESHERY_PROVIDER_TOKEN`) authenticate with.
 - `REMOTE_PROVIDER_USER_EMAIL`: Email used for authentication in Playwright tests
 - `REMOTE_PROVIDER_USER_PASS`: Password used for authentication in Playwright tests. Note that `ui/tests/e2e/env.ts` reads `REMOTE_PROVIDER_USER_PASSWORD`, so this secret's name does not match the variable it would have to fill; the email/password path is consequently not wired into CI, which authenticates by token instead.
@@ -68,9 +73,9 @@ In `meshery/meshery`, the repository Actions policy **Allow pull_request_target 
 | `labeler.yml` | Adds area labels to pull requests from forks |
 | `welcome-first-time-contributors.yml` | Comments on a contributor's first pull request |
 | `label-commenter.yml` | Comments when a label is added to a pull request |
-| `auto-merge-meeting-minutes.yml` | Merges pull requests that change only `docs/meetings/` |
+| `auto-merge-meeting-minutes.yml` | Approves and enables queued auto-merge for pull requests targeting `master` that change only `docs/meetings/` |
 
-None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to merge if any file lies outside `docs/meetings/`. It has no `workflow_dispatch` trigger, so only the workflow definition from `master` can run the token-using steps.
+None of the four checks out, builds or runs pull request code. `labeler.yml` and `welcome-first-time-contributors.yml` check out nothing. `label-commenter.yml` checks out only `.github/label-commenter-config.yml` from `master`. On `pull_request_target`, `auto-merge-meeting-minutes.yml` checks out the default branch and runs its own `.github/scripts/validate-meeting-minutes.js`, which reads the pull request's changed file list through the API and refuses to approve or enable auto-merge if any file lies outside `docs/meetings/`. It has no `workflow_dispatch` trigger, so only the workflow definition from `master` can run the token-using steps.
 
 The policy is a repository setting, not a file, so a pull request cannot change it, and only a repository administrator can edit it. A workflow outside the list keeps GitHub's default and cannot use `pull_request_target`. To add a workflow that uses `pull_request_target`, or another event to one listed above:
 
@@ -175,7 +180,7 @@ The report keys on `testGroup`, so tagged tests still appear in their `project` 
 
 **Row deep-link.** Each connection result also carries an Allure `tms` **link** ("Test Plan TC-\<n\>") that opens that test's exact row on the "Latest" tab, so a reviewer can click from a report test back to its source case. Both lanes derive the row from the Test # by the same fixed offset (`ROW = TestNum - 778`) encoding the *current* tab layout; the offset lives - with a prominent regenerate-if-re-sorted caveat - in `mesheryctl/bats-to-allure.js` (CLI) and `ui/tests/e2e/connections.testmap.ts` (UI), and the two MUST stay in lockstep.
 
-**Failure evidence.** A failed test carries its captured run output in the report, not just the assertion line. The CLI lane runs BATS with `--print-output-on-failure` and the converter attaches the captured `mesheryctl` transcript (`statusDetails` message + trace, plus a "CLI output (bats)" text attachment); the UI lane runs Playwright with `trace`, `screenshot`, and `video` all `retain-on-failure`, which the `allure-playwright` reporter attaches to each failed result alongside the error and stack.
+**Failure evidence.** A failed test carries its captured run output in the report, not just the assertion line. The CLI lane runs BATS with `--print-output-on-failure` and the converter attaches the captured `mesheryctl` transcript (`statusDetails` message + trace, plus a "CLI output (bats)" text attachment); the UI lane runs Playwright with `trace`, `screenshot`, and `video` all `retain-on-failure`, which the `allure-playwright` reporter attaches to each failed result alongside the error and stack. When Go emits a package-level failure without a named test failure, the converter creates a broken `(package failure)` result with package output and any build diagnostics linked through `FailedBuild`.
 
 > The `mesheryctl` BATS e2e results and Go unit results are committed to separate directories (`mesheryctl-bats-results/` and `mesheryctl-unit-results/`) in `meshery/qa` and merged at report-build time, so the two feeders no longer overwrite each other.
 
@@ -186,6 +191,8 @@ Meshery UI (`/ui`) and Provider UI (`/provider-ui`) are built using [Next.js](ht
 **Build Commands**:
 - `make ui-build` - Builds both Meshery UI and Provider UI
 - `make ui-provider-build` - Builds Provider UI only
+
+After building Provider UI, run `cd provider-ui && npm start` to serve the static export at `http://localhost:3000/provider/`. Set `PORT` to change the listening port and `MESHERY_SERVER_URL` to change the Meshery server backend; the backend defaults to `http://localhost:9081`. The static server owns `/provider` and forwards every other route, including `/error`, to the Meshery server. Exported page URLs resolve with or without a trailing slash.
 
 ## Tests for adapters
 
