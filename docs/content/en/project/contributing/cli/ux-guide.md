@@ -137,6 +137,37 @@ distinct from the default.
 For examples of command tests, see `root/model/list_test.go`. The shared pagination
 tests live in `pkg/display/pagination_test.go` and `pkg/display/noninteractive_test.go`.
 
+#### Display and save a selected resource
+
+For a `view` command, use `viewoutput.HandleViewOutput` from
+`mesheryctl/internal/cli/pkg/viewoutput`. Pass the selected resource and
+`cmd.OutOrStdout()` so callers can capture the formatted output with Cobra.
+
+Start with an empty `savePath`. When the user supplies `--save`, build the
+path from a sanitized filename under `utils.MesheryFolder`. Match the filename
+extension to the selected format (`.json` for JSON or `.yaml` for YAML).
+For example,
+`mesheryctl/internal/cli/root/model/view.go` passes the path to the same
+helper in both cases.
+
+```go
+return viewoutput.HandleViewOutput(
+	strings.ToLower(modelViewFlags.OutputFormat),
+	selectedModel,
+	cmd.OutOrStdout(),
+	savePath,
+)
+```
+
+The helper displays the resource before saving it. Return its error even
+when the terminal already shows the resource, since writing the file can
+still fail.
+
+Test both JSON and YAML with a buffer passed to `cmd.SetOut`. Without
+`--save`, check that the buffer contains the selected resource and no file
+appears. With `--save`, decode the buffer and the saved file and compare
+their values. JSON escaping can differ between the two.
+
 ### How you explain your command
 
 You will need to provide a short and long description of the command for the help pages and also for the Meshery Documentation.
