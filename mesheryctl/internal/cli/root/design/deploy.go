@@ -54,7 +54,7 @@ var linkDocDesignDeploy = map[string]string{
 }
 
 var deployDesignCmd = &cobra.Command{
-	Use:   "deploy",
+	Use:   "deploy [design-name]",
 	Short: "Deploy design",
 	Long: `Command will trigger deploy of design.
 

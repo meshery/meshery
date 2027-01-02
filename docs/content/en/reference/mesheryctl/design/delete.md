@@ -23,7 +23,7 @@ Delete a design by ID, exact name, unique ID prefix, file, or URL.
 <pre class='codeblock-pre'>
 <div class='codeblock'>
 <div class='clipboardjs'>
-mesheryctl design delete [flags]
+mesheryctl design delete [design-name | ID | file | URL] [flags]
 
 </div>
 </div>
