@@ -17,7 +17,7 @@ import { ACTIONS } from '../utils/Enum';
 import { getModelByName } from '../api/meshmodel';
 import { EVENT_TYPES } from '../lib/event-types';
 import { useNotification } from '../utils/hooks/useNotification';
-import { formatApiError } from '../utils/helpers/meshkitError';
+import { formatApiError, formatApiErrorWithContext } from '../utils/helpers/meshkitError';
 import { useSelector } from 'react-redux';
 import { updateProgress } from '@/store/slices/mesheryUi';
 import {
@@ -528,9 +528,8 @@ const MesheryAdapterPlayComponent: React.FC<MesheryAdapterPlayComponentProps> = 
 
       updateProgress({ showProgress: false });
       notify({
-        message: `Operation submission failed: ${error}`,
+        message: formatApiErrorWithContext(error, 'Operation submission failed'),
         event_type: EVENT_TYPES.ERROR,
-        details: error.toString(),
       });
     };
   };

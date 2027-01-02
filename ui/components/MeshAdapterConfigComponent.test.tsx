@@ -8,6 +8,7 @@ const manageAdapterMutator = vi.fn();
 const getUserPrefTrigger = vi.fn();
 const pingAdapterTrigger = vi.fn();
 const notify = vi.fn();
+const changeAdapterState = vi.fn();
 const updateProgress = vi.fn();
 const dispatch = vi.fn();
 
@@ -37,6 +38,10 @@ const defaultAdapters = [
     uniqueID: 'adapter-linkerd-2',
   },
 ];
+
+vi.mock('@/graphql/mutations/AdapterStatusMutation', () => ({
+  default: (...args: any[]) => changeAdapterState(...args),
+}));
 
 vi.mock('@/rtk-query/system', () => ({
   useGetAdaptersQuery: () => ({ data: defaultAdapters }),
@@ -243,13 +248,12 @@ describe('MeshAdapterConfigComponent - Adapter Deletion Confirmation', () => {
     expect(manageAdapterMutator).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'Failed to display confirmation prompt',
-        details: promptError.toString(),
+        message: 'Failed to display confirmation prompt: Dialog cancelled unexpectedly',
       }),
     );
     expect(notify).not.toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'Adapter was not removed due to an error',
+        message: expect.stringContaining('Adapter was not removed due to an error'),
       }),
     );
   });
@@ -271,8 +275,7 @@ describe('MeshAdapterConfigComponent - Adapter Deletion Confirmation', () => {
     expect(manageAdapterMutator).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'Adapter was not removed due to an error',
-        details: deleteError.toString(),
+        message: 'Adapter was not removed due to an error: Network failure',
       }),
     );
     expect(dispatch).not.toHaveBeenCalled();
@@ -338,6 +341,20 @@ describe('MeshAdapterConfigComponent - Adapter Deletion Confirmation', () => {
     });
 
     expect(manageAdapterMutator).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the reason from the API error when a ping fails', async () => {
+    pingAdapterTrigger.mockReturnValue({
+      unwrap: () => Promise.reject({ status: 500, data: { error: 'adapter unreachable' } }),
+    });
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+
+    await user.click(screen.getAllByTestId('chip-label')[0]);
+
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Error pinging adapter: adapter unreachable' }),
+    );
   });
 
   it('clicking the adapter chip label still invokes pingAdapter (preserves selection/ping)', async () => {
@@ -500,7 +517,7 @@ describe('MeshAdapterConfigComponent - Adapter Configuration & Partial Save', ()
     expect(getUserPrefTrigger).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'Adapter was not configured due to an error',
+        message: 'Adapter was not configured due to an error: service unavailable',
         event_type: { type: 'error' },
       }),
     );
@@ -529,5 +546,34 @@ describe('MeshAdapterConfigComponent - Adapter Deployment', () => {
     await user.click(screen.getByTestId('adapter-deploy-button'));
 
     expect(badgeColor()).toBe(colorBeforeDeploy);
+  });
+
+  it.each([
+    [
+      'the reason from a Relay error array',
+      [{ message: 'adapter image not found' }],
+      'Unable to deploy adapter: adapter image not found',
+    ],
+    [
+      'every reason from a Relay error array',
+      [{ message: 'adapter image not found' }, {}, { message: 'port 10000 is in use' }],
+      'Unable to deploy adapter: adapter image not found; port 10000 is in use',
+    ],
+    ['no reason when the error has none', [{}], 'Unable to deploy adapter'],
+  ])('shows %s when a deploy fails', async (_name, errors, message) => {
+    changeAdapterState.mockImplementation((onComplete) => onComplete(null, errors));
+    const user = userEvent.setup();
+    render(<MeshAdapterConfigComponent />);
+    const port = document.querySelector('#deployPort') as HTMLInputElement;
+    // The component animates the label that the mocked TextField does not render.
+    port.after(document.createElement('label'));
+    fireEvent.change(screen.getByTestId('select-input-Available Adapters'), {
+      target: { value: 'ISTIO' },
+    });
+    fireEvent.change(port, { target: { value: '10000' } });
+
+    await user.click(screen.getByTestId('adapter-deploy-button'));
+
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message }));
   });
 });

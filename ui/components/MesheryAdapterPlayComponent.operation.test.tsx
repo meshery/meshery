@@ -169,6 +169,23 @@ describe('MesheryAdapterPlayComponent operations', () => {
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message: 'Select a namespace' }));
   });
 
+  it.each([
+    [
+      'the reason from the API error',
+      { status: 500, data: { error: 'no valid kubeconfig' } },
+      'Operation submission failed: no valid kubeconfig',
+    ],
+    ['no reason when the error has none', { status: 500, data: {} }, 'Operation submission failed'],
+  ])('shows %s when an operation is rejected', async (_name, error, message) => {
+    triggerAdapterOp.mockReturnValue({ unwrap: () => Promise.reject(error) });
+    await renderPage();
+
+    await click('install istio');
+    await click('Deploy');
+
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message }));
+  });
+
   it('sends an add-on operation when the version is cleared', async () => {
     await renderPage(['1.0.0']);
 
