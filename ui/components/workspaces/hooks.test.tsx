@@ -56,6 +56,7 @@ const reject = (error: any) => ({
 describe('useDeletePattern', () => {
   beforeEach(() => {
     notify.mockReset();
+    notifyApiError.mockReset();
     deletePatternByIdMock.mockReset();
     unassignDesignFromWorkspaceMock.mockReset();
     routerPushMock.mockReset();
@@ -77,8 +78,9 @@ describe('useDeletePattern', () => {
     expect(routerPushMock).toHaveBeenCalledWith({ pathname: '/catalog/my-designs' });
   });
 
-  it('surfaces deletion errors via the notify hook', async () => {
-    deletePatternByIdMock.mockReturnValue(reject({ data: { error: 'nope' } }));
+  it('surfaces deletion errors via notifyApiError', async () => {
+    const error = { data: { error: 'nope' } };
+    deletePatternByIdMock.mockReturnValue(reject(error));
 
     const { result } = renderHook(() => useDeletePattern());
 
@@ -86,14 +88,14 @@ describe('useDeletePattern', () => {
       await result.current.deletePattern({ id: 'p-1', name: 'pat' });
     });
 
-    expect(notify).toHaveBeenCalledWith({
-      message: 'nope',
-      event_type: 'ERROR',
-    });
+    expect(notifyApiError).toHaveBeenCalledTimes(1);
+    expect(notifyApiError).toHaveBeenCalledWith(error, 'Error deleting design');
+    expect(notify).not.toHaveBeenCalled();
   });
 
-  it('surfaces generic deletion errors with default message', async () => {
-    deletePatternByIdMock.mockReturnValue(reject({}));
+  it('surfaces generic deletion errors with default fallback via notifyApiError', async () => {
+    const error = {};
+    deletePatternByIdMock.mockReturnValue(reject(error));
 
     const { result } = renderHook(() => useDeletePattern());
 
@@ -101,10 +103,43 @@ describe('useDeletePattern', () => {
       await result.current.deletePattern({ id: 'p-1', name: 'pat' });
     });
 
-    expect(notify).toHaveBeenCalledWith({
-      message: 'Error deleting design',
-      event_type: 'ERROR',
+    expect(notifyApiError).toHaveBeenCalledTimes(1);
+    expect(notifyApiError).toHaveBeenCalledWith(error, 'Error deleting design');
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['data.message', { status: 500, data: { message: 'database unavailable' } }],
+    ['data.error', { status: 403, data: { error: 'forbidden' } }],
+    [
+      'MeshKit envelope',
+      {
+        status: 500,
+        meshkit: {
+          message: 'Unable to delete design',
+          code: 'meshery-server-1001',
+          suggestedRemediation: ['Retry the request'],
+        },
+      },
+    ],
+    ['standard Error', new Error('network down')],
+    ['string rejection', 'Server Error'],
+    ['null', null],
+  ])('forwards %s errors to notifyApiError for delete and unassign', async (_label, error) => {
+    deletePatternByIdMock.mockReturnValue(reject(error));
+    unassignDesignFromWorkspaceMock.mockReturnValue(reject(error));
+
+    const { result } = renderHook(() => useDeletePattern());
+
+    await act(async () => {
+      await result.current.deletePattern({ id: 'p-1', name: 'pat' });
     });
+    expect(notifyApiError).toHaveBeenLastCalledWith(error, 'Error deleting design');
+
+    await act(async () => {
+      await result.current.handleWorkspaceDesignDeleteModal('d-1', 'ws-1');
+    });
+    expect(notifyApiError).toHaveBeenLastCalledWith(error, 'Error removing design from workspace');
   });
 
   it('handleDeleteModal runs deletion only when modal returns "Delete"', async () => {
@@ -163,18 +198,17 @@ describe('useDeletePattern', () => {
   });
 
   it('handleWorkspaceDesignDeleteModal reports an error and does not leave a rejection unhandled when unassign fails', async () => {
-    unassignDesignFromWorkspaceMock.mockReturnValue(reject({ data: { error: 'boom' } }));
+    const error = { data: { error: 'boom' } };
+    unassignDesignFromWorkspaceMock.mockReturnValue(reject(error));
     const { result } = renderHook(() => useDeletePattern());
 
     await act(async () => {
       await result.current.handleWorkspaceDesignDeleteModal('d-1', 'ws-1');
     });
 
-    expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenCalledWith({
-      message: 'boom',
-      event_type: 'ERROR',
-    });
+    expect(notifyApiError).toHaveBeenCalledTimes(1);
+    expect(notifyApiError).toHaveBeenCalledWith(error, 'Error removing design from workspace');
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it('handleBulkWorkspaceDesignDeleteModal reports one message with the removed and failed counts when some unassignments fail', async () => {

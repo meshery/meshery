@@ -9,6 +9,7 @@ import { useRouter } from 'next/router';
 export const useDeletePattern = () => {
   const [deletePatternById] = useDeletePatternMutation();
   const { notify } = useNotification();
+  const { notifyApiError } = useNotificationHandlers();
   const [unassignDesignFromWorkspace] = useUnassignDesignFromWorkspaceMutation();
   const router = useRouter();
 
@@ -24,12 +25,7 @@ export const useDeletePattern = () => {
         });
         router.push({ pathname: '/catalog/my-designs' });
       })
-      .catch((error) =>
-        notify({
-          message: error?.data?.error || 'Error deleting design',
-          event_type: EVENT_TYPES.ERROR,
-        }),
-      );
+      .catch((error) => notifyApiError(error, 'Error deleting design'));
   };
 
   const handleDeleteModal = (pattern, modalRef) => {
@@ -58,12 +54,7 @@ export const useDeletePattern = () => {
           event_type: EVENT_TYPES.SUCCESS,
         });
       })
-      .catch((error) =>
-        notify({
-          message: error?.data?.error || 'Error removing design from workspace',
-          event_type: EVENT_TYPES.ERROR,
-        }),
-      );
+      .catch((error) => notifyApiError(error, 'Error removing design from workspace'));
   };
 
   const handleBulkDeleteModal = async (patterns, modalRef) => {
