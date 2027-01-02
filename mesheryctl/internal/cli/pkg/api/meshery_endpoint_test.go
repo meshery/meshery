@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -184,20 +185,34 @@ func TestAddWithContext_TimeoutOnStalledErrorResponseBody(t *testing.T) {
 	}
 }
 
+type waitOnCloseReadCloser struct {
+	io.ReadCloser
+	waitCh <-chan struct{}
+}
+
+func (w *waitOnCloseReadCloser) Close() error {
+	<-w.waitCh
+	return w.ReadCloser.Close()
+}
+
 func TestAddWithContext_PreservesHTTPErrorWhenDeadlineExpires(t *testing.T) {
 	const baseURL = "http://meshery.local"
 	useTrailingSlashEndpoint(t, baseURL)
 
 	httpmock.Activate()
-	t.Cleanup(httpmock.Deactivate)
+	t.Cleanup(httpmock.DeactivateAndReset)
 
 	httpmock.RegisterResponder(http.MethodPost, baseURL+"/api/registry/relationships/evaluate",
 		func(req *http.Request) (*http.Response, error) {
-			<-req.Context().Done()
-			return httpmock.NewStringResponse(http.StatusNotFound, "design not found"), nil
+			resp := httpmock.NewStringResponse(http.StatusNotFound, "design not found")
+			resp.Body = &waitOnCloseReadCloser{
+				ReadCloser: resp.Body,
+				waitCh:     req.Context().Done(),
+			}
+			return resp, nil
 		})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
 	resp, err := AddWithContext(ctx, "api/registry/relationships/evaluate", bytes.NewBufferString(`{}`), nil)
@@ -205,6 +220,9 @@ func TestAddWithContext_PreservesHTTPErrorWhenDeadlineExpires(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 
+	if ctx.Err() != context.DeadlineExceeded {
+		t.Fatalf("expected context deadline to have expired before AddWithContext returned, got: %v", ctx.Err())
+	}
 	if err == nil {
 		t.Fatal("expected 404 error, got nil")
 	}
