@@ -25,6 +25,7 @@ Use this guide to put a [Design]({{< ref "concepts/logical/designs.md" >}}) onto
 
 5. **Dry Run.** Meshery sends the design to each selected cluster's API server as a server-side dry run, without changing anything, and lists the errors it would hit, by component and cluster. Common errors are a missing CRD or a field the cluster's Kubernetes version rejects. A missing namespace is not an error when deployment would create it. If the cluster would refuse to create the namespace for your credentials, or the name is not valid, the dry run reports the missing namespace.
     - **Next** stays disabled while the dry run reports errors. Fix the design, or select **Bypass errors and initiate deployment** to deploy anyway.
+    - The bypass acknowledgement applies only to the exact selected cluster set. Changing the set clears it; reordering the same clusters keeps it.
     - For components from Artifact Hub-sourced models, Meshery tries to install the CRDs and operators they need before it applies them, on every deployment from Meshery UI. The **Include Dependencies** checkbox on this step does not currently change that. See [Auto-Deployment of CRDs and Operators]({{< ref "guides/infrastructure-management/overview.md#auto-deployment-of-crds-and-operators" >}}).
 6. **Finalize Deployment.** Review the design and the Environments you selected, then click **Deploy**.
 7. Read the deployment summary on the last step. It lists each component's result on each cluster, with error details for any component that failed. When some or all components failed, it also shows how many failed, for example "2 of 5 components failed".
@@ -57,7 +58,7 @@ From the design's actions, click **Validate Design** to run only the schema chec
 
 1. Open **Configuration → Designs**.
 2. Open the design's actions and click **Undeploy**.
-3. Step through the same wizard. Select the clusters to remove the design from, review the dry run, and confirm.
+3. Step through the same wizard. Select the clusters to remove the design from, review the dry run, and confirm. If dry-run errors require acknowledgement, changing the selected cluster set clears it, while reordering the same set preserves it.
 
 Undeploying deletes the resources that the design describes from the selected clusters, removing dependents before what they depend on. If a component can't be removed, Meshery leaves what it depends on in place, so part of the design can keep running. Check the summary on the last step for failed and withheld components before you assume the cluster is clean. The design itself stays in Meshery, so you can deploy it again later.
 
