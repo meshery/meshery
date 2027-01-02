@@ -7,6 +7,7 @@ import (
 	"net/url"
 
 	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/meshery/server/models/httputil"
 )
 
 // organizationsPageSize reads the page size of GET /api/identity/orgs. The
@@ -41,7 +42,7 @@ func (h *Handler) GetOrganizations(w http.ResponseWriter, req *http.Request, _ *
 			writeMeshkitError(w, err, http.StatusBadRequest)
 			return
 		}
-		handlerErr := ErrGetOrganizations(err)
+		handlerErr := httputil.PreserveProviderResponseMetadata(ErrGetOrganizations(err), err)
 		if h != nil && h.log != nil {
 			h.log.Error(handlerErr)
 		}
