@@ -645,3 +645,33 @@ func TestIstioWorkloadProxySelection(t *testing.T) {
 		})
 	}
 }
+
+func TestIstioProxyIdentityAndControlPlane(t *testing.T) {
+	db := setupTestDB(t)
+	t.Cleanup(func() { _ = db.DBClose() })
+	for _, tc := range []struct{ id, namespace, name, image string }{
+		{"control", "istio-system", "envoy-proxy", "example/envoy-proxy"},
+		{"image", "bookinfo", "sidecar", "docker.io/istio/proxyv2:1.20"},
+		{"decoy", "bookinfo", "app", "example/istio-proxy-app"},
+	} {
+		seedDataPlanePod(t, db, tc.id, "cluster-1", tc.id, tc.namespace, corev1.PodSpec{Containers: []corev1.Container{{Name: tc.name, Image: tc.image}}}, corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: tc.name, Image: tc.image}}})
+	}
+	provider := &mockPersister{dbHandler: db}
+	selectors := []model.MeshType{model.MeshTypeIstio, model.MeshTypeAllMesh}
+	direct, err := model.GetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	batch, err := model.BatchGetDataPlaneState(context.Background(), selectors, provider, []string{"cluster-1"})
+	require.NoError(t, err)
+	for path, planes := range map[string][]*model.DataPlane{"direct": direct, "batch": batch["cluster-1"]} {
+		t.Run(path, func(t *testing.T) {
+			require.Len(t, planes, 2)
+			for _, plane := range planes {
+				var pods []string
+				for _, proxy := range plane.Proxies {
+					pods = append(pods, proxy.ControlPlaneMemberName)
+				}
+				assert.ElementsMatch(t, []string{"control", "image"}, pods, plane.Name)
+			}
+		})
+	}
+}
