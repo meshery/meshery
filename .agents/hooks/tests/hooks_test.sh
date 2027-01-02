@@ -26,7 +26,7 @@ trap 'rm -rf "$WORK"' EXIT
 # A PATH with only what the hooks need, and no jq or npx.
 BASE_BIN="$WORK/base-bin"
 mkdir -p "$BASE_BIN"
-for tool in bash basename cat head sed; do
+for tool in bash cat head sed; do
   ln -s "$(command -v "$tool")" "$BASE_BIN/$tool"
 done
 
@@ -91,6 +91,13 @@ expect "allows an ordinary file silently" test "$STATUS" -eq 0 -a -z "$ERR"
 INPUT="$(hook_json /repo/ui/package-lock.json)"
 PATH="$BASE_BIN" run "$BLOCK"
 expect "still blocks a lock file without jq" test "$STATUS" -eq 2
+
+INPUT="$(hook_json 'C:\\Users\\dev\\meshery\\ui\\package-lock.json')"
+run "$BLOCK"
+expect "blocks a lock file given as a Windows path" test "$STATUS" -eq 2
+
+PATH="$BASE_BIN" run "$BLOCK"
+expect "blocks a lock file given as a Windows path without jq" test "$STATUS" -eq 2
 
 INPUT="$(hook_json /repo/server/main.go)"
 PATH="$BASE_BIN" run "$BLOCK"

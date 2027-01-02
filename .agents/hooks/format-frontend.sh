@@ -23,7 +23,7 @@ if [[ -z "$FILE" && ! -t 0 ]]; then
   if command -v jq &>/dev/null; then
     FILE="$(jq -r '.tool_input.file_path // empty' 2>/dev/null || true)"
   else
-    FILE="$(sed -nE 's/.*"file_path"[[:space:]]*:[[:space:]]*"([^"\\]*)".*/\1/p' | head -n 1 || true)"
+    FILE="$(sed -nE 's/.*"file_path"[[:space:]]*:[[:space:]]*"((\\.|[^"\\])*)".*/\1/p' | head -n 1 || true)"
   fi
 fi
 
