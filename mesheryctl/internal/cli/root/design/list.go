@@ -21,7 +21,8 @@ import (
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/meshery/meshery/server/models"
+	"github.com/meshery/schemas/models/core"
+	pattern "github.com/meshery/schemas/models/v1beta3/design"
 	"github.com/spf13/cobra"
 )
 
@@ -126,30 +127,46 @@ mesheryctl design list --catalog
 	},
 }
 
-func processDesignData(data *models.PatternsAPIResponse) ([][]string, int64) {
+func processDesignData(data *pattern.MesheryPatternPage) ([][]string, int64) {
 	if data == nil {
 		return nil, 0
 	}
+	var total int64
+	if data.TotalCount != nil {
+		total = int64(*data.TotalCount)
+	}
+	if data.Patterns == nil {
+		return nil, total
+	}
+
 	var displayData [][]string
-	for _, v := range data.Patterns {
-		designId := utils.FormatUUID(v.ID, "N/A")
+	for _, v := range *data.Patterns {
+		designID := formatDesignID(v.ID, "N/A")
 
 		// Hide only a design-file suffix; other dots belong to the name.
 		designName := utils.TrimKnownExtension(v.Name, ".yaml", ".yml", ".json")
-		createdAt := formatTimeToString(v.CreatedAt, verbose)
-		updatedAt := formatTimeToString(v.UpdatedAt, verbose)
+		createdAt := formatTimeToString(&v.CreatedAt, verbose)
+		updatedAt := formatTimeToString(&v.UpdatedAt, verbose)
 
 		if !utils.IsLocalProvider(provider) {
-			owner := utils.FormatUUID(v.UserID, "null")
+			owner := formatDesignID(v.UserId, "null")
 			if !verbose {
 				owner = utils.TruncateID(owner)
 			}
-			displayData = append(displayData, []string{designId, owner, designName, createdAt, updatedAt})
+			displayData = append(displayData, []string{designID, owner, designName, createdAt, updatedAt})
 		} else {
-			displayData = append(displayData, []string{designId, designName, createdAt, updatedAt})
+			displayData = append(displayData, []string{designID, designName, createdAt, updatedAt})
 		}
 	}
-	return displayData, int64(data.TotalCount)
+	return displayData, total
+}
+
+// The schema decodes absent and null IDs as the zero UUID.
+func formatDesignID(id core.Id, fallback string) string {
+	if id.IsNil() {
+		return fallback
+	}
+	return id.String()
 }
 
 func formatTimeToString(t *time.Time, isVerbose bool) string {
