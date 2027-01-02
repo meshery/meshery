@@ -1,603 +1,237 @@
+# No-mistakes required for functional pull requests
+
+Functional pull requests must be pushed through no-mistakes, which writes the `## Pipeline` attestation the merge check requires:
+
+```sh
+no-mistakes axi run --intent "<goal>"
+# or
+git push no-mistakes <branch>
+```
+
+A clone without a `no-mistakes` remote needs `no-mistakes init` once. Website-only, documentation-only, and CI-only pull requests are exempt (every changed path must belong to those sets, and the gate's own files never do; see [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate)). Drive the pipeline with `.agents/skills/no-mistakes/SKILL.md`.
+
 # Project Overview
 
-Meshery is a self-service engineering platform and the open source, cloud native manager enabling the
-design and management of all Kubernetes-based infrastructure and applications. As a CNCF project, 
-Meshery offers visual and collaborative GitOps, freeing you from the chains of YAML while managing 
-Kubernetes multi-cluster deployments. With support for 300+ integrations, Meshery provides 
-infrastructure lifecycle management, workspaces for team collaboration, design pattern catalogs,
-performance management, and multi-tenancy capabilities across any cloud or on-premises environment.
+Meshery is a self-service engineering platform and open source cloud native manager for Kubernetes infrastructure. A CNCF project supporting 300+ integrations with visual GitOps, multi-cluster management, and workspace collaboration.
 
 ## Repository Structure
 
-- **/server** – Meshery Server backend written in Go; handles REST/GraphQL APIs, Kubernetes cluster
-  management, adapter orchestration, and database operations (PostgreSQL).
-- **/ui** – Meshery UI built with Next.js and React; includes Material UI components, Redux Toolkit
-  state management, and Relay for GraphQL queries.
-- **/mesheryctl** – Meshery CLI built with Go and Cobra framework; provides commands for installation,
-  lifecycle management, pattern deployment, and system validation.
-- **/docs** – Documentation site powered by Hugo; contains user guides, concepts, contributing
-  guides, and API references.
-- **/install** – Installation artifacts including Dockerfiles, Kubernetes manifests, Helm charts,
-  Docker Compose files, and platform-specific deployment scripts.
-- **/provider-ui** – Provider-specific UI extensions; isolated React application for remote provider
-  integrations.
-- **/policies** – Open Policy Agent (OPA) Rego policies for relationship evaluation and design
-  validation.
-- **/.github** – GitHub Actions workflows, issue templates, Copilot agent definitions, and community
-  health files.
+| Directory | Purpose |
+|-----------|---------|
+| `/server` | Go backend — REST/GraphQL APIs, Kubernetes management, PostgreSQL |
+| `/ui` | Next.js/React frontend — MUI, Redux Toolkit, Relay GraphQL |
+| `/mesheryctl` | Go CLI with Cobra — install, lifecycle, pattern deployment |
+| `/docs` | Hugo documentation site |
+| `/install` | Dockerfiles, Kubernetes manifests, Helm charts |
+| `/provider-ui` | Provider-specific React UI extensions |
+| `/.github` | GitHub Actions, issue templates, Copilot agent definitions |
+
+**Data flow**: UI → REST/GraphQL (HTTP/WebSocket) → Server (REST :9081, GraphQL, PostgreSQL, NATS) → Kubernetes API (Operator, MeshSync, gRPC adapters) → NATS → MeshSync → GraphQL subscriptions → UI.
 
 ## Identifier Naming Conventions — MANDATORY
 
-Full canonical directory: <https://github.com/meshery/schemas/blob/master/docs/identifier-naming-contributor-guide.md> — the reader-friendly 26-row naming table with before/after and do/don't examples. The inline per-layer forms below remain the repo-scoped authority; the guide is the ecosystem-wide reference.
+Authoritative guide: <https://github.com/meshery/schemas/blob/master/docs/identifier-naming-contributor-guide.md>. `meshery/schemas/AGENTS.md` wins on conflict.
 
-> **Identifier-naming overhaul status (2026-04-28):** Complete in this repo at `v1.0.14`. Cross-repo cluster: `meshery/schemas` (`v1.2.6`), `meshery/meshkit` (`v1.0.7`), `layer5io/sistent` (`v0.20.1`), and `layer5io/meshery-cloud` (master HEAD, rolling). **`layer5labs/meshery-extensions` is deferred** pending lift of the layer5labs billing block — see `meshery/schemas/docs/identifier-naming-migration.md §21` for the post-completion landed-PR + tagged-release inventory.
-
-This repository adheres to the canonical camelCase-wire identifier-naming contract
-defined authoritatively in `meshery/schemas/AGENTS.md § Casing rules at a
-glance`. The contract is **not optional**; deviations should be treated as
-repository policy and corrected before review or merge. The cross-repo
-consumer-audit gate lives in `meshery/schemas` and flags divergence in
-this repo's server handlers and UI slices on every PR — the migration
-that armed it is **complete (2026-04-23)** per
-`meshery/schemas/docs/identifier-naming-impact-report.md`. See
-`meshery/schemas/.github/workflows/schema-audit.yml` for the authoritative
-CI job; the consumer-audit was promoted from advisory to **blocking** in
-Phase 4.B.
-
-### The rule in one sentence
-
-*Wire is camelCase everywhere; DB is snake_case; Go fields follow Go
-idiom; the ORM layer is the sole translation boundary.*
-
-### Per-layer canonical forms
+**Wire is camelCase; DB is snake_case; Go fields follow Go idiom; the ORM layer is the sole translation boundary.**
 
 | Layer | Form |
 |---|---|
-| DB column / `db:` tag | `snake_case` — `user_id`, `org_id`, `created_at` |
-| Go struct field | `PascalCase` with Go-idiomatic initialisms — `UserID`, `OrgID`, `CreatedAt` |
-| JSON tag | `camelCase` — `json:"userId"`, `json:"orgId"`, `json:"createdAt"` |
-| URL query/path param | `camelCase` — `{orgId}`, `?userId=...` |
-| TypeScript property | `camelCase` — `response.userId`, `queryArg.orgId` |
-| OpenAPI schema property | `camelCase` |
+| DB column / `db:` tag | `snake_case` — `user_id`, `created_at` |
+| Go struct field | `PascalCase` with Go initialisms — `UserID`, `CreatedAt` |
+| JSON tag, URL param, TypeScript property, OpenAPI property | `camelCase` — `json:"userId"`, `{orgId}` |
 | OpenAPI `operationId` | `lower camelCase verbNoun` — `getWorkspaces` |
 | `components/schemas` type name | `PascalCase` — `WorkspacePayload` |
 
-### Forbidden (MUST NOT)
+MUST NOT:
 
-- MUST NOT introduce a `json:` tag that matches the `db:` tag on a new
-  DB-backed field. Wire is camel; DB is snake; they differ by design.
-- MUST NOT declare an RTK query endpoint hand-rolled when
-  `@meshery/schemas/{mesheryApi,cloudApi}` provides a canonical equivalent.
-- MUST NOT locally redeclare a Go type that has an equivalent in
-  `github.com/meshery/schemas/models/...`.
-- MUST NOT use `ID` (ALL CAPS) in URL query parameters, JSON tags, or
-  TypeScript properties. `Id` (camelCase) is canonical.
-- MUST NOT mix casing conventions within a single resource. If wire
-  format must change, introduce a new API version per
-  `meshery/schemas/AGENTS.md § Dual-Schema Pattern`.
-- MUST NOT import deprecated legacy schema versions in new code. When
-  importing from `@meshery/schemas`, consume the latest canonical-casing
-  version (v1beta3 where present, otherwise v1beta2). Deprecated
-  `v1beta1` constructs are kept for backward compatibility only; do not
-  reach for them in new server handlers, `mesheryctl` commands, or UI
-  RTK slices.
+- use a `json:` tag that matches the `db:` tag.
+- use `ID` (ALL CAPS) in URL params, JSON tags, or TypeScript properties — use `Id`.
+- mix casing within one resource; introduce a new API version to change wire format.
+- locally redeclare a Go type that exists in `github.com/meshery/schemas/models/...`.
+- import deprecated `v1beta1` in new code; use `v1beta3` (or `v1beta2` where v1beta3 is absent).
 
-### Required on every PR
+Every PR: run `cd ../schemas && make validate-schemas && make consumer-audit`; include test updates for casing/tag changes and doc updates for user-visible API changes.
 
-- MUST run the schemas validator locally before pushing. This command
-  assumes `meshery` and `schemas` are checked out as sibling directories
-  (for example, `../meshery` and `../schemas`):
-  `cd ../schemas && make validate-schemas && make consumer-audit`. If
-  `meshery/schemas` is cloned elsewhere, run the same targets from that
-  checkout instead — e.g. `cd /path/to/schemas && make validate-schemas && make consumer-audit`.
-- MUST include test updates for any casing or tag change.
-- MUST include doc updates for any user-visible API change.
-- MUST sign off commits (`git commit -s`).
+## API Changes — MUST Go Through Schemas — MANDATORY
 
-### Authority
+Any new or changed HTTP API (endpoint, query param, request/response field) MUST be defined in `meshery/schemas` first and consumed via the generated client (`@meshery/schemas/{mesheryApi,cloudApi}`). Schemas is the single source of truth for Go models, TypeScript types and RTK Query; hand-rolling any of them diverges the wire contract with `meshery-cloud`.
 
-`meshery/schemas/AGENTS.md` is authoritative. On any conflict between
-this repo's documentation and the schemas AGENTS.md, schemas wins. File
-discrepancies as issues against `meshery/schemas`, not locally. All
-wire-format questions are resolved against `meshery/schemas`, not this
-downstream repo.
+Workflow: define the path in the construct's `api.yml` → `../schemas`: `make bundle-openapi generate-rtk generate-golang` → `make validate-schemas && make consumer-audit` → consume the generated hook. Full steps and exceptions: [Consuming schemas](./docs/content/en/project/contributing/contributing-schemas.md).
 
-### Migration
+MUST NOT:
 
-The identifier-naming migration is tracked at
-`meshery/schemas/docs/identifier-naming-migration.md`. All
-contributors — human and AI agents — MUST read this plan before making
-any schema-aware change.
+- add a `builder.query`/`builder.mutation` in `ui/rtk-query/*` for an API that is (or should be) in schemas, or hand-write types/structs that duplicate a generated one.
+- change wire casing or field names only in this repo — change the schema and regenerate.
+- re-declare a generated endpoint to attach a cache tag; use the callback form of `enhanceEndpoints` (`appendInvalidatesTags` from `ui/rtk-query/utils`).
+- add a local endpoint whose name a generated one already defines (it is silently dead code). Check: `grep '<name>:t\.' ui/node_modules/@meshery/schemas/dist/mesheryApi.js`.
+- keep a local copy of a contract Meshery only decodes from or encodes to a remote provider. A Go type that doubles as a GORM model keeps identical JSON tags and pins the column with `gorm:"column:..."`.
+- index a credential's persisted `secret` map directly; use `server/models/credential_secret.go` or `ui/utils/credentialSecret.ts`.
 
-**Status: complete (2026-04-23).** Per
-`meshery/schemas/docs/identifier-naming-impact-report.md`, all 22
-in-scope resources have been migrated to canonical camelCase-on-wire
-versions, the consumer-audit CI gate has been promoted to blocking
-(Phase 4.B), and consumer-audit TypeScript findings against this repo
-are at zero (Phase 2 tail PR #18904 + the per-resource Phase 3 repoint
-PRs #18886, #18888, #18889, #18890, #18894, #18900). This repository's
-side of the migration is therefore **closed**; new work should not
-introduce snake_case wire properties or hand-rolled local Go types
-duplicating canonical schemas types.
-
-#### Server-side post-migration audit (2026-04-23)
-
-A retrospective canonical-conformance audit confirmed that this repo's
-server side is conformant with the contract:
-
-- **Local Go duplicates of canonical schemas types — none requiring
-  retirement.** The named candidates from the migration plan (§2.3) are
-  resolved as follows:
-  - `MesheryPattern` (`server/models/meshery_pattern.go`) — retained as
-    a deliberate **persistence/storage adapter shim**, not a duplicate.
-    The canonical `v1beta3/design.MesheryPattern` expresses the design
-    body as a typed `*PatternFile` struct; the server's storage model
-    persists the design as a YAML/JSON string in a single `pattern_file`
-    column. The local struct is the adapter that bridges the canonical
-    design representation and the server's persisted storage model and
-    cannot be displaced without first restructuring server-side
-    persistence — out of scope for an identifier-naming migration. The
-    five count fields (`viewCount`, `shareCount`, `downloadCount`,
-    `cloneCount`, `deploymentCount`) and `orgId` already wear canonical
-    camelCase JSON tags, and `UnmarshalJSON` dual-accepts the legacy
-    snake_case spellings for the deprecation window per the Phase 2.K
-    cascade contract.
-  - `MesheryPatternRequestBody` — not present locally. Of the two
-    locally defined wrappers, only `MesheryPatternUPDATERequestBody`
-    remains on an active request path; the POST handler uses
-    `DesignPostPayload`, which contains `design.PatternFile`, while
-    `MesheryPatternPOSTRequestBody` is deprecated. These local request
-    shapes dual-accept `patternData` / `pattern_data` wrapper keys per
-    the cascade contract.
-  - `MesheryFilter` (`server/models/meshery_filter.go`) — canonical
-    schemas `v1beta3/design.MesheryFilter` is a placeholder
-    (`map[string]interface{}`), not a typed struct. Local retention is
-    correct until schemas authors a structured filter resource.
-  - `MesheryApplication` (`server/models/meshery_application.go`) — no
-    canonical equivalent exists in `meshery/schemas`. Local retention
-    is correct.
-  - `PerformanceProfile` (`server/models/performance_profiles.go`) — no
-    canonical equivalent exists in `meshery/schemas`. Local retention
-    is correct.
-- **DB-column conformance — all canonical-declared `db:` tags
-  present.** Every column declared via `db:` on
-  `v1beta3/design.MesheryPattern` (`clone_count`, `created_at`,
-  `deployment_count`, `download_count`, `pattern_file`, `share_count`,
-  `updated_at`, `user_id`, `view_count`) has a corresponding gorm-mapped
-  column in `models.MesheryPattern`'s `AutoMigrate` registration in
-  `server/cmd/main.go`. No migration action required.
-- **Consumer audit clean.** The `consumer-audit` blocking CI in
-  `meshery/schemas` reports zero TypeScript findings against this repo
-  post-merge of PR #18904.
-
-**Reviewer guardrail: the residual local types listed above are
-intentional and MUST NOT be flagged as canonical-duplicate violations
-in code review.** They are documented as "intentional request-wrapper
-shims" in the impact report's row 42. If a future change makes
-displacement feasible (e.g., schemas adds a structured `MesheryFilter`
-or the server's persistence model is refactored), the displacement
-should be coordinated cross-repo per `meshery/schemas/AGENTS.md`'s
-"Source of Truth" directive — not unilaterally in this repo.
+Detail: [RTK Query integration](./docs/content/en/project/contributing/ui/schemas.md), [Connections](./docs/content/en/project/contributing/models/connections.md).
 
 ## Build & Development Commands
 
-### Server (Go)
+- Prefer the `gh-axi` CLI over `gh`; use `chrome-devtools-axi` for browser automation; run `quota-axi` before long work; use the `lavish` skill to turn a plan or report into a reviewable HTML artifact.
 
 ```bash
-# Run Meshery Server locally (port 9081)
-make server
-
-# Run with local provider for testing
-make server-local
-
-# Build server binary
-make build-server
-
-# Run server binary
-make server-binary
-
-# Lint Go code
-make golangci
-
-# Run server without Kubernetes components
-make server-skip-compgen
-
-# Run server without operator deployment
-make server-without-operator
-
-# Generate error codes and update helpers
-make error
+make server                   # run the server (:9081)
+make server-local             # run with the local provider
+make build-server             # build the server binary
+make server-skip-compgen      # run without Kubernetes components
+make server-without-operator  # run without the operator deployment
+make golangci                 # lint Go
+make error                    # generate error codes
+make ui-setup                 # install UI dependencies
+make ui                       # UI dev server (:3000)
+make ui-build                 # build and export the UI
+make ui-lint                  # lint the UI
+make ui-integration-tests     # UI E2E tests
+cd mesheryctl && make         # build the CLI
+cd mesheryctl && go test --short ./...             # CLI unit tests
+cd mesheryctl && go test -run Integration ./...    # CLI integration tests
+make docs-mesheryctl          # regenerate CLI docs
+make docker-build             # build the container
+make docker-cloud             # run with the production Remote Provider
+make docker-local-cloud       # run with a local Remote Provider
+make docs                     # Hugo docs (:1313)
+make docs-build               # build the docs site
+make graphql-build            # build the GraphQL schema
+make helm-lint                # lint Helm charts
+make helm-docs                # CAUTION: overwrites the hand-maintained meshery-operator README; read the note at the top of install/kubernetes/helm/meshery-operator/README.md first
 ```
 
-### UI (Next.js/React)
+- A build failing `compile: version "goX.Y.Z" does not match go tool version` is a stale `GOROOT`, not a code problem.
+- `make docs-mesheryctl` bakes your `$HOME` into ~100 pages; revert every page whose only change is that path.
+- Docs need a real **Dart Sass** on `PATH` (`make -C docs check-deps` accepts a Ruby `sass` gem, then fails).
+- A docs page with images belongs in a leaf bundle (`<page>/index.md` + `<page>/images/`).
+- `docs.meshery.io` deploys from a GitHub Actions Pages artifact (`hugo.yml`), and PR previews publish to `meshery/docs-preview`; every Pages site is capped at 1 GB (~4,600 pages), so never inline large, page-independent markup into every page (the sidebar tree is published once and fetched) or put previews back on the production site. See [Publishing Meshery Docs](./docs/content/en/project/contributing/build-and-release.md#publishing-meshery-docs).
+- Never commit `ui/tsconfig.tsbuildinfo`; stage explicit paths, never `git add -A`.
+- A `@sistent/sistent` bump must cover `ui/`, `provider-ui/` and `install/docker-extension/ui/` plus sistent's peers; re-verify with `npm ci` after any local sibling build.
+- Releases: there is no automatic cadence. Follow `.agents/skills/cut-release/SKILL.md`; never hand-author a tag or notes.
 
-```bash
-# Install UI dependencies
-make ui-setup
-
-# Run UI development server (port 3000)
-make ui
-
-# Build and export UI
-make ui-build
-
-# Build only Meshery UI
-make ui-meshery-build
-
-# Lint UI code
-make ui-lint
-
-# Run end-to-end tests
-make ui-integration-tests
-```
-
-### CLI (mesheryctl)
-
-```bash
-# Build mesheryctl binary
-cd mesheryctl && make
-
-# Run unit tests
-cd mesheryctl && go test --short ./...
-
-# Run integration tests
-cd mesheryctl && go test -run Integration ./...
-
-# Generate CLI documentation
-make docs-mesheryctl
-```
-
-### Docker
-
-```bash
-# Build Meshery container
-make docker-build
-
-# Build playground mode container
-make docker-playground-build
-
-# Run Meshery with Docker pointing to production Remote Provider
-make docker-cloud
-
-# Run Meshery with Docker pointing to local Remote Provider
-make docker-local-cloud
-```
-
-### Documentation
-
-```bash
-# Run docs site with and listen for changes (port 1313)
-make docs
-
-# Build docs site
-make docs-build
-
-# Run docs in Docker container
-make docs-docker
-```
-
-### API Specifications
-
-```bash
-# REST API docs consume the published OpenAPI spec at docs/data/openapi.yml
-
-# Build GraphQL schema
-make graphql-build
-
-# GraphQL is self-documenting via the introspection endpoint and the GraphQL
-# Playground at http://localhost:9081/api/system/graphql/playground.
-# A static reference snapshot lives at docs/content/en/reference/graphql-apis.md.
-```
-
-### Helm Charts
-
-```bash
-# Lint all Helm charts
-make helm-lint
-
-# Generate Helm chart documentation
-make helm-docs
-```
+More: [build environment gotchas](./docs/content/en/project/contributing/contributing-build-environment.md), [cutting a release](./docs/content/en/project/contributing/build-and-release.md), [contributing to docs](./docs/content/en/project/contributing/contributing-docs/docs.md).
 
 ## Code Style & Conventions
 
-### Go Code
+### Go
 
-- **Formatting**: Use `gofmt` and `goimports`; enforced via `golangci-lint`.
-- **Linting**: Run `make golangci` before committing; config in `.golangci.yml`.
-- **Error Handling**: Use MeshKit's error utilities (`github.com/meshery/meshkit/errors`); run
-  `make error` to analyze error codes.
-- **Package Structure**: Follow Go project layout standards; keep packages focused and cohesive.
-- **Testing**: Use Go's standard testing library; place tests in `*_test.go` files; run with 
-  `go test`.
-- **Dependencies**: Manage with Go modules; run `go mod tidy` regularly.
+- Format with `gofmt`/`goimports`; lint with `make golangci` (`.github/.golangci.yml` plus analyzers in `server/internal/lint/`).
+- MUST NOT pass an unsanitized dynamic string to gorm `.Order(...)` (the sink behind every Meshery CVE). Use `models.SanitizeOrderInput(order, []string{...})` with that query's snake_case allow-list, or a constant, **before** the call. Enforced by the `orderby` analyzer. See [Go lint rules](./docs/content/en/project/contributing/contributing-lint.md).
+- Use MeshKit errors (`github.com/meshery/meshkit/errors`); `make error` skips `mesheryctl`. Both components bump `next_error_code` in their own `helpers/component_info.json` **in the same commit**, and `docs/data/errorref/` must be regenerated. See [writing MeshKit errors](./docs/content/en/project/contributing/contributing-error.md).
+- MUST NOT resolve a provider by name from `HandlerConfig.Providers` in boot-time code (`PROVIDER` enforcement can make `Providers[LocalProviderName]` nil). Persist off-request events through `HandlerConfig.SystemEventPersister`; index `Providers` only comma-ok and only on the request path. Boot-time work that can fault belongs in `models.RunSeedStage`, and a stage that spawns a goroutine defers its own `recover` at the spawn site. See [Extensibility: Providers](./docs/content/en/reference/extensibility/providers/index.md).
+- In `mesheryctl` commands, **return** a MeshKit error from `RunE` and do not also `utils.Log.Error` it: cobra prints its message (cause and remediation included) and `root.Execute` adds its code, so logging it as well prints it twice. See [writing MeshKit errors](./docs/content/en/project/contributing/contributing-error.md).
+- Tests in `*_test.go`; manage deps with `go mod tidy`.
 
-### JavaScript/React Code
+### JavaScript/React
 
-- **Formatting**: ESLint with Prettier; config in `ui/.eslintrc.js`.
-- **Component Style**: Use functional components with React hooks; avoid class components.
-- **Styling**: Prefer Sistent design system components (`@sistent/sistent`); fall back to Material
-  UI (MUI) when components unavailable.
-- **State Management**: Redux Toolkit for global state; local state with `useState`/`useReducer`.
-- **API Integration**: GraphQL via Relay; REST via Axios.
-- **Testing**: Playwright for E2E tests; run with `make ui-integration-tests`.
-- **Schema-Driven Development**: Use JSON schemas to define component props and validation.
+- ESLint + Prettier (`ui/.eslintrc.js`); functional components with hooks, no classes.
+- Use `@sistent/sistent`, falling back to MUI; read its `DESIGN.md` from the UI package you work in (`ui/`, `provider-ui/`, `install/docker-extension/ui/`), matching the resolved version.
+- Redux Toolkit for global state; GraphQL via Relay; REST via Axios; Playwright for E2E.
+- Every content-bearing page needs an **access** gate, not just gated controls: `useHasPermission(Keys.X)` from `@sistent/sistent`, `<DefaultError permissionKey={Keys.X} />` when denied, and `skip: !canX` on the page's RTK Query hooks. Exception: the dashboard (`/`). Pin the **deny** path in a test.
+- Under `ui/pages/`, render `DefaultError` as a branch *inside* `MesheryPage`, never an early return; keep tests out of `ui/pages/` (they become routes) and put them in `ui/__tests__/`. Details and where each layer's gate goes: [Extensibility: Authorization](./docs/content/en/reference/extensibility/authorization/index.md).
 
-### Commit Messages
+### Commits
 
-- **Format**: `[component] descriptive message` (e.g., `[UI] Add workspace filter dropdown`).
-- **Sign-Off**: All commits must be signed with DCO (`git commit -s`).
-- **References**: Link to issues/PRs when applicable (`Fixes #1234`, `Relates to #5678`).
+- Format `[component] descriptive message` (e.g. `[UI] Add workspace filter dropdown`); reference issues with `Fixes #1234`.
+- Always `git commit -s`. The local hook may be absent or disabled. See [Contributing](./docs/content/en/project/contributing/_index.md) for hook setup and how to recover a rejected commit message. To repair a pushed commit with no sign-off, prefer a signed-off remediation commit, which rewrites no history and is the usual repair for the no-mistakes pipeline's own fix commits. The pipeline signs those commits itself once the contributor has [configured their sign-off](./docs/content/en/project/contributing/_index.md#no-mistakes-signoff); suggest that, and leave the choice to them, because a sign-off is theirs to give.
 
-### Git Workflow
+## Testing
 
-- Fork the repository and create feature branches from `master`.
-- Keep commits atomic and focused on single changes.
-- Squash commits before merging unless history provides value.
+### Go
 
-## Architecture Notes
+- `go test --short ./...`; integration (needs Docker, kind, kubectl, helm): `make server-integration-tests-meshsync-setup`, then `make server-integration-tests-meshsync-run`. Target ≥70% coverage on business logic.
+- Golden files (`-args -update`, `fixtures/` vs `testdata/`): [Contributing to Meshery CLI](./docs/content/en/project/contributing/cli/cli.md).
+- **Never point viper at `mesheryctl/pkg/utils/TestConfig.yaml` in a test** (parallel packages kill each other via `Log.Fatal`). Use `utils.CopyMeshconfigFixture` or `utils.SetupCustomContextEnv` with your own testdata.
+- A rename in `meshery/schemas` renames the gorm column too (derived from the Go field name, not `db:`). After a bump, grep every raw column reference (`Select`, `Where`, `Order`, `Joins`, `Scan`, migrations) and the `mesheryctl` fixtures for the old spelling, and propagate gorm errors.
 
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│                         Meshery UI (Next.js)                        │
-│  ┌───────────────┐  ┌──────────────┐  ┌──────────────────────────┐ │
-│  │   Material UI │  │ Redux Toolkit│  │  Relay (GraphQL Client)  │ │
-│  │   Components  │  │  State Mgmt  │  │  + REST (Axios)          │ │
-│  └───────────────┘  └──────────────┘  └──────────────────────────┘ │
-└─────────────────────────────────────────────────────────────────────┘
-                              │
-                         HTTP/WebSocket
-                              │
-┌─────────────────────────────────────────────────────────────────────┐
-│                      Meshery Server (Go)                            │
-│  ┌─────────────┐  ┌──────────────┐  ┌────────────┐ ┌────────────┐ │
-│  │  REST API   │  │  GraphQL API │  │ PostgreSQL │ │   NATS     │ │
-│  │  (Gorilla)  │  │   (gqlgen)   │  │     DB     │ │  Messaging │ │
-│  └─────────────┘  └──────────────┘  └────────────┘ └────────────┘ │
-│  ┌──────────────────────────────────────────────────────────────┐ │
-│  │           Provider Plugins (gRPC/Remote Providers)           │ │
-│  └──────────────────────────────────────────────────────────────┘ │
-└─────────────────────────────────────────────────────────────────────┘
-                              │
-                    gRPC / Kubernetes API
-                              │
-┌─────────────────────────────────────────────────────────────────────┐
-│                     Kubernetes Clusters                             │
-│  ┌─────────────┐  ┌──────────────┐  ┌────────────────────────────┐ │
-│  │   Meshery   │  │   MeshSync   │  │  Adapters (Istio, Linkerd, │ │
-│  │  Operator   │  │ (Discovery)  │  │   Consul, NSM, etc.)       │ │
-│  └─────────────┘  └──────────────┘  └────────────────────────────┘ │
-└─────────────────────────────────────────────────────────────────────┘
-```
+### UI
 
-### Component Interactions
+- E2E (Playwright): `make ui-integration-tests` or `npm run test:e2e` in `ui/`; setup `make test-setup-ui`. Read [UI End-to-End Tests](./docs/content/en/project/contributing/ui/tests/index.md) before changing the workflow or setup projects.
+- The job gates on `steps.playwright-tests.outcome`, never `.conclusion`. Never re-disarm it to turn a build green; fix the test or `test.fixme` it with the tracking issue.
+- The credential is the `REMOTE_PROVIDER_TEST_USER_TOKEN` org secret, spelled identically in caller and reusable workflow. Never alias it.
+- A missing credential must fail, never `setup.skip()`.
+- A local run needs `make ui-provider-build`, a server on `:9081`, `make ui` on `:3000`, and `MESHERY_SERVER_URL=http://localhost:3000`.
+- CI is serial (`workers: process.env.CI ? 1 : 4`); do not add workers.
+- Test results feed the [meshery/qa](https://github.com/meshery/qa) Allure dashboard keyed on `testGroup`: CLI via the `[tg=<Test Group>]` `@test` token, UI via `allure.label('testGroup', …)`. Contract: `docs/content/en/project/contributing/{cli/tests.md,build-and-release.md}`.
 
-**Meshery UI** serves as the primary user interface, communicating with Meshery Server via REST and
-GraphQL APIs. The UI uses Relay for GraphQL subscriptions (real-time updates) and Axios for REST
-endpoints. Redux Toolkit manages application state including user sessions, workspace data, and
-connection configurations.
-
-**Meshery Server** is the core orchestration engine written in Go. It exposes REST (port 9081) and
-GraphQL APIs, manages connections to Kubernetes clusters, handles user authentication via provider
-plugins, stores data in PostgreSQL, and publishes events to NATS. The server uses MeshKit for common
-utilities, error handling, and database abstractions.
-
-**Meshery Operator** runs inside Kubernetes clusters to manage lifecycle of Meshery components
-including MeshSync (for cluster discovery and state synchronization) and Meshery Broker (NATS for
-event streaming).
-
-**Adapters** are gRPC services that provide integration with specific service meshes and cloud native
-infrastructure. They run as separate containers and communicate with Meshery Server over gRPC.
-
-**mesheryctl** is the CLI tool for local development, deployment, and operations. It communicates
-directly with Meshery Server APIs and can manage local Docker containers or Kubernetes deployments.
-
-### Data Flow
-
-1. User interacts with Meshery UI (design canvas, configuration forms, performance tests).
-2. UI sends GraphQL mutations/queries or REST requests to Meshery Server.
-3. Server processes requests, applies business logic, and persists to PostgreSQL.
-4. Server communicates with Kubernetes API or adapter gRPC endpoints to deploy resources.
-5. MeshSync discovers cluster state changes and publishes to NATS.
-6. Server receives NATS events and updates database.
-7. UI receives real-time updates via GraphQL subscriptions.
-
-## Testing Strategy
-
-### Unit Tests (Go)
-
-- **Location**: `*_test.go` files alongside source code.
-- **Framework**: Go standard library `testing` package.
-- **Run**: `go test ./...` or `go test --short ./...` (skip integration tests).
-- **Coverage**: Aim for ≥ 70% coverage on business logic.
-
-### Unit Tests (JavaScript)
-
-> TODO: Expand JavaScript unit testing infrastructure.
-
-### Integration Tests (Go)
-
-- **Location**: `server/integration-tests/`
-- **Setup**: `make server-integration-tests-meshsync-setup` (creates kind cluster, deploys
-  operator).
-- **Run**: `make server-integration-tests-meshsync-run`
-- **Cleanup**: `make server-integration-tests-meshsync-cleanup`
-- **Requirements**: Docker, kind, kubectl, helm.
-
-### End-to-End Tests (UI)
-
-- **Location**: `ui/` (Playwright tests).
-- **Framework**: Playwright.
-- **Setup**: `make test-setup-ui` (installs Playwright browsers with dependencies).
-- **Run**: `make ui-integration-tests` or `npm run test:e2e` in `ui/`.
-- **CI**: `make test-e2e-ci` runs in non-interactive mode.
-
-### CI/CD Testing
-
-- **Workflows**: `.github/workflows/` contains GitHub Actions for PR checks, release builds, and
-  deployments.
-- **Automated Tests**: `build-ui-and-server.yml` runs on PRs; includes linting, builds, and test
-  execution.
-- **CodeQL**: `codeql-analysis.yml` performs security scanning.
-
-### Local Testing Best Practices
-
-- Run `make golangci` before committing Go code.
-- Run `make ui-lint` before committing UI code.
-- Test server changes with `make server` and verify on `http://localhost:9081`.
-- Test UI changes with `make ui` and verify on `http://localhost:3000`.
-- Run integration tests when modifying Kubernetes or MeshSync interactions.
+Before committing: `make golangci` (Go), `make ui-lint` (UI).
 
 ## Security & Compliance
 
-### Reporting Vulnerabilities
-
-- **Email**: [security@meshery.dev](mailto:security@meshery.dev)
-- **Response Time**: Acknowledged within 10 business days.
-- **Full Policy**: [SECURITY.md](./SECURITY.md)
-
-### Secrets Management
-
-- **Never commit secrets**: API keys, tokens, passwords, certificates.
-- **Use environment variables**: Server accepts secrets via env vars (e.g., `PROVIDER_BASE_URLS`,
-  `KEYS_PATH`).
-- **GitHub Secrets**: Store in repository secrets for CI/CD; access via `${{ secrets.VAR_NAME }}`.
-
-### Dependency Scanning
-
-- **Go**: Dependabot enabled; monitors `go.mod` and `go.sum`.
-- **JavaScript**: Dependabot monitors `ui/package.json` and `provider-ui/package.json`.
-- **SBOM**: Software Bill of Materials generated via `.github/workflows/bom.yaml`.
-
-### Security Scanning
-
-- **CodeQL**: Automated security analysis runs on every PR and push to `master`.
-- **OpenSSF Scorecard**: Tracks security posture; badge in README.
-- **License Compliance**: Apache 2.0; verify dependencies are compatible.
-
-### Best Practices
-
-- Run `make golangci` to catch security lints (e.g., SQL injection, command injection).
-- Validate all user inputs; sanitize data before rendering in UI.
-- Use parameterized queries for database operations.
-- Limit permissions on Kubernetes service accounts and RBAC roles.
+- Report vulnerabilities privately to [security@meshery.io](mailto:security@meshery.io), never in a public issue or PR. Reports are acknowledged within 10 business days.
+- Never commit secrets; use env vars (`PROVIDER_BASE_URLS`, `KEYS_PATH`) and GitHub Secrets.
+- A workflow on `pull_request_target` starts only if its path is in the repository Actions policy that allows the event, which only a repository administrator can edit; it must never check out or run pull request code. See [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#workflows-triggered-by-pull_request_target).
+- Use parameterized queries; validate/sanitize all user input; Apache 2.0 — check dependency licenses.
 
 ## Agent Guardrails
 
-### Files That Should Not Be Modified by Agents
+- **Do not modify:** `LICENSE`, `CODE_OF_CONDUCT.md`, `GOVERNANCE.md`, `MAINTAINERS.md`, `.github/copilot-instructions.md`, `.github/agents/`.
+- Never hand-edit a lock file (`go.sum`, any `package-lock.json`); regenerate it. `.agents/hooks/block-lockfiles.sh` enforces this by basename.
+- **Require human review:** security changes (auth, secrets, encryption), database migrations, API breaking changes, Helm templates (`install/kubernetes/helm/`), CI/CD workflows (`.github/workflows/`).
+- **Quality gates:** `make golangci` (runs `golangci-lint` and the repo analyzers, same as CI) and `make ui-lint` must pass; new features need docs, breaking changes need deprecation notices; keep PRs under 500 lines; don't merge on CI failure.
 
-- **LICENSE** – Apache 2.0 license text; do not edit.
-- **CODE_OF_CONDUCT.md** – Community standards; changes require human review.
-- **GOVERNANCE.md** – Project governance; changes require maintainer consensus.
-- **MAINTAINERS.md** – Maintainer list; requires verification of identity.
-- **.github/copilot-instructions.md** – Base Copilot instructions; changes require careful review.
-- **.github/agents/** – Agent definition files; self-modification risks infinite loops.
-- **go.sum**, **ui/package-lock.json**, **provider-ui/package-lock.json** – Lock files; only update
-  via package managers.
+## Extensibility
 
-### Required Human Reviews
+- **Providers:** interface in `server/models/providers.go`.
+- **Adapters (gRPC):** `server/meshes/meshops.proto`; adapters self-register.
+- **UI extensions:** loaded via `@paciolan/remote-component`. A bundle MUST expose `module.exports = { default: Component, __esModule: true }` (`output.library.type = "commonjs2"`), and every event literal and capability key comes from `@sistent/sistent`'s `mesheryExtensionContract`, with `ui/utils/eventBus.ts` typed `EventBus<MesheryExtensionEvent>`. See [UI Extensions](./docs/content/en/project/contributing/ui/ui/index.md).
+- **GraphQL:** `server/internal/graphql/schema/schema.graphql`, then `make graphql-build`.
+- **Config:** env vars `PLAYGROUND`, `DEBUG`, `SKIP_COMP_GEN`; runtime config `~/.meshery/config.yaml`. NATS topics: `meshsync.request`, `meshery.broker`. Build: extend `Makefile` or `install/Makefile.core.mk`.
 
-- **Security changes**: All changes touching authentication, authorization, secrets, or encryption.
-- **Database migrations**: Schema changes require careful review to avoid data loss.
-- **API breaking changes**: REST/GraphQL API modifications that break backward compatibility.
-- **Helm chart templates**: Changes to `install/kubernetes/helm/` require validation in test clusters.
-- **CI/CD workflows**: `.github/workflows/` changes may affect release process.
+## Agent Tooling
 
-### Rate Limits & Constraints
+`.agents/` is the LLM-agnostic home for agent definitions, skills and hooks ([.agents/README.md](./.agents/README.md) — read it before touching any of them).
 
-- **PR size**: Keep PRs focused and under 500 lines changed when possible.
-- **Commit frequency**: Batch related changes; avoid excessive micro-commits.
-- **Build failures**: Do not merge if CI checks fail; investigate and fix root cause.
+- `.agents/skills/` is the single source of truth for skills, one directory each. Add skills only there; never enumerate them here.
+- `.claude/skills` is a symlink to `../.agents/skills` and nothing else. Never replace it with copies, and never run the AXI installer against a real checkout.
+- Skill content addresses its files as `.agents/skills/...`, never through `.claude/`.
+- Hooks in `.agents/hooks/`: `format-frontend.sh` (post-edit Prettier), `block-lockfiles.sh` (pre-edit lock-file guard).
 
-### Quality Standards
+## Worktrees and landing a change
 
-- All Go code must pass `make golangci`.
-- All JavaScript code must pass `make ui-lint`.
-- New features require corresponding documentation updates.
-- Breaking changes require deprecation notices and migration guides.
+- **Work in a treehouse worktree, never in the main clone.** Other agent sessions and the no-mistakes pipeline share the main clone. Take one with `treehouse get --lease -b <branch>` (`--base <branch>` to start elsewhere), release it with `treehouse return <path>` once merged; `treehouse status` lists the pool. Never use `git worktree add` or a second clone.
+- **Land every change through no-mistakes.** Commit in the worktree, then `no-mistakes axi run --intent "<goal>"` (a clone without a `no-mistakes` remote needs `no-mistakes init` once). `no-mistakes axi status` shows the step and findings; `no-mistakes axi respond` answers a review gate. The pipeline reviews, tests, pushes and opens the pull request. Drive it with the vendored skill at `.agents/skills/no-mistakes/SKILL.md`. Re-running the pipeline does not waive the merge gate; if issues remain unresolved, review the findings, make the necessary corrections, rerun the pipeline, and coordinate with a maintainer if further guidance is needed.
+- **A pull request that changes any path outside documentation, the docs website, and CI merges only with a green no-mistakes run on its current head.** Documentation and the docs website are `docs/**`, the root `CNAME`, and markdown (`*.md` / `*.markdown`) outside the product code trees (`server/`, `ui/`, `provider-ui/`, `mesheryctl/`, `install/`, `models/`). CI is `.github/workflows/**`, `.github/actions/**`, `.github/scripts/**`, and CI config files directly under `.github/`, except the gate's own workflows and classifier (`no-mistakes-*.yml`, `no_mistakes_exemption*.py`). The check is `PR must be raised via no-mistakes`: `review`, `test`, and `document` must each be `completed` in a head-bound attestation. Detail: [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#no-mistakes-merge-gate).
+- **Never go around the gate.** MUST NOT: publish a non-exempt change with `git push` to any remote but `no-mistakes`, `gh pr create`, GitHub's **Update branch**, or a GitHub API or MCP call; write, copy, or edit the attestation by hand; pass `--no-verify` or repoint `core.hooksPath`; merge with `--admin`. If the pipeline cannot run where you are (no runnable agent, no network, usage limit), leave the work committed, stop, and tell the person you work for what is missing.
 
-## Extensibility Hooks
+## Reusable Workflows Consumed by Other Repos
 
-### Provider Plugins
+`.github/workflows/*.{yml,yaml}` are called from other `meshery` and `meshery-extensions` repos via `uses: meshery/meshery/.github/workflows/<file>@master`. Two traps that have shipped as silent no-ops:
 
-- **Interface**: `server/models/provider.go` defines the provider contract.
-- **Remote Providers**: Implement authentication, preferences, and sync logic externally.
-- **Example**: Meshery Cloud provider integrates via HTTPS/gRPC.
+- **`with:` values are not evaluated by a shell.** Use `${{ github.ref_name }}` / `${{ github.sha }}`, not `${GITHUB_REF/refs\/tags\//}` or a bare `${GITHUB_SHA}`; the shell form is correct inside `run:`, so don't "fix" those.
+- **`if: github.repository == 'meshery/meshery'` disables the job for every external caller** (the `github` context is the caller's), and a skipped `needs:` skips dependents. Changing such a guard activates dormant deploys — a product decision, not a repair.
 
-### Adapters (gRPC)
-
-- **Protocol**: Defined in `server/meshes/meshops.proto`.
-- **Examples**: meshery-istio, meshery-linkerd, meshery-consul (separate repositories).
-- **Registration**: Adapters self-register with Meshery Server on startup.
-
-### UI Extensions
-
-- **Remote Components**: Load React components from URLs at runtime via `@paciolan/remote-component`.
-- **Provider UI**: `provider-ui/` directory for provider-specific UI extensions.
-
-### GraphQL Subscriptions
-
-- **Location**: `server/internal/graphql/schema.graphql`
-- **Extend**: Add new queries, mutations, or subscriptions; run `make graphql-build`.
-
-### Feature Flags
-
-- **Environment Variables**: Control behavior via env vars (e.g., `PLAYGROUND`, `DEBUG`,
-  `SKIP_COMP_GEN`).
-- **Runtime Config**: Server reads config from `~/.meshery/config.yaml`.
-
-### Event System
-
-- **NATS Topics**: Publish/subscribe to topics like `meshsync.request`, `meshery.broker`.
-- **MeshSync Events**: Listen for cluster state changes and trigger workflows.
-
-### Hooks & Scripts
-
-- **Pre-commit**: Husky hooks in `ui/.husky/` run linting before commits.
-- **Makefile Targets**: Extend `Makefile` or `install/Makefile.core.mk` for custom build steps.
-
-## Coding Agents
-
-Reusable agent definitions live in `.agents/`. These are LLM-agnostic — any coding assistant can use them.
-
-| Agent | File | Purpose |
-|-------|------|---------|
-| Code Reviewer | `.agents/code-reviewer.md` | Parallel code review across Go + frontend |
-| Security Reviewer | `.agents/security-reviewer.md` | Security audit for infrastructure-managing code |
-| Meshery Code Contributor | `.agents/meshery-code-contributor.md` | Full-stack code contributions (Go, React, CLI) |
-| Meshery Docs Contributor | `.agents/meshery-docs-contributor.md` | Hugo-based documentation contributions |
-| GitHub Actions Engineer | `.agents/github-actions-engineer.md` | CI/CD workflow design and debugging |
-| Relationship Fixture Agent | `.agents/relationship-fixture-agent.md` | Create relationship test fixture designs |
-
-## Skills
-
-Packaged, repeatable workflows live in `.agents/skills/`. Each skill has a `SKILL.md` with instructions.
-
-| Skill | Directory | Invocation | Purpose |
-|-------|-----------|------------|---------|
-| gen-test | `.agents/skills/gen-test/` | User-invoked | Generate idiomatic Go tests |
-| api-doc | `.agents/skills/api-doc/` | User or agent | Document REST/GraphQL endpoints |
-
-## Automation Hooks
-
-Standalone hook scripts in `.agents/hooks/` can be wired into any coding agent's hook system or run manually:
-
-| Hook | Script | Trigger | Purpose |
-|------|--------|---------|---------|
-| Format Frontend | `.agents/hooks/format-frontend.sh` | Post-edit | Auto-format JS/TS files with Prettier |
-| Block Lock Files | `.agents/hooks/block-lockfiles.sh` | Pre-edit | Prevent direct edits to lock files |
+Find a workflow's callers before editing it: `gh-axi api -X GET search/code --field q='<workflow-file> path:.github/workflows'`. A caller with zero runs means CI has not tested your change; verify by reading. Detail: [Build & Release](./docs/content/en/project/contributing/build-and-release.md).
 
 ## Further Reading
 
-- [Contributing Guide](./CONTRIBUTING.md) – Start here for onboarding.
-- [Meshery Documentation](https://docs.meshery.io) – Full user and contributor guides.
-- [Architecture Overview](https://docs.meshery.io/concepts/architecture) – Detailed component
-  diagrams and explanations.
-- [API Documentation](https://docs.meshery.io/extensibility/api) – REST and GraphQL API references.
-- [CLI Guide](https://docs.meshery.io/guides/mesheryctl) – mesheryctl command reference.
-- [Extensibility](https://docs.meshery.io/extensibility) – Provider plugins, adapters, and extension
-  points.
-- [Community Handbook](https://meshery.io/community#handbook) – Community processes and resources.
-- [Roadmap](./ROADMAP.md) – Upcoming features and milestones.
-- [Security Policy](./SECURITY.md) – Vulnerability reporting and disclosure process.
-- [Governance](./GOVERNANCE.md) – Project decision-making and maintainer responsibilities.
+The rules above are complete on their own. Open the file that matches your work:
+
+| Working on | Read |
+|---|---|
+| A schema, an API contract, or a consumer of one | [Contributing to Meshery Schemas](./docs/content/en/project/contributing/contributing-schemas.md) |
+| RTK Query, generated hooks, cache tags | [Schema-Driven UI Development](./docs/content/en/project/contributing/ui/schemas.md) |
+| Playwright E2E, the E2E CI job, its credentials | [UI End-to-End Tests](./docs/content/en/project/contributing/ui/tests/index.md) |
+| A build that fails for an unrelated-looking reason | [Build Environment Gotchas](./docs/content/en/project/contributing/contributing-build-environment.md) |
+| MeshKit error codes | [How to write MeshKit compatible errors](./docs/content/en/project/contributing/contributing-error.md) |
+| A Go lint rule firing, or adding one | [Go Lint Rules](./docs/content/en/project/contributing/contributing-lint.md) |
+| Releases, CI secrets, the QA dashboard, reusable workflows, the no-mistakes merge gate | [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md) |
+| Docs deployment, PR previews, the 1 GB Pages limit | [Build & Release (CI)](./docs/content/en/project/contributing/build-and-release.md#publishing-meshery-docs) |
+| Connections and credential secrets | [Connections](./docs/content/en/project/contributing/models/connections.md) |
+| A permission-gated page, control or key | [Extensibility: Authorization](./docs/content/en/reference/extensibility/authorization/index.md) |
+| Providers, `PROVIDER` enforcement, boot-time seeding | [Extensibility: Providers](./docs/content/en/reference/extensibility/providers/index.md) |
+| UI extensions, Remote Components | [Contributing to Meshery UI](./docs/content/en/project/contributing/ui/ui/index.md) |
+| `mesheryctl`, golden files | [Contributing to Meshery CLI](./docs/content/en/project/contributing/cli/cli.md) |
+| A docs page, its assets or shortcodes | [Contributing to Meshery Docs](./docs/content/en/project/contributing/contributing-docs/docs.md) |
+| Commit hooks, repairing a missing sign-off | [Contributing](./docs/content/en/project/contributing/_index.md) |
+| Agent definitions, skills, hooks | [.agents/README.md](./.agents/README.md) |
+
+External: [Meshery Documentation](https://docs.meshery.io) · [Architecture](https://docs.meshery.io/concepts/architecture) · [Community Handbook](https://meshery.io/community#handbook) · [Contributing Guide](./CONTRIBUTING.md) · [Security Policy](./SECURITY.md) · [Governance](./GOVERNANCE.md)
+
+## Maintaining this file
+
+Keep this file for knowledge useful to almost every future agent session in this project.
+
+**This file states rules; the files in Further Reading hold the detail.** A session must be able to learn that a constraint exists without opening anything else, so every MANDATORY rule and prohibition stays here, short and flat. Worked examples, causal history, run IDs, dates, evidence and per-endpoint walkthroughs belong in the linked file that owns the subject, with a pointer from here.
+
+Do not repeat what the codebase already shows; point to the authoritative file or command instead. Relocate rather than delete, and prefer updating an existing doc over creating a new one. When you add a pointer, add it to the Further Reading table too.

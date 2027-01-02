@@ -15,10 +15,34 @@ header {
   }
 }
 
+.docs-skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 11; // Above the fixed navbar.
+  padding: 0.5rem 1rem;
+  color: var(--color-secondary-dark);
+  background: var(--color-primary-light);
+  border-radius: 4px;
+
+  &:not(:focus) {
+    transform: translateY(calc(-100% - 1rem));
+  }
+
+  &:focus {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+}
+
 // Scroll behavior fixes
 html {
   scroll-padding-top: var(--navbar-height);
   scroll-behavior: smooth;
+
+  @media (max-width: 600px) {
+    scroll-padding-top: calc(var(--navbar-height) - 2.5rem);
+  }
 }
 
 // Navbar styles
@@ -59,6 +83,13 @@ html {
     .nav-mode-icon {
       background: none;
       border: none;
+      padding: 4px;
+
+      &:focus-visible {
+        outline: 2px solid var(--brand-color-secondary);
+        outline-offset: 2px;
+        border-radius: 4px;
+      }
 
       & > img {
         padding: 0 !important;
@@ -99,9 +130,13 @@ html {
       }
 
       &:hover,
-      &:active,
-      &:focus {
+      &:active {
         outline: none;
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--brand-color-secondary);
+        outline-offset: 2px;
       }
     }
 
@@ -235,6 +270,16 @@ html {
           background: var(--background-primary);
           transition: all 0.3s;
         }
+
+        &.nav-item--btn {
+          & a::after {
+            display: none;
+          }
+
+          & a > .nav-btn {
+            color: var(--color-white);
+          }
+        }
       }
 
       & select {
@@ -254,15 +299,10 @@ html {
   }
 }
 
-// Ensure content is properly spaced
-.main-container {
-  padding-top: var(--navbar-height);
-}
-
 // Breadcrumb styles
 .breadcrumb {
   font-size: 1.05rem;
   line-height: 0.925rem;
   padding: 0;
-  margin-top: var(--navbar-height);
+  margin-top: 0.5rem;
 }

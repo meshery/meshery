@@ -15,7 +15,11 @@
 package system
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"os"
+	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/constants"
@@ -25,26 +29,36 @@ import (
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"gopkg.in/yaml.v3"
 )
 
 var linkDocUpdate = map[string]string{
-	"link":    "![update-usage](/reference/images/update.png)",
+	"link":    "![update-usage](../../../images/update.png)",
 	"caption": "Usage of mesheryctl system update",
 }
+
+var updateUsageMsg = "Usage: mesheryctl system update [flags]\nRun 'mesheryctl system update --help' to see detailed help message"
 
 // updateCmd represents the update command
 var updateCmd = &cobra.Command{
 	Use:   "update",
 	Short: "Pull new Meshery images/manifest files.",
-	Long:  `Pull new Meshery container images and manifests from artifact repository.`,
+	Long: `Pull new Meshery container images and manifests from artifact repository.
+	Find more information at: https://docs.meshery.io/reference/mesheryctl/system/update`,
 	Example: `
 // Pull new Meshery images from Docker Hub. This does not update mesheryctl. This command may be executed while Meshery is running.
 mesheryctl system update
 
-// Pull the latest manifest files alone
+// Update Meshery, but keep the current manifest files
 mesheryctl system update --skip-reset
 	`,
 	Annotations: linkDocUpdate,
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", updateUsageMsg))
+		}
+		return nil
+	},
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		//Check prerequisite
 		hcOptions := &HealthCheckOptions{
@@ -59,10 +73,6 @@ mesheryctl system update --skip-reset
 		return hc.RunPreflightHealthChecks()
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if len(args) != 0 {
-			return errors.New(utils.SystemLifeCycleError(fmt.Sprintf("this command takes no arguments. See '%s --help' for more information.\n", cmd.CommandPath()), "update"))
-		}
-
 		// Get viper instance used for context
 		mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
@@ -91,7 +101,10 @@ mesheryctl system update --skip-reset
 			if utils.SilentFlag {
 				userResponse = true
 			} else {
-				userResponse = utils.AskForConfirmation("Updating Meshery container images/manifest files will supersede the version to latest. Are you sure you want to continue")
+				userResponse, err = utils.AskForConfirmation("Updating Meshery container images/manifest files will supersede the version to latest. Are you sure you want to continue")
+				if err != nil {
+					return err
+				}
 			}
 
 			if !userResponse {
@@ -105,6 +118,12 @@ mesheryctl system update --skip-reset
 
 		switch currCtx.GetPlatform() {
 		case platformDocker:
+			// The compose file still has the image tags of the last start, so
+			// write the tags of the new version before pulling.
+			if err = updateDockerComposeFile(currCtx); err != nil {
+				return err
+			}
+
 			utils.Log.Info("Updating Meshery containers")
 			err = utils.UpdateMesheryContainers()
 			if err != nil {
@@ -124,12 +143,11 @@ mesheryctl system update --skip-reset
 				return err
 			}
 			mesheryImageVersion := currCtx.GetVersion()
-			providerURL := viper.GetString(c.ProviderURLsENV)
 			// If the user skips reset, then just restart the pods else fetch updated manifest files and apply them
 			if !utils.SkipResetFlag {
 
 				// Apply the latest helm chart along with the default image tag specified in the charts "stable-latest"
-				if err = applyHelmCharts(kubeClient, currCtx, mesheryImageVersion, false, meshkitkube.UPGRADE, "", providerURL); err != nil {
+				if err = upgradeMesheryHelmCharts(kubeClient, currCtx, mesheryImageVersion); err != nil {
 					return errors.Wrap(err, "cannot update Meshery")
 				}
 			}
@@ -176,6 +194,120 @@ mesheryctl system update --skip-reset
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		utils.CheckMesheryctlClientVersion(constants.GetMesheryctlVersion())
 	},
+}
+
+// applyHelmChartsFn applies the Meshery Helm charts. Tests replace it.
+var applyHelmChartsFn = applyHelmCharts
+
+// upgradeMesheryHelmCharts upgrades the Meshery Helm releases with the same
+// callback and provider URLs that system start installs them with. A Helm
+// upgrade with new values does not keep the release's previous values, so
+// leaving the URLs out would drop them from the Meshery deployment.
+func upgradeMesheryHelmCharts(kubeClient *meshkitkube.Client, currCtx *config.Context, mesheryImageVersion string) error {
+	callbackURL := viper.GetString(c.CallbackURLENV)
+	providerURL := viper.GetString(c.ProviderURLsENV)
+	return applyHelmChartsFn(kubeClient, currCtx, mesheryImageVersion, false, meshkitkube.UPGRADE, callbackURL, providerURL)
+}
+
+// updateDockerComposeFile prepares the compose file for the context's version.
+// With --skip-reset, an existing file is kept and only its image tags change.
+func updateDockerComposeFile(currCtx *config.Context) error {
+	imageVersion := resolveMesheryImageVersion(currCtx)
+	callbackURL := viper.GetString(c.CallbackURLENV)
+
+	if utils.SkipResetFlag {
+		if _, err := os.Stat(utils.DockerComposeFile); !os.IsNotExist(err) {
+			services, err := buildAllowedDockerServices(currCtx, imageVersion, callbackURL)
+			if err != nil {
+				return err
+			}
+			return updateDockerComposeImages(utils.DockerComposeFile, services)
+		}
+	}
+
+	_, _, err := writeDockerComposeFile(currCtx, imageVersion, callbackURL)
+	return err
+}
+
+// updateDockerComposeImages sets the image tags of the given services that the
+// compose file already has, and keeps the file's own registry and repository.
+// It edits the YAML nodes, because Viper would drop comments and lowercase the
+// names of environment variables.
+func updateDockerComposeImages(path string, services map[string]utils.Service) error {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+
+	var updated bytes.Buffer
+	encoder := yaml.NewEncoder(&updated)
+	changed := false
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
+	for {
+		var document yaml.Node
+		if err := decoder.Decode(&document); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return err
+		}
+
+		if len(document.Content) > 0 {
+			composeServices := mappingValue(document.Content[0], "services")
+			for name, service := range services {
+				image := mappingValue(mappingValue(composeServices, name), "image")
+				if image == nil {
+					continue
+				}
+				if newImage := withImageTag(image, service.Image); newImage != "" {
+					image.SetString(newImage)
+					changed = true
+				}
+			}
+		}
+		if err := encoder.Encode(&document); err != nil {
+			return err
+		}
+	}
+	if err := encoder.Close(); err != nil {
+		return err
+	}
+	if !changed {
+		return nil
+	}
+
+	if err := os.WriteFile(path, updated.Bytes(), 0o600); err != nil {
+		return ErrWriteConfig(err)
+	}
+	return nil
+}
+
+// withImageTag returns the image of a compose file with the tag of newImage, or
+// "" when it has to stay as it is: newImage has no tag, the image already has
+// that tag, or it contains a variable, whose value may have the tag.
+func withImageTag(image *yaml.Node, newImage string) string {
+	current := image.Value
+	if image.Kind == yaml.AliasNode {
+		current = image.Alias.Value
+	}
+	tag := strings.TrimPrefix(newImage, imageRepository(newImage))
+	updated := imageRepository(current) + tag
+	if tag == "" || current == "" || strings.Contains(current, "$") || updated == current {
+		return ""
+	}
+	return updated
+}
+
+// mappingValue returns the value of a key in a YAML mapping, or nil.
+func mappingValue(mapping *yaml.Node, key string) *yaml.Node {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
 }
 
 func init() {

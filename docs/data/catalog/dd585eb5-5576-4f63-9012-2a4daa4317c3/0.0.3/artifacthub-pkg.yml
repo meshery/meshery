@@ -1,0 +1,20 @@
+version: 0.0.3
+name: stateless-nginx-web-app-with-configmap-and-ingress
+displayName: Stateless NGINX Web App with ConfigMap and Ingress
+createdAt: "2026-11-30T19:14:36Z"
+description: A lightweight, high-availability Kubernetes deployment pattern for serving a stateless NGINX web application. Includes a dedicated Namespace, a mounted ConfigMap for static HTML content, a two-replica Deployment with CPU/memory limits, a ClusterIP Service, and an Ingress resource for external HTTP routing.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/dd585eb5-5576-4f63-9012-2a4daa4317c3/0.0.3/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "Requires an Ingress controller (such as ingress-nginx) installed in the target cluster. Replace the example web.local hostname and configure TLS before production use. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: e23a9e3d-d66a-42d2-bf37-89f158101ba4
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

@@ -2,13 +2,12 @@ package resolver
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/meshery/meshery/server/internal/graphql/model"
 	"github.com/meshery/meshery/server/models"
-	meshkitKube "github.com/meshery/meshkit/utils/kubernetes"
 	"github.com/meshery/meshkit/utils/kubernetes/describe"
 )
 
@@ -37,7 +36,52 @@ func (r *Resolver) getAvailableNamespaces(ctx context.Context, provider models.P
 	return modelnamespaces, nil
 }
 
-func (r *Resolver) getKubectlDescribe(_ context.Context, name, kind, namespace string) (*model.KctlDescribeDetails, error) {
+// errMultipleK8sContexts is returned when no k8scontextID is given and more than
+// one Kubernetes context is available, so the target cluster is ambiguous.
+var errMultipleK8sContexts = errors.New("multiple Kubernetes contexts are available, k8scontextID must be specified")
+
+func resolveKubectlDescribeContext(ctx context.Context, k8scontextID *string) (models.K8sContext, error) {
+	var ctxID string
+	if k8scontextID != nil {
+		ctxID = strings.TrimSpace(*k8scontextID)
+	}
+
+	if ctxID != "" {
+		allContexts, _ := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext)
+		for _, kctx := range allContexts {
+			if kctx != nil && kctx.ID == ctxID {
+				return *kctx, nil
+			}
+		}
+		return models.K8sContext{}, fmt.Errorf("kubernetes context %q not found", ctxID)
+	}
+
+	if selected, ok := ctx.Value(models.KubeClustersKey).([]models.K8sContext); ok && len(selected) > 0 {
+		if len(selected) > 1 {
+			return models.K8sContext{}, errMultipleK8sContexts
+		}
+		return selected[0], nil
+	}
+
+	var available []models.K8sContext
+	if allContexts, ok := ctx.Value(models.AllKubeClusterKey).([]*models.K8sContext); ok {
+		for _, kctx := range allContexts {
+			if kctx != nil {
+				available = append(available, *kctx)
+			}
+		}
+	}
+	switch len(available) {
+	case 0:
+		return models.K8sContext{}, ErrEmptyCurrentK8sContext
+	case 1:
+		return available[0], nil
+	default:
+		return models.K8sContext{}, errMultipleK8sContexts
+	}
+}
+
+func (r *Resolver) getKubectlDescribe(ctx context.Context, name, kind, namespace string, k8scontextID *string) (*model.KctlDescribeDetails, error) {
 	var ResourceMap = map[string]describe.DescribeType{
 		"pod":                       describe.Pod,
 		"deployment":                describe.Deployment,
@@ -69,163 +113,54 @@ func (r *Resolver) getKubectlDescribe(_ context.Context, name, kind, namespace s
 		"endpointslice":             describe.EndpointSlice,
 	}
 
+	// A missing kind would otherwise fall back to the zero DescribeType, which
+	// is describe.Service, and describe a Service that shares the name.
+	describeType, ok := ResourceMap[strings.ToLower(kind)]
+	if !ok {
+		err := ErrUnsupportedDescribeKind(kind)
+		if r.Log != nil {
+			r.Log.Error(err)
+		}
+		return nil, err
+	}
+
 	options := describe.DescriberOptions{
 		Name:      name,
 		Namespace: namespace,
-		Type:      ResourceMap[strings.ToLower(kind)],
+		Type:      describeType,
 	}
 
-	client, err := meshkitKube.New([]byte(""))
+	k8scontext, err := resolveKubectlDescribeContext(ctx, k8scontextID)
 	if err != nil {
-		r.Log.Error(model.ErrMesheryClient(err))
+		if r.Log != nil {
+			r.Log.Error(err)
+		}
 		return nil, err
+	}
+
+	client, err := k8scontext.GenerateKubeHandler()
+	if err != nil {
+		if r.Log != nil {
+			r.Log.Error(model.ErrMesheryClient(err))
+		}
+		return nil, err
+	}
+	if client == nil || client.KubeClient == nil {
+		if r.Log != nil {
+			r.Log.Error(ErrNilClient)
+		}
+		return nil, ErrNilClient
 	}
 
 	details, err := describe.Describe(client, options)
 	if err != nil {
-		r.Log.Error(ErrKubectlDescribe(err))
+		if r.Log != nil {
+			r.Log.Error(ErrKubectlDescribe(err))
+		}
 		return nil, err
 	}
 
 	return &model.KctlDescribeDetails{
 		Describe: &details,
 	}, nil
-}
-
-func (r *Resolver) subscribeClusterResources(ctx context.Context, provider models.Provider, k8scontextIDs []string, namespace string) (<-chan *model.ClusterResources, error) {
-	ch := make(chan struct{}, 1)
-	ch <- struct{}{}
-	respChan := make(chan *model.ClusterResources)
-
-	r.Config.DashboardK8sResourcesChan.SubscribeDashbordK8Resources(ch)
-
-	go func() {
-		r.Log.Info("Initializing Cluster Resources subscription")
-		for {
-			select {
-			case <-ch:
-				clusterResources, err := r.getClusterResources(ctx, provider, k8scontextIDs, namespace)
-				if err != nil {
-					r.Log.Error(ErrClusterResourcesSubscription(err))
-					break
-				}
-				respChan <- clusterResources
-			case <-ctx.Done():
-				r.Log.Info("Cluster Resources subscription stopped")
-				return
-			}
-		}
-	}()
-
-	return respChan, nil
-}
-
-func (r *Resolver) getClusterResources(ctx context.Context, provider models.Provider, k8scontextIDs []string, namespace string) (*model.ClusterResources, error) {
-	var cids []string
-	query := `
-		SELECT count(kind) as count, kind FROM kubernetes_resources kr LEFT JOIN kubernetes_resource_object_meta rom on kr.id = rom.id 
-			WHERE kr.kind <> 'Namespace' AND rom.namespace = '' AND kr.cluster_id IN (?) GROUP BY kind
-				UNION 
-		SELECT count(kind) as count, kind FROM kubernetes_resources kr LEFT JOIN kubernetes_resource_object_meta rom on kr.id = rom.id 
-			WHERE rom.namespace IN (?) AND kr.cluster_id IN (?) GROUP BY kind 
-				UNION			
-		SELECT count(kind) as count, kind FROM kubernetes_resources kr 
-			WHERE kr.kind = 'Namespace' AND kr.cluster_id IN (?) GROUP BY kind`
-
-	var rows *sql.Rows
-	var err error
-	if len(k8scontextIDs) == 0 {
-		return nil, ErrEmptyCurrentK8sContext
-	}
-
-	cids = k8scontextIDs
-
-	rows, err = provider.GetGenericPersister().Raw(query, cids, namespace, cids, cids).Rows()
-
-	if err != nil {
-		r.Log.Error(ErrGettingClusterResources(err))
-		return nil, err
-	}
-
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil {
-			r.Log.Error(closeErr)
-		}
-	}()
-
-	resources := make([]*model.Resource, 0)
-	for rows.Next() {
-		var resource model.Resource
-		err := rows.Scan(&resource.Count, &resource.Kind)
-		if err != nil {
-			r.Log.Error(ErrGettingClusterResources(err))
-			return nil, err
-		}
-		resources = append(resources, &resource)
-	}
-
-	return &model.ClusterResources{
-		Resources: resources,
-	}, nil
-}
-
-func (r *Resolver) subscribeK8sContexts(ctx context.Context, provider models.Provider, selector model.PageFilter) (<-chan *model.K8sContextsPage, error) {
-	ch := make(chan struct{}, 1)
-	ch <- struct{}{}
-	contextsChan := make(chan *model.K8sContextsPage)
-
-	r.Config.K8scontextChannel.SubscribeContext(ch)
-	search := ""
-	if selector.Search != nil {
-		search = *selector.Search
-	}
-	r.Log.Debugf("K8s context subscription started for context: %v", search)
-
-	go func() {
-		defer r.Config.K8scontextChannel.UnsubscribeContext(ch)
-		defer close(contextsChan)
-		for {
-			select {
-			case <-ch:
-				contexts, err := r.getK8sContexts(ctx, provider, selector)
-				if err != nil {
-					r.Log.Error(ErrK8sContextSubscription(err))
-					break
-				}
-				contextsChan <- contexts
-
-			case <-ctx.Done():
-				r.Log.Debugf("K8s context subscription stopped for context: %v", search)
-				return
-			}
-		}
-	}()
-	return contextsChan, nil
-}
-
-func (r *Resolver) getK8sContexts(ctx context.Context, provider models.Provider, selector model.PageFilter) (*model.K8sContextsPage, error) {
-	tokenString, ok := ctx.Value(models.TokenCtxKey).(string)
-	if (!ok || tokenString == "") && provider.GetProviderType() != models.LocalProviderType {
-		return nil, ErrInvalidRequest
-	}
-	search := ""
-	if selector.Search != nil {
-		search = *selector.Search
-	}
-	order := ""
-	if selector.Order != nil {
-		order = *selector.Order
-	}
-	// If the data from this subscriotion will be only used to manage then retrieve connected conns only. Right now in the settings page we need all avaliable contexts hence retireving conns of all statuses.
-	resp, err := provider.GetK8sContexts(tokenString, selector.Page, selector.PageSize, search, order, "", false)
-	if err != nil {
-		return nil, err
-	}
-	var k8sContext model.K8sContextsPage
-	err = json.Unmarshal(resp, &k8sContext)
-	if err != nil {
-		obj := "k8s context"
-		return nil, models.ErrEncoding(err, obj)
-	}
-	return &k8sContext, nil
 }

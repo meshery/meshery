@@ -14,7 +14,7 @@ ports:
 env: {}
 
 probe:
-  #TODO: Need to confirm the health check path of meshery.
+  # Optional TCP probes check that the adapter's gRPC listener accepts connections.
   livenessProbe:
     enabled: false
   readinessProbe:
@@ -59,7 +59,8 @@ ingress:
     # kubernetes.io/tls-acme: "true"
   hosts:
     - host: chart-example.local
-      paths: []
+      paths:
+        - /
   tls: []
   #  - secretName: chart-example-tls
   #    hosts:

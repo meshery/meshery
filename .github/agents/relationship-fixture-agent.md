@@ -59,7 +59,7 @@ Relationship test fixtures are JSON files that define a **Meshery Design** conta
 1. **Components** - Kubernetes resources (e.g., Deployment, Service, ConfigMap)
 2. **Relationships** - The expected relationships that should be identified between components
 
-These fixtures are used by `ui/tests/e2e/relationship_evaluation.spec.js` to verify that the relationship evaluation API correctly identifies relationships between components.
+These fixtures are used by `ui/tests/e2e/relationship_evaluation.spec.ts` to verify that the relationship evaluation API correctly identifies relationships between components.
 
 ## GitHub Collaboration
 
@@ -73,7 +73,7 @@ These fixtures are used by `ui/tests/e2e/relationship_evaluation.spec.js` to ver
 
 Browse the relationship definitions in:
 ```
-/server/meshmodel/kubernetes/v1.35.0-beta.0/v1.0.0/relationships/
+/models/kubernetes/v1.35.0-beta.0/v1.0.0/relationships/
 ```
 
 Each file defines a relationship with:
@@ -290,7 +290,7 @@ ui/tests/e2e/fixtures/relationships/
 
 ## Step 6: Register the Fixture
 
-Update `ui/tests/e2e/fixtures/relationships/index.js`:
+Update `ui/tests/e2e/fixtures/relationships/index.ts`:
 
 ```javascript
 import myNewFixture from './my-new-fixture.json';
@@ -305,7 +305,7 @@ export const RelationshipTestFixtures = [
 
 ## Step 7: Add to Test Designs
 
-Update `ui/tests/e2e/relationship_evaluation.spec.js` to include the fixture:
+Update `ui/tests/e2e/relationship_evaluation.spec.ts` to include the fixture:
 
 ```javascript
 const DESIGNS_TO_TEST = [
@@ -341,7 +341,7 @@ const DESIGNS_TO_TEST = [
 - [ ] Configuration paths exist and match `mutatedRef` paths exactly
 - [ ] Relationship `status` is set to `"pending"` or `"approved"`
 - [ ] File is valid JSON (use `jq .` to validate)
-- [ ] Fixture is registered in `index.js`
+- [ ] Fixture is registered in `index.ts`
 - [ ] Design is added to `DESIGNS_TO_TEST` in the spec file
 
 ---
@@ -350,7 +350,7 @@ const DESIGNS_TO_TEST = [
 
 ```bash
 // turbo
-cd ui && npx playwright test relationship_evaluation.spec.js --grep "@relationship"
+cd ui && npx playwright test relationship_evaluation.spec.ts --grep "@relationship"
 ```
 
 This will test all relationship fixtures and report which relationships were correctly identified by the evaluation API.

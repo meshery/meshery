@@ -3,6 +3,9 @@ title: mesheryctl-design-deploy
 display_title: false
 command: design
 subcommand: deploy
+categories: [mesheryctl-design]
+aliases:
+- /reference/references/mesheryctl/design/deploy/
 ---
 
 # mesheryctl design deploy
@@ -11,11 +14,19 @@ Deploy design
 
 ## Synopsis
 
-Command will trigger deploy of design
+Command will trigger deploy of design.
+
+The --source-type (-s) flag is deprecated and accepted only for backward compatibility:
+its value is ignored and the source type is detected automatically. It will be removed in
+a future release.
+
+
 <pre class='codeblock-pre'>
 <div class='codeblock'>
+<div class='clipboardjs'>
 mesheryctl design deploy [flags]
 
+</div>
 </div>
 </pre> 
 
@@ -24,8 +35,20 @@ mesheryctl design deploy [flags]
 Deploy design by providing file path
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-mesheryctl design deploy -f [filepath] -s [source type]
+<div class='clipboardjs'>
+mesheryctl design deploy -f [filepath]
 
+</div>
+</div>
+</pre> 
+
+Deploy a saved design by name
+<pre class='codeblock-pre'>
+<div class='codeblock'>
+<div class='clipboardjs'>
+mesheryctl design deploy [design-name]
+
+</div>
 </div>
 </pre> 
 
@@ -33,10 +56,10 @@ mesheryctl design deploy -f [filepath] -s [source type]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-  -f, --file string          Path to design file
-  -h, --help                 help for deploy
-      --skip-save            Skip saving a design
-  -s, --source-type string   Type of source file (ex. manifest / compose / helm)
+  -f, --file string       Path to design file
+  -h, --help              help for deploy
+      --skip-save         Skip saving a design
+      --skip-validation   Skip server-side validation of the design before deploying
 
 </div>
 </pre>
@@ -45,7 +68,7 @@ mesheryctl design deploy -f [filepath] -s [source type]
 
 <pre class='codeblock-pre'>
 <div class='codeblock'>
-      --config string   path to config file (default "/home/runner/.meshery/config.yaml")
+      --config string   path to config file (default "~/.meshery/config.yaml")
   -t, --token string    Path to token file default from current context
   -v, --verbose         verbose output
 
@@ -55,8 +78,8 @@ mesheryctl design deploy -f [filepath] -s [source type]
 ## Screenshots
 
 Usage of mesheryctl design deploy
-![pattern-onboard-usage](/reference/images/pattern-onboard.png)
+![pattern-onboard-usage](../../../images/app-onboard.png)
 
 ## See Also
 
-Go back to [command reference index](/reference/mesheryctl/), if you want to add content manually to the CLI documentation, please refer to the [instruction](/project/contributing/contributing-cli#preserving-manually-added-documentation) for guidance.
+Go back to [command reference index]({{< ref "reference/mesheryctl/_index.md" >}}), if you want to add content manually to the CLI documentation, please refer to the [instruction]({{< ref "project/contributing/cli/cli.md#documenting" >}}) for guidance.

@@ -16,6 +16,7 @@ jobs:
   update_release_draft:
     if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - name: Drafting release
         id: release_drafter

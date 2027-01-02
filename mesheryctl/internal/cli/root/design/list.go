@@ -15,25 +15,32 @@
 package design
 
 import (
-	"path/filepath"
-	"strings"
+	"fmt"
 	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/display"
+	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	"github.com/meshery/meshery/server/models"
 	"github.com/spf13/cobra"
 )
 
+const listUsageMsg = "Usage: mesheryctl design list\nRun 'mesheryctl design list --help' to see detailed help message"
+
+type designListFlags struct {
+	Page     int  `json:"page" validate:"gte=1"`
+	PageSize int  `json:"pagesize" validate:"gte=1"`
+	Catalog  bool `json:"catalog" validate:"boolean"`
+}
+
 var (
-	verbose  bool
-	page     int
-	pageSize int
-	provider string
+	verbose              bool
+	designListFlagsInput designListFlags
+	provider             string
 )
 
 var linkDocPatternList = map[string]string{
-	"link":    "![pattern-list-usage](/reference/images/patternList.png)",
+	"link":    "![pattern-list-usage](../../../images/patternList.png)",
 	"caption": "Usage of mesheryctl design list",
 }
 
@@ -41,9 +48,15 @@ var listCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List designs",
 	Long: `Display list of all available designs.
+With --catalog, list the designs published to the catalog instead.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/design/list
 `,
-	Args: cobra.MinimumNArgs(0),
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", listUsageMsg))
+		}
+		return nil
+	},
 	Example: `
 // Display a list of all available designs
 mesheryctl design list
@@ -52,16 +65,23 @@ mesheryctl design list
 mesheryctl design list --verbose
 
 // Display a list of all available designs with specified page number (10 designs per page by default)
-mesheryctl design list --page [pange-number]
+mesheryctl design list --page [page-number]
 
 // Display a list of all available designs with custom page size (10 designs per page by default)
 mesheryctl design list --pagesize [page-size]
 
 // Display only the count of all available designs
 mesheryctl design list --count
+
+// Display the designs published to the catalog
+mesheryctl design list --catalog
 	`,
 	Annotations: linkDocPatternList,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		if err := mesheryctlflags.ValidateCmdFlags(cmd, &designListFlagsInput); err != nil {
+			return err
+		}
+
 		// token flag is not provided
 		if utils.TokenFlag == "" {
 			// retrieve token from default location
@@ -81,18 +101,23 @@ mesheryctl design list --count
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		header := func(provider string) []string {
-			if provider == "None" {
+			if utils.IsLocalProvider(provider) {
 				return []string{"DESIGN ID", "NAME", "CREATED", "UPDATED"}
 			}
-			return []string{"DESIGN ID", "USER ID", "NAME", "CREATED", "UPDATED"}
+			return []string{"DESIGN ID", "OWNER", "NAME", "CREATED", "UPDATED"}
 		}(provider)
 
+		urlPath := "api/pattern"
+		if designListFlagsInput.Catalog {
+			urlPath = "api/pattern/catalog"
+		}
+
 		designData := display.DisplayDataAsync{
-			UrlPath:          "api/pattern",
+			UrlPath:          urlPath,
 			DataType:         "design",
 			Header:           header,
-			Page:             page,
-			PageSize:         pageSize,
+			Page:             designListFlagsInput.Page,
+			PageSize:         designListFlagsInput.PageSize,
 			IsPage:           cmd.Flags().Changed("page"),
 			DisplayCountOnly: cmd.Flags().Changed("count"),
 		}
@@ -102,25 +127,24 @@ mesheryctl design list --count
 }
 
 func processDesignData(data *models.PatternsAPIResponse) ([][]string, int64) {
+	if data == nil {
+		return nil, 0
+	}
 	var displayData [][]string
 	for _, v := range data.Patterns {
-		designId := v.ID.String()
+		designId := utils.FormatUUID(v.ID, "N/A")
 
-		designName := strings.Trim(v.Name, filepath.Ext(v.Name))
+		// Hide only a design-file suffix; other dots belong to the name.
+		designName := utils.TrimKnownExtension(v.Name, ".yaml", ".yml", ".json")
 		createdAt := formatTimeToString(v.CreatedAt, verbose)
 		updatedAt := formatTimeToString(v.UpdatedAt, verbose)
 
-		if provider != "None" {
-			userID := func(userID *string) string {
-				if userID != nil {
-					if verbose {
-						return *userID
-					}
-					return utils.TruncateID(*userID)
-				}
-				return "null"
-			}(v.UserID)
-			displayData = append(displayData, []string{designId, userID, designName, createdAt, updatedAt})
+		if !utils.IsLocalProvider(provider) {
+			owner := utils.FormatUUID(v.UserID, "null")
+			if !verbose {
+				owner = utils.TruncateID(owner)
+			}
+			displayData = append(displayData, []string{designId, owner, designName, createdAt, updatedAt})
 		} else {
 			displayData = append(displayData, []string{designId, designName, createdAt, updatedAt})
 		}
@@ -130,14 +154,15 @@ func processDesignData(data *models.PatternsAPIResponse) ([][]string, int64) {
 
 func formatTimeToString(t *time.Time, isVerbose bool) string {
 	if isVerbose {
-		return t.Format("01-02-2006 15:04:05") // M-D-YYYY HH:MM:SS
+		return utils.FormatTime(t, "01-02-2006 15:04:05", "N/A")
 	}
-	return t.Format("01-02-2006") // MM-DD-YYYY
+	return utils.FormatTime(t, "01-02-2006", "N/A")
 }
 
 func init() {
-	listCmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "(optional) Display full length user identifiers and detailed timestamps")
-	listCmd.Flags().IntVarP(&page, "page", "p", 1, "(optional) List next set of designs with --page")
-	listCmd.Flags().IntVarP(&pageSize, "pagesize", "", 10, "(optional) Number of designs to be displayed per page")
+	listCmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "(optional) Display full length owner identifiers and detailed timestamps")
+	listCmd.Flags().IntVarP(&designListFlagsInput.Page, "page", "p", 1, "(optional) List next set of designs with --page")
+	listCmd.Flags().IntVarP(&designListFlagsInput.PageSize, "pagesize", "", 10, "(optional) Number of designs to be displayed per page")
 	listCmd.Flags().BoolP("count", "c", false, "(optional) Display count only")
+	listCmd.Flags().BoolVarP(&designListFlagsInput.Catalog, "catalog", "", false, "(optional) List the designs published to the catalog instead of your own")
 }

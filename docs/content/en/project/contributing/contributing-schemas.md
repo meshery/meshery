@@ -29,7 +29,8 @@ This comprehensive guide covers everything you need to know to contribute to the
 17. [Testing Your Changes](#testing-your-changes)
 18. [Common Mistakes to Avoid](#common-mistakes-to-avoid)
 19. [Checklist for Schema Changes](#checklist-for-schema-changes)
-20. [Getting Help](#getting-help)
+20. [Consuming schemas from meshery/meshery](#consuming-schemas-from-mesherymeshery)
+21. [Getting Help](#getting-help)
 
 ---
 
@@ -56,7 +57,7 @@ Meshery uses the **OpenAPI v3** specification with a **modular, versioned, and e
 
 Before contributing, ensure you have the following installed:
 
-### 1. Go (v1.24.0+)
+### 1. Go (version specified in `meshery/schemas/go.mod`, currently v1.26.4+)
 
 ```bash
 # Verify installation
@@ -635,7 +636,7 @@ metadata:
 
 The extensions above are all consumed by Meshery's internal build pipeline. `x-annotations` is different — it is the designated extension point for **remote providers** to attach provider-specific metadata to Meshery schemas at runtime. Meshery core does not read, validate, or act on `x-annotations`; only your provider-side code does.
 
-For full documentation including usage boundaries and a concrete example, see [Extensibility: Schemas](/reference/extensibility/schemas/).
+For full documentation including usage boundaries and a concrete example, see [Extensibility: Schemas]({{< ref "reference/extensibility/schemas.md" >}}).
 
 ---
 
@@ -896,7 +897,7 @@ import {
 } from "@meshery/schemas";
 
 // Direct import
-import ModelSchema from "@meshery/schemas/dist/constructs/v1beta1/model/ModelSchema";
+import ModelSchema from "@meshery/schemas/constructs/v1beta1/model/ModelSchema";
 ```
 
 ### Maintaining `typescript/index.ts`
@@ -974,14 +975,15 @@ properties:
 
 ### Referencing Other Constructs
 
-When referencing models or other constructs, add `x-go-type` and `x-go-import-path` to avoid generating redundant Go structs:
+When referencing models or other constructs, add `x-go-type` and `x-go-type-import` to avoid generating redundant Go structs:
 
 ```yaml
 model:
   $ref: ../model/api.yml#/components/schemas/ModelReference
-  x-go-type: model.ModelReference
+  x-go-type: modelv1beta1.ModelReference
   x-go-type-import:
     path: github.com/meshery/schemas/models/v1beta1/model
+    name: modelv1beta1
   description: Reference to the model
 ```
 
@@ -1061,10 +1063,10 @@ constructs/v1beta1/model/templates/
 
 | Directory/File | Description |
 |----------------|-------------|
-| `constructs/<version>/<package>/api.yml` | Index file for each construct |
-| `constructs/<version>/<package>/*.yaml` | Subschema files |
-| `constructs/<version>/<package>/*.json` | Schema files in JSON format |
-| `constructs/<version>/<package>/templates/` | Template files |
+| `schemas/constructs/<version>/<package>/api.yml` | Index file for each construct |
+| `schemas/constructs/<version>/<package>/*.yaml` | Subschema files |
+| `schemas/constructs/<version>/<package>/*.json` | Schema files in JSON format |
+| `schemas/constructs/<version>/<package>/templates/` | Template files |
 | `typescript/index.ts` | Manually maintained public API |
 | `models/<version>/<package>/*_helper.go` | **Manual** Go helper files (SQL drivers, Entity interface) |
 | `models/<version>/<package>/helpers.go` | **Manual** Go utility functions |
@@ -1154,12 +1156,11 @@ Before submitting a PR, verify:
 
   **Example:** You want to add a `mesheryctl model build` command. 
   **Steps:**
-  - Add the new verb in `openapi.yaml` under the appropriate construct (e.g., `model/`)
-  - Update `<construct>.json` if new properties are needed
-  - Run:
+  - Add the new verb in `api.yml` under the appropriate construct (e.g., `model/`)
+  - Update `<construct>.yaml` if new properties are needed
+  - Run (`bundle-openapi` is a `Makefile` prerequisite of `generate-golang`, not `generate-ts`, so running `make generate-golang` first updates the OpenAPI bundle before TypeScript generation):
   ```bash 
-  make generate-types
-  make golang-generate 
+  make generate-golang && make generate-ts
   ```
   - Implement the CLI logic
   - Add tests (Check existing unit tests for format)
@@ -1176,12 +1177,11 @@ Before submitting a PR, verify:
   c. Add a new schema on an existing command
 
   **Steps:**
-  - Add the new verb in `openapi.yaml` under the appropriate construct (e.g., `model/`)
-  - Update `<construct>.json` if new properties are needed
-  - Run:
+  - Add the new verb in `api.yml` under the appropriate construct (e.g., `model/`)
+  - Update `<construct>.yaml` if new properties are needed
+  - Run (`bundle-openapi` is a `Makefile` prerequisite of `generate-golang`, not `generate-ts`, so running `make generate-golang` first updates the OpenAPI bundle before TypeScript generation):
   ```bash 
-  make generate-types
-  make golang-generate 
+  make generate-golang && make generate-ts
   ```
   - Update the CLI logic
   - Add/Adjust tests if needed
@@ -1191,11 +1191,11 @@ Before submitting a PR, verify:
 ### 2. Meshery Server Contributor Flow
 **Example:** Add a new `status` field to `component`.
 **Steps:**
-- Add the new property in `component.json`
+- Add the new property in `component.yaml`
 - Run:
 ```bash
 make validate-schemas
-make golang-generate
+make generate-golang
 ```
 - The generated Go structs (from `oapi-codegen`) are used in the backend.
 - If the backend uses GORM with auto-migration enabled, these structs may be used to update the DB schema.
@@ -1210,7 +1210,7 @@ make golang-generate
 - Wait for the backend to regenerate and expose the property
 - Use RTK + TypeScript types to access and render data
 
-> **Note**: `make generate-types` now generates only TypeScript types and schema-related objects. `_template.json` / `_template.yaml` files are no longer auto-generated.
+> **Note**: `make generate-ts` now generates only TypeScript types and schema-related objects. `_template.json` / `_template.yaml` files are no longer auto-generated.
 
 *Why it matters:* UI stays in sync with the backend - fewer bugs, fewer mismatches, easier onboarding.
 
@@ -1222,6 +1222,39 @@ make golang-generate
 - Write a guide that's accurate, actionable, and friendly
 
 *Why it matters:* Docs are often the first impression contributors get. Schema-driven clarity starts here.
+
+## Consuming schemas from meshery/meshery
+
+Any new or changed HTTP API - a new endpoint, a new or renamed query parameter, a new request or response field - is defined here first and consumed through the generated client. One OpenAPI definition drives the Go models, the TypeScript types and the RTK Query client (`@meshery/schemas/{mesheryApi,cloudApi}`). Hand-rolling any of them silently diverges the wire contract between `meshery/meshery` and `meshery-cloud`.
+
+### Workflow for adding or updating an endpoint
+
+1. **Define** the path and schemas in the matching construct's `api.yml` - for example `schemas/constructs/v1beta1/system/api.yml` for `/api/system/*`, or `.../connection/api.yml` for `/api/integrations/connections*`. Follow the conventions above: `operationId` is lower-camel `verbNoun`, wire params and properties are camelCase, Meshery-only endpoints carry `x-internal: ["meshery"]`, objects set `additionalProperties: false`, and strings set `maxLength`.
+2. **Regenerate**: `make bundle-openapi generate-rtk generate-golang` (or `make build` for the full dist). Verify the new `useXQuery` / `mesheryApi.endpoints.X` hooks appear.
+3. **Validate**: `make validate-schemas && make consumer-audit`.
+4. **Consume** the generated hook in the UI, importing from `@meshery/schemas/mesheryApi`. Wrap it in `ui/rtk-query/*` only for thin ergonomics such as bare-id arguments or cache tags - never to re-declare the request. See [Schema-Driven UI Development]({{< ref "project/contributing/ui/schemas.md" >}}) for the RTK Query rules, including why a local endpoint that shadows a generated one is dead code.
+5. **Release coupling**: schemas releases are automated - do not manually create releases. Until a new `@meshery/schemas` is published and the consumer's dependency is bumped, development uses a local link (`ui/package.json` → `"@meshery/schemas": "file:../schemas"`, and the `replace github.com/meshery/schemas => ../schemas` directive in `go.mod`). Both the version bump and reverting that local link are part of the normal release flow - never commit the local link as the permanent dependency.
+
+### Narrow exceptions
+
+- **Server-Sent Events and streaming.** RTK codegen cannot produce a useful hook for `text/event-stream`. Still document the endpoint in `api.yml`, but consume it with a native `EventSource` client under `ui/lib/*` - for example `ui/lib/controllersStatusSubscription.ts`.
+- Truly Meshery-internal endpoints with no cross-repo consumer may skip schemas, but the omission must be justified in the pull request description.
+
+### The Go side ships models, not a client
+
+Schemas ships **models only, with no generated HTTP client**. `mesheryctl` therefore builds request bodies from the generated structs - and, for `oneOf` bodies, from the `From<Variant>Payload` union builders - rather than from a `map[string]interface{}`. See `mesheryctl/internal/cli/root/design/import.go`. A hand-written map is how camelCase `fileName` regressed to `file_name`.
+
+### A consumed contract is the schemas type, not a copy of it
+
+A struct that Meshery only *decodes* from a remote provider, or only *encodes* to one, carries no local freedom: it is the schemas construct, aliased. A local copy is how `AnonymousFlowResponse` came to read `owner` while Layer5 Cloud kept sending `userId`, so every anonymous sign-in wrote its capabilities under the nil UUID. The same rename hit `PatternResource` and `Preference.selectedOrganizationId`.
+
+When a Go type must stay local because it doubles as a GORM model - the schemas models carry `db:` tags GORM does not read - keep the **JSON tags identical** to the schemas construct and pin the column explicitly with `gorm:"column:..."`. See `server/models/pattern_resource.go`. Guard it with a test comparing the emitted JSON keys against the schemas type rather than restating them by hand.
+
+### A rename propagates further than the Go field name
+
+GORM derives the AutoMigrate column from the *field name* through its naming strategy (snake_case), not from the `db:` tag; only a `gorm:"column:..."` tag overrides it. Renaming `UserID` to `Owner` therefore renames the column `user_id` to `owner` whatever the `db:` tag says, and any hand-written SQL naming the old column breaks - silently, if the GORM error is dropped.
+
+After bumping schemas, grep every raw column reference for the old spelling - `Select`, `Where`, `Order`, `Joins`, `Scan`, and migrations, not just `Select` - along with the `mesheryctl` fixtures, and propagate GORM errors so the next such rename fails loudly. Regression test: `server/models/performance_profile_persister_test.go`.
 
 ## Getting Help
 

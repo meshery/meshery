@@ -26,16 +26,20 @@ func levenshtein(str1, str2 []rune) int {
 }
 
 func minimum(a, b, c int) int {
-	if a < b && a < c {
-		return a
-	} else if b < a && b < c {
-		return b
-	} else {
-		return c
+	m := a
+	if b < m {
+		m = b
 	}
+	if c < m {
+		m = c
+	}
+	return m
 }
 
 func minIntSlice(values []int) (int, int) {
+	if len(values) == 0 {
+		return -1, 0
+	}
 	min := values[0]
 	minIndex := 0
 	for i, val := range values {
@@ -48,6 +52,9 @@ func minIntSlice(values []int) (int, int) {
 }
 
 func FindClosestArg(argPassed string, validArgs []string) string {
+	if len(validArgs) == 0 {
+		return ""
+	}
 	argPassedR := []rune(argPassed)
 	var values []int
 	for _, arg := range validArgs {
@@ -55,5 +62,8 @@ func FindClosestArg(argPassed string, validArgs []string) string {
 		values = append(values, levenshtein(argPassedR, argR))
 	}
 	minIndex, _ := minIntSlice(values)
+	if minIndex < 0 || minIndex >= len(validArgs) {
+		return ""
+	}
 	return validArgs[minIndex]
 }

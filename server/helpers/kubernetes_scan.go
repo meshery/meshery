@@ -2,6 +2,7 @@ package helpers
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/meshery/meshkit/logger"
@@ -9,21 +10,36 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// NOT TO BE UPDATED at runtime
-var meshesMeta = map[string][]string{
-	"Istio": {
-		"istio",
-	},
-	"Linkerd": {
-		"linkerd",
-	},
-	"Consul": {
-		"consul",
-	},
-	"Network Service Mesh": {
-		"networkservicemesh",
-		"nsm",
-	},
+// meshPodNames lists, in precedence order, the pod name segments that
+// identify each service mesh. A pod matching several meshes is reported as
+// the first one listed here. NOT TO BE UPDATED at runtime.
+var meshPodNames = []struct {
+	mesh     string
+	segments []string
+}{
+	{"Istio", []string{"istio", "istiod"}},
+	{"Linkerd", []string{"linkerd"}},
+	{"Consul", []string{"consul"}},
+	{"Network Service Mesh", []string{"networkservicemesh", "nsm", "nsmgr"}},
+}
+
+// meshForPod returns the service mesh a pod belongs to, or "" when its name
+// does not identify one.
+//
+// A pod name is split on "-" and "." and a segment has to equal a known
+// name. Matching a substring instead reports unrelated pods (the "nsm" in
+// "transmission", the "consul" in "consultation"). The meshes are tried in a
+// fixed order so a pod matching several of them always gets the same answer.
+func meshForPod(podName string) string {
+	segments := strings.FieldsFunc(podName, func(r rune) bool { return r == '-' || r == '.' })
+	for _, m := range meshPodNames {
+		for _, want := range m.segments {
+			if slices.Contains(segments, want) {
+				return m.mesh
+			}
+		}
+	}
+	return ""
 }
 
 var TelemetryComps = []string{
@@ -47,23 +63,7 @@ func ScanKubernetes(kubeconfig []byte, contextName string, log logger.Handler) (
 
 	for _, p := range podlist.Items {
 		log.Debug("[ScanKubernetes] Found pod ", p.Name)
-		meshIdentifier := ""
-		// for _, cont := range p.Name {
-		// 	for meshName, imageNames := range meshesMeta {
-		// 		for _, imageName := range imageNames {
-		// 			if strings.HasPrefix(cont.Image, imageName) || strings.Contains(cont.Image, imageName) {
-		// 				meshIdentifier = meshName
-		// 			}
-		// 		}
-		// 	}
-		// }
-		for meshName, names := range meshesMeta {
-			for _, name := range names {
-				if strings.Contains(p.Name, name) {
-					meshIdentifier = meshName
-				}
-			}
-		}
+		meshIdentifier := meshForPod(p.Name)
 
 		// Ignoring "kube-system" pods
 		if meshIdentifier != "" && p.Namespace != "kube-system" {

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 
@@ -9,7 +10,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -19,10 +24,18 @@ var (
 	TestingServer     = "localhost:9081"
 )
 
+// upgrader is shared by every /ws request, so it is configured once here
+// rather than per request, which would race when two clients connect at once.
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
+	CheckOrigin:     func(r *http.Request) bool { return true },
 }
+
+// wsWriteTimeout bounds a single websocket write. A client that stays
+// connected but stops reading would otherwise block the write forever while
+// it holds writeMu, and with it every other writer on that connection.
+var wsWriteTimeout = 10 * time.Second
 
 const AuthenticatedMsg = "Authenticated"
 const UnauthenticatedMsg = "Unauthenticated"
@@ -72,11 +85,113 @@ func appendHostToXForwardHeader(header http.Header, host string) {
 }
 
 type Proxy struct {
+	// mu guards token and authWsChan, which are shared by concurrent requests.
+	mu         sync.Mutex
 	token      string
 	authWsChan chan bool
 }
 
-func handleWsMessage(conn *websocket.Conn) {
+func (p *Proxy) getToken() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.token
+}
+
+// setToken stores the token and tells the connected /ws client, if any, about
+// the new auth state. It never blocks: without a client there is nobody to
+// notify, and the UI reads the current state from /token when it connects.
+func (p *Proxy) setToken(token string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.token = token
+	if p.authWsChan == nil {
+		return
+	}
+	// Replace any pending notification with the latest auth state, so a
+	// logout is never lost behind a login notification still waiting to be
+	// read. The channel is buffered (size 1) and setToken is its only
+	// sender, so once drained the send below cannot block.
+	select {
+	case <-p.authWsChan:
+	default:
+	}
+	p.authWsChan <- token != ""
+}
+
+// redactURL returns u as a string with the token query parameter masked, so
+// the auth token used by /token/store never ends up in the logs. A query that
+// does not parse cleanly is dropped entirely: url.Query silently skips
+// malformed pairs, so a token inside one would otherwise be logged as is.
+//
+// Anything after a '#' is masked too. A request never carries a fragment, but
+// a client can still send a raw '#', and url.ParseRequestURI leaves it (and
+// whatever follows) inside the path or the query rather than in Fragment.
+func redactURL(u *url.URL) string {
+	redacted := *u
+	fragment := false
+	if i := strings.IndexByte(redacted.Path, '#'); i >= 0 {
+		redacted.Path, redacted.RawPath = redacted.Path[:i], ""
+		fragment = true
+	}
+	if i := strings.IndexByte(redacted.RawQuery, '#'); i >= 0 {
+		redacted.RawQuery = redacted.RawQuery[:i]
+		fragment = true
+	}
+	if redacted.Fragment != "" || redacted.RawFragment != "" {
+		redacted.Fragment, redacted.RawFragment = "", ""
+		fragment = true
+	}
+	q, err := url.ParseQuery(redacted.RawQuery)
+	switch {
+	case err != nil:
+		redacted.RawQuery = "REDACTED"
+	case q.Has("token"):
+		q.Set("token", "REDACTED")
+		redacted.RawQuery = q.Encode()
+	}
+	if fragment {
+		return redacted.String() + "#REDACTED"
+	}
+	return redacted.String()
+}
+
+// wsConn serializes writes to a websocket. Gorilla allows only one concurrent
+// writer and panics otherwise, and three goroutines write to each connection:
+// the handshake, the auth-state listener, and the echo loop.
+type wsConn struct {
+	*websocket.Conn
+	writeMu sync.Mutex
+}
+
+func (c *wsConn) WriteMessage(messageType int, data []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if err := c.Conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout)); err != nil {
+		return err
+	}
+	return c.Conn.WriteMessage(messageType, data)
+}
+
+// urlQuery matches the query or fragment of a URL quoted in a string, such as
+// an error message. A fragment is masked too, since a redirect can carry a
+// token there (#token=...). Go quotes URLs in errors with %q, so the query runs until an
+// unescaped double quote; escaped characters, apostrophes and spaces inside
+// it are all consumed. Outside a quoted string it runs to the end, which only
+// redacts more.
+var urlQuery = regexp.MustCompile(`([?#])(?:\\.|[^"\\])*`)
+
+// redactTokens masks the whole query and fragment of every URL quoted in s. It does not
+// look for a "token" name, because a name can be percent-encoded (%74oken)
+// and still be decoded by the receiver.
+func redactTokens(s string) string {
+	return urlQuery.ReplaceAllString(s, "${1}REDACTED")
+}
+
+// handleWsMessage echoes client messages until the connection fails, then
+// calls onExit. ReadMessage is what notices a dead connection - a close frame,
+// a reset, or EOF - so this is where the connection's cleanup starts.
+func handleWsMessage(conn *wsConn, onExit func()) {
+	defer onExit()
 	for {
 		// read in a message
 		messageType, p, err := conn.ReadMessage()
@@ -95,7 +210,7 @@ func handleWsMessage(conn *websocket.Conn) {
 }
 
 func (p *Proxy) ServeHTTP(wr http.ResponseWriter, req *http.Request) {
-	log.Println(req.RemoteAddr, " ", req.Method, " ", req.URL)
+	log.Println(req.RemoteAddr, " ", req.Method, " ", redactURL(req.URL))
 
 	client := &http.Client{}
 
@@ -103,49 +218,76 @@ func (p *Proxy) ServeHTTP(wr http.ResponseWriter, req *http.Request) {
 
 	switch req.URL.Path {
 	case "/ws":
-		if p.authWsChan == nil {
-			p.authWsChan = make(chan bool)
+		upgraded, err := upgrader.Upgrade(wr, req, nil)
+		if err != nil {
+			log.Println(err)
+			return
 		}
-		upgrader.CheckOrigin = func(r *http.Request) bool { return true }
+		ws := &wsConn{Conn: upgraded}
 
-		ws, err := upgrader.Upgrade(wr, req, nil)
+		// Each connection gets its own channel, and only the newest connection
+		// receives auth notifications. Closing the previous channel stops that
+		// connection's listener, so two connections never split notifications
+		// between them.
+		authWsChan := make(chan bool, 1)
+		p.mu.Lock()
+		if p.authWsChan != nil {
+			close(p.authWsChan)
+		}
+		p.authWsChan = authWsChan
+		// Queue the current state for the new connection. A login or logout
+		// that happened after the UI last read /token but before this channel
+		// was installed would otherwise never reach it.
+		authWsChan <- p.token != ""
+		p.mu.Unlock()
+
+		// detach stops this connection's auth listener by closing its channel,
+		// unless a newer connection has already replaced (and closed) it.
+		detach := func() {
+			p.mu.Lock()
+			if p.authWsChan == authWsChan {
+				close(p.authWsChan)
+				p.authWsChan = nil
+			}
+			p.mu.Unlock()
+		}
 
 		ws.SetCloseHandler(func(code int, text string) error {
-			close(p.authWsChan)
-			p.authWsChan = nil
-			err := ws.Close()
-			if err != nil {
-				return err
-			}
-			return nil
+			detach()
+			return ws.Close()
 		})
+		// When the read loop ends the connection is gone, with or without a
+		// close frame, so detach then too; otherwise the listener would keep
+		// running and log a failed write on every auth change.
+		go handleWsMessage(ws, func() {
+			detach()
+			_ = ws.Close()
+		})
+		// Send the handshake before starting the listener, so the client sees
+		// it before the queued auth state.
+		err = ws.WriteMessage(1, []byte(InitiationSuccessful))
 		if err != nil {
 			log.Println(err)
+		} else {
+			log.Println("Sent message to ws client: ", InitiationSuccessful)
 		}
-		go handleWsMessage(ws)
 		go func() {
-			for res := range p.authWsChan {
+			for res := range authWsChan {
 				log.Println("Got msg from authChan: ", res)
-				if res == true {
-					err = ws.WriteMessage(1, []byte(AuthenticatedMsg))
-					log.Println("Sent message to ws client: ", AuthenticatedMsg)
-					if err != nil {
-						log.Println(err)
-					}
-				} else {
-					err = ws.WriteMessage(1, []byte(UnauthenticatedMsg))
-					log.Println("Sent message to ws client: ", UnauthenticatedMsg)
-					if err != nil {
-						log.Println(err)
-					}
+				msg := UnauthenticatedMsg
+				if res {
+					msg = AuthenticatedMsg
 				}
+				if werr := ws.WriteMessage(1, []byte(msg)); werr != nil {
+					// The connection is broken. Closing it ends the read loop,
+					// which detaches this channel and ends this loop.
+					log.Println(werr)
+					_ = ws.Close()
+					continue
+				}
+				log.Println("Sent message to ws client: ", msg)
 			}
 		}()
-		err = ws.WriteMessage(1, []byte(InitiationSuccessful))
-		log.Println("Sent message to ws client: ", InitiationSuccessful)
-		if err != nil {
-			log.Println(err)
-		}
 
 	case "/token/store":
 		if req.Method == http.MethodGet {
@@ -155,11 +297,10 @@ func (p *Proxy) ServeHTTP(wr http.ResponseWriter, req *http.Request) {
 				token = values["token"][0]
 			}
 			if token != "" {
-				p.token = token
-				p.authWsChan <- true
-				log.Println("Setting the value of token to be: ", token)
+				p.setToken(token)
+				log.Println("Stored a new auth token")
 			}
-			if p.token == "" {
+			if p.getToken() == "" {
 				wr.WriteHeader(http.StatusUnauthorized)
 				return
 			} else {
@@ -174,7 +315,7 @@ func (p *Proxy) ServeHTTP(wr http.ResponseWriter, req *http.Request) {
   <script type="text/javascript">
     window.open('docker-desktop://dashboard/open', '_self')
   </script>
-  <p>You have been authenticated succesfully, you can safely close this window.</p>
+  <p>You have been authenticated successfully, you can safely close this window.</p>
 
 </body>
 
@@ -187,18 +328,16 @@ func (p *Proxy) ServeHTTP(wr http.ResponseWriter, req *http.Request) {
 
 	case "/token":
 		if req.Method == http.MethodGet {
-			if p.token != "" {
-				fmt.Fprintf(wr, p.token)
+			if token := p.getToken(); token != "" {
+				fmt.Fprint(wr, token)
 			} else {
-				fmt.Fprintf(wr, "null")
+				fmt.Fprint(wr, "null")
 			}
 			return
 		}
 		if req.Method == http.MethodDelete {
-			p.token = ""
-			log.Println("Deleting the existing token: ", p.token)
-			log.Printf("AuthChan: %v", p.authWsChan)
-			p.authWsChan <- false
+			p.setToken("")
+			log.Println("Deleted the existing token")
 			wr.Write([]byte(""))
 			return
 		}
@@ -217,19 +356,20 @@ func (p *Proxy) ServeHTTP(wr http.ResponseWriter, req *http.Request) {
 			appendHostToXForwardHeader(req.Header, clientIP)
 		}
 
-		if p.token == "" {
+		token := p.getToken()
+		if token == "" {
 			log.Println("Sending request without auth token")
 		} else {
 			log.Println("Setting token cookie to the request")
 			req.AddCookie(&http.Cookie{
 				Name:     "token",
-				Value:    string(p.token),
+				Value:    token,
 				Path:     "/",
 				HttpOnly: true,
 			})
 			req.AddCookie(&http.Cookie{
 				Name:     "meshery-provider",
-				Value:    "Layer5",
+				Value:    "Meshery",
 				Path:     "/",
 				HttpOnly: true,
 			})
@@ -240,10 +380,21 @@ func (p *Proxy) ServeHTTP(wr http.ResponseWriter, req *http.Request) {
 				HttpOnly: true,
 			})
 		}
-		log.Println(*req)
+		log.Println("proxy: forwarding", req.Method, redactURL(req.URL))
 		resp, err := client.Do(req)
 		if err != nil {
 			http.Error(wr, "Server Error", http.StatusInternalServerError)
+			// err is a *url.Error that embeds the full request URL, which can
+			// carry a token query parameter, so log the redacted URL and only
+			// the underlying cause.
+			var uerr *url.Error
+			if errors.As(err, &uerr) {
+				err = uerr.Err
+			}
+			// The underlying error can still quote a URL, for example a
+			// malformed redirect Location, so mask tokens in its text as well.
+			log.Println("proxy: backend request failed:", req.Method, redactURL(req.URL), redactTokens(err.Error()))
+			return
 		}
 		defer resp.Body.Close()
 

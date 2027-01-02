@@ -1,6 +1,6 @@
-(function($) {
+(function ($) {
     'use strict';
-    $(function() {
+    $(function () {
         $('[data-toggle="tooltip"]').tooltip();
         $('[data-toggle="popover"]').popover();
         $('.popover-dismiss').popover({
@@ -11,7 +11,7 @@
     function bottomPos(element) {
         return element.offset().top + element.outerHeight();
     }
-    $(function() {
+    $(function () {
         var promo = $(".js-td-cover");
         if (!promo.length) {
             return
@@ -22,7 +22,7 @@
         if ((promoOffset - navbarOffset) < threshold) {
             $('.js-navbar-scroll').addClass('navbar-bg-onscroll');
         }
-        $(window).on('scroll', function() {
+        $(window).on('scroll', function () {
             var navtop = $('.js-navbar-scroll').offset().top - $(window).scrollTop();
             var promoOffset = bottomPos($('.js-td-cover'));
             var navbarOffset = $('.js-navbar-scroll').offset().top;
@@ -41,88 +41,169 @@
 
 function HideToggleFunction() {
     var hide = document.getElementById("hiddendiv");
-    if (hide.style.display === "block") {
-      hide.style.display = "none";
-    } else {
-      hide.style.display = "block";
+    
+    if (hide) {
+        if (hide.style.display === "block") {
+            hide.style.display = "none";
+        } else {
+            hide.style.display = "block";
+        }
     }
-  }
+}
 
 /*clipboard*/
 
-var getcodeelement = $('.clipboardjs'); /*create custom id*/
+// Extend clipboard support to standard Hugo/Chroma fenced code blocks and
+// to two shapes the .clipboardjs markup misses: <pre class="codeblock-pre">
+// blocks without a .clipboardjs child, and bare <pre> blocks that hold raw
+// text instead of a <code> child. Hugo renders ``` fences as
+// <pre class="chroma"><code> without the .clipboardjs class, so the existing
+// clipboard hook misses them too. This block only marks what should be
+// copied; the getcodeelement.each() loop below injects the copy button.
+// Fixes: https://github.com/meshery/meshery/issues/22425
+// Related: https://github.com/meshery/meshery/issues/24537
+(function addClipboardToStandardCodeBlocks() {
+    $('pre').each(function () {
+        var $pre = $(this);
+        // Skip blocks that already have or contain .clipboardjs
+        if ($pre.hasClass('clipboardjs') || $pre.find('.clipboardjs').length) return;
+        var $code = $pre.find('code');
+        if ($code.length) {
+            $code.addClass('clipboardjs');
+            return;
+        }
+        // <pre class="codeblock-pre"><div class="codeblock">… — the button has
+        // to land inside the flex frame, so mark the child the CSS sizes.
+        var $codeblock = $pre.children('.codeblock');
+        if ($codeblock.length) {
+            $codeblock.addClass('clipboardjs');
+            return;
+        }
+        // <pre> with raw text: the block text itself is the copy target. Only
+        // text-only blocks are wrapped; an empty block would get a button that
+        // copies nothing, and element children are not ours to move.
+        if (!$pre.children().length && $pre.text().trim()) {
+            $pre.wrapInner('<code class="clipboardjs"></code>');
+        }
+    });
+})();
 
-getcodeelement.each(function(i) {  
-    /*target*/
-    var currentId = 'codeblock' + (i + 1);
-    $(this).attr('id', currentId);
+var getcodeelement = $('.clipboardjs');
 
+getcodeelement.each(function () {
+    
     /*trigger*/
-    var text = $(this).text();
-    text = text.replace(/\$ /gi, '')
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/'/g, "&#39;")
-    .replace(/"/g, "&quot;");
-    var clipButton = '<div class="btn-copy-wrap"><button class="clipbtn" data-clipboard-text="' + text + '" data-clipboard-target="#' + currentId + '"><i class="far fa-copy"></i></button></div>';
-       $(this).after(clipButton);
+    
+    var clipButton = '<div class="btn-copy-wrap"><button type="button" class="clipbtn" aria-label="Copy code to clipboard"><i class="far fa-copy" aria-hidden="true"></i></button></div>';
+    $(this).after(clipButton);
 });
 
-var clipboard = new Clipboard('.clipbtn');
-
-/* Change copy icon to text when successfully copied*/
-clipboard.on("success", (e)=>{
-    console.info(e.trigger);
-    console.info(e.trigger.childNodes[0]);
-    let originalIcon = e.trigger.childNodes[0];
-
-    var icon = e.trigger.childNodes[0];
-    var text = document.createElement('span');
-    text.textContent = "Copied!";
-    text.style.color = "white";
-
-    e.trigger.replaceChild(text, icon);
-
-    setTimeout(()=>{
-        e.trigger.replaceChild(originalIcon, text);
-    },2000)
-})
-
-const toggleBtnSidebarNav=document.querySelector(".nav-toggle-btn--document");
-
-toggleBtnSidebarNav.addEventListener("click",()=>{
-    let sidebar=document.querySelector(".left-container")
-    if(sidebar){
-        isActiveState = localStorage.getItem('sidebar-state')
-        if (isActiveState === 'active') {
-            localStorage.setItem('sidebar-state', 'inactive')
-        } else {
-            localStorage.setItem('sidebar-state', 'active')
-        }
-        sidebar.classList.toggle('left-container--active')
+var clipboard = new Clipboard('.clipbtn', {
+    text: function (trigger) {
+        var container = trigger.closest('pre') || trigger.closest('.highlight') || trigger.closest('.rest-api-try-item__url-wrap');
+        var content = container ? container.querySelector('.clipboardjs') : null;
+        var text = content ? content.textContent : '';
+        // Stop at the last leading newline to preserve the first content line's indentation.
+        var block = text.trimEnd().replace(/^\s*\n/, '');
+        // Keep the existing trim behavior for all single lines, including padded commands.
+        if (!block.includes('\n')) block = block.trimStart();
+        return block.replace(/^[ \t]*\$[ \t]+/gm, '');
     }
-})
+});
 
-const toggleBtnMainNav=document.querySelector(".nav-toggle-btn--main");
+/* Change copy icon to check icon when successfully copied*/
+clipboard.on("success", (e) => {
+    const button = e.trigger;
+    if (button.dataset.isCopying === "true") {
+        return;
+    }
 
-if (toggleBtnMainNav) {
-    toggleBtnMainNav.addEventListener("click",()=>{
-        let sidebarNav=document.getElementById("main_navbar")
-        if(sidebarNav){
-            sidebarNav.classList.toggle("main-navbar--active")
+    const icon = button.querySelector('i');
+    if (!icon) return;
+
+    button.dataset.isCopying = "true";
+    button.setAttribute('aria-label', 'Copied to clipboard');
+
+    const originalIcon = icon.cloneNode(true);
+    const text = document.createElement('span');
+    const checkIcon = document.createElement('i');
+    checkIcon.className = 'fas fa-check';
+    checkIcon.style.color = "var(--brand-color-secondary)";
+    checkIcon.setAttribute('aria-hidden', 'true');
+    text.appendChild(checkIcon);
+    text.appendChild(document.createTextNode(' Copied!'));
+    text.style.color = "var(--brand-color-secondary)";
+
+    button.replaceChild(text, icon);
+
+    setTimeout(() => {
+        // 1. Always reset accessible name/state first (safe even if detached)
+        button.setAttribute('aria-label', 'Copy code to clipboard');
+        button.removeAttribute("data-is-copying");
+        // 2. Guard only the physical DOM manipulation
+        if (button.isConnected === false) {
+            return;
         }
-    })
+        if (text.parentNode === button) {
+            button.replaceChild(originalIcon, text);
+        }
+    }, 2000);
+});
+
+const toggleBtnSidebarNav = document.querySelector(".nav-toggle-btn--document");
+const docsSidebar = document.querySelector(".left-container");
+
+if (toggleBtnSidebarNav && docsSidebar) {
+    // baseof.html has already applied the saved state or viewport default.
+    const isOpen = docsSidebar.classList.contains('left-container--active');
+    toggleBtnSidebarNav.setAttribute('aria-expanded', String(isOpen));
+
+    toggleBtnSidebarNav.addEventListener("click", () => {
+        const isActive = docsSidebar.classList.toggle('left-container--active');
+        toggleBtnSidebarNav.setAttribute('aria-expanded', String(isActive));
+        localStorage.setItem('leftContainer-state', isActive ? 'active' : 'inactive');
+    });
 }
 
-document.addEventListener("click", (event) => {
-    let sidebarNav = document.getElementById("main_navbar")
-    if (sidebarNav) {
-        let isClickInsideSidebar = sidebarNav.contains(event.target)
-        let isClickOnToggleButton = toggleBtnMainNav.contains(event.target)
+const toggleBtnMainNav = document.querySelector(".nav-toggle-btn--main");
+const mainNavbar = toggleBtnMainNav && document.getElementById("main_navbar");
 
-        if (!isClickInsideSidebar && !isClickOnToggleButton) {
-            sidebarNav.classList.remove("main-navbar--active")
-        }
+if (toggleBtnMainNav && mainNavbar) {
+    // Match the mobile navigation breakpoint in _navbar.scss.
+    const mobileNav = window.matchMedia("(max-width: 1200px)");
+    toggleBtnMainNav.setAttribute("aria-controls", mainNavbar.id);
+
+    function setMainNavOpen(open) {
+        mainNavbar.classList.toggle("main-navbar--active", open);
+        toggleBtnMainNav.setAttribute("aria-expanded", String(open));
+        // A translated-offscreen panel is still keyboard-focusable without inert.
+        mainNavbar.inert = mobileNav.matches && !open;
     }
-})
+
+    setMainNavOpen(false);
+
+    toggleBtnMainNav.addEventListener("click", () => {
+        setMainNavOpen(!mainNavbar.classList.contains("main-navbar--active"));
+    });
+
+    document.addEventListener("click", (event) => {
+        if (!mainNavbar.contains(event.target) && !toggleBtnMainNav.contains(event.target)) {
+            setMainNavOpen(false);
+        }
+    });
+
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && mainNavbar.classList.contains("main-navbar--active")) {
+            setMainNavOpen(false);
+            toggleBtnMainNav.focus();
+        }
+    });
+
+    mobileNav.addEventListener("change", () => {
+        const restoreFocus = mobileNav.matches && mainNavbar.contains(document.activeElement);
+        setMainNavOpen(false);
+        if (restoreFocus) {
+            toggleBtnMainNav.focus();
+        }
+    });
+}

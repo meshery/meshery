@@ -1,0 +1,20 @@
+version: 0.0.744
+name: stratos-:-geo-distributed-ai-workload-platform
+displayName: 'STRATOS : Geo-Distributed AI Workload Platform'
+createdAt: "2026-10-31T10:31:42Z"
+description: STRATOS is a production-grade, geo-distributed AI workload platform engineered around Google Cloud infrastructure and Redis intelligent caching. It features single-flight cache stampede protection, version-aware keys with TTL jitter (stratos-cache-policy), asynchronous job orchestration via GCP Pub/Sub (stratos-inference-jobs & stratos-worker-sub), multi-region failover (stratos-region-a & stratos-region-b), managed HA backing (stratos-memorystore-ha), LLM serving (stratos-vertex-llm), dynamic autoscaling (HPA), high availability (PDB), Zero-Trust security (NetworkPolicy), and FinOps telemetry (BigQueryDataset).
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/a21a4879-4f80-4ab2-a101-6e340af0cc80/0.0.744/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "Regional namespaces represent logical multi-region separation within the Playground cluster. External GCP managed services (Pub/Sub, Memorystore Redis Cluster, Vertex AI Endpoint, Cloud Storage, BigQuery) represent cloud-native dependencies requiring GCP IAM Workload Identity in production. Demo workloads use lightweight echo containers and redis:7-alpine with allkeys-lru eviction for immediate cluster verification. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: e915fe11-cd37-4701-9e66-2390ed7f3aae
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

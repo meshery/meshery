@@ -50,24 +50,66 @@ export const logYAxe = {
   },
 };
 
+function getRawResultUrl(rawdata) {
+  const rawResult = Array.isArray(rawdata) ? rawdata[0] : undefined;
+
+  return rawResult?.runnerResults?.URL || rawResult?.runner_results?.URL;
+}
+
+const LABEL_DELIMITER = ' -_- ';
+
+// The server joins labels as "<name> -_- <url>". Only the name can contain the
+// delimiter, so split on the last one.
+function getLabels(res) {
+  const labels = res.Labels;
+  if (!labels) return [];
+  const end = labels.lastIndexOf(LABEL_DELIMITER);
+  return end < 0 ? [labels] : [labels.slice(0, end), labels.slice(end + LABEL_DELIMITER.length)];
+}
+
+function formatErrorRate(res, noErrors: string): string {
+  const total = res.DurationHistogram.Count;
+  if (!Number.isSafeInteger(total) || total < 0) return 'N/A';
+
+  let failures = res.ErrorsDurationHistogram?.Count;
+  if (!Number.isSafeInteger(failures) || failures < 0 || failures > total) {
+    // Older Fortio results only have RetCodes. Fortio accepts 2xx and 418 for
+    // HTTP requests and SERVING for gRPC health checks.
+    let successes = 0;
+    for (const [code, count] of Object.entries<number>(res.RetCodes ?? {})) {
+      if (code === 'SERVING' || code === '418' || /^2[0-9]{2}$/.test(code)) {
+        if (!Number.isSafeInteger(count) || count < 0) return 'N/A';
+        successes += count;
+      }
+    }
+    if (successes > total) return 'N/A';
+    failures = total - successes;
+  }
+
+  if (failures === 0) return noErrors;
+  if (failures === total) return '100% errors!';
+  return `${myRound((100 * failures) / total, 2)}% errors`;
+}
+
 /**
  * getMetadata takes in the test data and returns an object
  * with partially computed data and a "display" field
  */
 export function getMetadata(rawdata, res) {
+  const labels = getLabels(res);
+
   return {
     title: {
       display: {
         key: 'Title',
         // value : res.Labels.split(' -_- ')?.[0] || "No Title"
-        value: (rawdata ? rawdata[0].name : res.Labels.split(' -_- ')?.[0]) || 'No Title',
+        value: (rawdata ? rawdata[0].name : labels[0]) || 'No Title',
       },
     },
     url: {
       display: {
         key: 'URL',
-        value:
-          (rawdata ? rawdata[0].runner_results.URL : res.Labels.split(' -_- ')?.[1]) || 'No URL',
+        value: (rawdata ? getRawResultUrl(rawdata) : labels[1]) || 'No URL',
       },
     },
     startTime: {
@@ -117,18 +159,7 @@ export function getMetadata(rawdata, res) {
     errors: {
       display: {
         key: 'Errors',
-        value: (() => {
-          const status = res.RetCodes?.[200] || res.RetCodes?.SERVING || 0;
-          const total = res.DurationHistogram.Count;
-
-          if (status !== total) {
-            if (status) return myRound((100.0 * (total - status)) / total, 2) + '% errors';
-
-            return '100% errors!';
-          }
-
-          return 'No Errors';
-        })(),
+        value: formatErrorRate(res, 'No Errors'),
       },
     },
     percentiles: {
@@ -223,10 +254,10 @@ export function makeTitle(rawdata, res) {
       // http results
       // title.push(res.Labels + ' - ' + res.URL + ' - ' + formatDate(res.StartTime))
       // title.push(res.URL + ' - ' + formatDate(res.StartTime))
-      var labels = res.Labels.split(' -_- ');
+      var labels = getLabels(res);
       // title.push(`Labels: ${labels.map(item => item + '\n')}`)
       title.push(`Title: ${rawdata ? rawdata[0].name : labels[0]}`);
-      title.push(`URL: ${rawdata ? rawdata[0].runner_results.URL : labels[1]}`);
+      title.push(`URL: ${rawdata ? getRawResultUrl(rawdata) : labels[1]}`);
       title.push(`Start Time: ${formatDate(res.StartTime)}`);
     } else {
       // grpc results
@@ -250,22 +281,6 @@ export function makeTitle(rawdata, res) {
     }
     percStr = percStr.slice(0, -2);
   }
-  var statusOk =
-    typeof res.RetCodes !== 'undefined' && res.RetCodes !== null ? res.RetCodes[200] : 0;
-  if (!statusOk) {
-    // grpc results
-    statusOk =
-      typeof res.RetCodes !== 'undefined' && res.RetCodes !== null ? res.RetCodes.SERVING : 0;
-  }
-  var total = res.DurationHistogram.Count;
-  var errStr = 'No Error';
-  if (statusOk !== total) {
-    if (statusOk) {
-      errStr = myRound((100.0 * (total - statusOk)) / total, 2) + '% errors';
-    } else {
-      errStr = '100% errors!';
-    }
-  }
   title.push(`Target QPS: ${res.RequestedQPS} ( Actual QPS: ${myRound(res.ActualQPS, 1)} )`);
   title.push(`No of Connections: ${res.NumThreads}`);
   title.push(
@@ -274,7 +289,7 @@ export function makeTitle(rawdata, res) {
       1,
     )} )`,
   );
-  title.push(`Errors: ${errStr}`);
+  title.push(`Errors: ${formatErrorRate(res, 'No Error')}`);
   title.push(percStr_2);
   if (res.kubernetes) {
     title.push(`Kubernetes server version: ${res.kubernetes.server_version}`);
@@ -656,7 +671,8 @@ export function makeMultiChart(rawdata, results) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      metadata: results?.metadata,
+      // rawdata describes only one result, so each result uses its own labels.
+      metadata: results.map((res) => getMetadata(undefined, res)),
       title: {
         display: true,
         fontStyle: 'normal',
@@ -697,18 +713,8 @@ export function makeMultiChart(rawdata, results) {
 
   const multiLabel = (res) => {
     var l = formatDate(res.StartTime);
-    if (res.Labels !== '') {
-      if (res.Labels.indexOf(' -_- ') > -1) {
-        const ls = res.Labels.split('-_-'); // trying to match this with server side in fortio.go
-        if (ls.length > 0) {
-          l += ' - ' + ls[0];
-        } else {
-          l += ' - ' + res.Labels;
-        }
-      } else {
-        l += ' - ' + res.Labels;
-      }
-    }
+    const [name] = getLabels(res);
+    if (name) l += ' - ' + name;
     return label_trunc(l);
   };
 

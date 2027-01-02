@@ -1,0 +1,20 @@
+version: 0.0.4
+name: meshery-ingress-tls-with-cert-manager
+displayName: Meshery Ingress TLS with cert-manager
+createdAt: "2026-10-29T22:10:10Z"
+description: Example Meshery deployment with an NGINX Ingress whose TLS certificate is issued and renewed automatically by cert-manager. The design includes the cert-manager Helm chart, a self-signed bootstrap ClusterIssuer, a long-lived CA Certificate, a CA-backed ClusterIssuer, the meshery-tls leaf Certificate, and the Ingress that consumes the resulting Secret. Use it as a starting point for running Meshery with automated ingress certificate management.
+logoURL: https://raw.githubusercontent.com/meshery/meshery.io/0b8585231c6e2b3251d38f749259360491c9ee6b/assets/images/brand/meshery-logo.svg
+license: Apache-2.0
+homeURL: https://docs.meshery.io/concepts/logical/designs
+links:
+    - name: download
+      url: ../../catalog/b304db7a-0d0d-4a4b-8e1d-cf6d578229d7/0.0.4/design.yml
+    - name: Meshery Catalog
+      url: https://meshery.io/catalog
+readme: "The self-signed issuer and CA are a development and test example. Production deployments should replace them with an ACME (e.g. Let's Encrypt) or enterprise CA issuer — Meshery does not operate a certificate authority. The CA Certificate assumes cert-manager is installed in the cert-manager namespace; if you installed it elsewhere, change the CA Certificate's namespace to match. Replace meshery.example.com and ingressClassName: nginx with values for your environment. This design requires cluster-scoped RBAC to create ClusterIssuer and Certificate resources; the Meshery Playground sandbox does not grant those permissions, so a dry run there will fail with 403 errors — deploy in a cluster where you have the necessary permissions. cert-manager is not configured for the Meshery Broker; Broker traffic on port 4222 remains token-authenticated but unencrypted. \n ##h4 Caveats and Consideration \n"
+install: mesheryctl design import -f
+provider:
+    name: f82bb462-33e1-4d2c-bacf-48f059e73bc0
+screenshots:
+    - title: Meshery Project
+      url: https://raw.githubusercontent.com/meshery/meshery.io/master/assets/images/logos/meshery-gradient.png

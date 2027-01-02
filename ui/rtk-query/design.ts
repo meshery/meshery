@@ -1,16 +1,25 @@
 import { urlEncodeParams } from '@/utils/utils';
 import { api, mesheryApiPath } from './index';
 import { ctxUrl } from '@/utils/multi-ctx';
-import { initiateQuery } from './utils';
+import { appendInvalidatesTags, initiateQuery } from './utils';
 import _ from 'lodash';
+import { defaultSerializeQueryArgs } from '@reduxjs/toolkit/query';
 
 const TAGS = {
   DESIGNS: 'designs',
-};
+} as const;
 
 export const designsApi = api
   .enhanceEndpoints({
     addTagTypes: [TAGS.DESIGNS],
+    endpoints: {
+      // `importDesign` (POST /api/pattern/import) is the schemas-generated
+      // endpoint - the request is NOT re-declared here. `appendInvalidatesTags`
+      // adds the local `designs` tag the design lists provide on top of the tags
+      // schemas already declares. This is the cache-tag ergonomics wrapper
+      // AGENTS.md permits, not a second declaration of the request.
+      importDesign: appendInvalidatesTags('importDesign', { type: TAGS.DESIGNS }),
+    },
   })
   .injectEndpoints({
     endpoints: (builder) => ({
@@ -51,9 +60,17 @@ export const designsApi = api
           });
           return mesheryApiPath(`extensions/api/content/patterns?${params}`);
         },
-        serializeQueryArgs: ({ endpointName }) => {
-          return endpointName;
-        },
+        // Key the cache on every filter except `page`, so infinite scroll still
+        // merges pages of one list while callers with different filters (the
+        // dashboard widget, the workspace switcher tabs) keep separate entries.
+        // `shared` is defaulted as the query does, so requests that send the
+        // same params share an entry.
+        serializeQueryArgs: ({ endpointName, queryArgs, endpointDefinition }) =>
+          defaultSerializeQueryArgs({
+            endpointName,
+            queryArgs: { ..._.omit(queryArgs, 'page'), shared: queryArgs?.shared || false },
+            endpointDefinition,
+          }),
 
         // Always merge incoming data to the cache entry
         merge: (currentCache, newItems, { arg }) => {
@@ -148,14 +165,6 @@ export const designsApi = api
         }),
         invalidatesTags: [{ type: TAGS.DESIGNS }],
       }),
-      importPattern: builder.mutation({
-        query: (queryArg) => ({
-          url: mesheryApiPath(`pattern/import`),
-          method: 'POST',
-          body: queryArg.importBody,
-        }),
-        invalidatesTags: [{ type: TAGS.DESIGNS }],
-      }),
       deletePatternFile: builder.mutation({
         query: (queryArg) => ({
           url: mesheryApiPath(`pattern/${queryArg.id}`),
@@ -207,9 +216,13 @@ export const {
   usePublishPatternMutation,
   useUnpublishPatternMutation,
   useDeletePatternMutation,
-  useImportPatternMutation,
+  // Re-exported from the schemas-generated client (see the `importDesign`
+  // enhancement above) so design-import callers stay on the canonical
+  // `@meshery/schemas` mutation instead of a locally declared one.
+  useImportDesignMutation,
   useUpdatePatternFileMutation,
   useUploadPatternFileMutation,
   useDeletePatternFileMutation,
   useDownloadPatternFileQuery,
+  useEvaluateRelationshipsMutation,
 } = designsApi;

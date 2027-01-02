@@ -14,8 +14,7 @@ type MeshClient struct {
 }
 
 // CreateClient creates a MeshClient for the given params
-func CreateClient(_ context.Context, meshLocationURL string) (*MeshClient, error) {
-	var opts []grpc.DialOption
+func CreateClient(_ context.Context, meshLocationURL string, opts ...grpc.DialOption) (*MeshClient, error) {
 	// creds, err := credentials.NewClientTLSFromFile(*caFile, *serverHostOverride)
 	// 	if err != nil {
 	// 		logrus.Errorf("Failed to create TLS credentials %v", err)

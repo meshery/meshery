@@ -47,13 +47,7 @@ type PerformanceTestParameters struct {
 	Duration string `json:"dur"`
 }
 
-// PerformanceProfilesAPIResponse response retruned by performance endpoint on meshery server
-type PerformanceProfilesAPIResponse struct {
-	Page       uint                 `json:"page"`
-	PageSize   uint                 `json:"pageSize"`
-	TotalCount uint                 `json:"totalCount"`
-	Profiles   []PerformanceProfile `json:"profiles,omitempty"`
-}
+type PerformanceProfilesAPIResponse = PerformanceProfilePage
 
 // PerformanceResultsAPIResponse response retruned by performance endpoint on meshery server
 type PerformanceResultsAPIResponse struct {
@@ -69,7 +63,7 @@ type PerformanceResult struct {
 	Name               string        `json:"name,omitempty"`
 	Mesh               string        `json:"mesh,omitempty"`
 	PerformanceProfile *core.Uuid    `json:"performanceProfile,omitempty"`
-	UserID             *core.Uuid    `json:"userId"`
+	Owner              *core.Uuid    `json:"owner"`
 	RunnerResults      RunnerResults `json:"runnerResults"`
 	ServerMetrics      interface{}   `json:"serverMetrics"`
 	ServerBoardConfig  interface{}   `json:"serverBoardConfig,omitempty"`
@@ -77,12 +71,15 @@ type PerformanceResult struct {
 }
 
 type RunnerResults struct {
-	URL               string     `json:"URL"`
-	LoadGenerator     string     `json:"load-generator"`
-	ActualDuration    uint64     `json:"ActualDuration"`
-	RequestedDuration string     `json:"RequestedDuration"`
-	QPS               float64    `json:"ActualQPS"`
-	StartTime         *time.Time `json:"StartTime"`
+	URL               string  `json:"URL"`
+	LoadGenerator     string  `json:"load-generator"`
+	ActualDuration    uint64  `json:"ActualDuration"`
+	RequestedDuration string  `json:"RequestedDuration"`
+	QPS               float64 `json:"ActualQPS"`
+	// RetCodes counts the responses by status. For HTTP the key is the status
+	// code, or -1 when no response arrived; for gRPC and TCP it is a name.
+	RetCodes          map[string]int64 `json:"RetCodes,omitempty"`
+	StartTime         *time.Time       `json:"StartTime"`
 	DurationHistogram struct {
 		Average     float64 `json:"Avg,omitempty"`
 		Max         float64 `json:"Max,omitempty"`

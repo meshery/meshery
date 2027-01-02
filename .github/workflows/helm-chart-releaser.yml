@@ -13,6 +13,18 @@ on:
       - 'master'
     paths:
       - 'install/kubernetes/**'
+      - 'install/scripts/test_adapter_ingress.py'
+      - 'install/scripts/test_cilium_service_account.py'
+      - 'install/scripts/test_operator_hook_names.py'
+      - 'install/scripts/test_operator_hook_pod_settings.py'
+      - 'install/scripts/test_meshsync_broker_namespace.py'
+      - 'install/scripts/test_meshery_ingress.py'
+      - 'install/scripts/test_meshery_persistence.py'
+      - 'install/scripts/check-operator-chart-appversions.sh'
+      - 'install/scripts/test_meshery_probe_port.py'
+      - 'install/scripts/test_meshsync_whitelist.py'
+      - 'install/scripts/test_operator_ingress.py'
+      - '.github/workflows/helm-chart-releaser.yml'
   workflow_call:      
   workflow_dispatch:
     inputs:
@@ -24,25 +36,62 @@ on:
           description: 'Release Version'     
           required: false
           default: 'v'
+
+permissions:
+  contents: write      # Needs to create/push releases
+  packages: write      # Helm charts go to registry
+
 jobs:
   validate:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     if: ${{github.event_name == 'pull_request'}}
     steps:
-    - uses: actions/checkout@master
+    - uses: actions/checkout@v6
     - uses: azure/setup-helm@v3.5
       with:
         version: 'v3.6.0' # default is latest stable
       id: install
     - name: validate meshery
       run: helm lint install/kubernetes/helm/meshery --with-subcharts
+    # helm lint does not compare a parent chart's appVersion with its subcharts',
+    # so a subchart left behind at an older operator release passes lint while
+    # advertising an application it was not published alongside. This also
+    # reports - as a warning, not a failure; see the script header - the same
+    # drift inside the operator archive the meshery chart vendors, which is what
+    # `helm install meshery/meshery` actually deploys.
+    - name: validate meshery-operator subchart appVersions
+      run: |
+        ./install/scripts/check-operator-chart-appversions.sh --self-test
+        ./install/scripts/check-operator-chart-appversions.sh install/kubernetes/helm/meshery-operator
+    - name: Validate Meshery probe ports
+      run: /usr/bin/python3 install/scripts/test_meshery_probe_port.py
+    - name: Validate Meshery Ingress TLS hosts
+      run: /usr/bin/python3 install/scripts/test_meshery_ingress.py
+    - name: Validate Meshery database persistence
+      run: /usr/bin/python3 install/scripts/test_meshery_persistence.py
+    - name: Validate adapter Ingress backends
+      run: /usr/bin/python3 install/scripts/test_adapter_ingress.py
+    - name: Verify the bundled Cilium adapter ServiceAccount
+      run: /usr/bin/python3 install/scripts/test_cilium_service_account.py
+    - name: Verify the native Broker namespace for MeshSync
+      run: /usr/bin/python3 install/scripts/test_meshsync_broker_namespace.py
+    - name: Validate MeshSync watch-list serialization
+      run: /usr/bin/python3 install/scripts/test_meshsync_whitelist.py
+    - name: Validate operator hook Job names
+      run: /usr/bin/python3 install/scripts/test_operator_hook_names.py
+    - name: Validate operator hook tolerations and image pull secrets
+      run: /usr/bin/python3 install/scripts/test_operator_hook_pod_settings.py
+    - name: Validate operator Ingress backends
+      run: /usr/bin/python3 install/scripts/test_operator_ingress.py
     - name: validate meshery-operator
       run: helm lint install/kubernetes/helm/meshery-operator --with-subcharts
   release-chart:
     runs-on: ubuntu-24.04
-    if: ${{ github.event_name != 'pull_request' }} && ${{ github.ref == 'refs/heads/master' }}
+    timeout-minutes: 120
+    if: ${{ github.event_name != 'pull_request' }}
     steps:
-      - uses: actions/checkout@master
+      - uses: actions/checkout@v6
       - name: set env
         id: vars
         # https://github.community/t/how-to-get-just-the-tag-name/16241/7

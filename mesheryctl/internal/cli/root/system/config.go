@@ -15,13 +15,15 @@
 package system
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"github.com/meshery/meshery/mesheryctl/internal/cli/root/connections"
 	"io"
 	"os"
 	"os/exec"
-
-	"github.com/meshery/meshery/mesheryctl/internal/cli/pkg/api"
+	"time"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
@@ -33,7 +35,14 @@ import (
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 )
 
-func getContexts(configFile string) ([]string, error) {
+// NOTE: `system config` is deprecated in favor of `connection create` (see
+// configCmd.Deprecated below). getContexts/setContext/setToken here duplicate the
+// canonical implementation in internal/cli/root/connections/create.go. Do not
+// extend this copy; when the deprecation window closes, delete this path and let
+// `connection create` be the single Kubernetes-connect implementation. Any fix
+// to the connect flow must be made in the connections package (and mirrored here
+// only if the deprecated command must keep working).
+func getContexts(configFile string) ([]configContext, error) {
 
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
@@ -74,49 +83,179 @@ func getContexts(configFile string) ([]string, error) {
 		return nil, ErrUnmarshallConfig(fmt.Errorf("context info is nil, check %s file", configFile))
 	}
 
-	var contextNames []string
+	var contexts []configContext
 	for _, ctx := range results {
 		ctxname, ok := ctx["name"].(string)
 		if !ok {
 			return nil, ErrUnmarshallConfig(fmt.Errorf("invalid context name: context name should be a string"))
 		}
-		contextNames = append(contextNames, ctxname)
+		// The id selects the context for import; the server imports every
+		// context of the kubeconfig when none is selected.
+		id, ok := ctx["id"].(string)
+		if !ok || id == "" {
+			return nil, ErrUnmarshallConfig(fmt.Errorf("context %q has no id in the server's response", ctxname))
+		}
+		contexts = append(contexts, configContext{ID: id, Name: ctxname})
 	}
-	utils.Log.Debugf("Available contexts: %s", contextNames)
-	return contextNames, nil
+	utils.Log.Debugf("Available contexts: %v", contexts)
+	return contexts, nil
 }
 
-func setContext(configFile, cname string) error {
+// configContext is a context of the uploaded kubeconfig as the server
+// discovered it: the id selects it for import, the name is shown to the user.
+type configContext struct {
+	ID   string
+	Name string
+}
+
+// k8sContextImportOutcome is the subset of a server K8sContext entry that
+// the deprecated `system config` command needs. The server carries its
+// reason for not importing a context in the `error` field, which the schemas
+// response type does not expose, so this parse-only DTO mirrors the wire
+// shape of SaveK8sContextResponse (as in internal/cli/root/connections).
+type k8sContextImportOutcome struct {
+	Name  string `json:"name"`
+	Error string `json:"error"`
+}
+
+type k8sContextImportResponse struct {
+	RegisteredContexts []k8sContextImportOutcome `json:"registeredContexts"`
+	ConnectedContexts  []k8sContextImportOutcome `json:"connectedContexts"`
+	IgnoredContexts    []k8sContextImportOutcome `json:"ignoredContexts"`
+	ErroredContexts    []k8sContextImportOutcome `json:"erroredContexts"`
+}
+
+func parseK8sContextImportResponse(body []byte) (k8sContextImportResponse, error) {
+	var response k8sContextImportResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return response, err
+	}
+	return response, nil
+}
+
+// contextImportError returns an error unless the server reports the chosen
+// context as registered or connected without an error. The server answers 200 either way: it
+// lists a context it did not import under erroredContexts or
+// ignoredContexts, and a context whose connection is in any other state
+// (for example disconnected) under none of the four lists, so the status
+// code alone does not show the outcome. Only the chosen context decides the
+// result: a failure of another context in the same kubeconfig is not an
+// error here.
+func contextImportError(response k8sContextImportResponse, cname string) error {
+	for _, ctx := range response.ErroredContexts {
+		if ctx.Name != cname {
+			continue
+		}
+		if ctx.Error == "" {
+			return fmt.Errorf("context %q was not imported", cname)
+		}
+		return fmt.Errorf("context %q was not imported: %s", cname, ctx.Error)
+	}
+	for _, ctx := range response.IgnoredContexts {
+		if ctx.Name != cname {
+			continue
+		}
+		if ctx.Error == "" {
+			return fmt.Errorf("context %q was not imported", cname)
+		}
+		return fmt.Errorf("context %q was not imported: %s", cname, ctx.Error)
+	}
+	for _, ctx := range response.RegisteredContexts {
+		if ctx.Name == cname {
+			if ctx.Error != "" {
+				return fmt.Errorf("context %q was not imported: %s", cname, ctx.Error)
+			}
+			return nil
+		}
+	}
+	for _, ctx := range response.ConnectedContexts {
+		if ctx.Name == cname {
+			if ctx.Error != "" {
+				return fmt.Errorf("context %q was not imported: %s", cname, ctx.Error)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("the server did not report context %q as registered or connected", cname)
+}
+
+func setContext(configFile string, kctx configContext) error {
+	cname := kctx.Name
+	body, err := setContextResponse(configFile, kctx)
+	if err != nil {
+		return err
+	}
+	response, err := parseK8sContextImportResponse(body)
+	if err != nil {
+		// A 200 does not show that the context was imported (see
+		// contextImportError), so an answer that cannot be read leaves the
+		// outcome unknown.
+		return fmt.Errorf("unable to read the server's answer for context %q: %w", cname, err)
+	}
+	return contextImportError(response, cname)
+}
+
+func setContextResponse(configFile string, kctx configContext) ([]byte, error) {
+	// The server reads the contexts to import from selectedContexts, by the
+	// id it gave each one in discovery. Without it every context of the
+	// kubeconfig is imported, not only the one the user chose.
+	selected, err := json.Marshal([]string{kctx.ID})
+	if err != nil {
+		return nil, utils.ErrMarshal(err)
+	}
 	extraParams1 := map[string]string{
-		"contextName": cname,
+		"selectedContexts": string(selected),
 	}
 	mctlCfg, err := config.GetMesheryCtl(viper.GetViper())
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// SETCONTEXT endpoint points to set context
 	SETCONTEXT := mctlCfg.GetBaseMesheryURL() + "/api/system/kubernetes"
 	req, err := utils.UploadFileWithParams(SETCONTEXT, extraParams1, utils.ParamName, configFile)
 	if err != nil {
-		return ErrUploadFileParams(err)
+		return nil, ErrUploadFileParams(err)
 	}
 	headers := map[string]string{
 		"Content-Type": req.Header.Get("Content-Type"),
 	}
 	res, err := api.Add("api/system/kubernetes", req.Body, headers)
 	if err != nil {
-		return utils.ErrRequestResponse(err)
+		return nil, utils.ErrRequestResponse(err)
 	}
 	defer func() { _ = res.Body.Close() }()
 
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
-		return utils.ErrReadResponseBody(err)
+		return nil, utils.ErrReadResponseBody(err)
 	}
 	utils.Log.Debugf("Set context API response: %s", string(body))
-	return nil
+	return body, nil
 }
+
+func classifyMinikubeContextOutcome(body []byte, cname string) (bool, error) {
+	response, err := parseK8sContextImportResponse(body)
+	if err != nil {
+		return false, fmt.Errorf("unable to read the server's answer for context %q: %w", cname, err)
+	}
+	if err := contextImportError(response, cname); err != nil {
+		return false, err
+	}
+	for _, ctx := range response.RegisteredContexts {
+		if ctx.Name == cname {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+var (
+	aksConfigUsageMsg      = "Usage: mesheryctl system config aks [flags]\nRun 'mesheryctl system config aks --help' to see detailed help message"
+	eksConfigUsageMsg      = "Usage: mesheryctl system config eks [flags]\nRun 'mesheryctl system config eks --help' to see detailed help message"
+	gkeConfigUsageMsg      = "Usage: mesheryctl system config gke [flags]\nRun 'mesheryctl system config gke --help' to see detailed help message"
+	minikubeConfigUsageMsg = "Usage: mesheryctl system config minikube [flags]\nRun 'mesheryctl system config minikube --help' to see detailed help message"
+)
 
 var aksConfigCmd = &cobra.Command{
 	Use:   "aks",
@@ -129,9 +268,9 @@ mesheryctl system config aks --token auth.json
 // Configure Meshery to connect to AKS cluster (if session is logged in using login subcommand)
 mesheryctl system config aks
 	`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) >= 1 {
-			return errors.New("more than one config name provided")
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", aksConfigUsageMsg))
 		}
 		return nil
 	},
@@ -186,6 +325,63 @@ mesheryctl system config aks
 	},
 }
 
+// createEKSConnection keeps the deprecated command's prompts and delegates
+// the upload decision to connections.RegisterEKSContext.
+var createEKSConnection = func(ctx context.Context) error {
+	utils.Log.Info("Configuring Meshery to access EKS...")
+
+	var regionName, clusterName string
+
+	// Prompt user for AWS region name.
+	utils.Log.Info("Please enter the AWS region name:")
+	_, err := fmt.Scanf("%s", &regionName)
+	if err != nil {
+		utils.Log.Warnf("Error reading AWS region name: %v", err)
+		utils.Log.Info("Let's try again. Please enter the AWS region name:")
+		_, err = fmt.Scanf("%s", &regionName)
+		if err != nil {
+			return ErrSystemEksGetCredentials(
+				fmt.Errorf("error reading AWS region name: %w", err),
+			)
+		}
+	}
+
+	// Prompt user for EKS cluster name.
+	utils.Log.Info("Please enter the EKS cluster name:")
+	_, err = fmt.Scanf("%s", &clusterName)
+	if err != nil {
+		utils.Log.Warnf("Error reading EKS cluster name: %v", err)
+		utils.Log.Info("Let's try again. Please enter the EKS cluster name:")
+		_, err = fmt.Scanf("%s", &clusterName)
+		if err != nil {
+			return ErrSystemEksGetCredentials(
+				fmt.Errorf("error reading EKS cluster name: %w", err),
+			)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if provisioned, err := utils.ProvisionEKSForRegistration(
+		ctx,
+		regionName,
+		clusterName,
+		utils.ConfigPath,
+	); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return ErrSystemAwsCliNotFound(err)
+		}
+		return ErrSystemEksGetCredentials(
+			fmt.Errorf("error generating kubeconfig: %w", err),
+		)
+	} else {
+		utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
+		_, err := connections.RegisterEKSContext(utils.ConfigPath, provisioned)
+		return err
+	}
+
+}
+
 var eksConfigCmd = &cobra.Command{
 	Use:   "eks",
 	Short: "Configure Meshery to use EKS cluster",
@@ -197,60 +393,14 @@ mesheryctl system config eks --token auth.json
 // Configure Meshery to connect to EKS cluster (if session is logged in using login subcommand)
 mesheryctl system config eks
 	`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) >= 1 {
-			return errors.New("more than one config name provided")
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", eksConfigUsageMsg))
 		}
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		eksCheck := exec.Command("aws", "--version")
-		eksCheck.Stdout = os.Stdout
-		eksCheck.Stderr = os.Stderr
-		err := eksCheck.Run()
-		if err != nil {
-			return ErrSystemAwsCliNotFound(fmt.Errorf("aws CLI not found. Please install AWS CLI and try again"))
-		}
-		utils.Log.Info("Configuring Meshery to access EKS...")
-		var regionName, clusterName string
-
-		// Prompt user for AWS region name
-		utils.Log.Info("Please enter the AWS region name:")
-		_, err = fmt.Scanf("%s", &regionName)
-		if err != nil {
-			utils.Log.Warn(fmt.Errorf("error reading AWS region name: %s", err.Error()))
-			utils.Log.Info("Let's try again. Please enter the AWS region name:")
-			_, err = fmt.Scanf("%s", &regionName)
-			if err != nil {
-				return ErrSystemEksGetCredentials(fmt.Errorf("error reading AWS region name: %w", err))
-			}
-		}
-
-		// Prompt user for AWS cluster name
-		utils.Log.Info("Please enter the AWS cluster name:")
-		_, err = fmt.Scanf("%s", &clusterName)
-		if err != nil {
-			utils.Log.Warn(fmt.Errorf("error reading AWS cluster name: %s", err.Error()))
-			utils.Log.Info("Let's try again. Please enter the AWS cluster name:")
-			_, err = fmt.Scanf("%s", &clusterName)
-			if err != nil {
-				return ErrSystemEksGetCredentials(fmt.Errorf("error reading AWS cluster name: %w", err))
-			}
-		}
-
-		// Build the aws CLI syntax to fetch cluster config in kubeconfig.yaml file
-		eksCmd := exec.Command("aws", "eks", "--region", regionName, "update-kubeconfig", "--name", clusterName, "--kubeconfig", utils.ConfigPath)
-		eksCmd.Stdout = os.Stdout
-		eksCmd.Stderr = os.Stderr
-		// Write EKS compatible config to the filesystem
-		err = eksCmd.Run()
-		if err != nil {
-			return ErrSystemEksGetCredentials(fmt.Errorf("error generating kubeconfig: %w", err))
-		}
-		utils.Log.Debugf("EKS configuration is written to: %s", utils.ConfigPath)
-
-		// set the token in the chosen context
-		return setToken()
+		return createEKSConnection(cmd.Context())
 	},
 }
 
@@ -265,9 +415,9 @@ mesheryctl system config gke --token auth.json
 // Configure Meshery to connect to GKE cluster (if session is logged in using login subcommand)
 mesheryctl system config gke
 	`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) >= 1 {
-			return errors.New("more than one config name provided")
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", gkeConfigUsageMsg))
 		}
 		return nil
 	},
@@ -296,9 +446,9 @@ mesheryctl system config minikube --token auth.json
 // Configure Meshery to connect to minikube cluster (if session is logged in using login subcommand)
 mesheryctl system config minikube
 	`,
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) >= 1 {
-			return errors.New("more than one config name provided")
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("too many arguments specified\n\n%s", minikubeConfigUsageMsg))
 		}
 		return nil
 	},
@@ -316,10 +466,15 @@ mesheryctl system config minikube
 		}
 
 		utils.Log.Infof("A flattened Minikube kubeconfig file available at: %s", utils.ConfigPath)
-		utils.Log.Info("A new Meshery connection has been created. Run `mesheryctl connection list` for details.")
+		registered, err := setMinikubeToken()
+		if err != nil {
+			return err
+		}
 
-		// set the token in the chosen context
-		return setToken()
+		if registered {
+			utils.Log.Info("Kubernetes context registered with Meshery. Run `mesheryctl connection list` for details.")
+		}
+		return nil
 	},
 }
 
@@ -345,7 +500,7 @@ NOTE: This command is deprecated. Please use 'mesheryctl connection create --typ
 mesheryctl system config [aks|eks|gke|minikube]
 
 // Path to token for authenticating to Meshery API (optional, can be done alternatively using "login")
-mesheryctl system config --token "~/Downloads/auth.json"
+mesheryctl system config gke --token "~/Downloads/auth.json"
 
 // NEW: Use the connection create command instead
 mesheryctl connection create --type [aks|eks|gke|minikube]
@@ -375,35 +530,73 @@ func init() {
 	configCmd.AddCommand(availableSubcommands...)
 }
 
-// Given the token path, get the context and set the token in the chosen context
-func setToken() error {
+// chooseContextIndex validates a 1-based user choice against the number of
+// available contexts and returns the 0-based slice index. It returns an
+// error if choice is outside [1, numContexts].
+func chooseContextIndex(choice, numContexts int) (int, error) {
+	if choice < 1 || choice > numContexts {
+		return 0, fmt.Errorf("choice must be between 1 and %d, got %d", numContexts, choice)
+	}
+	return choice - 1, nil
+}
+
+func selectContext() (configContext, error) {
 	utils.Log.Debugf("Token path: %s", utils.TokenFlag)
 	contexts, err := getContexts(utils.ConfigPath)
 	if err != nil {
-		return ErrGetCurrentContext(err)
+		return configContext{}, ErrGetCurrentContext(err)
 	}
 	if len(contexts) < 1 {
-		return ErrGetCurrentContext(fmt.Errorf("no contexts found"))
+		return configContext{}, ErrGetCurrentContext(fmt.Errorf("no contexts found"))
 	}
 	choosenCtx := contexts[0]
 	if len(contexts) > 1 {
 		fmt.Println("List of available contexts: ")
 		for i, ctx := range contexts {
-			fmt.Printf("(%d) %s \n", i+1, ctx)
+			fmt.Printf("(%d) %s \n", i+1, ctx.Name)
 		}
 		var choice int
 		fmt.Print("Enter choice (number): ")
 		_, err = fmt.Scanf("%d", &choice)
 		if err != nil {
-			return ErrSetCurrentContext(fmt.Errorf("error reading input: %s", err.Error()))
+			return configContext{}, ErrSetCurrentContext(fmt.Errorf("error reading input: %s", err.Error()))
 		}
-		choosenCtx = contexts[choice-1]
+		idx, err := chooseContextIndex(choice, len(contexts))
+		if err != nil {
+			return configContext{}, ErrSetCurrentContext(err)
+		}
+		choosenCtx = contexts[idx]
 	}
 
-	utils.Log.Debugf("Chosen context : %s out of the %d available contexts", choosenCtx, len(contexts))
+	utils.Log.Debugf("Chosen context : %s out of the %d available contexts", choosenCtx.Name, len(contexts))
+	return choosenCtx, nil
+}
+
+// Given the token path, get the context and set the token in the chosen context
+func setToken() error {
+	choosenCtx, err := selectContext()
+	if err != nil {
+		return err
+	}
 	err = setContext(utils.ConfigPath, choosenCtx)
 	if err != nil {
 		return ErrSetCurrentContext(fmt.Errorf("error setting context: %s", err.Error()))
 	}
 	return nil
+}
+
+func setMinikubeToken() (bool, error) {
+	choosenCtx, err := selectContext()
+	if err != nil {
+		return false, err
+	}
+	body, err := setContextResponse(utils.ConfigPath, choosenCtx)
+	if err != nil {
+		return false, ErrSetCurrentContext(fmt.Errorf("error setting context: %s", err.Error()))
+	}
+	registered, err := classifyMinikubeContextOutcome(body, choosenCtx.Name)
+	if err != nil {
+		return false, ErrSetCurrentContext(fmt.Errorf("error setting context: %s", err.Error()))
+	}
+	return registered, nil
 }

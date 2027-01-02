@@ -453,7 +453,7 @@ func CanaryStepString(c CanaryStep) string {
 	}
 	if c.SetCanaryScale != nil {
 		if c.SetCanaryScale.Weight != nil {
-			return fmt.Sprintf("setCanaryScale{weight: %d}", c.SetCanaryScale.Weight)
+			return fmt.Sprintf("setCanaryScale{weight: %d}", *c.SetCanaryScale.Weight)
 		} else if c.SetCanaryScale.MatchTrafficWeight {
 			return "setCanaryScale{matchTrafficWeight: true}"
 		} else if c.SetCanaryScale.Replicas != nil {

@@ -1,9 +1,20 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Tooltip, Grid2, FormControl, MenuItem, Table, FormattedTime } from '@sistent/sistent';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Tooltip,
+  Grid2,
+  FormControl,
+  MenuItem,
+  Table,
+  FormattedTime,
+  IconButton,
+  CachedIcon,
+  CircularProgress,
+} from '@sistent/sistent';
 import { useNotification } from '../../../utils/hooks/useNotification';
 import { EVENT_TYPES } from '../../../lib/event-types';
 import {
   CustomColumnVisibilityControl,
+  DataTableToolbar,
   ResponsiveDataTable,
   SearchBar,
   UniversalFilter,
@@ -13,18 +24,17 @@ import {
 import { MeshSyncDataFormatter } from '../metadata';
 import { getK8sClusterIdsFromCtxId } from '../../../utils/multi-ctx';
 import { DefaultTableCell, SortableTableCell } from '../common';
-import { ToolWrapper } from '@/assets/styles/general/tool.styles';
 import {
   JsonParse,
   camelcaseToSnakecase,
   getColumnValue,
   getVisibilityColums,
 } from '../../../utils/utils';
-import RegisterConnectionModal from './RegisterConnectionModal';
+import RegisterConnectionModal from '../RegisterConnectionModal';
 import { CONNECTION_STATES, MESHSYNC_STATES } from '../../../utils/Enum';
-import { updateVisibleColumns } from '../../../utils/responsive-column';
+import { getResponsiveColumnVisibility } from '../../../utils/responsive-column';
 import { useWindowDimensions } from '../../../utils/dimension';
-import { FormatId } from '../../DataFormatter';
+import { FormatId } from '../../data-formatter';
 import {
   useGetMeshSyncResourceKindsQuery,
   useGetMeshSyncResourcesQuery,
@@ -32,24 +42,20 @@ import {
 import { ConnectionStateChip } from '../ConnectionChip';
 import { ContentContainer, ConnectionStyledSelect, InnerTableContainer } from '../styles';
 import { useSelector } from 'react-redux';
-import { updateProgress } from '@/store/slices/mesheryUi';
 import MeshSyncEmptyState from './MeshSyncEmptyState';
 
-const ACTION_TYPES = {
-  FETCH_MESHSYNC_RESOURCES: {
-    name: 'FETCH_MESHSYNC_RESOURCES',
-    error_msg: 'Failed to fetch meshsync resources',
-  },
-};
+// The table opens sorted by Discovery Time, newest first. A sortable column's
+// third header click resets to this order instead of keeping the prior sort.
+const DEFAULT_SORT_ORDER = 'creation_timestamp desc';
 
 export default function MeshSyncTable(props) {
-  const { selectedResourceId, updateUrlWithResourceId } = props;
+  const { selectedResourceId, updateUrlWithResourceId, tabs } = props;
   const callbackRef = useRef();
   const [openRegistrationModal, setRegistrationModal] = useState(false);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState('');
-  const [sortOrder, setSortOrder] = useState('creation_timestamp desc');
+  const [sortOrder, setSortOrder] = useState(DEFAULT_SORT_ORDER);
   const [rowsExpanded, setRowsExpanded] = useState([]);
   const [modelFilter, setModeFilter] = useState();
   const [kindFilter, setKindFilter] = useState();
@@ -68,6 +74,21 @@ export default function MeshSyncTable(props) {
   const { width } = useWindowDimensions();
 
   const { notify } = useNotification();
+  const clusterIds = useMemo(
+    () => getK8sClusterIdsFromCtxId(selectedK8sContexts, k8sConfig),
+    [k8sConfig, selectedK8sContexts],
+  );
+  const serializedClusterIds = useMemo(() => JSON.stringify(clusterIds), [clusterIds]);
+  // Tracks the cluster IDs from the previous render so the query can resolve
+  // to page 0 synchronously when clusters change, instead of firing one
+  // request with the new cluster IDs and the stale page before the reset
+  // effect below runs.
+  const previousSerializedClusterIds = useRef(serializedClusterIds);
+  const pageForQuery = previousSerializedClusterIds.current === serializedClusterIds ? page : 0;
+  useEffect(() => {
+    previousSerializedClusterIds.current = serializedClusterIds;
+    setPage(0);
+  }, [serializedClusterIds]);
 
   const handleRegistrationModalClose = () => {
     setRegistrationModal(false);
@@ -75,53 +96,103 @@ export default function MeshSyncTable(props) {
 
   const {
     data: meshSyncData,
+    currentData: currentMeshSyncData,
     isError: isError,
     error: meshSyncError,
+    isFetching: isFetchingResources,
+    refetch: refetchResources,
   } = useGetMeshSyncResourcesQuery({
-    page: page,
+    page: pageForQuery,
     pagesize: pageSize,
     search: search,
     order: sortOrder,
     kind: kindFilter,
     model: modelFilter,
     namespace: namespaceFilter,
-    clusterIds: JSON.stringify(getK8sClusterIdsFromCtxId(selectedK8sContexts, k8sConfig)),
+    clusterIds: serializedClusterIds,
   });
-  if (isError) {
-    if (isError) {
-      notify({
-        message: 'Error fetching MeshSync Resources',
-        event_type: EVENT_TYPES.ERROR,
-        details: meshSyncError?.data,
-      });
+
+  useEffect(() => {
+    if (!isError) {
+      return;
     }
-  }
-  const { data: clusterSummary } = useGetMeshSyncResourceKindsQuery({
+
+    notify({
+      message: 'Error fetching MeshSync Resources',
+      event_type: EVENT_TYPES.ERROR,
+      details: meshSyncError?.data,
+    });
+  }, [isError, meshSyncError?.data, notify]);
+
+  const {
+    data: clusterSummary,
+    isFetching: isFetchingSummary,
+    refetch: refetchSummary,
+  } = useGetMeshSyncResourceKindsQuery({
     page: page,
     pagesize: 'all',
     search: search,
     order: sortOrder,
-    clusterIds: getK8sClusterIdsFromCtxId(selectedK8sContexts, k8sConfig),
+    clusterIds: clusterIds,
   });
-  const availableKinds = (clusterSummary?.kinds || []).map((kind) => kind.Kind);
+
+  // The ref blocks a second click before React has re-rendered the disabled button.
+  const refreshInFlightRef = useRef(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    setIsRefreshing(true);
+    try {
+      const [, summaryResult] = await Promise.all([refetchResources(), refetchSummary()]);
+      // A failed resources request is already reported by the `isError` effect above.
+      if (summaryResult?.isError) {
+        notify({
+          message: 'Error refreshing MeshSync resource filters',
+          event_type: EVENT_TYPES.ERROR,
+          details: summaryResult.error?.data,
+        });
+      }
+    } finally {
+      refreshInFlightRef.current = false;
+      setIsRefreshing(false);
+    }
+  };
+
+  // Deletes can leave the current page past the end, and the empty state has no
+  // pagination to get back. `page` only ever decreases here, so it cannot loop.
+  useEffect(() => {
+    if (isFetchingResources || !currentMeshSyncData) return;
+    if (Number(page) > 0 && currentMeshSyncData.resources.length === 0) {
+      const lastPage = Math.ceil(currentMeshSyncData.totalCount / Number(pageSize)) - 1;
+      setPage(Math.max(0, Math.min(lastPage, Number(page) - 1)));
+    }
+  }, [isFetchingResources, currentMeshSyncData, page, pageSize]);
+
+  const availableKinds = (clusterSummary?.kinds || []).map((kind) => kind.kind);
   const availableModels = [
-    ...new Set((clusterSummary?.kinds || []).map((kind) => kind.Model).filter(Boolean)),
+    ...new Set((clusterSummary?.kinds || []).map((kind) => kind.model).filter(Boolean)),
   ];
   const availableNamespaces = clusterSummary?.namespaces || [];
   const meshSyncResources = meshSyncData?.resources || [];
 
-  let colViews = [
-    ['metadata.name', 'xs'],
-    ['apiVersion', 'na'],
-    ['kind', 'm'],
-    ['model', 'm'],
-    ['metadata.namespace', 'xs'],
-    ['cluster_id', 'na'],
-    ['pattern_resources', 'na'],
-    ['metadata.creationTimestamp', 'l'],
-    ['status', 'xs'],
-    ['metadata', 'na'],
-  ];
+  const colViews = useMemo(
+    () => [
+      ['metadata.name', 'xs'],
+      ['apiVersion', 'na'],
+      ['kind', 'm'],
+      ['model', 'm'],
+      ['metadata.namespace', 'xs'],
+      ['cluster_id', 'na'],
+      ['pattern_resource', 'na'],
+      ['metadata.creationTimestamp', 'l'],
+      ['status', 'xs'],
+      ['metadata', 'na'],
+    ],
+    [],
+  );
+  const columnNames = useMemo(() => colViews.map(([columnName]) => columnName), [colViews]);
 
   const columns = [
     {
@@ -255,12 +326,11 @@ export default function MeshSyncTable(props) {
       },
     },
     {
-      name: 'pattern_resources',
+      name: 'pattern_resource',
       label: 'Pattern resources',
       options: {
         sort: true,
         sortThirdClickReset: true,
-        display: false,
         customHeadRender: function CustomHead({ index, ...column }, sortColumn, columnMeta) {
           return (
             <SortableTableCell
@@ -328,14 +398,14 @@ export default function MeshSyncTable(props) {
             'component_metadata',
             columns,
           );
+          const connectionCapabilities = componentMetadata?.connectionCapabilities;
           const DISCOVERED = {
             DISCOVERED: MESHSYNC_STATES.DISCOVERED,
           };
           const meshSyncStates =
-            componentMetadata?.capabilities?.connection === true ? MESHSYNC_STATES : DISCOVERED;
+            connectionCapabilities?.connection === true ? MESHSYNC_STATES : DISCOVERED;
           const disabled =
-            componentMetadata?.capabilities?.connection === true &&
-            value !== CONNECTION_STATES.REGISTERED
+            connectionCapabilities?.connection === true && value !== CONNECTION_STATES.REGISTERED
               ? false
               : true;
           return (
@@ -355,9 +425,9 @@ export default function MeshSyncTable(props) {
                 onChange={() => {
                   callbackRef?.current?.(tableMeta);
                   setRegisterConnection({
-                    capabilities: componentMetadata?.capabilities,
-                    metadata: JsonParse(componentMetadata.metadata),
-                    resourceID: tableMeta.rowData[tableMeta.rowData.length - 1],
+                    capabilities: connectionCapabilities,
+                    metadata: JsonParse(componentMetadata?.metadata),
+                    resourceID: getColumnValue(tableMeta.rowData, 'id', columns),
                   });
                 }}
                 disableUnderline
@@ -426,7 +496,7 @@ export default function MeshSyncTable(props) {
     responsive: 'standard',
     serverSide: true,
     selectableRows: 'none',
-    count: meshSyncData?.total_count,
+    count: meshSyncData?.totalCount,
     rowsPerPage: pageSize,
     fixedHeader: true,
     page,
@@ -453,15 +523,24 @@ export default function MeshSyncTable(props) {
           break;
         case 'changeRowsPerPage':
           setPageSize(tableState.rowsPerPage.toString());
+          setPage(0);
           break;
         case 'sort':
-          if (sortInfo.length == 2) {
-            const columnName = activeColumn?.sortName || camelcaseToSnakecase(activeColumn?.name);
-            const direction = sortInfo[1] === 'ascending' ? 'asc' : 'desc';
-            order = `${columnName} ${direction}`;
-            if (order !== sortOrder) {
-              setSortOrder(order);
+          if (sortInfo.length >= 2) {
+            // The direction is the last segment, so a column label containing
+            // " : " still parses. Columns with sortThirdClickReset announce
+            // "none" on the third click; reset to the default order rather
+            // than treating "none" as descending.
+            const direction = sortInfo[sortInfo.length - 1];
+            if (direction === 'ascending' || direction === 'descending') {
+              const columnName = activeColumn?.sortName || camelcaseToSnakecase(activeColumn?.name);
+              order = `${columnName} ${direction === 'ascending' ? 'asc' : 'desc'}`;
+            } else {
+              order = DEFAULT_SORT_ORDER;
             }
+            // sortOrder here can be stale (it is not an options dependency), so
+            // always update; React skips the render when the order is unchanged.
+            setSortOrder(order);
           }
           break;
       }
@@ -478,7 +557,17 @@ export default function MeshSyncTable(props) {
 
       expansionFlags.current.isHandlingExpansion = true;
       const expandedRows = allRowsExpanded.slice(-1);
-      setRowsExpanded(expandedRows.map((item) => item.index));
+      expandedResourceIdRef.current = meshSyncResources[expandedRows[0]?.index]?.id ?? null;
+      // Bail out on a value-equal write — see ConnectionTable.options.tsx
+      // for the rationale.
+      const nextExpandedRows = expandedRows.map((item) => item.index);
+      const hasExpandedRowsChanged =
+        nextExpandedRows.length !== rowsExpanded.length ||
+        nextExpandedRows.some((rowIndex, index) => rowIndex !== rowsExpanded[index]);
+
+      if (hasExpandedRowsChanged) {
+        setRowsExpanded(nextExpandedRows);
+      }
 
       if (expandedRows.length > 0 && meshSyncResources) {
         const index = expandedRows[0].index;
@@ -535,21 +624,6 @@ export default function MeshSyncTable(props) {
     },
   };
 
-  const handleError = (action) => (error) => {
-    updateProgress({ showProgress: false });
-    notify({
-      message: `${action.error_msg}: ${error}`,
-      event_type: EVENT_TYPES.ERROR,
-      details: error.toString(),
-    });
-  };
-
-  useEffect(() => {
-    if (meshSyncError) {
-      handleError(ACTION_TYPES.FETCH_MESHSYNC_RESOURCES)(meshSyncError);
-    }
-  }, [meshSyncError]);
-
   // Consolidate multiple useRef hooks into a single object
   const expansionFlags = useRef({
     isHandlingExpansion: false,
@@ -558,25 +632,63 @@ export default function MeshSyncTable(props) {
     lastProcessedId: null,
   });
 
-  // Find and expand the selected resource when it becomes available
+  // The datatable tracks expansion by row index; this remembers which resource it was.
+  const expandedResourceIdRef = useRef<string | null>(null);
+
+  // Mirror of the ConnectionTable fix: `meshSyncResources` is accessed via a
+  // ref so RTK Query's identity churn on cache hits doesn't re-fire this
+  // effect, while `meshSyncResourcesKey` (a primitive snapshot of the visible
+  // id set) keys the effect to actual content changes — which is exactly the
+  // condition under which a previously-missing deep link could now succeed
+  // (data finished loading, user paginated, filter changed). Same-data
+  // refetches produce the same key string and bail out via `Object.is`.
+  const meshSyncResourcesRef = useRef(meshSyncResources);
+  meshSyncResourcesRef.current = meshSyncResources;
+
+  const meshSyncResourcesKey = useMemo(
+    () => (meshSyncResources ?? []).map((resource) => resource.id).join('|'),
+    [meshSyncResources],
+  );
+
   useEffect(() => {
     if (!selectedResourceId || expansionFlags.current.isHandlingExpansion) return;
     if (expansionFlags.current.lastProcessedId === selectedResourceId) return;
-    if (meshSyncResources && meshSyncResources.length > 0) {
-      expansionFlags.current.isUrlExpansion = true;
-      expansionFlags.current.lastProcessedId = selectedResourceId;
 
-      const index = meshSyncResources.findIndex((resource) => resource.id === selectedResourceId);
-      if (index !== -1) {
-        setRowsExpanded([index]);
-      } else {
-        updateUrlWithResourceId('');
-      }
-
-      expansionFlags.current.isUrlExpansion = false;
-      expansionFlags.current.isInitialLoad = false;
+    const resources = meshSyncResourcesRef.current;
+    if (!resources || resources.length === 0) {
+      // Data not loaded yet. Re-fires once `meshSyncResourcesKey` flips.
+      return;
     }
-  }, [selectedResourceId, meshSyncResources]);
+
+    const index = resources.findIndex((resource) => resource.id === selectedResourceId);
+    if (index === -1) {
+      // Resource not on this page — do not lock out the effect by marking
+      // `lastProcessedId` here. If the user paginates or filters into a page
+      // that does include this id, `meshSyncResourcesKey` will change and the
+      // effect re-runs. Intentionally do NOT clear the URL: pushing
+      // `connectionId=""` started a URL-push → re-render → effect-re-fire
+      // loop that surfaced as React error #185.
+      return;
+    }
+
+    expansionFlags.current.isUrlExpansion = true;
+    expansionFlags.current.lastProcessedId = selectedResourceId;
+    setRowsExpanded([index]);
+    expandedResourceIdRef.current = selectedResourceId;
+    expansionFlags.current.isUrlExpansion = false;
+    expansionFlags.current.isInitialLoad = false;
+  }, [selectedResourceId, meshSyncResourcesKey]);
+
+  // New or deleted resources shift rows, so move the expansion with its resource.
+  useEffect(() => {
+    const expandedId = expandedResourceIdRef.current;
+    if (!expandedId) return;
+    const index = meshSyncResourcesRef.current.findIndex((resource) => resource.id === expandedId);
+    const next = index === -1 ? [] : [index];
+    setRowsExpanded((previous) =>
+      previous.length === next.length && previous[0] === next[0] ? previous : next,
+    );
+  }, [meshSyncResourcesKey]);
 
   const filters = {
     kind: {
@@ -608,63 +720,94 @@ export default function MeshSyncTable(props) {
     },
   };
 
-  const handleApplyFilter = () => {
-    const kindFilter = selectedFilters.kind === 'All' ? null : selectedFilters.kind;
-    const modelFilter = selectedFilters.model === 'All' ? null : selectedFilters.model;
-    const namespaceFilter = selectedFilters.namespace === 'All' ? null : selectedFilters.namespace;
+  // Use the filters argument — UniversalFilter Apply updates state in the same
+  // tick, so reading selectedFilters here would keep the previous filter.
+  const handleApplyFilter = (filters) => {
+    const next = filters ?? selectedFilters;
+    const kindFilter = !next.kind || next.kind === 'All' ? null : next.kind;
+    const modelFilter = !next.model || next.model === 'All' ? null : next.model;
+    const namespaceFilter = !next.namespace || next.namespace === 'All' ? null : next.namespace;
 
     setKindFilter(kindFilter);
     setModeFilter(modelFilter);
     setNamespaceFilter(namespaceFilter);
+    setPage(0);
   };
 
   const [tableCols, updateCols] = useState(columns);
 
-  const [columnVisibility, setColumnVisibility] = useState(() => {
-    let showCols = updateVisibleColumns(colViews, width);
-    // Initialize column visibility based on the original columns' visibility
-    const initialVisibility = {};
-    columns.forEach((col) => {
-      initialVisibility[col.name] = showCols[col.name];
+  const [columnVisibility, setColumnVisibility] = useState(() =>
+    getResponsiveColumnVisibility(columnNames, colViews, width),
+  );
+
+  useEffect(() => {
+    setColumnVisibility((previous) => {
+      const next = getResponsiveColumnVisibility(columnNames, colViews, width);
+
+      // Bail out on a value-equal recomputation. Without this guard
+      // `getResponsiveColumnVisibility` (which always allocates a new object)
+      // enqueued a commit on every parent re-render even when no responsive
+      // breakpoint had crossed.
+      const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
+      for (const key of keys) {
+        if (previous[key] !== next[key]) {
+          return next;
+        }
+      }
+      return previous;
     });
-    return initialVisibility;
-  });
+  }, [colViews, columnNames, width]);
 
   return (
     <>
-      <ToolWrapper style={{ marginBottom: '5px', marginTop: '-30px' }}>
-        <div
-          style={{
-            display: 'flex',
-            borderRadius: '0.5rem 0.5rem 0 0',
-            width: '100%',
-            justifyContent: 'end',
-          }}
-        >
-          <SearchBar
-            onSearch={(value) => {
-              setSearch(value);
-            }}
-            expanded={isSearchExpanded}
-            setExpanded={setIsSearchExpanded}
-            placeholder="Search Connections..."
-          />
+      {tabs}
 
+      <DataTableToolbar
+        secondaryActions={
+          <Tooltip title="Refresh resources">
+            {/* The span keeps the tooltip working while the button is disabled. */}
+            <span>
+              <IconButton
+                aria-label="Refresh resources"
+                onClick={handleRefresh}
+                disabled={isRefreshing || isFetchingResources || isFetchingSummary}
+              >
+                {isRefreshing ? <CircularProgress size={20} /> : <CachedIcon fill="currentColor" />}
+              </IconButton>
+            </span>
+          </Tooltip>
+        }
+        search={
+          <div data-testid="MeshSyncTable-search">
+            <SearchBar
+              onSearch={(value) => {
+                setSearch(value);
+                setPage(0);
+              }}
+              expanded={isSearchExpanded}
+              setExpanded={setIsSearchExpanded}
+              placeholder="Search MeshSync Resources..."
+            />
+          </div>
+        }
+        filter={
           <UniversalFilter
-            id="ref"
+            id="meshsync-table-filter"
             filters={filters}
             selectedFilters={selectedFilters}
             setSelectedFilters={setSelectedFilters}
             handleApplyFilter={handleApplyFilter}
           />
-
+        }
+        columnVisibility={
           <CustomColumnVisibilityControl
-            id="ref"
+            style={{ zIndex: 1300 }}
+            id="meshsync-table-column-visibility"
             columns={getVisibilityColums(columns)}
             customToolsProps={{ columnVisibility, setColumnVisibility }}
           />
-        </div>
-      </ToolWrapper>
+        }
+      />
 
       {!meshSyncResources || meshSyncResources.length === 0 ? (
         <MeshSyncEmptyState />

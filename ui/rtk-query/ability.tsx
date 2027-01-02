@@ -1,9 +1,10 @@
 import { ability } from '../utils/can';
+import { isLocalProvider } from '../utils/provider';
 import { useGetUserKeysQuery } from './userKeys';
 import _ from 'lodash';
-import CustomErrorMessage from '@/components/ErrorPage';
-import DefaultError from '@/components/General/error-404';
-import { DynamicFullScreenLoader } from '@/components/LoadingComponents/DynamicFullscreenLoader';
+import CustomErrorMessage from '@/components/general/ErrorPage';
+import DefaultError from '@/components/general/error-404';
+import { DynamicFullScreenLoader } from '@/components/shared/LoadingState/DynamicFullscreenLoader';
 import {
   useGetProviderCapabilitiesQuery,
   useGetSelectedOrganization,
@@ -12,7 +13,7 @@ import {
   // useUpdateUserPrefMutation,
 } from './user';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 const SLOW_SESSION_BOOTSTRAP_WARNING_MS = 10000;
 const SLOW_SESSION_BOOTSTRAP_LOG_INTERVAL_MS = 15000;
@@ -59,14 +60,19 @@ export const useGetUserAbilities = (org, skip) => {
     },
   );
 
-  const abilities =
-    data?.keys?.map((key) => ({
-      action: key.id,
-      subject: _.lowerCase(key.function),
-    })) || [];
+  const hasLoadedKeys = Array.isArray(data?.keys);
+  const abilities = useMemo(
+    () =>
+      data?.keys?.map((key) => ({
+        action: key.id,
+        subject: _.lowerCase(key.function),
+      })) || [],
+    [data?.keys],
+  );
 
   return {
     ...res,
+    hasLoadedKeys,
     abilities,
   };
 };
@@ -74,9 +80,19 @@ export const useGetUserAbilities = (org, skip) => {
 export const useGetCurrentAbilities = (org) => {
   const shouldSkip = !org || !org.id;
   const res = useGetUserAbilities(org, shouldSkip);
+  const appliedOrgIdRef = useRef(null);
 
-  if (res?.abilities) {
+  if (!shouldSkip && !res.isLoading && !res.isFetching && !res.isError && res.hasLoadedKeys) {
     ability.update(res.abilities);
+    appliedOrgIdRef.current = org.id;
+  } else if (
+    appliedOrgIdRef.current !== null &&
+    (shouldSkip || org.id !== appliedOrgIdRef.current)
+  ) {
+    // Clear the previous org's permissions when switching orgs or losing the org context,
+    // while keeping them intact during refetches/transient errors for the same org.
+    ability.update([]);
+    appliedOrgIdRef.current = null;
   }
 
   return res;
@@ -104,7 +120,7 @@ const SelectedOrganizationProvider = ({ children }) => {
   const prefUpdatedToFallback = useRef(false);
   const isLoading = isFetchingSelectedOrg || isLoadingAbilities;
   const loadingDiagnosticsRef = useRef({
-    providerType: providerCapabilities?.provider_type,
+    providerType: providerCapabilities?.providerType,
     hasSelectedOrganization,
     selectedOrganizationId,
     didFallback,
@@ -116,7 +132,7 @@ const SelectedOrganizationProvider = ({ children }) => {
 
   useEffect(() => {
     loadingDiagnosticsRef.current = {
-      providerType: providerCapabilities?.provider_type,
+      providerType: providerCapabilities?.providerType,
       hasSelectedOrganization,
       selectedOrganizationId,
       didFallback,
@@ -126,7 +142,7 @@ const SelectedOrganizationProvider = ({ children }) => {
       errorLoadingAbilities,
     };
   }, [
-    providerCapabilities?.provider_type,
+    providerCapabilities?.providerType,
     hasSelectedOrganization,
     selectedOrganizationId,
     didFallback,
@@ -210,7 +226,7 @@ const SelectedOrganizationProvider = ({ children }) => {
   }
 
   const loaderMessage = showSlowLoadingNotice
-    ? `Still initializing your ${providerCapabilities?.provider_type === 'local' ? 'local provider session' : 'session'}. Waiting for ${formatPendingSessionBootstrapStep(
+    ? `Still initializing your ${isLocalProvider(providerCapabilities) ? 'local provider session' : 'session'}. Waiting for ${formatPendingSessionBootstrapStep(
         {
           isFetchingSelectedOrg,
           isLoadingAbilities,

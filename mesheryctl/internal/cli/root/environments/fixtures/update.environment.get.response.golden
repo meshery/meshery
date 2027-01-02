@@ -1,0 +1,12 @@
+{
+  "id": "d56fb25b-f92c-4cd6-821b-2cfd6bb87259",
+  "schemaVersion": "environments.meshery.io/v1beta3",
+  "name": "staging",
+  "description": "shared staging clusters",
+  "organizationId": "2d2c0b60-076a-4f0a-8a63-de538570a553",
+  "owner": "6e241a8c-30db-4ed8-9a62-8e72ff06f8cc",
+  "metadata": {"team": "platform"},
+  "createdAt": "2026-12-01T10:00:00Z",
+  "updatedAt": "2026-12-01T10:00:00Z",
+  "deletedAt": null
+}

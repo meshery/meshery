@@ -8,6 +8,12 @@ on:
       - "**.golden"
       - ".github/workflows/go-testing-ci.yml"
       - ".github/.golangci.yml"
+      - "go.mod"
+      - "go.sum"
+      - "server/tools/go.mod"
+      - "server/tools/go.sum"
+      - "server/gotest-to-allure.js"
+      - "server/gotest-to-allure.test.js"
   pull_request:
     branches:
       - "master"
@@ -16,6 +22,12 @@ on:
       - "**.golden"
       - ".github/workflows/go-testing-ci.yml"
       - ".github/.golangci.yml"
+      - "go.mod"
+      - "go.sum"
+      - "server/tools/go.mod"
+      - "server/tools/go.sum"
+      - "server/gotest-to-allure.js"
+      - "server/gotest-to-allure.test.js"
   workflow_dispatch:
     inputs:
       logLevel:
@@ -23,50 +35,192 @@ on:
         required: true
         default: "warning"
 
+# Least-privilege baseline for the default GITHUB_TOKEN, which actions/checkout
+# persists into the runner's git config. Nothing here writes with it: the only
+# writes in this workflow push Allure results to the meshery/qa repository and
+# authenticate with the GH_ACCESS_TOKEN PAT, and actions/upload-artifact uses
+# the Actions runtime token rather than this one. Matches build-and-test.yml.
+permissions:
+  contents: read
+
 jobs:
+  model-archive-platforms:
+    name: Model archive tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test model archive replacement
+        env:
+          CGO_ENABLED: ${{ matrix.os == 'macos-latest' && '1' || '0' }}
+        run: go test -short ./mesheryctl/internal/cli/root/model -run '^(TestArchiveDarwinCommands|TestArchiveReplacement|TestExport|TestModelBuildSaveArchive|TestSaveModelArchive)' -count=1
+      - name: Test shared output file replacement
+        env:
+          CGO_ENABLED: ${{ matrix.os == 'macos-latest' && '1' || '0' }}
+        run: go test -short ./mesheryctl/internal/cli/pkg/outputfile -count=1
+
+  model-archive-macos-no-cgo:
+    name: Model archive tests (macOS without cgo)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test model archive replacement without cgo
+        env:
+          CGO_ENABLED: 0
+        run: go test -short ./mesheryctl/internal/cli/pkg/outputfile -count=1
+
+  token-file-windows:
+    name: Windows token file tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test token file permissions
+        run: go test ./mesheryctl/pkg/utils -run '^(TestWriteTokenFile|TestTokenFileOwner)' -count=1
+
   golangci-server:
     strategy:
       matrix:
-        go: [1.25]
         os: [ubuntu-24.04]
     name: golangci-lint-server
     if: github.repository == 'meshery/meshery'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
-          go-version: ${{ matrix.go }}
-      - uses: actions/checkout@v6
+          go-version-file: go.mod
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.7
+          version: v2.16.0
           args: --config=../.github/.golangci.yml --timeout=10m
+          only-new-issues: ${{ github.event_name == 'pull_request' }}
           working-directory: ./server
+      # server/tools is its own Go module (it needs qri-io/jsonschema, which the
+      # server no longer uses), so the run above doesn't cover it.
+      - name: golangci-lint (server/tools module)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+          args: --config=../../.github/.golangci.yml --timeout=10m
+          only-new-issues: ${{ github.event_name == 'pull_request' }}
+          working-directory: ./server/tools
+      # gorm's Order() interpolates a string into the SQL verbatim - the sink
+      # behind every Meshery CVE. models.SanitizeOrderInput closes it, and this
+      # analyzer is what keeps a new call site from skipping it. It covers the
+      # whole root module (server and mesheryctl), so it runs once here rather
+      # than in both lint jobs. golangci-lint cannot host it without a custom
+      # binary built from its module plugin system; see
+      # docs/content/en/project/contributing/contributing-lint.md.
+      - name: ORDER BY sanitization lint
+        run: go run ./server/internal/lint/orderby/cmd/orderbylint ./...
   unit-tests-server:
     name: server Unit tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     needs: golangci-server
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 2
       - name: Setup Go
+        id: setup-go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
+          # setup-go shares one cache between every Go job and never rewrites it,
+          # so it holds whatever the first job to save it happened to build.
+          cache: false
+      - name: Locate Go build cache
+        id: go-cache
+        run: |
+          echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          echo "moddir=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      # cache: false above also turns off setup-go's module cache.
+      - name: Restore Go module cache
+        id: restore-go-mod-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache.outputs.moddir }}
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'server/tools/go.sum') }}
+      - name: Restore Go build cache
+        id: restore-go-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache.outputs.dir }}
+          key: go-race-server-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ steps.go-cache.outputs.week }}
+          restore-keys: |
+            go-race-server-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: 22
+      - name: Test Go-to-Allure converter
+        run: node --test server/gotest-to-allure.test.js
       - name: Run coverage
-        run: go test -json --short ./server/... -race -coverprofile=server-coverage.txt -covermode=atomic > server-test-output.json
+        id: coverage
+        run: |
+          go test -json --short -count=1 ./server/... -race -coverprofile=server-coverage.txt -covermode=atomic | tee server-test-output.json
+          exit "${PIPESTATUS[0]}"
+      - name: Run server/tools tests
+        # server/tools is its own Go module (it needs qri-io/jsonschema, which the
+        # server no longer uses), so ./server/... above doesn't include it.
+        working-directory: ./server/tools
+        run: go test --short -race -count=1 ./...
+      # Saved only from master, weekly or when dependencies change, to limit
+      # cache churn.
+      # Pull requests can read master's caches.
+      - name: Save Go build cache
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-hit != 'true' && steps.coverage.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go-cache.outputs.dir }}
+          key: ${{ steps.restore-go-cache.outputs.cache-primary-key }}
+      # Both unit test jobs share this cache, so fetch every module first.
+      - name: Download remaining Go modules
+        id: download-modules
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-mod-cache.outputs.cache-hit != 'true' }}
+        run: |
+          go mod download
+          go -C server/tools mod download
+      - name: Save Go module cache
+        if: ${{ !cancelled() && steps.download-modules.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go-cache.outputs.moddir }}
+          key: ${{ steps.restore-go-mod-cache.outputs.cache-primary-key }}
       - name: Convert Go test results to Allure
         if: ${{ !cancelled() }}
         run: |
           ALLURE_OUTPUT_PATH=server-allure-results \
           ALLURE_LABELS="type=unit,env=ci" \
           node server/gotest-to-allure.js server-test-output.json
+      - name: Upload server test output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: server-test-output
+          path: |
+            server-test-output.json
+            server-coverage.txt
+          retention-days: 7
 
       - name: Checkout QA
         uses: actions/checkout@v6
@@ -90,7 +244,7 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'push' }}
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
-          commit_message: "[Meshery] Sync Go Unit Test Results - ${GITHUB_SHA}"
+          commit_message: "[Meshery] Sync Go Unit Test Results - ${{ github.sha }}"
           commit_options: "--signoff"
           repository: qa
           commit_user_name: meshery-ci
@@ -100,42 +254,81 @@ jobs:
   golangci-cli:
     strategy:
       matrix:
-        go: [1.25]
         os: [ubuntu-24.04]
     name: golangci-lint-cli
     if: github.repository == 'meshery/meshery'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
-          go-version: ${{ matrix.go }}
-      - uses: actions/checkout@v6
+          go-version-file: go.mod
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.7
+          version: v2.16.0
           args: --config=../.github/.golangci.yml --timeout=10m
+          only-new-issues: ${{ github.event_name == 'pull_request' }}
           working-directory: ./mesheryctl
   unit-tests-cli:
     name: mesheryctl Unit tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     needs: golangci-cli
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 2
-      - name: Install lynx for xdg-open support
-        run: sudo apt-get install lynx
       - name: Setup Go
+        id: setup-go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
+          # setup-go shares one cache between every Go job and never rewrites it,
+          # so it holds whatever the first job to save it happened to build.
+          cache: false
+      - name: Locate Go build cache
+        id: go-cache
+        run: |
+          echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+          echo "moddir=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      # cache: false above also turns off setup-go's module cache.
+      - name: Restore Go module cache
+        id: restore-go-mod-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache.outputs.moddir }}
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'server/tools/go.sum') }}
+      - name: Restore Go build cache
+        id: restore-go-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.go-cache.outputs.dir }}
+          key: go-race-mesheryctl-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ steps.go-cache.outputs.week }}
+          restore-keys: |
+            go-race-mesheryctl-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-go.outputs.go-version }}-
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Run mesheryctl coverage
-        run: go test -json --short ./mesheryctl/... -race -coverprofile=mesheryctl-coverage.txt -covermode=atomic | tee mesheryctl-test-output.json
+        id: coverage
+        # GitHub's default Bash shell omits pipefail. Both coverage steps
+        # return the go test status because tee can succeed even when tests fail.
+        run: |
+          go test -json --short -count=1 ./mesheryctl/... -race -coverprofile=mesheryctl-coverage.txt -covermode=atomic | tee mesheryctl-test-output.json
+          exit "${PIPESTATUS[0]}"
+      # Saved only from master, weekly or when dependencies change, to limit
+      # cache churn.
+      # Pull requests can read master's caches.
+      - name: Save Go build cache
+        if: ${{ !cancelled() && github.ref == 'refs/heads/master' && steps.restore-go-cache.outputs.cache-hit != 'true' && steps.coverage.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go-cache.outputs.dir }}
+          key: ${{ steps.restore-go-cache.outputs.cache-primary-key }}
       - name: Convert Go test results to Allure
         if: ${{ !cancelled() && github.event_name == 'push' }}
         run: |
@@ -154,7 +347,7 @@ jobs:
       - name: Sync results with qa
         if: ${{ !cancelled() && github.event_name == 'push' }}
         working-directory: qa
-        run: make mesheryctl-results-sync MESHERYCTL_RESULTS_PATH=../mesheryctl-allure-results
+        run: make mesheryctl-unit-results-sync MESHERYCTL_UNIT_RESULTS_PATH=../mesheryctl-allure-results
 
       - name: Pull latest qa changes
         if: ${{ !cancelled() && github.event_name == 'push' }}
@@ -165,7 +358,7 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'push' }}
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
-          commit_message: "[Mesheryctl] Sync Go Unit Test Results - ${GITHUB_SHA}"
+          commit_message: "[Mesheryctl] Sync Go Unit Test Results - ${{ github.sha }}"
           commit_options: "--signoff"
           repository: qa
           commit_user_name: meshery-ci
@@ -175,6 +368,7 @@ jobs:
   build-mesheryctl:
     name: Build Meshery Binaries
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     needs: 
       - golangci-cli
       - golangci-server
@@ -183,11 +377,11 @@ jobs:
         with:
           fetch-depth: 2
       - name: Install lynx for xdg-open support
-        run: sudo apt-get install lynx
+        run: sudo apt-get update && sudo apt-get install -y lynx || true
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
       - name: Build Mesheryctl Binaries
         run: make
         working-directory: ./mesheryctl
@@ -199,6 +393,7 @@ jobs:
   integration-tests:
     name: Integration tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     needs: build-mesheryctl
     strategy:
       fail-fast: false # ensure all matrix combinations run even if one fails
@@ -209,7 +404,7 @@ jobs:
         with:
           fetch-depth: 2
       - name: Install lynx for xdg-open support
-        run: sudo apt-get install lynx
+        run: sudo apt-get update && sudo apt-get install -y lynx || true
       - uses: actions/download-artifact@v7
         with:
           name: mesheryctl-binary
@@ -237,4 +432,3 @@ jobs:
           ./mesheryctl system stop -y;
           echo "Running Mesheryctl with ${{ matrix.platform }} completed."
         working-directory: ./mesheryctl
-

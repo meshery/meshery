@@ -24,8 +24,11 @@ import (
 	"github.com/spf13/viper"
 )
 
+// deploySuccessText leaves room for a version, as in "mesh 1.29.0 is now installed".
+const deploySuccessText = "is now installed"
+
 var linkDocMeshDeploy = map[string]string{
-	"link":    "![mesh-deploy-usage](/reference/images/deploy-mesh.png)",
+	"link":    "![mesh-deploy-usage](../../../images/deploy-mesh.png)",
 	"caption": "Usage of mesheryctl adapter deploy",
 }
 
@@ -36,7 +39,7 @@ var (
 		Short: "Deploy infrastructure to the Kubernetes cluster",
 		Long:  `Deploy infrastructure to the connected Kubernetes cluster`,
 		Example: `
-// Deploy a infrastructure from an interactive on the default namespace
+// Deploy infrastructure interactively in the default namespace
 mesheryctl adapter deploy
 
 // Deploy infrastructure
@@ -56,7 +59,7 @@ mesheryctl adapter deploy linkerd --watch
 				return utils.ErrLoadConfig(err)
 			}
 
-			if err = validateAdapter(mctlCfg, meshName); err != nil {
+			if err = parseAndValidateMesh(mctlCfg, args); err != nil {
 				return err
 			}
 			return nil
@@ -66,18 +69,17 @@ mesheryctl adapter deploy linkerd --watch
 			if err != nil {
 				return err
 			}
-			s := utils.CreateDefaultSpinner(fmt.Sprintf("Deploying %s", meshName), fmt.Sprintf("\n%s infrastructure deployed", meshName))
+			s := newOperationSpinner(fmt.Sprintf("Deploying %s", meshName), fmt.Sprintf("\n%s infrastructure deployed", meshName))
 			s.Start()
-			_, err = sendOperationRequest(mctlCfg, strings.ToLower(meshName), false, "null")
+			response, err := sendOperationRequest(mctlCfg, strings.ToLower(meshName), false, "null")
+			stopOperationSpinner(s, err)
 			if err != nil {
-				s.Stop()
 				return err
 			}
-			s.Stop()
 
 			if watch {
 				utils.Log.Info("Verifying Operation")
-				_, err = waitForDeployResponse(mctlCfg, "mesh is now installed")
+				_, err = waitForDeployResponse(mctlCfg, deploySuccessText, operationIDFromResponse(response))
 				if err != nil {
 					return err
 				}

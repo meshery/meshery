@@ -12,28 +12,27 @@ on:
         required: true
         default: "warning"
 
+permissions:
+  contents: read
+
 jobs:
   mesheryctl_docs:
     if: "always() && github.event_name != 'pull_request' && github.repository == 'meshery/meshery' "
+    # A feature-branch run must not replace a pending master update.
+    concurrency:
+      group: mesheryctl-docs-update-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - name: Skip if needed
-        run: |
-          echo "this is it ${{ needs.SkipIfNeeded.outputs.skipdocupdate }} "
-          if [ "${{github.event_name }}" == "push" ];then
-            echo "version=edge" >> $GITHUB_ENV
-          fi
-          if [ "${{github.event_name }}" == "release" ];then
-            echo "version=${GITHUB_REF/refs\/tags\//}" >> $GITHUB_ENV
-          fi
       - uses: actions/checkout@v6
-        with:
-          repository: meshery/meshery
-          token: ${{ secrets.GH_ACCESS_TOKEN }}
+      # Pull before deleting/regenerating docs so a concurrent master push does not fail on a dirty working tree.
+      - name: Pull changes from remote
+        run: git pull --rebase origin master
       - name: Setup go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
           check-latest: "true"
       - name: Remove current docs pages for mesheryctl
         run: |
@@ -43,15 +42,21 @@ jobs:
           cd mesheryctl
           make docs
 
-      - name: Pull changes from remote
-        run: git pull origin master
-
-      - name: Commit ✅
-        uses: stefanzweifel/git-auto-commit-action@v7
+      - name: Open or update the CLI reference pull request
+        if: github.ref == 'refs/heads/master'
+        uses: peter-evans/create-pull-request@v8
         with:
-          file_pattern: docs
-          commit_user_name: l5io
-          commit_user_email: ci@meshery.io
-          commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>
-          commit_options: "--signoff"
-          commit_message: "[Docs] Update Meshery Docs CLI Reference"
+          token: ${{ secrets.GH_ACCESS_TOKEN }}
+          committer: l5io <ci@meshery.io>
+          author: l5io <ci@meshery.io>
+          signoff: true
+          add-paths: docs/content/en/reference/mesheryctl/
+          branch: mesheryctl/update-cli-reference
+          delete-branch: true
+          base: master
+          commit-message: "[Docs] Update the mesheryctl command reference"
+          title: "[Docs] Update the mesheryctl command reference"
+          body: |
+            Regenerated the command reference with `make docs` in `mesheryctl/`.
+
+            [Workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})

@@ -51,35 +51,34 @@ build_bin() {
 }
 
 main() {
-   echo -e "### start: Test environment setup ###\n"
-
    check_bin_file
 
-   export MESHERYCTL_BIN="../../$MESHERYCTL_FILE"
-   export MESHERY_CONFIG_FILE_PATH="$HOME/.meshery/config.yaml"
-   export MESHERY_AUTH_FILE="$HOME/.meshery/auth.json"
    export E2E_HELPERS_PATH="$(pwd)/helpers"
    export BATS_LIB_PATH="$(pwd)/helpers/bats-libs"
    export BATS_TEST_DIRNAME=""
- 
-   echo -e "\nCreate temp directory for test data"
-   TEMP_DATA_DIR=`mktemp -d`
-   # Expose the temp directory to the following tests
-   export TEMP_DATA_DIR=$TEMP_DATA_DIR
 
-   echo -e "### done: Test environment setup ###\n"
+   # Own the directory for this run; never delete a caller-provided path.
+   temp_data_dir=$(mktemp -d) || exit 1
+   export TEMP_DATA_DIR="$temp_data_dir"
+   trap 'rm -rf -- "$temp_data_dir"' EXIT
+
+   # Run suite setup
+   source ./setup_suite.bash
 
    # Run tests
    # Uncomment the following line to enable junit format output
    # FORMATTER="--formatter tap"
 
+   # --print-output-on-failure surfaces each failing test's captured $output /
+   # $stderr (mirrors CI, and feeds the Allure failure attachment via
+   # bats-to-allure.js), so local failures are debuggable too.
    if [[ -z "$FILE" ]]; then
       echo "Running all E2E tests."
-      bats $FORMATTER *-*/*.bats
+      bats $FORMATTER --print-output-on-failure *-*/*.bats
    else
       if [[ "$FILE" == *.bats && -f "$FILE" ]]; then
          echo "Running E2E for specified file: $FILE"
-         bats $FORMATTER $FILE
+         bats $FORMATTER --print-output-on-failure $FILE
       else
          echo "X Invalid file format or file not found"
          exit 1
@@ -87,8 +86,6 @@ main() {
    fi
 
    test_result=$?
-
-   # Run suite teardown (always)
 
    exit $test_result
 }

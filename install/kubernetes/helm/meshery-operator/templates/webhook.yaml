@@ -1,0 +1,96 @@
+{{- if .Values.webhook.enabled }}
+{{- $fullname := include "meshery-operator.fullname" . }}
+{{/*
+CRD conversion webhook wiring (opt-in). Not required while the v1alpha1 and
+v1alpha2 schemas are field-identical — the shipped CRDs use conversion
+strategy None. Enable when the schemas diverge.
+
+The Service name (meshery-webhook-service) matches the operator's own
+kustomize output so the two deployment methods stay interchangeable. The
+post-install/upgrade/rollback hook activates conversion once the endpoint serves
+a trusted ConversionReview response. Certificates come from cert-manager when
+webhook.certManager.enabled, otherwise from a chart-generated self-signed CA
+that is reused across upgrades via lookup.
+
+Because the CRDs deliberately survive `helm uninstall`, a pre-delete hook Job
+resets their conversion strategy to None — otherwise they would keep pointing
+at the (deleted) webhook Service and every v1alpha1 read would fail.
+*/}}
+{{- if not .Values.crds.updateJob.enabled }}
+{{- fail "webhook.enabled requires crds.updateJob.enabled: the chart must manage CRD conversion during release transitions" }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: meshery-webhook-service
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "meshery-operator.labels" . | nindent 4 }}
+spec:
+  ports:
+    - port: 443
+      protocol: TCP
+      targetPort: webhook-server
+  selector:
+    {{- include "meshery-operator.selectorLabels" . | nindent 4 }}
+{{- if .Values.webhook.certManager.enabled }}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $fullname }}-selfsigned-issuer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "meshery-operator.labels" . | nindent 4 }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullname }}-serving-cert
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "meshery-operator.labels" . | nindent 4 }}
+spec:
+  dnsNames:
+    - meshery-webhook-service.{{ .Release.Namespace }}.svc
+    - meshery-webhook-service.{{ .Release.Namespace }}.svc.cluster.local
+  issuerRef:
+    kind: Issuer
+    name: {{ $fullname }}-selfsigned-issuer
+  secretName: meshery-operator-webhook-cert
+{{- else }}
+{{- /* Self-signed path: reuse the existing Secret's certs across upgrades so
+       the caBundle stays stable; generate once on first install. */}}
+{{- $secretName := "meshery-operator-webhook-cert" }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $secretName }}
+{{- $caCert := "" }}{{- $tlsCrt := "" }}{{- $tlsKey := "" }}
+{{- if and $existing (index $existing.data "ca.crt") (index $existing.data "tls.crt") (index $existing.data "tls.key") }}
+{{- $caCert = index $existing.data "ca.crt" }}
+{{- $tlsCrt = index $existing.data "tls.crt" }}
+{{- $tlsKey = index $existing.data "tls.key" }}
+{{- else }}
+{{- $ca := genCA "meshery-operator-webhook-ca" 3650 }}
+{{- $svc := printf "meshery-webhook-service.%s.svc" .Release.Namespace }}
+{{- $cert := genSignedCert $svc nil (list "meshery-webhook-service" $svc (printf "%s.cluster.local" $svc)) 3650 $ca }}
+{{- $caCert = $ca.Cert | b64enc }}
+{{- $tlsCrt = $cert.Cert | b64enc }}
+{{- $tlsKey = $cert.Key | b64enc }}
+{{- end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secretName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "meshery-operator.labels" . | nindent 4 }}
+type: kubernetes.io/tls
+data:
+  ca.crt: {{ $caCert }}
+  tls.crt: {{ $tlsCrt }}
+  tls.key: {{ $tlsKey }}
+{{- end }}
+{{- end }}

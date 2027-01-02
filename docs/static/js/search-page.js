@@ -20,21 +20,44 @@
         if (/^(?:[a-z]+:)?\/\//i.test(pathname)) return pathname;
         if (/^(?:data:|mailto:|tel:|#)/i.test(pathname)) return pathname;
         if (!pathname.startsWith("/")) return pathname;
+
+        const siteRootPath = getSiteRootUrl().pathname.replace(/\/+$/, "/");
+        const siteRootWithoutTrailingSlash = siteRootPath.replace(/\/$/, "");
+
+        if (
+            siteRootPath === "/" ||
+            pathname === siteRootWithoutTrailingSlash ||
+            pathname.startsWith(siteRootPath)
+        ) {
+            return new URL(pathname, window.location.origin).toString();
+        }
+
         return new URL(pathname.slice(1), getSiteRootUrl()).toString();
     }
 
-    function escapeLunrSearch(string) {
-        return string.replace(/[+\-&|!(){}\[\]^"~*?:\\]/g, '\\$&');
+    function searchTerms(string) {
+        // Lunr splits indexed text on spaces and hyphens, so "cert-manager" is
+        // stored as "cert" and "manager". Split the query the same way: an
+        // escaped hyphen would search for one term that is never in the index.
+        return string
+            .split(lunr.tokenizer.separator)
+            .filter(term => term && !/^\*+$/.test(term));
     }
 
-    function getSafeHighlightedText(text, query) {
-        if (!query) return escapeHTML(text);
+    function escapeLunrSearch(terms) {
+        return terms
+            .map(term => term.replace(/[+&|!(){}\[\]^"~*?:\\]/g, '\\$&'))
+            // Match both the exact form and prefix of each term, regardless of order.
+            .map(term => `${term} ${term}*`)
+            .join(' ');
+    }
 
-        const escapedQuery = escapeRegExp(query);
-        const regex = new RegExp(`(${escapedQuery})`, "gi");
+    function getSafeHighlightedText(text, pattern) {
+        if (!pattern) return escapeHTML(text);
 
-        return text.split(regex).map(part => {
-            if (part.toLowerCase() === query.toLowerCase()) {
+        // Capturing the matches keeps the original casing and separators.
+        return text.split(pattern).map((part, index) => {
+            if (index % 2 === 1) {
                 return `<span class="search-highlight">${escapeHTML(part)}</span>`;
             }
             return escapeHTML(part);
@@ -57,19 +80,22 @@
         });
     }
 
-    function performSearch(query) {
-        const $resultsContainer = $('#search-results');
-        const $loading = $('#search-loading');
-        const safeLunrQuery = escapeLunrSearch(query);
-        const results = searchIndex.search(`${safeLunrQuery} ${safeLunrQuery}*`);
-        $loading.hide();
-
-        if (results.length === 0) {
-            $resultsContainer.html('<p>No results found.</p>');
-            return;
-        }
+    function performSearch(query, $status) {
+        const terms = searchTerms(query);
+        const safeLunrQuery = escapeLunrSearch(terms);
+        // A query made only of separators ("--") must not become a bare "*".
+        const results = safeLunrQuery
+            ? searchIndex.search(safeLunrQuery)
+            : [];
 
         const $list = $('<div class="search-results-list">');
+
+        // Prefer longer prefixes when terms overlap, e.g. "mesh meshery".
+        const alternatives = terms
+            .map(term => term.replace(/\*+$/, ''))
+            .sort((a, b) => b.length - a.length)
+            .map(escapeRegExp);
+        const highlight = alternatives.length ? new RegExp(`(${alternatives.join('|')})`, 'gi') : undefined;
 
         results.forEach((r) => {
             const doc = searchDataMap.get(r.ref);
@@ -80,11 +106,11 @@
             let snippetRaw = doc.description || (doc.body ? doc.body.substring(0, 300) : "");
             if (snippetRaw.length > 300) snippetRaw = snippetRaw.substring(0, 300) + "...";
 
-            const highlightedTitle = getSafeHighlightedText(doc.title, query);
+            const highlightedTitle = getSafeHighlightedText(doc.title, highlight);
 
             const $item      = $('<div class="search-result-item">');
-            const $titleElem = $('<h3 class="search-result-title">');
-            const $bullet    = $('<span class="search-result-bullet">&bull;</span>');
+            const $titleElem = $('<h2 class="search-result-title">');
+            const $bullet    = $('<span class="search-result-bullet" aria-hidden="true">&bull;</span>');
             const $link      = $('<a class="search-result-link">').attr('href', resolveSitePath(doc.ref)).html(highlightedTitle);
             const $snippet   = $('<p class="search-result-snippet">').text(snippetRaw);
 
@@ -93,19 +119,21 @@
             $list.append($item);
         });
 
-        if ($list.children().length === 0) {
-            $resultsContainer.html('<p>No results found.</p>');
+        const count = $list.children().length;
+        if (count === 0) {
+            $status.text('No results found.');
             return;
         }
 
-        $resultsContainer.append($list);
+        $('#search-results').append($list);
+        $status.text(`${count} ${count === 1 ? 'result' : 'results'} found.`);
     }
 
     $(document).ready(function () {
         const urlParams = new URLSearchParams(window.location.search);
-        const searchQuery = urlParams.get('q');
-        const $resultsContainer = $('#search-results');
-        const $loading = $('#search-loading');
+        const rawQuery = urlParams.get('q');
+        const searchQuery = rawQuery ? rawQuery.trim() : '';
+        const $status = $('#search-status');
         const $title = $('#search-title');
 
         const el = document.querySelector('[data-search-index]');
@@ -114,19 +142,17 @@
             : resolveSitePath("/offline-search-index.json");
 
         if (!searchQuery) {
-            $loading.hide();
-            $resultsContainer.html('<p>Please enter a search term.</p>');
+            $status.text('Please enter a search term.');
             return;
         }
 
         $title.text(`Showing results for "${searchQuery}"`);
 
         initSearchIndex(searchIndexUrl).then(function () {
-            performSearch(searchQuery);
+            performSearch(searchQuery, $status);
         }).catch(function (err) {
             console.error("Error loading search index:", err);
-            $loading.hide();
-            $resultsContainer.html('<p>Error loading search index. Please check the console.</p>');
+            $status.text('Error loading search index. Please check the console.');
         });
     });
 })(jQuery);

@@ -86,7 +86,7 @@ func TestGetAll(t *testing.T) {
 			},
 		},
 		{
-			name: "When key does not exists",
+			name: "When key does not exist",
 			args: args{
 				key: "key3",
 			},

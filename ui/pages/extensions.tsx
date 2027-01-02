@@ -1,25 +1,46 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Head from 'next/head';
-import { Button, CatalogIcon, Grid2, Switch, Typography, useTheme, Box } from '@sistent/sistent';
-import { useGetUserPrefQuery, useUpdateUserPrefMutation } from '@/rtk-query/user';
-import { Adapters } from '../components/extensions';
-import DefaultError from '@/components/General/error-404';
+import {
+  Button,
+  CatalogIcon,
+  Grid2,
+  Switch,
+  Typography,
+  useTheme,
+  Box,
+  useHasPermission,
+} from '@sistent/sistent';
+import {
+  isPreferenceSavedLocallyError,
+  useGetUserPrefQuery,
+  useUpdateUserPrefMutation,
+} from '@/rtk-query/user';
+import { PREFERENCE_SAVED_LOCALLY_WARNING } from '@/rtk-query/preferenceSyncError';
+import { Adapters, VisualDesignerExtension } from '../components/extensions';
+import DefaultError from '@/components/general/error-404';
 import { EVENT_TYPES } from '../lib/event-types';
-import { EXTENSION_NAMES } from '../utils/Enum';
 import { useNotification, usePageTitle } from '@/utils/hooks';
-import CAN from '@/utils/can';
-import { keys } from '@/utils/permission_constants';
+
+import { Keys } from '@meshery/schemas/permissions';
 import { CardContainer, FrontSideDescription } from '../css/icons.styles';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch } from 'react-redux';
 import { toggleCatalogContent } from '@/store/slices/mesheryUi';
+import { CATALOG_CONTENT_PREFERENCE_KEY } from '@/utils/hooks/useSyncCatalogContentPreference';
 
 type ChildrenProps = {
   children: React.ReactNode;
 };
+// Meshery Extension Point
+// ---
+// Purpose: Notify Remote Providers of changes in Golang dependencies
+// Learn more: See https://docs.meshery.io/extensibility
+// Add your repository to the list: https://github.com/meshery/meshery/issues/new/choose
+// ---
 
 const UnifiedCardContainer = ({ children, sx = {} }: ChildrenProps & { sx?: object }) => (
   <CardContainer
     sx={{
+      height: '100%',
       minHeight: { xs: '280px', sm: '260px', lg: '280px' },
       display: 'flex',
       flexDirection: 'column',
@@ -82,8 +103,6 @@ const ResponsiveImage = ({ src, alt, testId }: ResponsiveImageProps) => (
       width: 'auto',
       maxWidth: '140px',
       maxHeight: '85px',
-      minWidth: '100px',
-      minHeight: '60px',
       flexShrink: 0,
     }}
     data-testid={testId}
@@ -99,76 +118,50 @@ const openExternal = (url: string) => (e: React.MouseEvent<HTMLButtonElement>) =
   e.stopPropagation();
 };
 
-const MeshMapSignUpcard = ({ hasAccessToMeshMap = false }: { hasAccessToMeshMap?: boolean }) => (
-  <Grid2 size={GRID_SIZE}>
-    <UnifiedCardContainer>
-      <Typography data-testid="kanvas-signup-heading" variant="h5" component="div">
-        Kanvas
-      </Typography>
-
-      <UnifiedDescription hasIcon>
-        <ResponsiveImage
-          src="/static/img/extensions/kanvas-icon-color.svg"
-          alt="Kanvas Icon"
-          testId="kanvas-signup-icon"
-        />
-        <div>
-          Collaboratively design and manage your infra and apps. Kanvas is now publicly available.{' '}
-          {!hasAccessToMeshMap && 'Sign-up today for access!'}
-        </div>
-      </UnifiedDescription>
-
-      <UnifiedButtonContainer>
-        <Button
-          variant="contained"
-          data-testid="kanvas-signup-btn"
-          disabled={hasAccessToMeshMap}
-          onClick={openExternal('https://docs.layer5.io/kanvas')}
-        >
-          {hasAccessToMeshMap ? 'Enabled' : 'Sign Up'}
-        </Button>
-      </UnifiedButtonContainer>
-    </UnifiedCardContainer>
-  </Grid2>
-);
-
 const MeshMapSnapShotCard = ({
   githubActionEnabled = false,
 }: {
   githubActionEnabled?: boolean;
-}) => (
-  <Grid2 size={GRID_SIZE}>
-    <UnifiedCardContainer>
-      <Typography data-testid="kanvas-snapshot-heading" variant="h5" component="div">
-        GitHub Action: Kanvas Snapshot
-      </Typography>
+}) => {
+  const theme = useTheme();
+  return (
+    <Grid2 size={GRID_SIZE}>
+      <UnifiedCardContainer>
+        <Typography data-testid="snapshot-heading" variant="h5" component="div">
+          GitHub Action: Snapshot
+        </Typography>
 
-      <UnifiedDescription data-testid="kanvas-snapshot-description" hasIcon>
-        <ResponsiveImage
-          src="/static/img/extensions/meshmap-snapshot-logo.svg"
-          alt="Kanvas Snapshot Logo"
-          testId="kanvas-snapshot-image"
-        />
-        <div>
-          Connect Kanvas to your GitHub repo and see changes pull request-to-pull request. Get
-          snapshots of your infrastructure directly in your PRs.
-        </div>
-      </UnifiedDescription>
+        <UnifiedDescription data-testid="snapshot-description" hasIcon>
+          <ResponsiveImage
+            src={
+              theme.palette.mode === 'dark'
+                ? '/static/img/extensions/github-white.svg'
+                : '/static/img/extensions/github.svg'
+            }
+            alt="GitHub Logo"
+            testId="snapshot-image"
+          />
+          <div>
+            Connect to your GitHub repo and see changes pull request-to-pull request. Get snapshots
+            of your infrastructure directly in your PRs.
+          </div>
+        </UnifiedDescription>
 
-      <UnifiedButtonContainer>
-        <Button
-          variant="contained"
-          color="primary"
-          data-testid="kanvas-snapshot-enable-btn"
-          disabled={githubActionEnabled}
-          onClick={openExternal('https://cloud.meshery.io/connect/github/new/')}
-        >
-          {githubActionEnabled ? 'Remove' : 'Enable'}
-        </Button>
-      </UnifiedButtonContainer>
-    </UnifiedCardContainer>
-  </Grid2>
-);
+        <UnifiedButtonContainer>
+          <Button
+            variant="contained"
+            color="primary"
+            data-testid="snapshot-enable-btn"
+            disabled={githubActionEnabled}
+            onClick={openExternal('https://cloud.meshery.io/connect/github/new/')}
+          >
+            {githubActionEnabled ? 'Remove' : 'Enable'}
+          </Button>
+        </UnifiedButtonContainer>
+      </UnifiedCardContainer>
+    </Grid2>
+  );
+};
 
 const MesheryPerformanceAction = ({
   githubActionEnabled = false,
@@ -224,8 +217,8 @@ const MesheryDockerExtension = () => (
         />
         <div>
           Connect Meshery to your Kubernetes cluster via Docker Desktop and let MeshSync discover
-          your clusters. Use Kanvas&apos;s no-code designer to collaboratively design and manage
-          your infrastructure with ready-made patterns from Meshery Catalog.
+          your clusters. Use no-code designer to collaboratively design and manage your
+          infrastructure with ready-made patterns from Meshery Catalog.
         </div>
       </UnifiedDescription>
 
@@ -245,23 +238,22 @@ const MesheryDockerExtension = () => (
   </Grid2>
 );
 
-const MesheryHelmKanvasExtension = () => (
+const MesheryAcademyExtension = () => (
   <Grid2 size={GRID_SIZE}>
     <UnifiedCardContainer>
-      <Typography variant="h5" component="div">
-        Kanvas Snapshot Helm Plugin
+      <Typography data-testid="meshery-academy-heading" variant="h5" component="div">
+        Meshery Academy
       </Typography>
 
       <UnifiedDescription hasIcon>
         <ResponsiveImage
-          src="/static/img/extensions/helm_chart.svg"
-          alt="Helm Chart Logo"
-          testId="helm-kanvas-icon"
+          src="/static/img/extensions/meshery-academy.svg"
+          alt="Meshery Academy Logo"
+          testId="meshery-academy-icon"
         />
         <div>
-          The Kanvas Snapshot Helm Plugin allows you to generate a visual snapshot of your Helm
-          charts directly from the command line. It simplifies the process of creating Meshery
-          Snapshots, providing a visual representation of packaged Helm charts.
+          Meshery Academy is a platform that provides a comprehensive learning experience for anyone
+          beginning their journey into Meshery and cloud native infrastructure.
         </div>
       </UnifiedDescription>
 
@@ -269,8 +261,8 @@ const MesheryHelmKanvasExtension = () => (
         <Button
           variant="contained"
           color="primary"
-          data-testid="helm-kanvas-learn-more-btn"
-          onClick={openExternal('https://docs.meshery.io/extensions/helm-kanvas-snapshot')}
+          data-testid="meshery-academy-learn-more-btn"
+          onClick={openExternal('https://cloud.meshery.io/academy')}
         >
           Learn More
         </Button>
@@ -278,6 +270,117 @@ const MesheryHelmKanvasExtension = () => (
     </UnifiedCardContainer>
   </Grid2>
 );
+
+const DigitalOceanAcademyExtension = () => {
+  const theme = useTheme();
+  return (
+    <Grid2 size={GRID_SIZE}>
+      <UnifiedCardContainer>
+        <Typography data-testid="digitalocean-academy-heading" variant="h5" component="div">
+          DigitalOcean Academy
+        </Typography>
+
+        <UnifiedDescription hasIcon>
+          <ResponsiveImage
+            src={
+              theme.palette.mode === 'dark'
+                ? '/static/img/extensions/do-vertical-white.png'
+                : '/static/img/extensions/do-vertical-blue.png'
+            }
+            alt="DigitalOcean Academy Logo"
+            testId="digitalocean-academy-icon"
+          />
+          <div>
+            DigitalOcean Academy is a platform that provides a comprehensive learning experience for
+            anyone beginning their journey into DigitalOcean and cloud native infrastructure.
+          </div>
+        </UnifiedDescription>
+
+        <UnifiedButtonContainer>
+          <Button
+            variant="contained"
+            color="primary"
+            data-testid="digitalocean-academy-learn-more-btn"
+            onClick={openExternal('https://docs.meshery.io/extensions/academies/')}
+          >
+            Learn More
+          </Button>
+        </UnifiedButtonContainer>
+      </UnifiedCardContainer>
+    </Grid2>
+  );
+};
+
+const ShapeBuilderExtension = () => (
+  <Grid2 size={GRID_SIZE}>
+    <UnifiedCardContainer>
+      <Typography data-testid="shape-builder-heading" variant="h5" component="div">
+        Shape Builder
+      </Typography>
+
+      <UnifiedDescription hasIcon>
+        <ResponsiveImage
+          src="/static/img/extensions/shape-builder.svg"
+          alt="Shape Builder Logo"
+          testId="shape-builder-icon"
+        />
+        <div>A Meshery extension for creating custom polygon shapes for Meshery components.</div>
+      </UnifiedDescription>
+
+      <UnifiedButtonContainer>
+        <Button
+          variant="contained"
+          color="primary"
+          data-testid="shape-builder-learn-more-btn"
+          onClick={openExternal('https://shapes.meshery.io/')}
+        >
+          Learn More
+        </Button>
+      </UnifiedButtonContainer>
+    </UnifiedCardContainer>
+  </Grid2>
+);
+
+const MesheryHelmExtension = () => {
+  const theme = useTheme();
+  return (
+    <Grid2 size={GRID_SIZE}>
+      <UnifiedCardContainer>
+        <Typography data-testid="helm-heading" variant="h5" component="div">
+          Snapshot Helm Plugin
+        </Typography>
+
+        <UnifiedDescription hasIcon>
+          <ResponsiveImage
+            src={
+              theme.palette.mode === 'dark'
+                ? '/static/img/extensions/helm_chart-white.svg'
+                : '/static/img/extensions/helm_chart.svg'
+            }
+            alt="Helm Chart Logo"
+            testId="helm-icon"
+          />
+          <div>
+            The Snapshot Helm Plugin allows you to generate a visual snapshot of your Helm charts
+            directly from the command line. It simplifies the process of creating Meshery Snapshots,
+            providing a visual representation of packaged Helm charts.
+          </div>
+        </UnifiedDescription>
+
+        <UnifiedButtonContainer>
+          <Button
+            variant="contained"
+            color="primary"
+            data-testid="helm-learn-more-btn"
+            onClick={openExternal('https://docs.meshery.io/extensions/extensions/helm-snapshot/')}
+          >
+            Learn More
+          </Button>
+        </UnifiedButtonContainer>
+      </UnifiedCardContainer>
+    </Grid2>
+  );
+};
 
 const MesheryDesignEmbedExtension = () => (
   <Grid2 size={GRID_SIZE}>
@@ -288,7 +391,7 @@ const MesheryDesignEmbedExtension = () => (
 
       <UnifiedDescription hasIcon>
         <ResponsiveImage
-          src="/static/img/extensions/meshmap.svg"
+          src="/static/img/meshery-logo/meshery-logo.svg"
           alt="Meshery Design Logo"
           testId="design-embed-icon"
         />
@@ -304,7 +407,7 @@ const MesheryDesignEmbedExtension = () => (
           variant="contained"
           color="primary"
           data-testid="design-embed-learn-more-btn"
-          onClick={openExternal('https://docs.layer5.io/kanvas/designer/embedding-designs/')}
+          onClick={openExternal('https://meshery.io/extensions/meshery-design-embed')}
         >
           Learn More
         </Button>
@@ -313,18 +416,18 @@ const MesheryDesignEmbedExtension = () => (
   </Grid2>
 );
 
-const Layer5CloudExtension = () => (
+const CloudExtension = () => (
   <Grid2 size={GRID_SIZE}>
     <UnifiedCardContainer>
-      <Typography data-testid="layer5-cloud-heading" variant="h5" component="div">
+      <Typography data-testid="meshery-cloud-heading" variant="h5" component="div">
         Meshery Cloud
       </Typography>
 
       <UnifiedDescription hasIcon>
         <ResponsiveImage
-          src="/static/img/extensions/layer5.svg"
+          src="/static/img/meshery-logo/meshery-logo.png"
           alt="Cloud Logo"
-          testId="layer5-cloud-image"
+          testId="meshery-cloud-image"
         />
         <div>
           A comprehensive platform offering identity and collaboration services, private catalogs,
@@ -337,8 +440,8 @@ const Layer5CloudExtension = () => (
         <Button
           variant="contained"
           color="primary"
-          data-testid="layer5-cloud-learn-more-btn"
-          onClick={openExternal('https://meshery.io/extensions/layer5-cloud')}
+          data-testid="cloud-learn-more-btn"
+          onClick={openExternal('https://docs.meshery.io/reference/extensibility/providers/')}
         >
           Learn More
         </Button>
@@ -351,7 +454,7 @@ const KubectlPluginExtension = () => (
   <Grid2 size={GRID_SIZE}>
     <UnifiedCardContainer>
       <Typography data-testid="kubectl-plugin-heading" variant="h5" component="div">
-        Kubectl Plugin for Kanvas Snapshot
+        Kubectl Plugin for Snapshots
       </Typography>
 
       <UnifiedDescription hasIcon>
@@ -362,8 +465,8 @@ const KubectlPluginExtension = () => (
         />
         <div>
           Generate visual snapshots of your Kubernetes manifests directly from kubectl. Cluster
-          configurations and workflows with Kanvas Snapshots. Receive snapshots via email or get
-          instant terminal URL display.
+          configurations and workflows with snapshots. Receive snapshots via email or get instant
+          terminal URL display.
         </div>
       </UnifiedDescription>
 
@@ -372,7 +475,7 @@ const KubectlPluginExtension = () => (
           variant="contained"
           color="primary"
           data-testid="kubectl-plugin-learn-more-btn"
-          onClick={openExternal('https://docs.meshery.io/extensions/kubectl-kanvas-snapshot')}
+          onClick={openExternal('https://meshery.io/extensions/kubectl-kanvas-snapshot')}
         >
           Learn More
         </Button>
@@ -406,7 +509,9 @@ const KubectlMeshSyncExtension = () => (
           variant="contained"
           color="primary"
           data-testid="kubectl-meshsync-learn-more-btn"
-          onClick={openExternal('https://docs.meshery.io/extensions/kubectl-meshsync-snapshot')}
+          onClick={openExternal(
+            'https://docs.meshery.io/extensions/extensions/kubectl-meshsync-snapshot/',
+          )}
         >
           Learn More
         </Button>
@@ -418,10 +523,16 @@ const KubectlMeshSyncExtension = () => (
 type CatalogCardProps = {
   catalogContent: boolean;
   handleToggle: () => void;
+  isSaving?: boolean;
   theme: { palette: { text: { brand: string } } };
 };
 
-const CatalogCard = ({ catalogContent, handleToggle, theme }: CatalogCardProps) => (
+const CatalogCard = ({
+  catalogContent,
+  handleToggle,
+  isSaving = false,
+  theme,
+}: CatalogCardProps) => (
   <Grid2 size={GRID_SIZE}>
     <UnifiedCardContainer>
       <Typography data-testid="catalog-section-heading" variant="h5" component="div">
@@ -468,6 +579,7 @@ const CatalogCard = ({ catalogContent, handleToggle, theme }: CatalogCardProps) 
         <Switch
           checked={catalogContent}
           onChange={handleToggle}
+          disabled={isSaving}
           name="OperatorSwitch"
           color="primary"
         />
@@ -476,44 +588,53 @@ const CatalogCard = ({ catalogContent, handleToggle, theme }: CatalogCardProps) 
   </Grid2>
 );
 
-export const WrappedLayer5CloudExtension = Layer5CloudExtension;
+export const WrappedCloudExtension = CloudExtension;
 export const WrappedKubectlPluginExtension = KubectlPluginExtension;
 export const WrappedKubectlMeshSyncExtension = KubectlMeshSyncExtension;
-export const WrappedMeshMapSignupCard = MeshMapSignUpcard;
 export const WrappedMeshMapSnapShopCard = MeshMapSnapShotCard;
 export const WrappedMesheryPerformanceAction = MesheryPerformanceAction;
 export const WrappedMesheryDockerExtension = MesheryDockerExtension;
 export const WrappedMesheryEmbedDesignExtension = MesheryDesignEmbedExtension;
-export const WrappedMesheryHelmKanvasExtension = MesheryHelmKanvasExtension;
+export const WrappedMesheryHelmExtension = MesheryHelmExtension;
+export const WrappedMesheryAcademyExtension = MesheryAcademyExtension;
+export const WrappedDigitalOceanAcademyExtension = DigitalOceanAcademyExtension;
+export const WrappedShapeBuilderExtension = ShapeBuilderExtension;
 
 const Extensions = () => {
   usePageTitle('Extensions');
   const { notify } = useNotification();
-  const [updateUserPref] = useUpdateUserPrefMutation();
+  const hasPermission = useHasPermission(Keys.ExtensibilityViewExtensions);
+  const [updateUserPref, { isLoading: isSaving }] = useUpdateUserPrefMutation({
+    fixedCacheKey: CATALOG_CONTENT_PREFERENCE_KEY,
+  });
   const dispatch = useDispatch();
   const theme = useTheme();
-  const { capabilitiesRegistry } = useSelector((state) => state.ui);
-  const { data: userData } = useGetUserPrefQuery();
+  const { data: userData, isFetching: isPrefFetching } = useGetUserPrefQuery(undefined, {
+    skip: !hasPermission,
+  });
 
   const serverCatalogContent = userData?.usersExtensionPreferences?.catalogContent;
   const [catalogContentOverride, setCatalogContentOverride] = useState<boolean | null>(null);
   const catalogContent = catalogContentOverride ?? serverCatalogContent ?? true;
+  // The value of the last save that went through (or was kept locally). A failed
+  // save restores it, so a refetch that has not arrived yet cannot bring back an
+  // older value.
+  const lastSavedCatalogContent = useRef<boolean | null>(null);
 
   // Reset local override when fresh server data arrives so the UI stays in
   // sync with whatever the server confirms.
   useEffect(() => {
     setCatalogContentOverride(null);
+    lastSavedCatalogContent.current = null;
   }, [serverCatalogContent]);
 
-  const hasAccessToMeshMap = useMemo(
-    () =>
-      !!capabilitiesRegistry?.extensions?.navigator?.some(
-        (val: { title: string }) => val.title.toLowerCase() === EXTENSION_NAMES.KANVAS,
-      ),
-    [capabilitiesRegistry],
-  );
-
   const handleToggle = () => {
+    // A toggle before the saved preference is known would capture the default as the
+    // rollback value, and a second one during a save would rebase on an unconfirmed value.
+    if (isSaving || isPrefFetching) {
+      return;
+    }
+    const savedCatalogContent = lastSavedCatalogContent.current ?? serverCatalogContent ?? true;
     const next = !catalogContent;
     setCatalogContentOverride(next);
     dispatch(toggleCatalogContent({ catalogVisibility: next }));
@@ -525,13 +646,29 @@ const Extensions = () => {
     })
       .unwrap()
       .then(() => {
+        lastSavedCatalogContent.current = next;
         notify({
           message: `Catalog Content was ${next ? 'enabled' : 'disabled'}`,
           event_type: EVENT_TYPES.SUCCESS,
         });
       })
       .catch((error) => {
-        console.log(error);
+        if (isPreferenceSavedLocallyError(error)) {
+          lastSavedCatalogContent.current = next;
+          notify({
+            message: PREFERENCE_SAVED_LOCALLY_WARNING,
+            event_type: EVENT_TYPES.WARNING,
+          });
+          return;
+        }
+        console.error(error);
+        // The save failed, so show and publish the last saved value again.
+        setCatalogContentOverride(savedCatalogContent);
+        dispatch(toggleCatalogContent({ catalogVisibility: savedCatalogContent }));
+        notify({
+          message: 'There was an error sending your preference',
+          event_type: EVENT_TYPES.ERROR,
+        });
       });
   };
 
@@ -540,22 +677,30 @@ const Extensions = () => {
       <Head>
         <title>Extensions | Meshery</title>
       </Head>
-      {CAN(keys.VIEW_EXTENSIONS.action, keys.VIEW_EXTENSIONS.subject) ? (
+      {hasPermission ? (
         <Grid2 container spacing={2} size="grow">
+          <VisualDesignerExtension />
           <WrappedMeshMapSnapShopCard githubActionEnabled={false} />
           <WrappedMesheryPerformanceAction githubActionEnabled={false} />
-          <WrappedMeshMapSignupCard hasAccessToMeshMap={hasAccessToMeshMap} />
-          <WrappedMesheryHelmKanvasExtension />
+          <WrappedMesheryHelmExtension />
           <WrappedMesheryDockerExtension />
           <WrappedMesheryEmbedDesignExtension />
-          <WrappedLayer5CloudExtension />
+          <WrappedCloudExtension />
           <WrappedKubectlPluginExtension />
           <WrappedKubectlMeshSyncExtension />
-          <CatalogCard catalogContent={catalogContent} handleToggle={handleToggle} theme={theme} />
+          <WrappedMesheryAcademyExtension />
+          <WrappedDigitalOceanAcademyExtension />
+          <WrappedShapeBuilderExtension />
+          <CatalogCard
+            catalogContent={catalogContent}
+            handleToggle={handleToggle}
+            isSaving={isSaving || !!isPrefFetching}
+            theme={theme}
+          />
           <Adapters />
         </Grid2>
       ) : (
-        <DefaultError />
+        <DefaultError permissionKey={Keys.ExtensibilityViewExtensions} />
       )}
     </>
   );

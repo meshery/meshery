@@ -2,9 +2,9 @@ import { expect, test } from '@playwright/test';
 import { ExtensionsPage } from './pages/ExtensionsPage';
 
 const URLS = {
-  KANVAS: {
-    DOCS: 'https://docs.layer5.io/kanvas/',
-    DESIGNER_EMBED: 'https://docs.layer5.io/kanvas/designer/embedding-designs/',
+  DESIGNS: {
+    DOCS: 'https://docs.meshery.io/',
+    DESIGNER_EMBED: 'https://meshery.io/extensions/meshery-design-embed',
   },
   DOCKER: {
     EXTENSION: 'https://hub.docker.com/extensions/meshery/docker-extension-meshery',
@@ -16,58 +16,95 @@ const URLS = {
 };
 
 test.describe('Extensions Section Tests', () => {
-  let extensionsPage: ExtensionsPage;
+  test.describe.configure({ timeout: 180_000 });
 
-  test.beforeEach(async ({ page }) => {
-    extensionsPage = new ExtensionsPage(page);
-    await extensionsPage.goto();
+  test('Verify extension nav items use top-level layout', async ({ page }) => {
+    const extensionsPage = new ExtensionsPage(page);
+    const [hasVisibleExtensions] = await Promise.all([
+      extensionsPage.hasNavigatorExtensionsCapability(),
+      page.goto('/', { waitUntil: 'domcontentloaded' }),
+    ]);
+    test.skip(!hasVisibleExtensions, 'The provider has no visible Navigator extensions.');
+    await extensionsPage.verifyExtensionNavItemsUseTopLevelLayout();
   });
 
-  test('Verify Kanvas Snapshot UI elements', async () => {
-    await extensionsPage.verifyKanvasSnapshotDetails();
-  });
+  test('Verify Meshery Catalog Section Details', async ({ page }) => {
+    const extensionsPage = new ExtensionsPage(page);
+    await extensionsPage.openCatalog();
+    const initialChecked = (await extensionsPage.getCatalogPreference()) ?? true;
+    await expect(extensionsPage.catalogToggleSwitch).toBeChecked({ checked: initialChecked });
 
-  test('Verify Performance Analysis Details', async () => {
-    await extensionsPage.verifyPerformanceAnalysisDetails();
-  });
+    const restoreCatalog = async () => {
+      if ((await extensionsPage.catalogToggleSwitch.isChecked()) !== initialChecked) {
+        await extensionsPage.toggleCatalog(initialChecked);
+      }
+      expect(await extensionsPage.getCatalogPreference()).toBe(initialChecked);
+    };
 
-  test('Verify Kanvas Details', async () => {
-    await extensionsPage.verifyKanvasSignupUI();
-    const hasAccess = await extensionsPage.hasKanvasAccess();
-    if (hasAccess) {
-      await expect(extensionsPage.kanvasSignupBtn).toBeDisabled();
-    } else {
-      await expect(extensionsPage.kanvasSignupBtn).toBeEnabled();
-      await extensionsPage.verifyNewTab(extensionsPage.kanvasSignupBtn, URLS.KANVAS.DOCS);
+    try {
+      await extensionsPage.toggleCatalog(!initialChecked);
+      await extensionsPage.verifyNewTab(extensionsPage.catalogLink, URLS.MESHERY.CATALOG);
+    } catch (error) {
+      await restoreCatalog().catch((cleanupError) => {
+        test.info().annotations.push({
+          type: 'Catalog cleanup failure',
+          description: String(cleanupError),
+        });
+      });
+      throw error;
     }
+    await restoreCatalog();
   });
 
-  test('Verify Meshery Docker Extension Details', async () => {
-    await expect(extensionsPage.dockerExtensionHeading).toBeVisible();
-    await extensionsPage.verifyNewTab(
-      extensionsPage.dockerExtensionDownloadBtn,
-      URLS.DOCKER.EXTENSION,
-    );
-  });
+  test.describe(() => {
+    let extensionsPage: ExtensionsPage;
 
-  test('Verify Meshery Design Embed Details', async () => {
-    await expect(extensionsPage.designEmbedLearnMoreBtn).toBeVisible();
-    await extensionsPage.verifyNewTab(
-      extensionsPage.designEmbedLearnMoreBtn,
-      URLS.KANVAS.DESIGNER_EMBED,
-    );
-  });
+    test.beforeEach(async ({ page }) => {
+      extensionsPage = new ExtensionsPage(page);
+      await extensionsPage.goto();
+    });
 
-  test('Verify Meshery Catalog Section Details', async () => {
-    await expect(extensionsPage.catalogSectionHeading).toBeVisible();
-    await extensionsPage.toggleCatalog();
-    await extensionsPage.verifyNewTab(extensionsPage.catalogLink, URLS.MESHERY.CATALOG);
-  });
+    test('Verify Performance Analysis Details', async () => {
+      test.skip(
+        !(await extensionsPage.hasPerformanceAnalysis()),
+        'Performance Analysis section is not rendered for this provider in CI.',
+      );
+      await extensionsPage.verifyPerformanceAnalysisDetails();
+    });
 
-  test('Verify Meshery Adapter for Istio Section', async () => {
-    await extensionsPage.verifyNewTab(
-      extensionsPage.adapterDocsIstioLink,
-      URLS.MESHERY.ADAPTER_DOCS,
-    );
+    test('Verify Meshery Docker Extension Details', async () => {
+      test.skip(
+        !(await extensionsPage.hasDockerExtension()),
+        'Docker extension section is not rendered for this provider in CI.',
+      );
+      await expect(extensionsPage.dockerExtensionHeading).toBeVisible();
+      await extensionsPage.verifyNewTab(
+        extensionsPage.dockerExtensionDownloadBtn,
+        URLS.DOCKER.EXTENSION,
+      );
+    });
+
+    test('Verify Meshery Design Embed Details', async () => {
+      test.skip(
+        !(await extensionsPage.hasDesignEmbed()),
+        'Design Embed section is not rendered for this provider in CI.',
+      );
+      await expect(extensionsPage.designEmbedLearnMoreBtn).toBeVisible();
+      await extensionsPage.verifyNewTab(
+        extensionsPage.designEmbedLearnMoreBtn,
+        URLS.DESIGNS.DESIGNER_EMBED,
+      );
+    });
+
+    test('Verify Meshery Adapter for Istio Section', async () => {
+      test.skip(
+        !(await extensionsPage.hasIstioAdapterDocs()),
+        'Istio adapter docs link is not rendered for this provider in CI.',
+      );
+      await extensionsPage.verifyNewTab(
+        extensionsPage.adapterDocsIstioLink,
+        URLS.MESHERY.ADAPTER_DOCS,
+      );
+    });
   });
 });

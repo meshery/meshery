@@ -14,9 +14,16 @@ func Discovered() State {
 	// RegisterAction(DiscoverAction)
 }
 
+// Registered carries a no-op action because SendEvent rejects a transition into
+// a state with no action. getMachine replaces it with DefaultRegisterAction for
+// every kind that runs this machine; the kind-specific checks (grafana,
+// prometheus) are the actions it sets on CONNECTED.
 func Registered() State {
-	state := &State{}
+	state := &State{
+		Action: &DefaultAction{},
+	}
 	return *state.
+		RegisterEvent(Register, REGISTERED).
 		RegisterEvent(Connect, CONNECTED).
 		RegisterEvent(Ignore, IGNORED)
 }

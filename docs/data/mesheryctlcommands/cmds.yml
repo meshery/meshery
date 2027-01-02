@@ -10,7 +10,7 @@ global:
   flags:
     config:
       name: --config
-      description: configures Meshery with the meshconfig, generated with the help of user details to provide cluster access for public clouds(GKE/EKS).
+      description: configures Meshery with the meshconfig, generated with the help of user details to provide cluster access for public clouds (GKE/EKS).
       usage: mesheryctl [command] --config=[path to config file]
       example: mesheryctl system reset --config="~/.meshery/config.yaml"
     help:
@@ -32,6 +32,12 @@ global:
       name: version
       description: Displays the version of the Meshery Client (mesheryctl) and the SHA of the release binary.
       usage: mesheryctl version
+      flags:
+        output-format:
+          name: --output-format, -o
+          description: (optional) output format, one of table, json or yaml (default table).
+          usage: mesheryctl version --output-format [table|json|yaml]
+          example: mesheryctl version --output-format json
 
     completion:
       name: completion
@@ -57,6 +63,11 @@ system:
 
         # Resets the given context
         mesheryctl system reset -c docker-edge
+    yes:
+      name: --yes, -y
+      description: (optional) assume yes for user interactive prompts.
+      usage: mesheryctl system [command] --yes
+      example: mesheryctl system delete --yes
 
   subcommands:
     start:
@@ -85,6 +96,11 @@ system:
           name: --platform, -p
           description: platform to deploy Meshery to.
           usage: mesheryctl system start -p kubernetes
+        provider:
+          name: --provider
+          description: (optional) provider to use with the Meshery server. Defaults to the provider specified in the current context.
+          usage: mesheryctl system start --provider [provider name]
+          example: mesheryctl system start --provider Meshery
 
     stop:
       name: stop
@@ -105,6 +121,21 @@ system:
           description: (optional) uninstall Meshery resources forcefully
           usage: mesheryctl system stop --force
 
+    uninstall:
+      name: uninstall
+      arg: system
+      description: Uninstall Meshery
+      usage: mesheryctl system uninstall
+      flags:
+        keep-namespace:
+          name: --keep-namespace
+          description: (optional) keep the Meshery namespace during uninstallation
+          usage: mesheryctl system uninstall --keep-namespace
+        force:
+          name: --force
+          description: (optional) forcefully delete Kubernetes resources; has no effect for Docker installations
+          usage: mesheryctl system uninstall --force
+
     update:
       name: update
       description: Pull new Meshery images from Docker Hub. Does not update `mesheryctl`. This command may be executed while Meshery is running.
@@ -115,47 +146,28 @@ system:
           description: Pull the latest manifest files
           usage: mesheryctl system update --skip-reset
 
-    config:
-      name: config
-      description: Configures Meshery to use a Kubernetes cluster.
-      usage: mesheryctl system config [minikube | gke | aks | eks] [flags]
-      example: |
-        mesheryctl system config minikube
-          mesheryctl system config eks
-      flags:
-        token:
-          name: --token
-          description: Path to token for authenticating to Meshery API.
-          usage: mesheryctl system config --token [path-to-file]
-          example: mesheryctl system config --token "~/Downloads/auth.json"
-      examples:
-        aks:
-          name: aks
-          description: To configure Meshery to use Azure Kubernetes Service
-          usage: mesheryctl system config aks --token [path-to-token]
-        eks:
-          name: eks
-          description: To configure Meshery to use Elastic Kubernetes Service
-          usage: mesheryctl system config eks --token [path-to-token]
-        gke:
-          name: gke
-          description: To configure Meshery to use Google Kubernetes Engine
-          usage: mesheryctl system config gke --token [path-to-token]
-
     logs:
       name: logs
-      description: Starts tailing Meshery server debug logs
+      description: Prints existing Meshery logs; use --follow to stream new entries
       usage: |
         # View logs for specific component
-        mesheryctl system logs [component-name]
+        mesheryctl system logs [component...]
       example: |
         mesheryctl system logs --verbose
-          mesheryctl system logs meshery-istio
+          mesheryctl system logs meshery
       flags:
         follow:
           name: --follow, -f
           description: (Optional) Follow the stream of the Meshery's logs. Defaults to false.
           usage: mesheryctl system logs --follow
+        tail:
+          name: --tail
+          description: (Optional) Number of most recent log lines to print per container. Use 0 for no existing lines and -1 for all lines.
+          usage: mesheryctl system logs --tail 100
+        since:
+          name: --since
+          description: (Optional) Print only logs newer than this duration, such as 30s, 10m or 1h. Defaults to no time limit.
+          usage: mesheryctl system logs --since 10m
 
     reset:
       name: reset
@@ -171,6 +183,11 @@ system:
           name: --skip-update
           description: (optional) skip checking for new updates available in Meshery.
           usage: mesheryctl system restart --skip-update
+        provider:
+          name: --provider
+          description: (optional) provider to use with the Meshery server.
+          usage: mesheryctl system restart --provider [provider name]
+          example: mesheryctl system restart --provider Meshery
 
     status:
       name: status
@@ -198,6 +215,11 @@ system:
           description: (optional) skip opening of MesheryUI in browser.
           usage: mesheryctl system dashboard --skip-browser
           example: mesheryctl system dashboard --skip-browser
+        port:
+          name: --port, -p
+          description: (optional) local port to forward to the Meshery server in the Pod (default 9081). If the default port is in use and --port is not set, a free port is chosen.
+          usage: mesheryctl system dashboard --port-forward --port [port]
+          example: mesheryctl system dashboard --port-forward --port 9090
 
     login:
       name: login
@@ -209,10 +231,46 @@ system:
           description: Login Meshery with specified provider
           usage: mesheryctl system login -p Meshery
 
+    signup:
+      name: signup
+      description: Create a Layer5 Cloud account without a browser and sign in with it.
+      usage: mesheryctl system signup [flags]
+      example: mesheryctl system signup -p Meshery --email jane@example.com --first-name Jane --last-name Doe
+      flags:
+        provider:
+          name: --provider, -p
+          description: Create the account on the specified provider
+          usage: mesheryctl system signup -p Meshery
+        email:
+          name: --email
+          description: Email address of the account (asked for when omitted)
+          usage: mesheryctl system signup --email jane@example.com
+        first-name:
+          name: --first-name
+          description: First name (asked for when omitted)
+          usage: mesheryctl system signup --first-name Jane
+        last-name:
+          name: --last-name
+          description: Last name (asked for when omitted)
+          usage: mesheryctl system signup --last-name Doe
+
     logout:
       name: logout
       description: Invalidate current session with your Meshery Provider.
       usage: mesheryctl system logout
+
+    doctor:
+      name: doctor
+      description: Report whether the system health checks passed and how many issues were found.
+      flags:
+        platform:
+          name: --platform, -p
+          description: Select Docker or Kubernetes checks for this run.
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in text, json or yaml (default text).
+          usage: mesheryctl system doctor --output-format [text|json|yaml]
+          example: mesheryctl system doctor --output-format json
 
     check:
       name: check
@@ -245,6 +303,12 @@ system:
           description: Check status of Meshery components
           usage: mesheryctl system check --components
           example: mesheryctl system check --components
+
+    delete:
+      name: delete
+      description: Delete Meshery containers created by docker-compose
+      usage: mesheryctl system delete
+      example: mesheryctl system delete -y
 
 system-channel:
   name: system channel
@@ -294,9 +358,9 @@ system-context:
       flags:
         adapters:
           name: --components, -a
-          description: create a new context in config.yaml file- specify the list of adapters to be added
-          usage: mesheryctl system context create [context name] --adapters [list of adapters]
-          example: mesheryctl system context create k8s-sample --adapters "meshery-osm:10010", "meshery-istio:10000"
+          description: create a new context in config.yaml file- add a component to the context. Repeat the flag to add more than one.
+          usage: mesheryctl system context create [context name] --components [component name]
+          example: mesheryctl system context create k8s-sample --components meshery-istio --components meshery-linkerd
         set:
           name: --set, -s
           description: create a new context in config.yaml file- set as current context
@@ -304,13 +368,18 @@ system-context:
           example: mesheryctl system context create k8s-sample --set
         url:
           name: --url, -u
-          description: create a new context in config.yaml file- set Meshery server URL. Defaults to "https://localhost:9081"
+          description: create a new context in config.yaml file- set Meshery server URL. Defaults to "http://localhost:9081"
           usage: mesheryctl system context create [context name] --url [URL]
           example: mesheryctl system context create k8s-sample --url "https://localhost:9990"
         platform:
           name: --platform, -p
           description: Platform to deploy Meshery
           usage: mesheryctl system context create context-name --platform docker
+        provider:
+          name: --provider
+          description: Provider to use with the Meshery server (run 'mesheryctl system provider list' to see options)
+          usage: mesheryctl system context create [context name] --provider [provider name]
+          example: mesheryctl system context create k8s-sample --provider Meshery
     delete:
       name: delete
       description: delete an existing context from Meshery config file
@@ -318,6 +387,12 @@ system-context:
       example: |
         mesheryctl system context delete k8s-sample
           mesheryctl system context delete docker-edge
+      flags:
+        set:
+          name: --set, -s
+          description: (optional) context to make current after deleting the current context. Ignored when the deleted context is not the current one.
+          usage: mesheryctl system context delete [context name] --set [new context name]
+          example: mesheryctl system context delete k8s-sample --set docker-edge
     switch:
       name: switch
       description: Configure mesheryctl to switch between different contexts
@@ -376,7 +451,7 @@ system-provider:
           example: mesheryctl system provider set Meshery --force
     reset:
       name: reset
-      description: Reset provider for current context to default (Meshery)
+      description: Clear the configured provider for the current context
       usage: mesheryctl system provider reset [flags]
       example: mesheryctl system provider reset
     switch:
@@ -401,10 +476,134 @@ system-provider:
           usage: mesheryctl system provider view --all
           example: mesheryctl system provider view --all
 
+system-token:
+  name: system token
+  description: Manage Meshery user tokens and their context assignments in your meshconfig.
+  usage: mesheryctl system token [flags]
+
+  subcommands:
+    create:
+      name: create
+      description: Create a token in your meshconfig
+      usage: mesheryctl system token create <token-name> [flags]
+      example: |
+        mesheryctl system token create my-token
+          mesheryctl system token create my-token -f [token-path] --set
+      flags:
+        filepath:
+          name: --filepath, -f
+          description: Add the token location. Defaults to auth.json
+          usage: mesheryctl system token create <token-name> -f [token-path]
+        set:
+          name: --set, -s
+          description: Set as current token
+          usage: mesheryctl system token create <token-name> --set
+    delete:
+      name: delete
+      description: Delete a token from your meshconfig
+      usage: mesheryctl system token delete <token-name>
+      example: mesheryctl system token delete my-token
+    set:
+      name: set
+      description: Set token for current context or the context given with --context
+      usage: mesheryctl system token set <token-name>
+      example: mesheryctl system token set my-token
+    list:
+      name: list
+      description: List all the tokens in your meshconfig
+      usage: mesheryctl system token list
+      example: mesheryctl system token list
+    view:
+      name: view
+      description: View a specific token, or the token of the current context
+      usage: mesheryctl system token view [token-name] [flags]
+      example: |
+        mesheryctl system token view my-token
+          mesheryctl system token view --all
+      flags:
+        all:
+          name: --all
+          description: View all the tokens
+          usage: mesheryctl system token view --all
+
+system-signup:
+  name: system signup
+  description: Create a Layer5 Cloud account. Use the subcommands to sign up in separate steps from a script.
+  usage: mesheryctl system signup [flags]
+
+  subcommands:
+    start:
+      name: start
+      description: Start account sign-up and save the pending verification state
+      usage: mesheryctl system signup start [flags]
+      example: |
+        mesheryctl system signup start -p Meshery --email jane@example.com --first-name Jane --last-name Doe --password-file ./pw.txt -o json
+      flags:
+        provider:
+          name: --provider, -p
+          description: Create the account on the specified provider
+          usage: mesheryctl system signup start -p Meshery
+        email:
+          name: --email
+          description: Email address of the account (asked for when omitted)
+          usage: mesheryctl system signup start --email jane@example.com
+        first-name:
+          name: --first-name
+          description: First name (asked for when omitted)
+          usage: mesheryctl system signup start --first-name Jane
+        last-name:
+          name: --last-name
+          description: Last name (asked for when omitted)
+          usage: mesheryctl system signup start --last-name Doe
+        password-file:
+          name: --password-file
+          description: Path to file containing the account password
+          usage: mesheryctl system signup start --password-file ./pw.txt
+        password-stdin:
+          name: --password-stdin
+          description: Read the account password from standard input
+          usage: mesheryctl system signup start --password-stdin
+        output-format:
+          name: --output-format, -o
+          description: Output format (json)
+          usage: mesheryctl system signup start -o json
+    verify:
+      name: verify
+      description: Verify a pending account sign-up with the six-digit code sent by email
+      usage: mesheryctl system signup verify [flags]
+      example: mesheryctl system signup verify --code 123456 -o json
+      flags:
+        code:
+          name: --code
+          description: Six-digit verification code sent to your email
+          usage: mesheryctl system signup verify --code 123456
+        signup-id:
+          name: --signup-id
+          description: Sign-up ID returned by "system signup start" (optional when only one sign-up is pending)
+          usage: mesheryctl system signup verify --signup-id [sign-up ID] --code 123456
+        output-format:
+          name: --output-format, -o
+          description: Output format (json)
+          usage: mesheryctl system signup verify --code 123456 -o json
+    resend:
+      name: resend
+      description: Resend the verification code for a pending sign-up
+      usage: mesheryctl system signup resend [flags]
+      example: mesheryctl system signup resend -o json
+      flags:
+        signup-id:
+          name: --signup-id
+          description: Sign-up ID returned by "system signup start" (optional when only one sign-up is pending)
+          usage: mesheryctl system signup resend --signup-id [sign-up ID]
+        output-format:
+          name: --output-format, -o
+          description: Output format (json)
+          usage: mesheryctl system signup resend -o json
+
 perf:
   name: perf
   description: Performance Management and Benchmarking using Meshery CLI
-  usage: mesheryctl perf --name "a quick stress test" --url http://192.168.1.15/productpage --qps 300 --concurrent-requests 2 --duration 30s --token "provider=Layer5"
+  usage: mesheryctl perf --name "a quick stress test" --url http://192.168.1.15/productpage --qps 300 --concurrent-requests 2 --duration 30s --token "provider=Meshery"
 
   flags:
     output-format:
@@ -414,10 +613,15 @@ perf:
       example:
         mesheryctl perf --token "~/Downloads/auth.json" --output-format json
     token:
-      name: --token
+      name: --token, -t
       description: (required) Path to Meshery user's access token.
       usage: mesheryctl perf --token [path to access token]
       example: mesheryctl perf --token "~/Downloads/auth.json"
+    yes:
+      name: --yes, -y
+      description: (optional) assume yes for user interactive prompts.
+      usage: mesheryctl perf [command] --yes
+      example: mesheryctl perf delete test-3 --yes
 
   subcommands:
     apply:
@@ -457,9 +661,9 @@ perf:
         load-generator:
           name: --load-generator
           arg: apply
-          description: "Choice of load generator - fortio (OR) wrk2 (default: fortio)."
-          usage: mesheryctl perf apply [profile-name] --url [URL] --load-generator [fortio/wrk2]
-          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --load-generator wrk2
+          description: "Choice of load generator - fortio (default: fortio)."
+          usage: mesheryctl perf apply [profile-name] --url [URL] --load-generator [fortio]
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --load-generator fortio
 
         mesh:
           name: --mesh
@@ -485,6 +689,24 @@ perf:
           description: (required/optional) URL of the endpoint send load to during testing.
           usage: mesheryctl perf apply [profile-name] --url [URL]
           example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage
+        header:
+          name: --header
+          arg: apply
+          description: 'Request header to send during the test, as "Name: value". Can be used more than once.'
+          usage: 'mesheryctl perf apply [profile-name] --url [URL] --header "Name: value"'
+          example: 'mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --header "Authorization: Bearer token"'
+        cookie:
+          name: --cookie
+          arg: apply
+          description: 'Request cookie to send during the test, as "name=value". Can be used more than once.'
+          usage: mesheryctl perf apply [profile-name] --url [URL] --cookie "name=value"
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --cookie "session=abc"
+        content-type:
+          name: --content-type
+          arg: apply
+          description: Content type of the load test body.
+          usage: mesheryctl perf apply [profile-name] --url [URL] --content-type [type]
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --content-type application/json
         cert-path:
           name: --cert-path
           arg: apply
@@ -496,6 +718,18 @@ perf:
           arg: apply
           description: (optional) Do not use certificate present in the profile
           usage: mesheryctl perf apply [profile-name] --url "https://google.com" --disable-cert
+        body:
+          name: --body, -b
+          arg: apply
+          description: (optional) load test body, as a string or a path to a file.
+          usage: mesheryctl perf apply [profile-name] --url [URL] --body [body or path to file]
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --content-type application/json --body body.json
+        options:
+          name: --options
+          arg: apply
+          description: (optional) additional options for the load generator, as a JSON string or a path to a JSON file.
+          usage: mesheryctl perf apply [profile-name] --url [URL] --options [JSON or path to file]
+          example: mesheryctl perf apply local-perf --url https://192.168.1.15/productpage --options options.json
     profile:
       name: profile
       description: List all the available performance profiles
@@ -522,6 +756,11 @@ perf:
           description: "(optional) View more information of the performance profile."
           usage: mesheryctl perf profile --view
           example: mesheryctl perf profile --view
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of performance profiles per page (default 25).
+          usage: mesheryctl perf profile --pagesize [number]
+          example: mesheryctl perf profile --pagesize 10
 
     result:
       name: result
@@ -546,10 +785,27 @@ perf:
           description: "(optional) View more information of the performance test results."
           usage: mesheryctl perf result --view
           example: mesheryctl perf result --view
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of performance results per page (default 25).
+          usage: mesheryctl perf result [profile-name] --pagesize [number]
+          example: mesheryctl perf result soak-test --pagesize 10
+
+    delete:
+      name: delete
+      description: Delete a performance profile by its name
+      usage: mesheryctl perf delete [profile-name]
+      example: mesheryctl perf delete test-3 --yes
 
 adapter:
   name: adapter
   description: Lifecycle management of cloud native infrastructure
+  flags:
+    token:
+      name: --token, -t
+      description: path to token for authenticating to Meshery API
+      usage: mesheryctl adapter [command] --token [path to token for authentication]
+      example: mesheryctl adapter deploy linkerd --token ./auth.json
   subcommands:
     validate:
       name: validate
@@ -557,24 +813,24 @@ adapter:
       flags:
         adapter:
           name: --adapter, -a
-          description: (required) adapter to use for validation. Defaults to "meshery-osm:10010"
+          description: (required) adapter to use for validation. Defaults to "meshery-nsm"
           usage: mesheryctl adapter validate --adapter [name of the adapter]
           example: mesheryctl adapter validate --adapter meshery-istio:10000 -t "~/Download/auth.json"
-        namespace:
-          name: --namespace, -n
-          description: Kubernetes namespace to be used for deploying the validation tests and sample workload
-          usage: mesheryctl adapter validate --namespace [namespace to be used]
-          example: mesheryctl adapter validate --namespace test-x1 -t "~/Download/auth.json"
         spec:
           name: --spec, -s
           description: (required) specification to be used for conformance test. Defaults to "smi"
           usage: mesheryctl adapter validate --spec [specification to be used for conformance test]
           example: mesheryctl adapter validate --spec smi -t "~/Download/auth.json"
-        tokenpath:
-          name: --tokenpath, -t
+        token:
+          name: --token, -t
           description: (required) path to token for authenticating to Meshery API
-          usage: mesheryctl adapter validate --tokenPath [path to token for authentication]
-          example: mesheryctl adapter validate --tokenPath "~/Downloads/auth.json"
+          usage: mesheryctl adapter validate --token [path to token for authentication]
+          example: mesheryctl adapter validate --token "~/Downloads/auth.json"
+        watch:
+          name: --watch, -w
+          description: watch for events and verify operation (in beta testing)
+          usage: mesheryctl adapter validate [mesh-name] --adapter [name of the adapter] --spec [specification to be used for conformance test] --watch
+          example: mesheryctl adapter validate istio --adapter meshery-istio --spec smi --watch
 
     remove:
       name: remove
@@ -593,11 +849,6 @@ adapter:
       usage: mesheryctl adapter deploy [flags]
       example: mesheryctl adapter deploy -t "~/Downloads/auth.json"
       flags:
-        adapter:
-          name: --adapter, -a
-          description: (required) adapter to use for validation. Defaults to "meshery-osm:10010"
-          usage: mesheryctl adapter deploy --adapter [name of the adapter]
-          example: mesheryctl adapter deploy --adapter meshery-istio:10000
         namespace:
           name: --namespace, -n
           description: Kubernetes namespace to be used for deploying the validation tests and sample workload
@@ -606,17 +857,93 @@ adapter:
             mesheryctl adapter deploy --namespace docker-desktop
               mesheryctl adapter deploy --namespace minikube
         token:
-          name: --tokenpath, -t
+          name: --token, -t
           description: (required) path to token for authenticating to Meshery API
-          usage: mesheryctl adapter deploy --tokenPath [path to token for authentication]
-          example: mesheryctl adapter deploy --tokenPath "~/Downloads/auth.json"
+          usage: mesheryctl adapter deploy --token [path to token for authentication]
+          example: mesheryctl adapter deploy --token "~/Downloads/auth.json"
+        watch:
+          name: --watch, -w
+          description: watch for events and verify operation (in beta testing)
+          usage: mesheryctl adapter deploy [mesh-name] --watch
+          example: mesheryctl adapter deploy linkerd --watch
+
+dev:
+  name: dev
+  description: Developer workflow commands for contributing to Meshery
+  usage: mesheryctl dev [flags] or mesheryctl dev [command] [flags]
+  example: mesheryctl dev --help
+  subcommands:
+    check:
+      name: check
+      description: Run the required Go CI checks (gofmt, golangci-lint, ORDER BY lint, MeshKit error codes, short unit tests, DCO) locally before pushing
+      usage: mesheryctl dev check [flags]
+      example: mesheryctl dev check
+      flags:
+        base:
+          name: --base
+          description: upstream ref that formatting, lint and DCO compare against (default "origin/master")
+          usage: mesheryctl dev check --base [ref]
+          example: mesheryctl dev check --base upstream/master
+        fix:
+          name: --fix
+          description: auto-apply fixes for checks that support it (gofmt, golangci-lint)
+          usage: mesheryctl dev check --fix
+          example: mesheryctl dev check --only fmt,lint --fix
+        only:
+          name: --only
+          description: 'run only the named checks (comma-separated): fmt, lint, errors, test, dco'
+          usage: mesheryctl dev check --only [checks]
+          example: mesheryctl dev check --only fmt,lint
+        race:
+          name: --race
+          description: run unit tests with the race detector (needs CGO and a C toolchain)
+          usage: mesheryctl dev check --race
+          example: mesheryctl dev check --race
 
 design:
   name: design
   description: Manage cloud native infrastructure using predefined application designs
   usage: mesheryctl design [flags] or mesheryctl design [command] [flags]
   example: mesheryctl design --help
+  flags:
+    token:
+      name: --token, -t
+      description: (optional) path to the token file (defaults to the token of the current context)
+      usage: mesheryctl design [command] --token [path to token file]
+      example: mesheryctl design list --token ./auth.json
   subcommands:
+    clone:
+      name: clone
+      description: Make a private copy of a saved design
+      usage: mesheryctl design clone [design-name | ID] [flags]
+      example: mesheryctl design clone nginx-demo
+      flags:
+        name:
+          name: -n, --name
+          description: (optional) name of the copy (default "[design-name] (Copy)")
+          usage: mesheryctl design clone [design-name | ID] --name [new-name]
+          example: mesheryctl design clone nginx-demo --name nginx-staging
+    analyze:
+      name: analyze
+      description: Run offline security checks on a design file. Exits 0 when there are no findings, 2 when there are findings and 1 when the command fails.
+      usage: mesheryctl design analyze --file [path to design file] [flags]
+      example: mesheryctl design analyze -f ./my-design.yaml
+      flags:
+        file:
+          name: --file, -f
+          description: (required) path to a local design file (YAML or JSON)
+          usage: mesheryctl design analyze --file [path to design file]
+          example: mesheryctl design analyze -f ./my-design.yaml
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in [table|json|yaml] (default "table")
+          usage: mesheryctl design analyze --file [path to design file] --output-format [table|json|yaml]
+          example: mesheryctl design analyze -f ./my-design.yaml --output-format json
+        evaluate:
+          name: --evaluate
+          description: (optional) evaluate relationships through Meshery Server, in memory, before the analysis. The file is not changed.
+          usage: mesheryctl design analyze --file [path to design file] --evaluate
+          example: mesheryctl design analyze -f ./my-design.yaml --evaluate
     apply:
       name: apply
       description: apply design file will trigger deploy of the design file
@@ -627,9 +954,19 @@ design:
           description: apply design file will trigger deploy of the design file and also supports file retrieval from GitHub
           usage: mesheryctl design apply --file [path to design file]
           example: mesheryctl design apply -f "bookInfo.yaml"
+        skip-save:
+          name: --skip-save
+          description: (optional) skip saving the design
+          usage: mesheryctl design apply --file [path to design file] --skip-save
+          example: mesheryctl design apply -f "bookInfo.yaml" --skip-save
+        skip-validation:
+          name: --skip-validation
+          description: (optional) skip server-side validation of the design before deploying
+          usage: mesheryctl design apply --file [path to design file] --skip-validation
+          example: mesheryctl design apply -f "bookInfo.yaml" --skip-validation
     delete:
       name: delete
-      description: Deprovision cloud native infrastructure using a design /design file
+      description: Deprovision cloud native infrastructure using a design file
       usage: mesheryctl design delete [flags]
       flags:
         file:
@@ -652,11 +989,63 @@ design:
           description: Skip saving an application
           usage: mesheryctl design deploy --file [filepath] --skip-save
           example: mesheryctl design deploy -f "bookInfo.yaml" --skip-save
-        source-type:
-          name: --source-type, -s
-          description: Type of source file (ex. manifest / compose / helm)
-          usage: mesheryctl design deploy --file [filepath] --source-type [manifest/compose/helm]
-          example: mesheryctl design deploy -f "bookInfo.yaml" --source-type manifest
+        skip-validation:
+          name: --skip-validation
+          description: (optional) skip server-side validation of the design before deploying
+          usage: mesheryctl design deploy --file [filepath] --skip-validation
+          example: mesheryctl design deploy -f "bookInfo.yaml" --skip-validation
+    evaluate:
+      name: evaluate
+      description: Evaluate a design by running relationship evaluation policies
+      usage: mesheryctl design evaluate [ID] [flags]
+      example: mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml
+      flags:
+        file:
+          name: --file, -f
+          description: Path to design file
+          usage: mesheryctl design evaluate -f [filepath]
+          example: mesheryctl design evaluate -f design.yaml
+        output:
+          name: --output, -o
+          description: Path to save the evaluated design (required)
+          usage: mesheryctl design evaluate -f [filepath] -o [output-filepath]
+          example: mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml
+        output-format:
+          name: --output-format
+          description: Output format for the evaluated design [json|yaml] (default yaml)
+          usage: mesheryctl design evaluate -f [filepath] --output-format [json|yaml]
+          example: mesheryctl design evaluate -f design.yaml --output-format json -o evaluated-design.json
+        explain:
+          name: --explain
+          description: Print why relationships were removed or not matched
+          usage: mesheryctl design evaluate -f [filepath] -o [output-filepath] --explain
+          example: mesheryctl design evaluate -f design.yaml -o evaluated-design.yaml --explain
+    cost:
+      name: cost
+      description: Estimate the monthly cost of a design file without a Meshery Server
+      usage: mesheryctl design cost [file] --prices [filepath]
+      example: mesheryctl design cost design.yaml --prices prices.yaml
+      flags:
+        prices:
+          name: --prices
+          description: Path to the YAML price file (required)
+          usage: mesheryctl design cost [file] --prices [filepath]
+          example: mesheryctl design cost design.yaml --prices prices.yaml
+        max-monthly:
+          name: --max-monthly
+          description: Exit 1 when the monthly total is above this amount
+          usage: mesheryctl design cost [file] --prices [filepath] --max-monthly [amount]
+          example: mesheryctl design cost design.yaml --prices prices.yaml --max-monthly 50
+        nodes:
+          name: --nodes
+          description: Number of cluster nodes, to price DaemonSets
+          usage: mesheryctl design cost [file] --prices [filepath] --nodes [count]
+          example: mesheryctl design cost design.yaml --prices prices.yaml --nodes 3
+        output-format:
+          name: --output-format, -o
+          description: Output format for the estimate [table|json] (default table)
+          usage: mesheryctl design cost [file] --prices [filepath] --output-format [table|json]
+          example: mesheryctl design cost design.yaml --prices prices.yaml --output-format json
     export:
       name: export
       description: Export a design from Meshery
@@ -683,11 +1072,32 @@ design:
           description: Path/URL to app file
           usage: mesheryctl design import -f [file/URL]
           example: mesheryctl design import -f "bookInfo.yaml"
-        source-type:
-          name: --source-type, -s
-          description: Type of source file (ex. manifest / compose / helm)
-          usage: mesheryctl design import -f [file/URL] --source-type [manifest/compose/helm]
-          example: mesheryctl design import -f "bookInfo.yaml" --source-type manifest
+        name:
+          name: --name, -n
+          description: (optional) name for the design (defaults to the file name)
+          usage: mesheryctl design import -f [file/URL] --name [name]
+          example: mesheryctl design import -f deployment.yaml --name my-app
+    lint:
+      name: lint
+      description: Check a design file for problems without a Meshery Server
+      usage: mesheryctl design lint [file] [flags]
+      example: mesheryctl design lint design.yaml
+      flags:
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in [text|json] (default "text")
+          usage: mesheryctl design lint [file] --output-format [text|json]
+          example: mesheryctl design lint design.yaml --output-format json
+        strict:
+          name: --strict
+          description: (optional) exit 1 on warnings too
+          usage: mesheryctl design lint [file] --strict
+          example: mesheryctl design lint design.yaml --strict
+        models-dir:
+          name: --models-dir
+          description: (optional) directory of model definitions that components must exist in
+          usage: mesheryctl design lint [file] --models-dir [path]
+          example: mesheryctl design lint design.yaml --models-dir ./models
     list:
       name: list
       description: Displays a list of available design files
@@ -711,6 +1121,11 @@ design:
           description: display the total number of available designs
           usage: mesheryctl design list --count
           example: mesheryctl design list --count
+        catalog:
+          name: --catalog
+          description: list the designs published to the catalog instead of your own
+          usage: mesheryctl design list --catalog
+          example: mesheryctl design list --catalog --count
     undeploy:
       name: undeploy
       description: Undeploy application
@@ -718,8 +1133,8 @@ design:
       flags:
         file:
           name: --file, -f
-          description: Undeploy application with an application file
-          usage: mesheryctl design undeploy -f [filepath]
+          description: Undeploy application with an application file or URL
+          usage: mesheryctl design undeploy -f [filepath | URL]
           example: mesheryctl design undeploy -f "bookInfo.yaml"
     view:
       name: view
@@ -729,20 +1144,47 @@ design:
         all:
           name: --all, -a
           description: Show all design file content
-          usage: mesheryctl design view [design-name|design-id] --all
-          example: mesheryctl design view bookInfo --all
-        json:
-          name: -o json
-          description: Display the content of a design in JSON format
-          usage: mesheryctl design view [design-name|design-id] -o json
+          usage: mesheryctl design view --all
+          example: mesheryctl design view --all
+        id:
+          name: --id
+          description: (optional) fetch a design directly by its full UUID without listing designs
+          usage: mesheryctl design view --id [design-id]
+          example: mesheryctl design view --id 3817ec9a-1d83-4f6f-9154-0fd4408ba9f0
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in [json|yaml] (default "yaml")
+          usage: mesheryctl design view [design-name|design-id] --output-format [json|yaml]
           example: mesheryctl design view bookInfo -o json
 
 filter:
   name: filter
   description: Envoy Filter Management
-  usage: mesheryctl filter [command] or
+  usage: mesheryctl filter [command] [flags]
   example: mesheryctl filter list
+  flags:
+    count:
+      name: --count
+      description: (optional) Get the number of filters in total
+      usage: mesheryctl filter --count
+      example: mesheryctl filter --count
+    token:
+      name: --token, -t
+      description: (optional) path to the token file (defaults to the token of the current context)
+      usage: mesheryctl filter [command] --token [path to token file]
+      example: mesheryctl filter list --token ./auth.json
   subcommands:
+    clone:
+      name: clone
+      description: Make a private copy of a filter stored in Meshery
+      usage: mesheryctl filter clone [filter-name | ID] [flags]
+      example: mesheryctl filter clone RolloutAndIstio
+      flags:
+        name:
+          name: -n, --name
+          description: (optional) name of the copy (default "[filter-name] (Copy)")
+          usage: mesheryctl filter clone [filter-name | ID] --name [new-name]
+          example: mesheryctl filter clone RolloutAndIstio --name rollout-staging
     import:
       name: import
       description: Upload WASM filter file to Meshery Server
@@ -775,6 +1217,26 @@ filter:
           description: Display full length user and filter file identifiers
           usage: mesheryctl filter list --verbose
           example: mesheryctl filter list -v
+        catalog:
+          name: --catalog
+          description: List the filters published to the catalog instead of your own
+          usage: mesheryctl filter list --catalog
+          example: mesheryctl filter list 'Test Filter' --catalog
+        count:
+          name: --count, -c
+          description: (optional) display only the number of filters
+          usage: mesheryctl filter list --count
+          example: mesheryctl filter list --count
+        page:
+          name: --page, -p
+          description: (optional) page of filters to list (default 1)
+          usage: mesheryctl filter list --page [page-number]
+          example: mesheryctl filter list --page 2
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of filters per page (default 25)
+          usage: mesheryctl filter list --pagesize [number]
+          example: mesheryctl filter list --pagesize 50
     view:
       name: view
       description: View the specified WASM filter
@@ -791,6 +1253,27 @@ filter:
           description: (optional) format to display in [json|yaml] (default "yaml")
           usage: mesheryctl filter view [filter-name | ID] -o [json/yaml]
           example: mesheryctl filter view myfilter.wasm -o json
+        save:
+          name: --save, -s
+          description: (optional) save output as a JSON/YAML file
+          usage: mesheryctl filter view [filter-name | ID] --save
+          example: mesheryctl filter view myfilter.wasm -o json --save
+    export:
+      name: export
+      description: Download the WASM file of a filter stored in Meshery Server
+      usage: mesheryctl filter export [filter-name | ID] [flags]
+      example: mesheryctl filter export myfilter
+      flags:
+        output-file:
+          name: --output-file, -o
+          description: (optional) path of the file to write (default [filter-name].wasm in the current directory)
+          usage: mesheryctl filter export [filter-name | ID] --output-file [path]
+          example: mesheryctl filter export myfilter --output-file ./myfilter.wasm
+        force:
+          name: --force, -f
+          description: (optional) overwrite the output file if it already exists
+          usage: mesheryctl filter export [filter-name | ID] --force
+          example: mesheryctl filter export myfilter -o ./myfilter.wasm --force
 
 registry:
   name: registry
@@ -813,44 +1296,185 @@ registry:
           description: (optional) format to display in [md | mdx | js]
           usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o [md | mdx | js]
           example: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] -o md
+        dry-run:
+          name: --dry-run
+          description: preview models to add, update, and remove without writing or deleting files
+          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --dry-run
+          example: mesheryctl registry publish website "$CRED" "$SHEET_ID" path/to/models path/to/icons -o md --dry-run
+        prune:
+          name: --prune
+          description: delete previously published model pages and icons that are no longer in the source data
+          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --prune
+          example: mesheryctl registry publish website "$CRED" "$SHEET_ID" path/to/models path/to/icons -o md --prune
+        models-dir:
+          name: --models-dir
+          description: path to the repository models directory used to load relationships (auto-detected when unset)
+          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --models-dir [path]
+          example: mesheryctl registry publish website "$CRED" "$SHEET_ID" path/to/models path/to/icons -o md --models-dir ./models
     update:
       name: update
       description: Update the registry with latest data.
-      usage: mesheryctl registry update
+      usage: mesheryctl registry update [flags]
       flags:
         input:
           name: --input, -i
-          description: (optional) path to capability file
+          description: (optional) path to the models directory (when unset, the repo-root models directory is auto-detected)
+          usage: mesheryctl registry update --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --input [path]
+          example: mesheryctl registry update --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --input ./models
         spreadsheet-cred:
           name: --spreadsheet-cred
-          description: base64 encoded credential to download the spreadsheet
-          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --spreadsheet-cred [path to spreadsheet credential file]
-          example: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --spreadsheet-cred "~/Downloads/auth.json"
+          description: base64 encoded credential to download the spreadsheet; requires --spreadsheet-id
+          usage: mesheryctl registry update --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential]
+          example: mesheryctl registry update --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED"
         spreadsheet-id:
           name: --spreadsheet-id
-          description: id of the spreadsheet to download
-          usage: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --spreadsheet-id [spreadsheet id]
-          example: mesheryctl registry publish [system] [google-sheet-credential] [sheet-id] [models-output-path] [imgs-output-path] --spreadsheet-id "1a2b3c4d5e6f7g8h9i0j"
+          description: id of the spreadsheet to download; requires --spreadsheet-cred
+          usage: mesheryctl registry update --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential]
+          example: mesheryctl registry update --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED"
+        model:
+          name: --model, -m
+          description: (optional) update only the specified model
+          usage: mesheryctl registry update --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --model [model-name]
+          example: mesheryctl registry update --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --model istio
+        sync-relationships:
+          name: --sync-relationships
+          description: (optional) sync committed relationship definitions from the models directory into the Relationships tab of the spreadsheet
+          usage: mesheryctl registry update --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --sync-relationships
+          example: mesheryctl registry update --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --sync-relationships
+        export-relationships-csv:
+          name: --export-relationships-csv
+          description: (optional) export committed relationship definitions to a CSV file (works without spreadsheet credentials)
+          usage: mesheryctl registry update --export-relationships-csv [path] --input [path]
+          example: mesheryctl registry update --export-relationships-csv /tmp/relationships.csv -i ./models
+        relationships-csv:
+          name: --relationships-csv
+          description: (optional) existing Relationships CSV file to deduplicate against, for use without a spreadsheet; requires --export-relationships-csv or --sync-relationships --dry-run
+          usage: mesheryctl registry update --relationships-csv [path] --export-relationships-csv [path]
+          example: mesheryctl registry update --relationships-csv ./relationships.csv --export-relationships-csv /tmp/relationships.csv
+        dry-run:
+          name: --dry-run
+          description: (optional) preview relationship sync actions without changing component files or the spreadsheet
+          usage: mesheryctl registry update --sync-relationships --dry-run
+          example: mesheryctl registry update --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --sync-relationships --dry-run
     generate:
       name: generate
       description: Generate Models to the registry
       usage: mesheryctl registry generate [flags]
       flags:
-        output-format:
-          name: --output-format, -o
-          description: (optional) format to display in [md | mdx | js]
+        output:
+          name: --output, -o
+          description: (optional) location to output generated models (when unset, the repo-root models directory is auto-detected)
         registrant_cred:
           name: --registrant-cred
-          description: path pointing to the registrant credential definition
+          description: path pointing to the registrant credential definition (not yet supported)
         registrant_def:
           name: --registrant-def
-          description: path pointing to the registrant connection definition
+          description: path pointing to the registrant connection definition (not yet supported)
         spreadsheet_cred:
           name: --spreadsheet-cred
           description: base64 encoded credential to download the spreadsheet
         spreadsheet_id:
           name: --spreadsheet-id
           description: id of the spreadsheet to download
+        directory:
+          name: --directory, -d
+          description: directory containing the Model and Component CSV files
+          usage: mesheryctl registry generate --directory [path]
+          example: mesheryctl registry generate --directory ./csv
+        model-csv:
+          name: --model-csv
+          description: path to the model CSV file; requires --component-csv
+          usage: mesheryctl registry generate --model-csv [path] --component-csv [path]
+          example: mesheryctl registry generate --model-csv ./models.csv --component-csv ./components.csv
+        component-csv:
+          name: --component-csv
+          description: path to the component CSV file; requires --model-csv
+          usage: mesheryctl registry generate --model-csv [path] --component-csv [path]
+          example: mesheryctl registry generate --model-csv ./models.csv --component-csv ./components.csv
+        relationship-csv:
+          name: --relationship-csv
+          description: (optional) path to the relationship CSV file; cannot be combined with --skip-relationships
+          usage: mesheryctl registry generate --model-csv [path] --component-csv [path] --relationship-csv [path]
+          example: mesheryctl registry generate --model-csv ./models.csv --component-csv ./components.csv --relationship-csv ./relationships.csv
+        model:
+          name: --model, -m
+          description: (optional) generate only the specified model
+          usage: mesheryctl registry generate --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --model [model-name]
+          example: mesheryctl registry generate --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --model istio
+        latest-only:
+          name: --latest-only
+          description: (optional) generate only the latest version of each model
+          usage: mesheryctl registry generate --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --latest-only
+          example: mesheryctl registry generate --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --latest-only
+        skip-relationships:
+          name: --skip-relationships
+          description: (optional) skip reading relationships from the spreadsheet or CSV and writing them back to the spreadsheet
+          usage: mesheryctl registry generate --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --skip-relationships
+          example: mesheryctl registry generate --directory ./csv --skip-relationships
+        timeout:
+          name: --timeout
+          description: (optional) time limit for generating each model, such as 5m or 1h (default 5m)
+          usage: mesheryctl registry generate --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential] --timeout [duration]
+          example: mesheryctl registry generate --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED" --timeout 10m
+    purge:
+      name: purge
+      description: Prune old model version directories under ./models, retaining only the most recent versions of each model (kubernetes and meshery-core are always excluded)
+      usage: mesheryctl registry purge [flags]
+      example: mesheryctl registry purge --retain 3
+      flags:
+        retain:
+          name: --retain
+          description: Number of most-recent versions to retain per model (default 1)
+          usage: mesheryctl registry purge --retain [number]
+          example: mesheryctl registry purge --retain 3
+        exclude:
+          name: --exclude
+          description: Comma-delimited list of model names to exclude; names other than the always-excluded models must match a folder under ./models
+          usage: mesheryctl registry purge --exclude [model-name,...]
+          example: mesheryctl registry purge --exclude aws-ec2-controller,cilium
+        dry-run:
+          name: --dry-run
+          description: Print what would be removed without deleting anything
+          usage: mesheryctl registry purge --dry-run
+          example: mesheryctl registry purge --dry-run
+        yes:
+          name: --yes, -y
+          description: (optional) assume yes for user interactive prompts
+          usage: mesheryctl registry purge -y
+          example: mesheryctl registry purge --retain 2 -y
+    init:
+      name: init
+      description: Scaffold models/<model-name>/model-source.yaml, placeholder SVGs and an overrides/ directory for a new model
+      usage: mesheryctl registry init <model-name> --source <url> --category <category> --sub-category <sub-category> --description <description> [flags]
+      example: mesheryctl registry init cert-manager --source https://artifacthub.io/packages/helm/cert-manager/cert-manager --category "Security & Compliance" --sub-category "Key Management" --description "Cloud native certificate management for Kubernetes."
+      flags:
+        source:
+          name: --source, -s
+          description: (required) upstream URL of the model source; the source kind is detected from it
+        source-kind:
+          name: --source-kind
+          description: (optional) kind of source [github | artifacthub | http]
+        category:
+          name: --category
+          description: (required) model category
+        sub-category:
+          name: --sub-category
+          description: (required) model subcategory
+        description:
+          name: --description
+          description: (required) summary description of the model
+        display-name:
+          name: --display-name
+          description: (optional) human-readable model name (default derived from the model name)
+        registrant:
+          name: --registrant
+          description: (optional) registrant of the model (default derived from the source kind)
+        path:
+          name: --path, -p
+          description: (optional) directory the model folder is created under (default "models")
+        force:
+          name: --force
+          description: (optional) overwrite an existing model-source.yaml; SVGs, overrides and version folders are never touched
 
 model:
   name: model
@@ -892,12 +1516,42 @@ model:
     export:
       name: export
       description: Export a model by name to the given output type (default is oci).
-      usage: mesheryctl model export [model-name]
+      usage: mesheryctl model export [model-name] [flags]
       examples:
         - mesheryctl model export [model-name] -l /home/meshery
         - mesheryctl model export [model-name] --discard-components
-        - mesheryctl model export [model-name] -o yaml
-        - mesheryctl model export [model-name] --version v0.7.3
+        - mesheryctl model export [model-name] -t yaml
+        - mesheryctl model export [model-name] -o tar
+        - mesheryctl model export meshery-core --version 0.7.2
+      flags:
+        discard-components:
+          name: --discard-components, -c
+          description: (optional) whether to discard components in the exported model definition (default false)
+          usage: mesheryctl model export [model-name] --discard-components
+        discard-relationships:
+          name: --discard-relationships, -r
+          description: (optional) whether to discard relationships in the exported model definition (default false)
+          usage: mesheryctl model export [model-name] --discard-relationships
+        model-id:
+          name: --model-id
+          description: (optional) ID of the model to export; cannot be combined with [model-name]
+          usage: mesheryctl model export --model-id [model-id]
+        output-format:
+          name: --output-format, -t
+          description: (optional) format of the exported model definition [json|yaml] (default yaml)
+          usage: mesheryctl model export [model-name] --output-format [json|yaml]
+        output-location:
+          name: --output-location, -l
+          description: (optional) directory to save the exported model in (default current directory)
+          usage: mesheryctl model export [model-name] --output-location [path]
+        output-type:
+          name: --output-type, -o
+          description: (optional) package type of the exported model [oci|tar] (default oci)
+          usage: mesheryctl model export [model-name] --output-type [oci|tar]
+        version:
+          name: --version
+          description: (optional) exact registered model version (e.g. 0.7.2 or v0.7.2)
+          usage: mesheryctl model export [model-name] --version [version]
     generate:
       name: generate
       description: Generate models by specifying the directory, file, or URL.
@@ -909,9 +1563,12 @@ model:
         template:
           name: --template, -t
           description: Specify the path to the template JSON file (only required for URLs).
-        register:
-          name: --register, -r
-          description: Skip model registration (default is true).    
+        model:
+          name: --model, -m
+          description: Specify a unique model selection from a CSV directory.
+        skip-registration:
+          name: --skip-registration
+          description: Skip registration of the model (default is false).    
     import:
       name: import
       description: Import models using a file or filepath directly to the meshery registry
@@ -960,11 +1617,34 @@ model:
       flags:
         page:
           name: --page, -p
-          description: list models by specific page number (25 models per page)
+          description: (optional) page of models to list (default 1, 10 models per page)
+          usage: mesheryctl model list --page [page-number]
+          example: mesheryctl model list --page 2
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of models per page (default 10)
+          usage: mesheryctl model list --pagesize [number]
+          example: mesheryctl model list --page 2 --pagesize 25
+        count:
+          name: --count, -c
+          description: (optional) Get the number of models in total
+          usage: mesheryctl model list --count
+          example: mesheryctl model list --count
     search:
       name: search
       description: Using a keyword(s) search the registry for matching model(s)
-      usage: mesheryctl model search [keyword]
+      usage: mesheryctl model search [keyword] [flags]
+      flags:
+        page:
+          name: --page, -p
+          description: (optional) page of matching models to list (default 1)
+          usage: mesheryctl model search [keyword] --page [page-number]
+          example: mesheryctl model search istio --page 2
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of models per page (default 10)
+          usage: mesheryctl model search [keyword] --pagesize [number]
+          example: mesheryctl model search istio --pagesize 25
     view:
       name: view
       description: View details of a specific model
@@ -973,6 +1653,11 @@ model:
         output-format:
           name: -o, --output-format
           description: (optional) format to display in [json|yaml] (default "yaml")
+        save:
+          name: --save, -s
+          description: (optional) save output as a JSON/YAML file
+          usage: mesheryctl model view [model-name] --save
+          example: mesheryctl model view istio --output-format json --save
 
 component:
   name: component
@@ -995,11 +1680,34 @@ component:
       flags:
         page:
           name: --page, -p
-          description: list components by specific page number (25 models per page)
+          description: (optional) page of components to list (default 1, 10 components per page)
+          usage: mesheryctl component list --page [page-number]
+          example: mesheryctl component list --page 2
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of components per page (default 10)
+          usage: mesheryctl component list --pagesize [number]
+          example: mesheryctl component list --page 2 --pagesize 25
+        count:
+          name: --count, -c
+          description: (optional) display only the number of components
+          usage: mesheryctl component list --count
+          example: mesheryctl component list --count
     search:
       name: search
       description: Using a keyword(s) search the registry for matching component(s)
-      usage: mesheryctl component search [keyword]
+      usage: mesheryctl component search [keyword] [flags]
+      flags:
+        page:
+          name: --page, -p
+          description: (optional) page of matching components to list (default 1)
+          usage: mesheryctl component search [keyword] --page [page-number]
+          example: mesheryctl component search Deployment --page 2
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of components per page (default 10)
+          usage: mesheryctl component search [keyword] --pagesize [number]
+          example: mesheryctl component search Deployment --pagesize 25
     view:
       name: view
       description: View details of a specific component
@@ -1009,10 +1717,10 @@ component:
           name: -o, --output-format
           description: (optional) format to display in [json|yaml] (default "yaml")
         save:
-          name: --save
-          description: Save output as a JSON/YAML file
-          usage: mesheryctl component view --output-format [json|yaml] --save [filepath]
-          example: mesheryctl component view --save "bookInfo.yaml" --output-format yaml
+          name: --save, -s
+          description: (optional) save output as a JSON/YAML file
+          usage: mesheryctl component view [component-name] --output-format [json|yaml] --save
+          example: mesheryctl component view Deployment --output-format yaml --save
 
 environment:
   name: environment
@@ -1046,22 +1754,96 @@ environment:
       usage: mesheryctl environment list [flags]
       flags:
         org:
-          name: -o, --orgId
+          name: --orgId
           description: organization id
           usage: mesheryctl environment list --orgID [orgId]
+        output-format:
+          name: -o, --output-format
+          description: (optional) format to display in [table|json|yaml] (default "table")
+        search:
+          name: --search
+          description: (optional) list only the environments whose name contains this text
+          usage: mesheryctl environment list --orgId [orgId] --search [text]
+        count:
+          name: --count, -c
+          description: (optional) display only the number of environments
+          usage: mesheryctl environment list --orgId [orgId] --count
+        page:
+          name: --page
+          description: (optional) page of environments to list (default 1)
+          usage: mesheryctl environment list --orgId [orgId] --page [page-number]
+        pagesize:
+          name: --pagesize
+          description: (optional) number of environments per page (default 10)
+          usage: mesheryctl environment list --orgId [orgId] --pagesize [number]
     view:
       name: view
       description: view a environments registered in Meshery Server
-      usage: mesheryctl environment view [flags]
+      usage: mesheryctl environment view --orgId [orgId] [flags]
       flags:
+        org:
+          name: --orgId
+          description: (required) organization id
+          usage: mesheryctl environment view --orgId [orgId]
         output-format:
           name: -o, --output-format
           description: (optional) format to display in [json|yaml] (default "yaml")
         save:
           name: -s, --save
           description: (optional) save output as a JSON/YAML file
-          usage: mesheryctl environment view --output-format [json|yaml] --save [filepath]
-          example: mesheryctl environment view --save "bookInfo.yaml" --output-format yaml
+          usage: mesheryctl environment view --orgId [orgId] --output-format [json|yaml] --save
+    update:
+      name: update
+      description: Rename an environment or change its description; fields not passed keep their current values
+      usage: mesheryctl environment update [environmentId] --orgId [orgId] --name [name] --description [description]
+      example: mesheryctl environment update [environmentId] --orgId [orgId] --name production
+      flags:
+        org:
+          name: --orgId
+          description: (required) organization id
+          usage: mesheryctl environment update [environmentId] --orgId [orgId] --name [name]
+        name:
+          name: -n, --name
+          description: (optional) new name of the environment
+          usage: mesheryctl environment update [environmentId] --orgId [orgId] --name [name]
+          example: mesheryctl environment update [environmentId] --orgId [orgId] --name production
+        description:
+          name: -d, --description
+          description: (optional) new description of the environment
+          usage: mesheryctl environment update [environmentId] --orgId [orgId] --description [description]
+          example: mesheryctl environment update [environmentId] --orgId [orgId] --description "shared staging clusters"
+
+environment-connection:
+  name: environment connection
+  description: List the connections of an environment, assign a connection to it, or remove one from it
+  usage: mesheryctl environment connection [command]
+  subcommands:
+    list:
+      name: list
+      description: List the connections assigned to an environment
+      usage: mesheryctl environment connection list [environmentId] [flags]
+      example: mesheryctl environment connection list d56fb25b-f92c-4cd6-821b-2cfd6bb87259
+      flags:
+        page:
+          name: -p, --page
+          description: Page number (default 1)
+          usage: mesheryctl environment connection list [environmentId] --page [page-number]
+          example: mesheryctl environment connection list d56fb25b-f92c-4cd6-821b-2cfd6bb87259 --page 2
+        pagesize:
+          name: --pagesize
+          description: Number of connections per page (default 10)
+          usage: mesheryctl environment connection list [environmentId] --pagesize [number]
+          example: mesheryctl environment connection list d56fb25b-f92c-4cd6-821b-2cfd6bb87259 --pagesize 5
+    add:
+      name: add
+      description: Assign a connection to an environment
+      usage: mesheryctl environment connection add [environmentId] [connectionId]
+      example: mesheryctl environment connection add d56fb25b-f92c-4cd6-821b-2cfd6bb87259 8f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b
+    remove:
+      name: remove
+      description: Remove a connection from an environment; the connection itself is not deleted
+      usage: mesheryctl environment connection remove [environmentId] [connectionId]
+      example: mesheryctl environment connection remove d56fb25b-f92c-4cd6-821b-2cfd6bb87259 8f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b
 
 connection:
   name: connection
@@ -1074,7 +1856,7 @@ connection:
       usage: mesheryctl connection --help
       example: mesheryctl connection --help
     count:
-      name: --count
+      name: --count, -c
       description: (optional) Get the total number of connections
   subcommands:
     create:
@@ -1100,21 +1882,29 @@ connection:
       usage: mesheryctl connection list [flags]
       flags:
         count:
-          name: --count
+          name: --count, -c
           description: (optional) Get the total number of connections
           usage: mesheryctl connection list --count
         kind:
           name: -k, --kind
           description: (optional) Filter by kind (repeatable)
           usage: mesheryctl connection list --kind [kind] --kind [kind]
+        output-format:
+          name: -o, --output-format
+          description: (optional) format to display in [table|json|yaml] (default "table")
+          usage: mesheryctl connection list --output-format [table|json|yaml]
         page:
           name: -p, --page
           description: "(optional) List a set of connection in specific page (default=1)."
           usage: mesheryctl connection list --page [page number]
         pagesize:
           name: --pagesize
-          description: "(optional) Number of connections per page (default=10)."
+          description: "(optional) Number of connections per page (max 100, default=10)."
           usage: mesheryctl connection list --pagesize [page size]
+        search:
+          name: --search
+          description: (optional) list only the connections whose name contains this text
+          usage: mesheryctl connection list --search [text]
         status:
           name: -s, --status
           description: (optional) Filter by status (repeatable)
@@ -1132,6 +1922,120 @@ connection:
           name: -s, --save
           description: (optional) save output as a JSON/YAML file
           usage: mesheryctl connection view --output-format [json|yaml] --save
+        diagnostics:
+          name: --diagnostics
+          description: export a shareable JSON diagnostics report for one Kubernetes connection
+          usage: mesheryctl connection view [connection-name|connection-id] --diagnostics
+          example: mesheryctl connection view [connection-name|connection-id] --diagnostics --output-format json --save
+    transition:
+      name: transition
+      description: Show the statuses a connection can move to from its current status, or move it to one of them
+      usage: mesheryctl connection transition [connection-name|connection-id] [status]
+      example: mesheryctl connection transition [connection-name|connection-id] connected
+connection-meshsync:
+  name: connection meshsync
+  description: View the Kubernetes resources discovered by MeshSync
+  usage: mesheryctl connection meshsync [command]
+  subcommands:
+    list:
+      name: list
+      description: List the Kubernetes resources discovered by MeshSync
+      usage: mesheryctl connection meshsync list [flags]
+      example: mesheryctl connection meshsync list --kind Pod --namespace default
+      flags:
+        kind:
+          name: -k, --kind
+          description: Show only resources of this kind (repeatable)
+          usage: mesheryctl connection meshsync list --kind [kind]
+        namespace:
+          name: -n, --namespace
+          description: Show only resources in this namespace, and the namespace itself (repeatable)
+          usage: mesheryctl connection meshsync list --namespace [namespace]
+        model:
+          name: -m, --model
+          description: Show only resources of this model (repeatable)
+          usage: mesheryctl connection meshsync list --model [model]
+        search:
+          name: -s, --search
+          description: Show only resources whose name matches
+          usage: mesheryctl connection meshsync list --search [text]
+        page:
+          name: -p, --page
+          description: Page number (default 1)
+          usage: mesheryctl connection meshsync list --page [page-number]
+        pagesize:
+          name: --pagesize
+          description: Number of resources per page (default 10)
+          usage: mesheryctl connection meshsync list --pagesize [number]
+        count:
+          name: -c, --count
+          description: Display the number of discovered resources only
+          usage: mesheryctl connection meshsync list --count
+
+eks:
+  name: eks
+  description: Authenticate to Amazon EKS
+  usage: mesheryctl eks [command]
+  subcommands:
+    get-token:
+      name: get-token
+      description: Return a Kubernetes exec credential for a provisioned EKS cluster. Kubernetes clients such as kubectl run this command; running it by itself fails.
+      usage: mesheryctl eks get-token --region [region] --cluster-name [cluster name] --cluster-sha256 [fingerprint]
+      flags:
+        region:
+          name: --region
+          description: (required) AWS signing region
+        cluster-name:
+          name: --cluster-name
+          description: name of the regional EKS cluster. Exactly one of --cluster-name or --cluster-id is required.
+        cluster-id:
+          name: --cluster-id
+          description: ID of the local EKS cluster on AWS Outposts. Exactly one of --cluster-name or --cluster-id is required.
+        cluster-sha256:
+          name: --cluster-sha256
+          description: (required) fingerprint of the provisioned EKS cluster, as recorded in the generated kubeconfig
+        profile:
+          name: --profile
+          description: (optional) shared AWS profile
+
+event:
+  name: event
+  description: View the events recorded by Meshery
+  usage: mesheryctl event [command]
+  subcommands:
+    list:
+      name: list
+      description: List events, newest first
+      usage: mesheryctl event list [flags]
+      flags:
+        severity:
+          name: --severity
+          description: (optional) Only events with these severities, comma-separated [emergency|alert|critical|error|warning|informational|debug|success]
+        category:
+          name: --category
+          description: (optional) Only events in these categories, comma-separated (for example connection)
+        action:
+          name: --action
+          description: (optional) Only events for these actions, comma-separated (for example deploy)
+        status:
+          name: --status
+          description: (optional) Only events with this status [read|unread]
+        search:
+          name: --search
+          description: (optional) Only events that match this text
+        count:
+          name: --count, -c
+          description: (optional) Display count only
+        page:
+          name: --page, -p
+          description: (optional) Page number of paginated results (default 1)
+        pagesize:
+          name: --pagesize
+          description: (optional) Number of events per page (default 10)
+        output-format:
+          name: --output-format, -o
+          description: (optional) format to display in [table|json|yaml] (default table)
+
 organization:
   name: organization
   description: Interact with existing organizations
@@ -1153,25 +2057,60 @@ organization:
       flags:
         page:
           name: --page, -p
-          description: list organizations by specific page number (25 models per page)
+          description: (optional) page of organizations to list (default 1, 10 organizations per page)
+          usage: mesheryctl organization list --page [page-number]
+        pagesize:
+          name: --pagesize, -s
+          description: (optional) number of organizations per page (default 10)
+          usage: mesheryctl organization list --pagesize [number]
+          example: mesheryctl organization list --page 2 --pagesize 25
         count:
           name: --count
           description: (optional) Get the total of registered organizations
+        search:
+          name: --search
+          description: (optional) list only the organizations whose name contains this text
+          usage: mesheryctl organization list --search [text]
 
 relationship:
   name: relationship
   description: View list of relationships and details of relationship
   usage: mesheryctl relationship [command] [flags]
   flags:
+    count:
+      name: --count, -c
+      description: (optional) Get the number of relationships in total
+      usage: mesheryctl relationship --count
+      example: mesheryctl relationship --count
   subcommands:
     generate:
       name: generate
-      description: generate relationships docs from the google spreadsheets
+      description: generate relationships docs from the repository models directory, a CSV file or a Google Spreadsheet
       usage: mesheryctl relationship generate [flags]
       flags:
-        sheet:
-          name: -s, --sheetId
+        spreadsheet-id:
+          name: --spreadsheet-id
           description: google sheet id
+        spreadsheet-cred:
+          name: --spreadsheet-cred
+          description: base64 encoded credential to download the spreadsheet
+          usage: mesheryctl relationship generate --spreadsheet-id [spreadsheet-id] --spreadsheet-cred [credential]
+          example: mesheryctl relationship generate --spreadsheet-id "$SHEET_ID" --spreadsheet-cred "$CRED"
+        models-dir:
+          name: --models-dir, -d
+          description: path to the repository models directory containing relationship definitions
+          usage: mesheryctl relationship generate --models-dir [path]
+          example: mesheryctl relationship generate --models-dir ./models
+        file:
+          name: --file, -f
+          description: path to the relationships CSV file
+          usage: mesheryctl relationship generate --file [path]
+          example: mesheryctl relationship generate --file ./relationships.csv
+        output:
+          name: --output, -o
+          description: (optional) path to the output JSON file (default docs/data/RelationshipsData.json in the repository root)
+          usage: mesheryctl relationship generate --models-dir [path] --output [path]
+          example: mesheryctl relationship generate --file ./relationships.csv --output ./relationships.json
     list:
       name: list
       description: list all relationships registered in Meshery Server
@@ -1182,18 +2121,33 @@ relationship:
           description: "(optional) List next set of relationship list with --page (default = 1) (default 1)."
           usage: mesheryctl relationship list --page [page number]
           example: mesheryctl relationship list --page 2
+        pagesize:
+          name: --pagesize
+          description: (optional) number of relationships per page (default 10)
+          usage: mesheryctl relationship list --pagesize [number]
+          example: mesheryctl relationship list --page 2 --pagesize 25
+        count:
+          name: --count, -c
+          description: (optional) display only the number of relationships
+          usage: mesheryctl relationship list --count
+          example: mesheryctl relationship list --count
     view:
       name: view
       description: view a relationship queried by the model name
-      usage: mesheryctl relationship view [flags]
+      usage: mesheryctl relationship view [model-name] [flags]
       flags:
         output-format:
           name: -o, --output-format
           description: (optional) format to display in [json|yaml] (default "yaml")
+        save:
+          name: --save, -s
+          description: (optional) save output as a JSON/YAML file
+          usage: mesheryctl relationship view [model-name] --save
+          example: mesheryctl relationship view istio --output-format json --save
     search:
       name: search
       description: search for relationship using a query
-      usage: mesheryctl relationship search [flags] [query-text]
+      usage: mesheryctl relationship search [flags]
       flags:
         kind:
           name: -k --kind
@@ -1207,6 +2161,11 @@ relationship:
         type:
           name: -t, --type
           description: type of relationships
+        page:
+          name: --page, -p
+          description: (optional) page of matching relationships to list (default 1)
+          usage: mesheryctl relationship search --model [model-name] --page [page-number]
+          example: mesheryctl relationship search --model istio --page 2
 
 workspace:
   name: workspace
@@ -1237,6 +2196,22 @@ workspace:
         org:
           name: -o, --orgId
           description: organization id
+        search:
+          name: --search
+          description: (optional) list only the workspaces whose name contains this text
+          usage: mesheryctl workspace list --orgId [orgId] --search [text]
+        count:
+          name: --count
+          description: (optional) display only the number of workspaces
+          usage: mesheryctl workspace list --orgId [orgId] --count
+        page:
+          name: --page
+          description: (optional) page of workspaces to list (default 1)
+          usage: mesheryctl workspace list --orgId [orgId] --page [page-number]
+        pagesize:
+          name: --pagesize
+          description: (optional) number of workspaces per page (default 10, max 100)
+          usage: mesheryctl workspace list --orgId [orgId] --pagesize [number]
     view:
       name: view
       description: view a workspace by its ID or name
@@ -1252,4 +2227,103 @@ workspace:
           name: --orgId
           description: (optional) organization ID to search workspace by name
 
+workspace-environment:
+  name: workspace environment
+  description: List the environments of a workspace, add an environment to it, or remove one from it
+  usage: mesheryctl workspace environment [command]
+  subcommands:
+    list:
+      name: list
+      description: List the environments of a workspace
+      usage: mesheryctl workspace environment list [workspaceId] [flags]
+      example: mesheryctl workspace environment list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f
+      flags:
+        page:
+          name: -p, --page
+          description: Page number (default 1)
+          usage: mesheryctl workspace environment list [workspaceId] --page [page-number]
+          example: mesheryctl workspace environment list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --page 2
+        pagesize:
+          name: --pagesize
+          description: Number of environments per page (max 100) (default 10)
+          usage: mesheryctl workspace environment list [workspaceId] --pagesize [number]
+          example: mesheryctl workspace environment list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --pagesize 5
+    add:
+      name: add
+      description: Add an environment to a workspace
+      usage: mesheryctl workspace environment add [workspaceId] [environmentId]
+      example: mesheryctl workspace environment add 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f d56fb25b-f92c-4cd6-821b-2cfd6bb87259
+    remove:
+      name: remove
+      description: Remove an environment from a workspace; the environment itself is not deleted
+      usage: mesheryctl workspace environment remove [workspaceId] [environmentId]
+      example: mesheryctl workspace environment remove 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f d56fb25b-f92c-4cd6-821b-2cfd6bb87259
+
+workspace-design:
+  name: workspace design
+  description: List the designs of a workspace, add a design to it, or remove one from it
+  usage: mesheryctl workspace design [command]
+  subcommands:
+    list:
+      name: list
+      description: List the designs of a workspace
+      usage: mesheryctl workspace design list [workspaceId] [flags]
+      example: mesheryctl workspace design list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f
+      flags:
+        page:
+          name: -p, --page
+          description: Page number (default 1)
+          usage: mesheryctl workspace design list [workspaceId] --page [page-number]
+          example: mesheryctl workspace design list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --page 2
+        pagesize:
+          name: --pagesize
+          description: Number of designs per page (max 100) (default 10)
+          usage: mesheryctl workspace design list [workspaceId] --pagesize [number]
+          example: mesheryctl workspace design list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --pagesize 5
+    add:
+      name: add
+      description: Add a design to a workspace
+      usage: mesheryctl workspace design add [workspaceId] [designId]
+      example: mesheryctl workspace design add 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+    remove:
+      name: remove
+      description: Remove a design from a workspace; the design itself is not deleted
+      usage: mesheryctl workspace design remove [workspaceId] [designId]
+      example: mesheryctl workspace design remove 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+
+workspace-team:
+  name: workspace team
+  description: List the teams of a workspace, add a team to it, or remove one from it
+  usage: mesheryctl workspace team [command]
+  subcommands:
+    list:
+      name: list
+      description: List the teams of a workspace
+      usage: mesheryctl workspace team list [workspaceId] [flags]
+      example: mesheryctl workspace team list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f
+      flags:
+        page:
+          name: -p, --page
+          description: Page number (default 1)
+          usage: mesheryctl workspace team list [workspaceId] --page [page-number]
+          example: mesheryctl workspace team list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --page 2
+        pagesize:
+          name: --pagesize
+          description: Number of teams per page (max 100) (default 10)
+          usage: mesheryctl workspace team list [workspaceId] --pagesize [number]
+          example: mesheryctl workspace team list 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f --pagesize 5
+    add:
+      name: add
+      description: Add a team to a workspace
+      usage: mesheryctl workspace team add [workspaceId] [teamId]
+      example: mesheryctl workspace team add 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f
+    remove:
+      name: remove
+      description: Remove a team from a workspace; the team itself is not deleted
+      usage: mesheryctl workspace team remove [workspaceId] [teamId]
+      example: mesheryctl workspace team remove 3f6b1c2d-8e4a-4b5c-9d7e-1a2b3c4d5e6f c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f
+
 exp:
+  name: exp
+  description: Preview experimental commands
+  usage: mesheryctl exp [flags]

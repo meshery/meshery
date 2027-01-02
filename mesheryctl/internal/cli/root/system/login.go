@@ -15,21 +15,29 @@
 package system
 
 import (
-	"os"
+	"crypto/tls"
+	stderrors "errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 
 	mesheryctlflags "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/flags"
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
-	"github.com/pkg/errors"
+	meshkitErrors "github.com/meshery/meshkit/errors"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 type cmdSystemLoginFlags struct {
-	Provider string `json:"provider" validate:"omitempty,oneof=Layer5 None"`
+	Provider string `json:"provider" validate:"omitempty"`
 }
 
 var systemLoginFlags cmdSystemLoginFlags
+
+var loginUsageMsg = "Usage: mesheryctl system login [flags]\nRun 'mesheryctl system login --help' to see detailed help message"
 
 var loginCmd = &cobra.Command{
 	Use:   "login",
@@ -38,7 +46,12 @@ var loginCmd = &cobra.Command{
 Authenticate to the Local or a Remote Provider of a Meshery Server
 
 The authentication mode is web-based browser flow`,
-	Args: cobra.MinimumNArgs(0),
+	Args: func(_ *cobra.Command, args []string) error {
+		if len(args) != 0 {
+			return utils.ErrInvalidArgument(fmt.Errorf("unexpected argument(s): %q\n\n%s", args, loginUsageMsg))
+		}
+		return nil
+	},
 	Example: `
 // Login with the Meshery Provider of your choice: the Local Provider or a Remote Provider.
 mesheryctl system login
@@ -55,18 +68,14 @@ mesheryctl system login -p Meshery
 			return err
 		}
 
-		currCtx, err := mctlCfg.GetCurrentContext()
-		if err != nil {
+		// if a temp context is set using the -c flag, use it as the current context
+		if err := mctlCfg.SetCurrentContext(tempContext); err != nil {
 			return ErrGetCurrentContext(err)
 		}
 
-		isRunning, err := utils.IsMesheryRunning(currCtx.GetPlatform())
+		currCtx, err := mctlCfg.GetCurrentContext()
 		if err != nil {
-			return utils.ErrMesheryCheckRunningStatus(err)
-		}
-
-		if !isRunning {
-			return utils.ErrMesheryServerNotRunning(currCtx.GetPlatform())
+			return ErrGetCurrentContext(err)
 		}
 
 		var tokenData []byte
@@ -78,30 +87,65 @@ mesheryctl system login -p Meshery
 		}
 
 		if err != nil {
-			return errors.Wrap(err, "authentication failed: Unable to reach Meshery Server. Verify system readiness with `mesheryctl system check`.")
-		}
-
-		utils.Log.Info("authenticated")
-
-		token, err := mctlCfg.GetTokenForContext(mctlCfg.GetCurrentContextName())
-		if err != nil {
-			// Attempt to create token if it doesn't already exists
-			token.Location = utils.AuthConfigFile
-
-			// Write new entry in the config
-			if err := config.AddTokenToConfig(token, utils.DefaultConfigPath); err != nil {
-				return utils.ErrAttachAuthToken(err)
+			// A structured MeshKit error (for example an unknown --provider or
+			// an invalid /api/token response) already names its cause and
+			// remediation; wrapping it as a connectivity failure would mislabel it.
+			// It is returned without logging: the root command prints it once.
+			var structured *meshkitErrors.Error
+			if stderrors.As(err, &structured) {
+				return err
 			}
+			var transportErr *url.Error
+			if stderrors.As(err, &transportErr) {
+				// A malformed endpoint or provider URL never reached the network.
+				// Report only the cause, because the URL can hold a password.
+				if transportErr.Op == "parse" {
+					return utils.ErrParsingUrl(transportErr.Err)
+				}
+				// Only a failed connection means the server could not be reached.
+				// Other request errors, such as a malformed redirect from a
+				// reachable server, are returned as they are.
+				if isConnectionFailure(transportErr.Err) {
+					return ErrLoginEndpoint(err, currCtx.GetEndpoint())
+				}
+			}
+			return err
 		}
 
-		if err := os.WriteFile(token.GetLocation(), tokenData, 0o666); err != nil {
+		token, err := utils.EnsureContextToken(mctlCfg, mctlCfg.GetCurrentContextName())
+		if err != nil {
+			return utils.ErrAttachAuthToken(err)
+		}
+
+		if err := utils.WriteTokenFile(token.GetLocation(), tokenData); err != nil {
 			return utils.ErrCreateFile(token.GetLocation(), err)
 		}
 
+		utils.Log.Info("authenticated")
 		return nil
 	},
 }
 
+// isConnectionFailure reports whether a request error means no answer came back
+// from the server: a network failure, a connection closed before the response,
+// a failed TLS handshake, or an https endpoint served over plain HTTP.
+func isConnectionFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	var netErr net.Error
+	var certErr *tls.CertificateVerificationError
+	var recordErr tls.RecordHeaderError
+	return stderrors.As(err, &netErr) ||
+		stderrors.Is(err, io.EOF) ||
+		stderrors.Is(err, io.ErrUnexpectedEOF) ||
+		stderrors.Is(err, http.ErrSchemeMismatch) ||
+		stderrors.As(err, &certErr) ||
+		stderrors.As(err, &recordErr) ||
+		// net/http's errServerClosedIdle is unexported and does not wrap io.EOF.
+		err.Error() == "http: server closed idle connection"
+}
+
 func init() {
-	loginCmd.PersistentFlags().StringVarP(&systemLoginFlags.Provider, "provider", "p", "", "login Meshery with specified provider (Layer5 or None)")
+	loginCmd.PersistentFlags().StringVarP(&systemLoginFlags.Provider, "provider", "p", "", "login Meshery with specified provider (run 'mesheryctl system provider list' to see options)")
 }

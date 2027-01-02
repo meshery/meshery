@@ -1,0 +1,250 @@
+{
+  "id": "00000000-0000-0000-0000-000000000000",
+  "name": "NGINX behind a Kubernetes ClusterIP Service",
+  "schemaVersion": "designs.meshery.io/v1beta3",
+  "version": "0.0.1",
+  "components": [
+    {
+      "id": "0cbde7fb-4ea8-4269-86a6-c1614f3eea7a",
+      "schemaVersion": "components.meshery.io/v1beta2",
+      "version": "v1.0.0",
+      "displayName": "nginx-web",
+      "description": "",
+      "format": "",
+      "model": {
+        "id": "3cc40dcc-1378-54be-aabb-84cb9c9f824a",
+        "schemaVersion": "models.meshery.io/v1beta2",
+        "version": "v1.0.0",
+        "name": "kubernetes",
+        "displayName": "Kubernetes",
+        "status": "enabled",
+        "registrant": {
+          "id": "f5995382-6fb7-9cff-002a-4a471cbd0c7e",
+          "name": "GitHub",
+          "type": "source",
+          "subType": "git",
+          "kind": "github",
+          "status": "registered",
+          "created_at": "2026-11-21T23:57:54.825820668Z",
+          "updated_at": "2026-11-21T23:58:17.581160037Z",
+          "deleted_at": null,
+          "schemaVersion": ""
+        },
+        "connection_id": "f5995382-6fb7-9cff-002a-4a471cbd0c7e",
+        "category": {
+          "id": "9ca27d0d-66ce-42a9-8c85-6236563f2ddb",
+          "name": "Orchestration \u0026 Management"
+        },
+        "subCategory": "Scheduling \u0026 Orchestration",
+        "metadata": {
+          "isAnnotation": false,
+          "primaryColor": "#326CE5",
+          "secondaryColor": "#7aa1f0",
+          "shape": "circle",
+          "styleOverrides": "",
+          "svgColor": "ui/public/static/img/meshmodels/kubernetes/color/kubernetes-color.svg",
+          "svgComplete": "",
+          "svgWhite": "ui/public/static/img/meshmodels/kubernetes/white/kubernetes-white.svg"
+        },
+        "model": {
+          "version": "v1.38.0-beta.0"
+        },
+        "components_count": 0,
+        "relationships_count": 0,
+        "created_at": "2026-11-21T23:58:09.292208046Z",
+        "updated_at": "2026-11-21T23:58:09.292208046Z",
+        "components": null,
+        "relationships": null
+      },
+      "modelReference": {
+        "displayName": "",
+        "id": "00000000-0000-0000-0000-000000000000",
+        "model": {
+          "version": ""
+        },
+        "name": "",
+        "registrant": {
+          "kind": ""
+        },
+        "version": ""
+      },
+      "styles": {
+        "background-image": "none",
+        "background-opacity": 0.5,
+        "border-width": 2,
+        "primaryColor": "#326CE5",
+        "secondaryColor": "#7aa1f0",
+        "shape": "round-rectangle",
+        "svgColor": "ui/public/static/img/meshmodels/kubernetes/color/deployment-color.svg",
+        "svgComplete": "ui/public/static/img/meshmodels/kubernetes/complete/deployment-complete.svg",
+        "svgWhite": "ui/public/static/img/meshmodels/kubernetes/white/deployment-white.svg"
+      },
+      "capabilities": [],
+      "status": "enabled",
+      "metadata": {
+        "configurationUISchema": "",
+        "genealogy": "parent",
+        "instanceDetails": null,
+        "isAnnotation": false,
+        "isNamespaced": true,
+        "published": false,
+        "source_uri": "git://github.com/kubernetes/kubernetes/master/api/openapi-spec/v3"
+      },
+      "configuration": {
+        "metadata": {
+          "name": "nginx-web"
+        },
+        "spec": {
+          "replicas": 2,
+          "selector": {
+            "matchLabels": {
+              "app": "nginx-web"
+            }
+          },
+          "template": {
+            "metadata": {
+              "labels": {
+                "app": "nginx-web"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "image": "nginx:stable-alpine",
+                  "name": "nginx",
+                  "ports": [
+                    {
+                      "containerPort": 80,
+                      "name": "http"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "component": {
+        "version": "apps/v1",
+        "kind": "Deployment",
+        "schema": ""
+      },
+      "created_at": "0001-01-01T00:00:00Z",
+      "updated_at": "0001-01-01T00:00:00Z"
+    },
+    {
+      "id": "d2be9ffe-3563-4f0c-a303-fba97d5ed6f1",
+      "schemaVersion": "components.meshery.io/v1beta2",
+      "version": "v1.0.0",
+      "displayName": "nginx-web",
+      "description": "",
+      "format": "",
+      "model": {
+        "id": "3cc40dcc-1378-54be-aabb-84cb9c9f824a",
+        "schemaVersion": "models.meshery.io/v1beta2",
+        "version": "v1.0.0",
+        "name": "kubernetes",
+        "displayName": "Kubernetes",
+        "status": "enabled",
+        "registrant": {
+          "id": "f5995382-6fb7-9cff-002a-4a471cbd0c7e",
+          "name": "GitHub",
+          "type": "source",
+          "subType": "git",
+          "kind": "github",
+          "status": "registered",
+          "created_at": "2026-11-21T23:57:54.825820668Z",
+          "updated_at": "2026-11-21T23:58:17.581160037Z",
+          "deleted_at": null,
+          "schemaVersion": ""
+        },
+        "connection_id": "f5995382-6fb7-9cff-002a-4a471cbd0c7e",
+        "category": {
+          "id": "9ca27d0d-66ce-42a9-8c85-6236563f2ddb",
+          "name": "Orchestration \u0026 Management"
+        },
+        "subCategory": "Scheduling \u0026 Orchestration",
+        "metadata": {
+          "isAnnotation": false,
+          "primaryColor": "#326CE5",
+          "secondaryColor": "#7aa1f0",
+          "shape": "circle",
+          "styleOverrides": "",
+          "svgColor": "ui/public/static/img/meshmodels/kubernetes/color/kubernetes-color.svg",
+          "svgComplete": "",
+          "svgWhite": "ui/public/static/img/meshmodels/kubernetes/white/kubernetes-white.svg"
+        },
+        "model": {
+          "version": "v1.38.0-beta.0"
+        },
+        "components_count": 0,
+        "relationships_count": 0,
+        "created_at": "2026-11-21T23:58:09.292208046Z",
+        "updated_at": "2026-11-21T23:58:09.292208046Z",
+        "components": null,
+        "relationships": null
+      },
+      "modelReference": {
+        "displayName": "",
+        "id": "00000000-0000-0000-0000-000000000000",
+        "model": {
+          "version": ""
+        },
+        "name": "",
+        "registrant": {
+          "kind": ""
+        },
+        "version": ""
+      },
+      "styles": {
+        "background-position-y": "4.5",
+        "height": 20,
+        "padding": 12,
+        "primaryColor": "#326CE5",
+        "secondaryColor": "#7aa1f0",
+        "shape": "round-triangle",
+        "svgColor": "ui/public/static/img/meshmodels/kubernetes/color/service-color.svg",
+        "svgComplete": "",
+        "svgWhite": "ui/public/static/img/meshmodels/kubernetes/white/service-white.svg",
+        "width": 20
+      },
+      "capabilities": [],
+      "status": "enabled",
+      "metadata": {
+        "configurationUISchema": "",
+        "genealogy": "",
+        "instanceDetails": null,
+        "isAnnotation": false,
+        "isNamespaced": true,
+        "published": false,
+        "source_uri": "git://github.com/kubernetes/kubernetes/master/api/openapi-spec/v3"
+      },
+      "configuration": {
+        "metadata": {
+          "name": "nginx-web"
+        },
+        "spec": {
+          "ports": [
+            {
+              "name": "http",
+              "port": 80,
+              "targetPort": "http"
+            }
+          ],
+          "selector": {
+            "app": "nginx-web"
+          },
+          "type": "ClusterIP"
+        }
+      },
+      "component": {
+        "version": "v1",
+        "kind": "Service",
+        "schema": ""
+      },
+      "created_at": "0001-01-01T00:00:00Z",
+      "updated_at": "0001-01-01T00:00:00Z"
+    }
+  ],
+  "relationships": null
+}

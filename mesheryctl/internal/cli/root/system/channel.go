@@ -16,7 +16,7 @@ package system
 
 import (
 	"fmt"
-	"sort"
+	"path/filepath"
 	"strings"
 
 	"github.com/meshery/meshery/mesheryctl/internal/cli/root/config"
@@ -42,14 +42,47 @@ func IsBetaOrStable(str string) bool {
 	return str == "edge" || str == "stable"
 }
 
+// validateChannelArgs validates the channel and version arguments upfront
+// before any PreRunE health checks or confirmation prompts are executed.
+func validateChannelArgs(subcommand string) func(cmd *cobra.Command, args []string) error {
+	return func(_ *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return utils.ErrInvalidArgument(errors.New(utils.SystemChannelSubError("A release channel is required.\n", subcommand)))
+		}
+		if len(args) > 1 {
+			return utils.ErrInvalidArgument(errors.New(utils.SystemChannelSubError("Only one release channel can be specified as an argument.\n", subcommand)))
+		}
+
+		channelVersion := args[0]
+		channelNameSeparated := strings.SplitN(channelVersion, "-", 2)
+
+		if !IsBetaOrStable(channelNameSeparated[0]) {
+			return ErrSystemSetInvalidReleaseChannel(channelNameSeparated[0])
+		}
+
+		if len(channelNameSeparated) > 1 {
+			switch channelNameSeparated[0] {
+			case "edge":
+				if channelNameSeparated[1] != "latest" {
+					return ErrSystemSetInvalidEdgeRelease(channelNameSeparated[1])
+				}
+			case "stable":
+				// valid stable channel
+			}
+		}
+
+		return nil
+	}
+}
+
 var viewCmd = &cobra.Command{
 	Use:   "view",
-	Short: "view release channel and version",
+	Short: "View release channel and version",
 	Long: `View release channel and version of context in focus
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/channel/view`,
 	Example: `
 // View current release channel
-mesheryctl system channel view edge
+mesheryctl system channel view
 
 // View release channel for all contexts
 mesheryctl system channel view --all
@@ -61,56 +94,20 @@ mesheryctl system channel view --all
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		mctlCfg, err = config.GetMesheryCtl(viper.GetViper())
-		if err != nil {
-			return err
-		}
-
-		focusedContext := focusedSystemContext(cmd, mctlCfg.CurrentContext)
-
-		if showForAllContext {
-			keys := make([]string, 0, len(mctlCfg.Contexts))
-			for contextName := range mctlCfg.Contexts {
-				keys = append(keys, contextName)
-			}
-			sort.Strings(keys)
-
-			for _, contextName := range keys {
-				utils.Log.Infof("%s\n", PrintChannelAndVersionToStdout(mctlCfg.Contexts[contextName], contextName))
-			}
-			utils.Log.Infof("Current Context: %v", focusedContext)
-			return nil
-		}
-
-		err = mctlCfg.SetCurrentContext(focusedContext)
-		if err != nil {
-			return ErrSetCurrentContext(err)
-		}
-
-		currCtx, err := mctlCfg.GetCurrentContext()
-		if err != nil {
-			return ErrGetCurrentContext(err)
-		}
-		utils.Log.Infof("%s\n", PrintChannelAndVersionToStdout(*currCtx, focusedContext))
-		return nil
+		return viewContextDetails(cmd, showForAllContext, PrintChannelAndVersionToStdout)
 	},
 }
 
 var setCmd = &cobra.Command{
 	Use:   "set [stable|stable-version|edge|edge-version]",
-	Short: "set release channel and version",
+	Short: "Set release channel and version",
 	Long: `Set release channel and version of context in focus
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/channel/set`,
 	Example: `
 // Subscribe to release channel or version
 mesheryctl system channel set [stable|stable-version|edge|edge-version]
 	`,
-	Args: func(_ *cobra.Command, args []string) error {
-		if len(args) != 1 {
-			return utils.ErrInvalidArgument(errors.New(utils.SystemChannelSubError("Only one release channel can be specified as an argument.\n", "set")))
-		}
-		return nil
-	},
+	Args: validateChannelArgs("set"),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		mctlCfg, err = config.GetMesheryCtl(viper.GetViper())
 		if err != nil {
@@ -125,27 +122,24 @@ mesheryctl system channel set [stable|stable-version|edge|edge-version]
 
 		channelVersion := args[0]
 
-		channelNameSeperated := strings.SplitN(channelVersion, "-", 2)
+		channelNameSeparated := strings.SplitN(channelVersion, "-", 2)
 
-		if !IsBetaOrStable(channelNameSeperated[0]) {
-			return ErrSystemSetInvalidReleaseChannel(channelNameSeperated[0])
+		if !IsBetaOrStable(channelNameSeparated[0]) {
+			return ErrSystemSetInvalidReleaseChannel(channelNameSeparated[0])
 		}
 
 		version := "latest"
 
-		if len(channelNameSeperated) > 1 {
-			switch channelNameSeperated[0] {
+		if len(channelNameSeparated) > 1 {
+			switch channelNameSeparated[0] {
 			case "edge":
-				if channelNameSeperated[1] != "latest" {
-					return ErrSystemSetInvalidEdgeRelease(channelNameSeperated[1])
+				if channelNameSeparated[1] != "latest" {
+					return ErrSystemSetInvalidEdgeRelease(channelNameSeparated[1])
 				}
 			case "stable":
-				if channelNameSeperated[1] != "latest" {
-					currCtx := mctlCfg.Contexts[focusedContext]
-					currCtx.Version = channelNameSeperated[1]
-				}
+				// version is set after the switch block
 			}
-			version = channelNameSeperated[1]
+			version = channelNameSeparated[1]
 		}
 
 		ContextContent, ok := mctlCfg.Contexts[focusedContext]
@@ -154,17 +148,17 @@ mesheryctl system channel set [stable|stable-version|edge|edge-version]
 		}
 
 		ContextContent.Version = version
-		ContextContent.Channel = channelNameSeperated[0]
+		ContextContent.Channel = channelNameSeparated[0]
 
 		err = ContextContent.ValidateVersion()
 		if err != nil {
-			// TODO: Move to proper meshkit error
-			return err
+			return ErrValidateVersion(err)
 		}
 
-		mctlCfg.Contexts[focusedContext] = ContextContent
-		viper.Set("contexts", mctlCfg.Contexts)
-		err = viper.WriteConfig()
+		err = config.WriteConfigWithContextRollback(mctlCfg, func() {
+			mctlCfg.Contexts[focusedContext] = ContextContent
+			viper.Set("contexts", mctlCfg.Contexts)
+		})
 		if err != nil {
 			return ErrWriteConfig(err)
 		}
@@ -175,12 +169,18 @@ mesheryctl system channel set [stable|stable-version|edge|edge-version]
 
 var switchCmd = &cobra.Command{
 	Use:   "switch [stable|stable-version|edge|edge-version]",
-	Short: "switch release channel and version",
-	Long: `Switch release channel and version of context in focus
+	Short: "Switch release channel and version",
+	Long: `Switch release channel and version of context in focus.
+If you decline or do not answer the Kubernetes restart confirmation, the previous channel and version are restored.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/system/channel/switch`,
 	Example: `
 // Switch between release channels
 mesheryctl system channel switch [stable|stable-version|edge|edge-version]
+
+// If the restart confirmation is declined or unanswered, the previous channel is restored
+
+// If the restart fails, retry for the same context
+mesheryctl system start --context [context]
 	`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
 		//Check prerequisite
@@ -195,12 +195,7 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 		}
 		return hc.RunPreflightHealthChecks()
 	},
-	Args: func(_ *cobra.Command, args []string) error {
-		if len(args) != 1 {
-			return utils.ErrInvalidArgument(errors.New(utils.SystemChannelSubError("Only one release channel can be specified as an argument.\n", "switch")))
-		}
-		return nil
-	},
+	Args: validateChannelArgs("switch"),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		userResponse := false
 		mctlCfg, err = config.GetMesheryCtl(viper.GetViper())
@@ -218,23 +213,118 @@ mesheryctl system channel switch [stable|stable-version|edge|edge-version]
 			userResponse = true
 		} else {
 			// ask user for confirmation
-			userResponse = utils.AskForConfirmation("The Meshery deployment in context '" + focusedContext + "' will be replaced with a new Meshery deployment and channel subscription. Are you sure you want to continue")
+			userResponse, err = utils.AskForConfirmation("The Meshery deployment in context '" + focusedContext + "' will be replaced with a new Meshery deployment and channel subscription. Are you sure you want to continue")
+			if err != nil {
+				return err
+			}
 		}
 
 		if !userResponse {
 			return ErrSwitchChannelResponse()
 		}
 
+		// backup the old context
+		old := mctlCfg.Contexts[focusedContext]
+
+		// save the new channel
 		err = setCmd.RunE(cmd, args)
 		if err != nil {
 			return err
 		}
-		err = restartCmd.RunE(cmd, args)
-		if err != nil {
-			return err
+
+		// restart
+		restartErr := withRestartStartFlags(restart)
+		var unanswered unansweredPromptError
+		declined := errors.Is(restartErr, errRestartAborted)
+		if declined || errors.As(restartErr, &unanswered) {
+			// restart not confirmed: put the old channel back. Only the
+			// channel and version, read against the file as it is now.
+			if err := restoreChannel(focusedContext, old.Channel, old.Version); err != nil {
+				if errors.Is(err, errContextGone) {
+					// Nothing to set back, and a set-back command would
+					// change another context.
+					return ErrWriteConfig(fmt.Errorf("%w (also failed to restore the previous channel: %v)", restartErr, err))
+				}
+				utils.Log.Warnf("Nothing was redeployed, but the config could not be set back to %s-%s and now names the new channel. Once the config can be written, run `%s`.", old.Channel, old.Version, channelSetBackCommand(old, focusedContext))
+				return ErrWriteConfig(fmt.Errorf("%w (also failed to restore the previous channel: %v)", restartErr, err))
+			}
+			utils.Log.Infof("Channel restored to %s-%s", old.Channel, old.Version)
+			if declined {
+				return nil
+			}
+			return unanswered.error
 		}
-		return nil
+		if restartErr != nil {
+			utils.Log.Infof("Restart failed. The new channel is kept. Run `%s` to retry.", startRetryCommand(focusedContext))
+		}
+		return restartErr
 	},
+}
+
+// channelSetArg returns the argument of `mesheryctl system channel set` that
+// selects the channel and version of ctx.
+func channelSetArg(ctx config.Context) string {
+	if ctx.Version == "" || ctx.Version == "latest" {
+		return ctx.Channel
+	}
+	return ctx.Channel + "-" + ctx.Version
+}
+
+// channelSetBackCommand returns the command that sets the context named
+// contextName back to the channel and version of previous, in the config
+// file this run uses.
+func channelSetBackCommand(previous config.Context, contextName string) string {
+	// Always name the context: the current context may have changed while
+	// the restart prompt was open.
+	return "mesheryctl system channel set " + channelSetArg(previous) + " -c " + utils.ShellQuote(contextName) + configFlag()
+}
+
+// startRetryCommand returns the command that retries the restart for
+// contextName with the config file the switch used.
+func startRetryCommand(contextName string) string {
+	return "mesheryctl system start --context " + utils.ShellQuote(contextName) + configFlag()
+}
+
+// configFlag returns the --config flag for the config file in use, or ""
+// when it is the default one, so a printed command acts on the same file.
+func configFlag() string {
+	if file := viper.ConfigFileUsed(); file != "" && filepath.Clean(file) != filepath.Clean(utils.DefaultConfigPath) {
+		return " --config " + utils.ShellQuote(file)
+	}
+	return ""
+}
+
+// errContextGone means the context was removed from the config file while
+// the restart prompt was open.
+var errContextGone = errors.New("the context is no longer in the config")
+
+// restoreChannel sets the channel and version of the context named name back
+// in the config file. It reads the file again first and changes only those
+// two fields, so edits made to the file while the restart prompt was open are
+// kept.
+func restoreChannel(name, channel, version string) error {
+	onDisk := viper.New()
+	onDisk.SetConfigFile(viper.ConfigFileUsed())
+	if err := onDisk.ReadInConfig(); err != nil {
+		return err
+	}
+	cfg, err := config.GetMesheryCtl(onDisk)
+	if err != nil {
+		return err
+	}
+	ctx, ok := cfg.Contexts[name]
+	if !ok {
+		return fmt.Errorf("%w: %q", errContextGone, name)
+	}
+	ctx.Channel, ctx.Version = channel, version
+	cfg.Contexts[name] = ctx
+	onDisk.Set("contexts", cfg.Contexts)
+	if err := onDisk.WriteConfig(); err != nil {
+		return err
+	}
+	// Keep this run's view of the config in step with the file.
+	viper.Set("contexts", cfg.Contexts)
+	return nil
 }
 
 // channelCmd represents the channel command

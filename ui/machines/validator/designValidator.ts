@@ -1,6 +1,7 @@
 import { createMachine, fromPromise, sendTo, assign, emit } from 'xstate';
 import { getComponentDefinition } from '@/rtk-query/meshModel';
 import {
+  DATA_VALIDATOR_COMMANDS,
   dataValidatorCommands,
   dataValidatorMachine,
   selectIsValidating,
@@ -140,12 +141,37 @@ const DryRunDesignActor = fromPromise(async ({ input: { validationPayload } }) =
       ]
     : [];
   const validationResults = formatDryRunResponse(dryRunResults.data?.dryRunResponse);
+  const matrixEntry = dryRunResults.data?.dryRunResponse
+    ? [
+        {
+          type: 'CompatibilityMatrix',
+          rawDryRunResponse: dryRunResults.data?.dryRunResponse,
+        },
+      ]
+    : [];
   return {
-    validationResults: [...validationResults, ...requestErrors],
+    validationResults: [...validationResults, ...matrixEntry, ...requestErrors],
   };
 });
 
-const dryRunValidatorMachine = dataValidatorMachine.provide({
+// dataValidatorMachine ignores a new request while one is in flight, which would
+// leave the results for a previous cluster selection on screen. Restarting the
+// request instead stops the older actor, so its response is discarded.
+const restartableDataValidatorMachine = createMachine(
+  {
+    ...dataValidatorMachine.config,
+    on: {
+      [DATA_VALIDATOR_COMMANDS.VALIDATE_DATA]: {
+        target: '.validatingData',
+        reenter: true,
+        actions: ['setValidationPayload', 'setReturnAddress'],
+      },
+    },
+  },
+  dataValidatorMachine.implementations,
+);
+
+const dryRunValidatorMachine = restartableDataValidatorMachine.provide({
   actors: {
     ValidateActor: DryRunDesignActor,
   },
@@ -180,6 +206,27 @@ export const designValidationMachine = createMachine({
   initial: 'init',
   context: {},
 
+  // A tap on a listed error is re-emitted for the designer (Kanvas listens with
+  // actor.on) in every state, not only idle. ValidateDesign keeps listing the
+  // previous results while this machine resolves component definitions for a new
+  // request, and Kanvas validates a component on every configuration change, so a
+  // tap handled only in idle was silently dropped for the whole fetch.
+  on: {
+    [DESIGN_VALIDATOR_EVENTS.TAP_ON_ERROR]: {
+      actions: [emit(({ event }) => event)],
+    },
+    // Handled in every state for the same reason: the dry run step can be reached
+    // while ValidateDesign's request is still resolving component definitions.
+    [DESIGN_VALIDATOR_COMMANDS.DRY_RUN_DESIGN]: {
+      actions: sendTo('dryRunValidator', ({ event }) =>
+        dataValidatorCommands.validateData({
+          validationPayload: event.data,
+          returnAddress: event.returnAddress,
+        }),
+      ),
+    },
+  },
+
   states: {
     init: {
       entry: [
@@ -210,22 +257,17 @@ export const designValidationMachine = createMachine({
         [DESIGN_VALIDATOR_COMMANDS.VALIDATE_DESING_COMPONENT]: {
           target: 'validateComponentSchema',
         },
-        [DESIGN_VALIDATOR_COMMANDS.DRY_RUN_DESIGN]: {
-          actions: sendTo('dryRunValidator', ({ event }) =>
-            dataValidatorCommands.validateData({
-              validationPayload: event.data,
-              returnAddress: event.returnAddress,
-            }),
-          ),
-        },
-
-        [DESIGN_VALIDATOR_EVENTS.TAP_ON_ERROR]: {
-          actions: [emit(({ event }) => event)],
-        },
       },
     },
 
     validateComponentSchema: {
+      // Validating the whole design covers this component too, and would
+      // otherwise be dropped until this lookup finished.
+      on: {
+        [DESIGN_VALIDATOR_COMMANDS.VALIDATE_DESIGN_SCHEMA]: {
+          target: 'validateDesignSchema',
+        },
+      },
       invoke: {
         input: ({ context, event }) => ({ context, event }),
         src: fromPromise(async ({ input }) => {
@@ -261,12 +303,19 @@ export const designValidationMachine = createMachine({
         onError: {
           target: 'idle',
           actions: ({ event }) =>
-            console.log('error while relaying validateComponentSchema', event),
+            console.error('error while relaying validateComponentSchema', event),
         },
       },
     },
 
     validateDesignSchema: {
+      // A newer request replaces the pending one, which may be for another design.
+      on: {
+        [DESIGN_VALIDATOR_COMMANDS.VALIDATE_DESIGN_SCHEMA]: {
+          target: 'validateDesignSchema',
+          reenter: true,
+        },
+      },
       invoke: {
         input: ({ context, event }) => ({ context, event }),
         src: fromPromise(async ({ input }) => {
@@ -292,7 +341,7 @@ export const designValidationMachine = createMachine({
         },
         onError: {
           target: 'idle',
-          actions: ({ event }) => console.log('error while relaying validateDesignSchema', event),
+          actions: ({ event }) => console.error('error while relaying validateDesignSchema', event),
         },
       },
     },
@@ -386,3 +435,10 @@ export const useIsValidatingDesignSchema = (validationMachine) =>
   useIsValidatingDesign(validationMachine, 'schemaValidator');
 export const useIsValidatingDryRun = (validationMachine) =>
   useIsValidatingDesign(validationMachine, 'dryRunValidator');
+
+export const useDryRunRawResponse = (validationMachine) => {
+  const results = useDryRunValidationResults(validationMachine);
+  if (!Array.isArray(results)) return null;
+  const matrixEntry = results.find((r) => r?.type === 'CompatibilityMatrix');
+  return matrixEntry?.rawDryRunResponse || null;
+};

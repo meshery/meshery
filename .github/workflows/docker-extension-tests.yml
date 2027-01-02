@@ -1,0 +1,44 @@
+name: Docker Extension Tests
+
+# install/docker-extension is its own Go module, so the server test job
+# (go test ./server/...) never descends into it and its proxy unit tests
+# (vm/proxy/*_test.go) never run in CI. This workflow runs them on changes to
+# the module, so a regression in the Docker Desktop extension's Go code is
+# caught before it merges. The -race detector is used because the proxy
+# serializes concurrent websocket writes.
+on:
+  push:
+    branches:
+      - "master"
+    paths:
+      - "install/docker-extension/**"
+      - ".github/workflows/docker-extension-tests.yml"
+  pull_request:
+    branches:
+      - "master"
+    paths:
+      - "install/docker-extension/**"
+      - ".github/workflows/docker-extension-tests.yml"
+  workflow_dispatch:
+
+# Least-privilege baseline for the default GITHUB_TOKEN; this workflow only
+# reads the repository. Matches go-testing-ci.yml.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Go unit tests
+    # Skip on forks pushing their own branches; still runs for pull_request
+    # events, which execute in the meshery/meshery base-repo context.
+    if: github.repository == 'meshery/meshery'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: install/docker-extension/go.mod
+      - name: Run tests
+        working-directory: ./install/docker-extension
+        run: go test -race -count=1 ./...

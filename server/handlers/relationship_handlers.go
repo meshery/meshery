@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gorilla/mux"
 	"github.com/meshery/meshery/server/helpers"
@@ -10,7 +12,10 @@ import (
 	"github.com/meshery/meshkit/models/meshmodel/entity"
 	"github.com/meshery/meshkit/models/meshmodel/registry"
 	regv1alpha3 "github.com/meshery/meshkit/models/meshmodel/registry/v1alpha3"
+	regv1beta1 "github.com/meshery/meshkit/models/meshmodel/registry/v1beta1"
+	"github.com/meshery/schemas/models/core"
 	"github.com/meshery/schemas/models/v1alpha3/relationship"
+	"github.com/meshery/schemas/models/v1beta1/model"
 )
 
 func (h *Handler) GetMeshmodelRelationshipByName(rw http.ResponseWriter, r *http.Request) {
@@ -24,9 +29,10 @@ func (h *Handler) GetMeshmodelRelationshipByName(rw http.ResponseWriter, r *http
 		greedy = true
 	}
 
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{
+	order, sort = sanitizeRegistryOrder(order, sort, relationshipOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{
 		Version:   r.URL.Query().Get("version"),
-		Kind:      name,
+		Kind:      strings.ToLower(name),
 		ModelName: typ,
 		Greedy:    greedy,
 		Limit:     limit,
@@ -34,6 +40,12 @@ func (h *Handler) GetMeshmodelRelationshipByName(rw http.ResponseWriter, r *http
 		OrderOn:   order,
 		Sort:      sort,
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	var pgSize int64
 	if limit == 0 {
@@ -64,7 +76,8 @@ func (h *Handler) GetAllMeshmodelRelationships(rw http.ResponseWriter, r *http.R
 	page, offset, limit, _, order, sort, _ := getPaginationParams(r)
 	typ := mux.Vars(r)["model"]
 
-	entities, count, _, _ := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{
+	order, sort = sanitizeRegistryOrder(order, sort, relationshipOrderColumns)
+	entities, count, _, err := h.registryManager.GetEntities(&regv1alpha3.RelationshipFilter{
 		Id:               r.URL.Query().Get("id"),
 		Version:          r.URL.Query().Get("version"),
 		ModelName:        typ,
@@ -72,10 +85,16 @@ func (h *Handler) GetAllMeshmodelRelationships(rw http.ResponseWriter, r *http.R
 		Offset:           offset,
 		OrderOn:          order,
 		Sort:             sort,
-		Kind:             r.URL.Query().Get("kind"),
-		SubType:          r.URL.Query().Get("subType"),
-		RelationshipType: r.URL.Query().Get("type"),
+		Kind:             strings.ToLower(r.URL.Query().Get("kind")),
+		SubType:          strings.ToLower(r.URL.Query().Get("subType")),
+		RelationshipType: strings.ToLower(r.URL.Query().Get("type")),
 	})
+	if err != nil {
+		wrappedErr := ErrGetMeshModels(err)
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+		return
+	}
 
 	var pgSize int64
 	if limit == 0 {
@@ -100,14 +119,60 @@ func (h *Handler) GetAllMeshmodelRelationships(rw http.ResponseWriter, r *http.R
 	}
 }
 
+// registeredModel returns the registered model that ref names, or nil when there
+// is none. Ignored models are skipped, because reads leave out their
+// relationships. A model matches only if it agrees with every field ref supplies. When
+// the ID does not match, the model is looked up without it, since an ID issued by
+// another registry can still come with a valid name and model version.
+func (h *Handler) registeredModel(ref model.ModelReference) (*model.ModelDefinition, error) {
+	byName := regv1beta1.ModelFilter{
+		Name:       ref.Name,
+		Version:    string(ref.Model.Version),
+		Registrant: ref.Registrant.Kind,
+		Status:     string(model.Enabled),
+		// Several hosts can register the same model; the earliest one wins.
+		OrderOn: "model_dbs.created_at, model_dbs.id",
+		Limit:   1,
+	}
+	var filters []regv1beta1.ModelFilter
+	if ref.ID != (core.Uuid{}) {
+		byID := byName
+		byID.Id = ref.ID.String()
+		filters = append(filters, byID)
+	}
+	// ModelFilter ignores empty fields, so without an ID a partial reference
+	// would match an arbitrary model.
+	if ref.Name != "" && ref.Model.Version != "" {
+		filters = append(filters, byName)
+	}
+	for i := range filters {
+		entities, _, _, err := h.registryManager.GetEntities(&filters[i])
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entities {
+			if m, ok := e.(*model.ModelDefinition); ok {
+				return m, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
 func (h *Handler) RegisterMeshmodelRelationships(rw http.ResponseWriter, r *http.Request) {
-	dec := json.NewDecoder(r.Body)
+	r.Body = http.MaxBytesReader(rw, r.Body, maxRegistryRegistrationPayloadSize)
 	var cc registry.MeshModelRegistrantData
-	err := dec.Decode(&cc)
+	err := decodeBoundedRegistryBody(r.Body, &cc)
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeMeshkitError(rw, ErrRequestBody(err), http.StatusRequestEntityTooLarge)
+			return
+		}
 		writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 		return
 	}
+	var registrationErr error
 	switch cc.EntityType {
 	case entity.RelationshipDefinition:
 		var isModelError bool
@@ -118,8 +183,25 @@ func (h *Handler) RegisterMeshmodelRelationships(rw http.ResponseWriter, r *http
 			writeMeshkitError(rw, ErrRequestBody(err), http.StatusBadRequest)
 			return
 		}
-		isRegistranError, isModelError, err = h.registryManager.RegisterEntity(cc.Connection, &r)
-		helpers.HandleError(cc.Connection, &r, err, isModelError, isRegistranError)
+		registeredModel, err := h.registeredModel(r.Model)
+		if err != nil {
+			// The cause can carry datastore internals, so it is only logged.
+			h.log.Error(ErrGetMeshModels(err))
+			writeMeshkitError(rw, ErrGetMeshModels(errors.New("the relationship's model could not be looked up")), http.StatusInternalServerError)
+			return
+		}
+		if registeredModel == nil {
+			writeMeshkitError(rw, ErrRelationshipModelNotRegistered(r.Model.Name, string(r.Model.Model.Version)), http.StatusBadRequest)
+			return
+		}
+		// Reads join on ModelId, which is not part of the wire format, and
+		// evaluation matches on Model.Name, which the payload may omit.
+		r.ModelId = &registeredModel.ID
+		r.Model = registeredModel.ToReference()
+		r.Model.ID = registeredModel.ID
+		models.NormalizeRelationshipCase(&r)
+		isRegistranError, isModelError, registrationErr = h.registryManager.RegisterEntity(cc.Connection, &r)
+		helpers.HandleError(registry.RegistrantHostToV1beta1(cc.Connection), &r, registrationErr, isModelError, isRegistranError)
 	}
 	err = helpers.WriteLogsToFiles()
 	if err != nil {
@@ -132,5 +214,11 @@ func (h *Handler) RegisterMeshmodelRelationships(rw http.ResponseWriter, r *http
 		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
 		return
 	}
-	go h.config.MeshModelSummaryChannel.Publish()
+	if registrationErr != nil {
+		// The cause can carry datastore internals, so it is only logged.
+		h.log.Error(registrationErr)
+		wrappedErr := ErrRegisterRelationship()
+		h.log.Error(wrappedErr)
+		writeMeshkitError(rw, wrappedErr, http.StatusInternalServerError)
+	}
 }

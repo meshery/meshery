@@ -29,7 +29,7 @@ import (
 )
 
 // ComponentV1beta1ToV1beta2 returns a v1beta2/component.ComponentDefinition
-// whose inner reference-typed fields (Model pointer, Capabilities slice,
+// whose inner reference-typed fields (Capabilities slice,
 // Configuration map, Styles pointer, Metadata.AdditionalProperties map,
 // ModelId pointer) alias the source. Mutations through those aliased maps /
 // pointer targets on the returned value remain visible on the source; scalar
@@ -45,7 +45,7 @@ func ComponentV1beta1ToV1beta2(src *componentv1beta1.ComponentDefinition) *compo
 		DisplayName:    src.DisplayName,
 		Description:    src.Description,
 		Format:         componentv1beta2.ComponentDefinitionFormat(src.Format),
-		Model:          src.Model,
+		Model:          ModelV1beta1ToV1beta2(src.Model),
 		ModelReference: src.ModelReference,
 		Styles:         src.Styles,
 		Capabilities:   src.Capabilities,
@@ -76,7 +76,7 @@ func ComponentV1beta1ToV1beta2(src *componentv1beta1.ComponentDefinition) *compo
 }
 
 // ComponentV1beta2ToV1beta1 is the inverse bridge: a shallow field copy that
-// keeps pointer/reference-typed inner fields (Model, Styles, Capabilities,
+// keeps pointer/reference-typed inner fields (Styles, Capabilities,
 // Configuration, Metadata.AdditionalProperties, ModelId) aliased across both
 // versions so mutations remain visible across the bridge.
 func ComponentV1beta2ToV1beta1(src *componentv1beta2.ComponentDefinition) *componentv1beta1.ComponentDefinition {
@@ -90,7 +90,7 @@ func ComponentV1beta2ToV1beta1(src *componentv1beta2.ComponentDefinition) *compo
 		DisplayName:    src.DisplayName,
 		Description:    src.Description,
 		Format:         componentv1beta1.ComponentDefinitionFormat(src.Format),
-		Model:          src.Model,
+		Model:          ModelV1beta2ToV1beta1(src.Model),
 		ModelReference: src.ModelReference,
 		Styles:         src.Styles,
 		Capabilities:   src.Capabilities,
@@ -121,7 +121,7 @@ func ComponentV1beta2ToV1beta1(src *componentv1beta2.ComponentDefinition) *compo
 }
 
 // ComponentV1beta2ToV1beta3 returns a v1beta3/component.ComponentDefinition
-// whose inner reference-typed fields (Model pointer, Capabilities slice,
+// whose inner reference-typed fields (Capabilities slice,
 // Configuration map, Styles pointer, Metadata.AdditionalProperties map,
 // ModelId pointer) alias the source. Mutations to those aliased maps /
 // pointer targets on the returned value are visible on the source;

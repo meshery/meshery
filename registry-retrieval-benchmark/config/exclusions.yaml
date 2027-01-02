@@ -1,0 +1,102 @@
+# Known-broken Relationship exclusion manifest.
+#
+# Rules
+#  * Entries are never deleted from the raw extraction; they are only kept OUT of
+#    verified benchmark expected answers.
+#  * `status: active`   -> excluded.   `status: released` -> eligible again.
+#    Only a human changes `status`. The extraction tooling (a later stage) re-checks
+#    every entry on each run and reports what it observes; it never edits this file.
+#  * Matching (match: file_or_kind_pair): a relationship is excluded when
+#    model == entry.model AND (its file name is in `files`
+#                              OR it has a selector with from.kind == from_kind and to.kind == to_kind).
+#  * `model` is the registered model name used in the Registry (e.g. aws-iam-controller);
+#    `reported_as` keeps the name used in the original report.
+manifest_version: 1
+manifest_date: "2026-12-13"
+issue_ref: https://github.com/meshery/meshery/issues/24616
+entries:
+  - id: excl-001
+    model: aws-iam-controller
+    reported_as: aws-iam
+    relationship_name: "Role -> Function"
+    from_kind: Role
+    to_kind: Function
+    files: [edge-binding-permission-yqcrn.json]
+    match: file_or_kind_pair
+    issue_ref: https://github.com/meshery/meshery/issues/24616
+    reason: >-
+      mutatorRef has 2 entries (name, configuration.arn) but mutatedRef has 1
+      (Function configuration.spec.role). The policy engine pairs them by index and drops
+      extras, so the Role's name is written where an ARN is required.
+    source_of_report: "Issue #24616 table row 98 (file named in the issue)"
+    last_verified: "2026-12-13"
+    status: active
+
+  - id: excl-002
+    model: aws-iam-controller
+    reported_as: aws-iam
+    relationship_name: "Role -> ServiceAccount"
+    from_kind: Role
+    to_kind: ServiceAccount
+    files: [edge-binding-permission-vcrwt.json]
+    match: file_or_kind_pair
+    issue_ref: https://github.com/meshery/meshery/issues/24616
+    reason: >-
+      Same 2-vs-1 mutatorRef/mutatedRef mismatch; the Role name is written into the IRSA
+      role-arn annotation, which needs an ARN.
+    source_of_report: "Issue #24616 table row 100 (file named in the issue)"
+    last_verified: "2026-12-13"
+    status: active
+
+  - id: excl-003
+    model: azure-cdn
+    reported_as: azure-cdn
+    relationship_name: "Route -> RuleSet"
+    from_kind: Route
+    to_kind: RuleSet
+    files: [edge-non-binding-alias-iyjki.json]
+    match: file_or_kind_pair
+    issue_ref: https://github.com/meshery/meshery/issues/24616
+    reason: >-
+      Reported as 3 vs 6 mutatorRef/mutatedRef entries, so the RuleSet's group/kind/name
+      overwrite Route.spec.originGroup.reference. At the pinned snapshot the mismatch is still
+      present (3 mutatorRef vs 6 mutatedRef in both the 2.13.0 and 2.14.0 definitions), and the
+      issue's expected ruleSets mapping is absent, so it stays excluded pending human confirmation.
+    source_of_report: "Issue #24616 table row 232 (file named in the issue)"
+    last_verified: "2026-12-28"
+    status: active
+
+  - id: excl-004
+    model: azure-cdn
+    reported_as: azure-cdn
+    relationship_name: "Route -> AfdOriginGroup"
+    from_kind: Route
+    to_kind: AfdOriginGroup
+    files: [edge-non-binding-alias-biigg.json]
+    match: file_or_kind_pair
+    issue_ref: https://github.com/meshery/meshery/issues/24616
+    reason: >-
+      Reported as the same 3-vs-6 shape (issue row 231); only the originGroup refs were
+      correct. File name was identified by this project from the from/to kinds (the issue
+      names the file for row 232 only) - confirm with the issue author. At the pinned snapshot
+      it still has 3 mutatorRef vs 6 mutatedRef (see excl-003).
+    source_of_report: "Issue #24616 (row 231, described in the body) + comment of 2026-12-06 (two azure-cdn alias files)"
+    last_verified: "2026-12-28"
+    status: active
+
+  - id: excl-005
+    model: dapr
+    reported_as: dapr
+    relationship_name: "Subscription -> Container"
+    from_kind: Subscription
+    to_kind: Container
+    files: [hierarchical-parent-inventory-wqfmc.json]
+    match: file_or_kind_pair
+    issue_ref: https://github.com/meshery/meshery/issues/24616
+    reason: >-
+      mutatorRef has 2 fields (spec.topic, spec.routes) but mutatedRef has 1 (args);
+      spec.routes is silently dropped. Present in dapr 1.15.5 and 1.17.0-rc.7, absent from
+      the newest stable 1.16.5 at the pinned snapshot.
+    source_of_report: "Comment on issue #24616 by Rama542 (2026-11-30), confirmed by sumit109954"
+    last_verified: "2026-12-13"
+    status: active

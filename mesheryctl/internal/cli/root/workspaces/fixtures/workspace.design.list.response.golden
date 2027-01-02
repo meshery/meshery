@@ -1,0 +1,9 @@
+{
+  "page": 0,
+  "pageSize": 2,
+  "totalCount": 2,
+  "designs": [
+    {"id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d", "name": "nginx-demo", "visibility": "private", "updated_at": "2026-12-20T10:15:30Z", "user_id": "2d2c0b60-076a-4f0a-8a63-de538570a553", "pattern_file": {}},
+    {"id": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e", "name": "", "visibility": "", "user_id": "2d2c0b60-076a-4f0a-8a63-de538570a553", "pattern_file": {}}
+  ]
+}

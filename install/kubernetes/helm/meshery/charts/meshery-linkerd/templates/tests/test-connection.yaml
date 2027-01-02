@@ -4,14 +4,15 @@ kind: Pod
 metadata:
   name: "{{ include "meshery-linkerd.fullname" . }}-test-connection"
   labels:
-{{ include "meshery-linkerd.labels" . | nindent 4 }}
+{{- /* Keep the instance label for release-wide queries; omit the app name to keep the client out of the adapter Service. */ -}}
+{{- omit (include "meshery-linkerd.labels" . | fromYaml) "app.kubernetes.io/name" | toYaml | nindent 4 }}
   annotations:
     "helm.sh/hook": test-success
 spec:
   containers:
-    - name: wget
+    # Adapters serve gRPC, which resets plain HTTP requests, so check that the Service accepts a TCP connection.
+    - name: nc
       image: busybox
-      command: ['wget']
-      args:  ['{{ include "meshery-linkerd.fullname" . }}:{{ .Values.service.port }}']
+      command: ['nc', '-z', '-w', '5', '{{ include "meshery-linkerd.fullname" . }}', '{{ .Values.service.port }}']
   restartPolicy: Never
 {{- end -}}

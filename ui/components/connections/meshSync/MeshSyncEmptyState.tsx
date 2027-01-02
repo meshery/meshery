@@ -101,8 +101,8 @@ const MeshSyncEmptyState = () => {
           <img
             src={
               theme.palette.mode === 'dark'
-                ? '/static/img/meshsync-white.svg'
-                : '/static/img/meshsync.svg'
+                ? '/static/img/integrations/meshsync-white.svg'
+                : '/static/img/extensions/meshsync.svg'
             }
             alt="MeshSync"
             style={{ width: '24px', height: '24px' }}
@@ -122,7 +122,11 @@ const MeshSyncEmptyState = () => {
               clusters. You can also upload your kubeconfig in Connections.
             </li>
             <Box>
-              <img src={AddKubeconfig?.src} style={{ maxWidth: '100%' }} />
+              <img
+                src={AddKubeconfig?.src}
+                style={{ maxWidth: '100%' }}
+                alt="Add Kubernetes connections by importing your kubeconfig"
+              />
             </Box>
             <li>
               <strong>Deploy Meshery Operator</strong> - Ensure your deployment mode is Operator and
@@ -136,7 +140,7 @@ const MeshSyncEmptyState = () => {
               <img
                 src={SwitchClusters?.src}
                 style={{ maxWidth: '100%' }}
-                alt="Add Kubernetes connections by importing your kubeconfig"
+                alt="Select a cluster with the Cluster Switcher in the navigation bar"
               />
             </Box>
           </StepList>
@@ -152,7 +156,7 @@ const MeshSyncEmptyState = () => {
               <Link
                 href="https://docs.meshery.io/concepts/architecture/meshsync"
                 target="_blank"
-                rel="noopener"
+                rel="noopener noreferrer"
               >
                 documentation
               </Link>{' '}

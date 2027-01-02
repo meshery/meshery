@@ -2,40 +2,177 @@ name: Release Notes Publisher
 
 on:
   release:
-    types: 'published'
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      debug_mode:
+        description: Enable debug logging
+        required: false
+        default: false
+        type: boolean
+      release-tag:
+        description: Release tag to publish into docs
+        required: true
+        type: string
+      prerelease:
+        description: Whether this release is a prerelease
+        required: false
+        default: false
+        type: boolean
+      release-body:
+        description: Release notes markdown body to publish into docs
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-notes-publisher-${{ github.event.release.tag_name || inputs['release-tag'] }}
+  # Tags differing only in case share a concurrency group. Keep pending releases.
+  queue: max
 
 jobs:
   update_release_notes_docs:
-      runs-on: ubuntu-24.04
-      steps:
-        - name: Checkout
-          uses: actions/checkout@master
-          with:
-            token: ${{ secrets.RELEASE_NOTES_PAT }}
-            ref: 'master'
+    runs-on: ubuntu-24.04
+    # The checkout took 33 to 59 minutes in the last 18 runs.
+    timeout-minutes: 180
+    env:
+      MAIL_CONFIGURED: ${{ secrets.MAIL_USERNAME != '' && secrets.MAIL_PASSWORD != '' }}
+    steps:
+      - name: 🔍 Introspect Inputs
+        env:
+          DEBUG_MODE_INPUT: ${{ inputs.debug_mode || false }}
+          RELEASE_TAG_INPUT: ${{ inputs['release-tag'] || '' }}
+          PRERELEASE_INPUT: ${{ inputs.prerelease || false }}
+          ACTOR: ${{ github.actor }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_REF: ${{ github.ref }}
+          RELEASE_TAG_EVENT: ${{ github.event.release.tag_name || '' }}
+          RELEASE_PRERELEASE_EVENT: ${{ github.event.release.prerelease || false }}
+        run: |
+          echo "::group::Workflow Inputs"
+          printf 'Debug Mode: %s\n' "$DEBUG_MODE_INPUT"
+          printf 'Release Tag Input: %s\n' "$RELEASE_TAG_INPUT"
+          printf 'Prerelease Input: %s\n' "$PRERELEASE_INPUT"
+          printf 'Actor: %s\n' "$ACTOR"
+          printf 'Event Name: %s\n' "$EVENT_NAME"
+          printf 'Ref: %s\n' "$WORKFLOW_REF"
+          printf 'Release Tag From Event: %s\n' "$RELEASE_TAG_EVENT"
+          printf 'Release Prerelease From Event: %s\n' "$RELEASE_PRERELEASE_EVENT"
+          echo "::endgroup::"
 
-        - name: Get Release Info
-          run: |
-            curl -s https://api.github.com/repos/meshery/meshery/releases/latest > latest_release.json
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: master
 
-            export RELEASE_TAG=$( cat latest_release.json | jq '.["tag_name"]' | tr -d '"')
-            export PRERELEASE=$( cat latest_release.json | jq '.["prerelease"]' | tr -d '"')
-            export RELEASE_BODY=$( cat latest_release.json | jq '.["body"]' | tr -d '"')
+      - name: Prepare release notes file
+        id: prepare_release_notes
+        uses: actions/github-script@v8
+        env:
+          MANUAL_RELEASE_TAG: ${{ inputs['release-tag'] || '' }}
+          MANUAL_RELEASE_BODY: ${{ inputs['release-body'] || '' }}
+          MANUAL_PRERELEASE: ${{ inputs.prerelease || false }}
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const { escapeBrackets, releaseDate, readPendingNotes } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'release-notes-markdown.js'));
 
-            PROCESSED_BODY=$(echo "$RELEASE_BODY" | sed -E 's|(\[)|\\\1|g; s|(\])|\\\1|g')
+            const isManual = context.eventName === 'workflow_dispatch';
+            const tag = isManual ? process.env.MANUAL_RELEASE_TAG : context.payload.release?.tag_name || '';
+            const prerelease = isManual
+              ? `${process.env.MANUAL_PRERELEASE}`.toLowerCase() === 'true'
+              : Boolean(context.payload.release?.prerelease);
+            const body = isManual ? process.env.MANUAL_RELEASE_BODY : (context.payload.release?.body || '');
 
-            printf '%b\n' "---\ntitle: $RELEASE_TAG\ndate: $(date +'%Y-%m-%d')\ntag: $RELEASE_TAG\nprerelease: $PRERELEASE\n---\n\n$PROCESSED_BODY" > ./docs/content/en/project/releases/$RELEASE_TAG.md
+            if (!tag) {
+              core.setFailed('Unable to determine the release tag for the docs update.');
+              return;
+            }
+            if (!/^[A-Za-z0-9._+-]+$/.test(tag) || tag === '.' || tag === '..' || tag.includes('..')) {
+              core.setFailed(`Invalid release tag for release notes filename: ${JSON.stringify(tag)}`);
+              return;
+            }
+            if (!body.trim()) {
+              core.setFailed(`Release body for ${tag} is empty; refusing to overwrite release notes with an empty body.`);
+              return;
+            }
 
-        - name: Pull changes from remote
-          run: git pull origin master
+            const releasesDir = path.resolve(process.env.GITHUB_WORKSPACE, 'docs', 'content', 'en', 'project', 'releases');
+            const releaseFile = path.resolve(releasesDir, `${tag}.md`);
+            if (!releaseFile.startsWith(releasesDir + path.sep)) {
+              core.setFailed(`Resolved release file escapes releases directory: ${releaseFile}`);
+              return;
+            }
 
-        - name: Commit
-          uses: stefanzweifel/git-auto-commit-action@v7
-          with:
-            file_pattern: docs
-            commit_user_name: l5io
-            commit_user_email: ci@meshery.io
-            commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>
-            commit_options: '--signoff'
-            commit_message: '[Docs] Release Notes for Meshery ${{ steps.release_drafter.outputs.tag_name }}'
-            branch: master
+            const branch = `automation/release-${tag}-notes`;
+            const file = path.relative(process.env.GITHUB_WORKSPACE, releaseFile);
+            let existingNotes = fs.existsSync(releaseFile) ? fs.readFileSync(releaseFile, 'utf8') : '';
+            // A manual rerun before merge has neither a file on master nor a publication date.
+            if (isManual && !existingNotes) {
+              existingNotes = await readPendingNotes(github, context.repo, branch, file);
+            }
+            const processedBody = escapeBrackets(body);
+            const content = [
+              '---',
+              `title: ${JSON.stringify(tag)}`,
+              `date: ${releaseDate(existingNotes, context.payload.release?.published_at)}`,
+              `tag: ${JSON.stringify(tag)}`,
+              `prerelease: ${prerelease}`,
+              '---',
+              '',
+              processedBody,
+              '',
+            ].join('\n');
+
+            fs.mkdirSync(releasesDir, { recursive: true });
+            fs.writeFileSync(releaseFile, content, 'utf8');
+
+            core.info(`Prepared release notes for ${tag} at ${releaseFile}`);
+            core.setOutput('release_tag', tag);
+            core.setOutput('release_file', file);
+            core.setOutput('branch', branch);
+
+      - name: Open or update the release notes pull request
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ secrets.GH_ACCESS_TOKEN }}
+          base: master
+          # Keep each release separate while reusing its branch on reruns.
+          branch: ${{ steps.prepare_release_notes.outputs.branch }}
+          delete-branch: true
+          add-paths: ${{ steps.prepare_release_notes.outputs.release_file }}
+          author: l5io <ci@meshery.io>
+          committer: l5io <ci@meshery.io>
+          signoff: true
+          labels: area/docs
+          commit-message: "[Docs] Release notes for Meshery ${{ steps.prepare_release_notes.outputs.release_tag }}"
+          title: "[Docs] Release notes for Meshery ${{ steps.prepare_release_notes.outputs.release_tag }}"
+          body: |
+            Publish the release notes for Meshery ${{ steps.prepare_release_notes.outputs.release_tag }} in the docs.
+
+            [Workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+
+      - name: 🚨 Email Alert on Failure
+        if: failure() && env.MAIL_CONFIGURED == 'true'
+        uses: dawidd6/action-send-mail@v7
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "Workflow Failed: ${{ github.workflow }}"
+          to: maintainers@meshery.io
+          from: support@meshery.io
+          secure: true
+          body: |
+            The release notes publishing workflow failed.
+            Repository: ${{ github.repository }}
+            Workflow: ${{ github.workflow }}
+            Run URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            Event: ${{ github.event_name }}
+            Release Tag: ${{ steps.prepare_release_notes.outputs.release_tag || github.event.release.tag_name || inputs['release-tag'] || 'unknown' }}

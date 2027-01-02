@@ -14,14 +14,12 @@ import (
 
 const connectionApiPath = "api/integrations/connections"
 
-var (
-	availableSubcommands = []*cobra.Command{listConnectionsCmd, deleteConnectionCmd, viewConnectionCmd, createConnectionCmd}
-)
+var availableSubcommands = []*cobra.Command{listConnectionsCmd, deleteConnectionCmd, viewConnectionCmd, createConnectionCmd, transitionConnectionCmd, meshsyncCmd}
 
 var ConnectionsCmd = &cobra.Command{
 	Use:   "connection",
 	Short: "Manage Meshery connections",
-	Long: `View and manage your Meshery connection.
+	Long: `View and manage your Meshery connections.
 Find more information at: https://docs.meshery.io/reference/mesheryctl/connection`,
 	Example: `
 // Display total count of all available connections
@@ -33,9 +31,12 @@ mesheryctl connection create --type eks
 mesheryctl connection create --type gke
 mesheryctl connection create --type minikube
 
-// List all the connection
+// List all the connections
 mesheryctl connection list
 mesheryctl connection list --count
+
+// View details of a specific connection
+mesheryctl connection view [connection-name|connection-id]
 
 // Delete a connection
 mesheryctl connection delete [connection_id]
@@ -50,13 +51,17 @@ mesheryctl connection delete [connection_id]
 	RunE: func(cmd *cobra.Command, args []string) error {
 		countFlag, _ := cmd.Flags().GetBool("count")
 		if countFlag {
-			connectionsResponse, err := api.Fetch[connection.ConnectionPage](connectionApiPath)
+			connectionsResponse, err := api.Fetch[*connection.ConnectionPage](connectionApiPath)
 
 			if err != nil {
 				return err
 			}
 
-			utils.DisplayCount("connection", int64(connectionsResponse.TotalCount))
+			if connectionsResponse == nil || *connectionsResponse == nil {
+				return utils.ErrInvalidAPIResponse(fmt.Errorf("expected a connections page object, got nil (%s)", utils.ErrInvalidAPIResponseCode))
+			}
+
+			utils.DisplayCount("connection", int64((*connectionsResponse).TotalCount))
 
 			return nil
 		}

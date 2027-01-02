@@ -1,0 +1,195 @@
+import React from 'react';
+import { NoSsr, TableCell, TableSortLabel } from '@sistent/sistent';
+import MUIDataTable from '@sistent/mui-datatables';
+import { formatMemoryGiB } from '../../utils/k8s-utils';
+
+function NodeDetails(props) {
+  const chartData = props.result;
+
+  const columns = [
+    {
+      name: 'hostname',
+      label: 'Hostname',
+      options: {
+        filter: false,
+        sort: true,
+        searchable: true,
+        customHeadRender: function CustomHead({ index, ...column }, sortColumn) {
+          return (
+            <TableCell key={index} onClick={() => sortColumn(index)}>
+              <TableSortLabel
+                active={column.sortDirection != null}
+                direction={column.sortDirection || 'asc'}
+              >
+                <b>{column.label}</b>
+              </TableSortLabel>
+            </TableCell>
+          );
+        },
+      },
+    },
+    {
+      name: 'cpu',
+      label: 'CPU',
+      options: {
+        filter: false,
+        sort: true,
+        searchable: true,
+        customHeadRender: function CustomHead({ index, ...column }, sortColumn) {
+          return (
+            <TableCell key={index} onClick={() => sortColumn(index)}>
+              <TableSortLabel
+                active={column.sortDirection != null}
+                direction={column.sortDirection || 'asc'}
+              >
+                <b>{column.label}</b>
+              </TableSortLabel>
+            </TableCell>
+          );
+        },
+      },
+    },
+    {
+      name: 'memory',
+      label: 'Memory',
+      options: {
+        filter: false,
+        sort: true,
+        searchable: true,
+        customHeadRender: function CustomHead({ index, ...column }, sortColumn) {
+          return (
+            <TableCell key={index} onClick={() => sortColumn(index)}>
+              <TableSortLabel
+                active={column.sortDirection != null}
+                direction={column.sortDirection || 'asc'}
+              >
+                <b>{column.label}</b>
+              </TableSortLabel>
+            </TableCell>
+          );
+        },
+      },
+    },
+    {
+      name: 'arch',
+      label: 'Arch',
+      options: {
+        filter: false,
+        sort: true,
+        searchable: true,
+        customHeadRender: function CustomHead({ index, ...column }, sortColumn) {
+          return (
+            <TableCell key={index} onClick={() => sortColumn(index)}>
+              <TableSortLabel
+                active={column.sortDirection != null}
+                direction={column.sortDirection || 'asc'}
+              >
+                <b>{column.label}</b>
+              </TableSortLabel>
+            </TableCell>
+          );
+        },
+      },
+    },
+    {
+      name: 'os',
+      label: 'OS',
+      options: {
+        filter: false,
+        sort: true,
+        searchable: true,
+        customHeadRender: function CustomHead({ index, ...column }, sortColumn) {
+          return (
+            <TableCell key={index} onClick={() => sortColumn(index)}>
+              <TableSortLabel
+                active={column.sortDirection != null}
+                direction={column.sortDirection || 'asc'}
+              >
+                <b>{column.label}</b>
+              </TableSortLabel>
+            </TableCell>
+          );
+        },
+      },
+    },
+    {
+      name: 'kubeletVersion',
+      label: 'Kubelet Version',
+      options: {
+        filter: false,
+        sort: true,
+        searchable: true,
+        customHeadRender: function CustomHead({ index, ...column }, sortColumn) {
+          return (
+            <TableCell key={index} onClick={() => sortColumn(index)}>
+              <TableSortLabel
+                active={column.sortDirection != null}
+                direction={column.sortDirection || 'asc'}
+              >
+                <b>{column.label}</b>
+              </TableSortLabel>
+            </TableCell>
+          );
+        },
+      },
+    },
+    {
+      name: 'containerRuntime',
+      label: 'Container Runtime',
+      options: {
+        filter: false,
+        sort: true,
+        searchable: true,
+        customHeadRender: function CustomHead({ index, ...column }, sortColumn) {
+          return (
+            <TableCell key={index} onClick={() => sortColumn(index)}>
+              <TableSortLabel
+                active={column.sortDirection != null}
+                direction={column.sortDirection || 'asc'}
+              >
+                <b>{column.label}</b>
+              </TableSortLabel>
+            </TableCell>
+          );
+        },
+      },
+    },
+  ];
+
+  let data = [];
+
+  const options = {
+    filter: false,
+    selectableRows: 'none',
+  };
+
+  let server = chartData?.kubernetes?.server_version;
+
+  chartData?.kubernetes?.nodes?.map((node) => {
+    let arr = [];
+    let m = node?.allocatableMemory;
+    const mem = formatMemoryGiB(m);
+    arr.push(node?.hostname);
+    arr.push(node?.allocatableCpu);
+    arr.push(mem);
+    arr.push(node?.architecture);
+    arr.push(node?.operatingSystem);
+    arr.push(node?.kubeletVersion);
+    arr.push(node?.containerRuntimeVersion);
+
+    data.push(arr);
+  });
+
+  return (
+    <NoSsr>
+      <MUIDataTable
+        title={<div style={{ fontSize: 18 }}>Kubernetes Server Version: {server}</div>}
+        data={data}
+        options={options}
+        columns={columns}
+      />
+    </NoSsr>
+  );
+}
+
+export default NodeDetails;

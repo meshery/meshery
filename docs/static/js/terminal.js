@@ -10,31 +10,22 @@
 
  'use strict';
 
-// Array of terminal count
-
-const animatedTerminal = [];
+const animatedTerminals = new WeakSet();
 
 // Function to check if element is in view
 
-function inView(containerName) {
-    var element = document.getElementById(containerName);
+function inView(element) {
+    if (!element) {
+        return false;
+    }
 
-    var elementHeight = element.clientHeight;
+    const rect = element.getBoundingClientRect();
 
-    var windowHeight = window.innerHeight;
-
-    var scrollY = window.scrollY || window.pageYOffset;
-
-    var scrollPosition = scrollY + windowHeight;
-
-    var elementPosition = element.getBoundingClientRect().top + scrollY + elementHeight;
- 
-    if (scrollPosition > elementPosition) {
-        return true;
-      }
-      
-      return false;
-      }
+    // Start when any part of the terminal intersects the viewport. Requiring
+    // its bottom to be visible leaves a partially visible terminal blank.
+    return rect.height > 0 && rect.top < window.innerHeight && rect.bottom > 0
+        && getComputedStyle(element).visibility === 'visible';
+}
 
 
  class Termynal {
@@ -66,8 +57,9 @@ function inView(containerName) {
              || parseFloat(this.container.getAttribute(`${this.pfx}-progressLength`)) || 40;
          this.progressChar = options.progressChar
              || this.container.getAttribute(`${this.pfx}-progressChar`) || '█';
-         this.progressPercent = options.progressPercent
-             || parseFloat(this.container.getAttribute(`${this.pfx}-progressPercent`)) || 100;
+         const configuredPercent = parseFloat(this.container.getAttribute(`${this.pfx}-progressPercent`));
+         this.progressPercent = Number.isFinite(options.progressPercent) ? options.progressPercent
+             : (Number.isFinite(configuredPercent) ? configuredPercent : 100);
          this.cursor = options.cursor
              || this.container.getAttribute(`${this.pfx}-cursor`) || '▋';
          this.lineData = this.lineDataToElements(options.lineData || []);
@@ -91,35 +83,30 @@ function inView(containerName) {
          this.container.style.minHeight = containerStyle.height !== '0px' ? 
              containerStyle.height : undefined;
  
+         if (animatedTerminals.has(this.container)) return;
          this.container.setAttribute('data-termynal', '');
          this.container.innerHTML = '';
-         var divIndex = this.container.id;
-         var self = this;
-
-         if(inView(divIndex)){
-            animatedTerminal.push(divIndex);
-            self.start();
+         if (inView(this.container)) {
+             animatedTerminals.add(this.container);
+             this.start();
+             return;
          }
-         // scroll eventlistiner for mobile view
-         $(document.body).on('touchmove', mobilescroll);
-         // mobile view function
-         function mobilescroll(){ 
-            
-            if (inView(divIndex) && !animatedTerminal.includes(divIndex)) {
-                animatedTerminal.push(divIndex);
-                self.start();    
-                }
-        } 
 
-         // scroll eventlistiner function for window view
-         document.addEventListener('scroll',function(){
-            
-            if (inView(divIndex) && !animatedTerminal.includes(divIndex)) {
-                animatedTerminal.push(divIndex);
-                self.start();    
-                }
-         });
+         const startWhenVisible = () => {
+             const started = animatedTerminals.has(this.container);
+             if (!started && !inView(this.container)) return;
 
+             window.removeEventListener('resize', startWhenVisible);
+             document.removeEventListener('scroll', startWhenVisible);
+             document.body.removeEventListener('touchmove', startWhenVisible);
+             if (started) return;
+             animatedTerminals.add(this.container);
+             this.start();
+         };
+
+         window.addEventListener('resize', startWhenVisible);
+         document.addEventListener('scroll', startWhenVisible);
+         document.body.addEventListener('touchmove', startWhenVisible, { passive: true });
      }
  
      /**
@@ -173,21 +160,30 @@ function inView(containerName) {
       * @param {Node} line - The line element to render.
       */
      async progress(line) {
-         const progressLength = line.getAttribute(`${this.pfx}-progressLength`)
-             || this.progressLength;
+         const length = Number(line.getAttribute(`${this.pfx}-progressLength`)
+             || this.progressLength);
+         const progressLength = Number.isFinite(length) ? Math.max(1, Math.floor(length)) : 40;
          const progressChar = line.getAttribute(`${this.pfx}-progressChar`)
              || this.progressChar;
-         const chars = progressChar.repeat(progressLength);
-         const progressPercent = line.getAttribute(`${this.pfx}-progressPercent`)
-             || this.progressPercent;
+
+         const override = parseFloat(line.getAttribute(`${this.pfx}-progressPercent`));
+         const limit = Math.max(0, Math.min(100, Number.isFinite(override) ? override : this.progressPercent));
          line.textContent = '';
          this.container.appendChild(line);
  
-         for (let i = 1; i < chars.length + 1; i++) {
+         if (limit === 0) {
+             line.textContent = '0%';
+             return;
+         }
+         // Compare cell percentages directly so rounding the display cannot stop the bar early.
+         for (let i = 1; i <= progressLength; i++) {
              await this._wait(this.typeDelay);
-             const percent = Math.round(i / chars.length * 100);
-             line.textContent = `${chars.slice(0, i)} ${percent}%`;
-             if (percent>progressPercent) {
+             const cellPercent = i * 100 / progressLength;
+             const reachedLimit = cellPercent >= limit;
+             const percent = reachedLimit ? limit : Math.min(limit, Math.round(cellPercent));
+             const filled = cellPercent > limit ? i - 1 : i;
+             line.textContent = `${progressChar.repeat(filled)} ${percent}%`;
+             if (reachedLimit) {
                  break;
              }
          }
@@ -210,42 +206,30 @@ function inView(containerName) {
       */
      lineDataToElements(lineData) {
          return lineData.map(line => {
-             let div = document.createElement('div');
-             div.innerHTML = `<span ${this._attributes(line)}>${line.value || ''}</span>`;
- 
-             return div.firstElementChild;
-         });
-     }
- 
-     /**
-      * Helper function for generating attributes string.
-      * 
-      * @param {Object} line - Line data object.
-      * @returns {string} - String of attributes.
-      */
-     _attributes(line) {
-         let attrs = '';
-         for (let prop in line) {
-             attrs += this.pfx;
- 
-             if (prop === 'type') {
-                 attrs += `="${line[prop]}" `
-             } else if (prop !== 'value') {
-                 attrs += `-${prop}="${line[prop]}" `
+             const span = document.createElement('span');
+             for (const prop of Object.keys(line)) {
+                 if (prop === 'type') {
+                     span.setAttribute(this.pfx, String(line[prop]));
+                 } else if (prop !== 'value') {
+                     span.setAttribute(`${this.pfx}-${prop}`, String(line[prop]));
+                 }
              }
-         }
+             span.textContent = line.value == null ? '' : String(line.value);
  
-         return attrs;
+             return span;
+         });
      }
  }
 
 /**
  * HTML API: If current script has container(s) specified, initialise Termynal.
  */
- if (document.currentScript.hasAttribute('data-termynal-container')) {
+ if (document.currentScript && document.currentScript.hasAttribute('data-termynal-container')) {
     const containers = document.currentScript.getAttribute('data-termynal-container');
-    containers.split('|')
-        .forEach(container => new Termynal(container))
+    if (containers) {
+        containers.split('|')
+            .forEach(container => new Termynal(container))
+    }
 }
      
  

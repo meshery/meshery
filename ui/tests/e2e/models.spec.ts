@@ -38,10 +38,21 @@ const model_import: {
 };
 
 test.describe.serial('Model Workflow Tests', () => {
+  // "Create a Model" (600s) and "Import a Model via CSV Import" (720s)
+  // download from GitHub during the test body and extend their own timeouts via
+  // test.setTimeout. The shared beforeEach calls navigateToDashboard() +
+  // navigateToSettings() + waits on settings-tab-registry, each with their own
+  // 120s inner timeouts. Default BASE_TIMEOUT=60s is too short for the hook on
+  // slow CI. Configure 240s as the describe default so the hook has enough
+  // room on every test in this group; those two tests still extend further in
+  // their bodies for the GitHub fetch.
+  test.describe.configure({ timeout: 240_000 });
+
   test.beforeEach(async ({ page }) => {
     const dashboardPage = new DashboardPage(page);
     await dashboardPage.navigateToDashboard();
     await dashboardPage.navigateToSettings();
+    await expect(page.getByTestId('settings-tab-registry')).toBeVisible();
     await page.getByTestId('settings-tab-registry').click();
   });
 
@@ -49,7 +60,7 @@ test.describe.serial('Model Workflow Tests', () => {
     // Model generation downloads from GitHub and can be very slow in CI.
     // test.slow() triples the default timeout (60s → 180s).
     test.slow();
-    test.setTimeout(240_000);
+    test.setTimeout(600_000);
 
     await page.getByTestId('TabBar-Button-CreateModel').click();
 
@@ -81,10 +92,10 @@ test.describe.serial('Model Workflow Tests', () => {
 
     await page.getByTestId('UrlStepper-Button-Generate').click();
 
-    // Model generation fetches from GitHub — wait with extended timeout
+    // Model generation fetches from GitHub - wait with extended timeout
     await expect(
       page.getByTestId(`ModelImportedSection-ModelHeader-${model.MODEL_NAME}`),
-    ).toBeVisible({ timeout: 180_000 });
+    ).toBeVisible({ timeout: 540_000 });
     await expect(page.getByTestId('ModelImportMessages-Wrapper')).toBeVisible();
 
     await page.getByTestId('UrlStepper-Button-Finish').click();
@@ -100,9 +111,9 @@ test.describe.serial('Model Workflow Tests', () => {
     await page.getByTestId('export-model-button').click();
     const download = await downloadPromise;
     expect(download).toBeDefined();
-    await page.getByRole('combobox', { name: 'enabled' }).click();
+    await page.getByRole('combobox', { name: 'Model status' }).click();
     await page.getByRole('option', { name: 'ignored' }).click();
-    await expect(page.getByRole('combobox', { name: 'ignored' })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Model status' })).toHaveText(/ignored/i);
   });
 
   test('Import a Model via File Import', async ({ page }) => {
@@ -137,6 +148,9 @@ test.describe.serial('Model Workflow Tests', () => {
   });
 
   test('Import a Model via CSV Import', async ({ page }) => {
+    // models.csv fetches CRDs from GitHub, which can exceed the default 60s timeout in CI.
+    test.setTimeout(720_000);
+
     await page.getByTestId('TabBar-Button-ImportModel').click();
     await page.getByRole('heading', { name: 'CSV Import', exact: true }).click();
 
@@ -150,11 +164,12 @@ test.describe.serial('Model Workflow Tests', () => {
 
     await page.getByRole('button', { name: 'Generate' }).click();
 
+    // Model generation fetches from GitHub - wait with extended timeout
     await expect(
       page.getByTestId(
         `ModelImportedSection-ModelHeader-${model_import.MODEL_CSV_IMPORT.Model_Name}`,
       ),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 540_000 });
     await expect(page.getByTestId('ModelImportMessages-Wrapper')).toBeVisible();
     await page.getByRole('button', { name: 'Finish' }).click();
   });

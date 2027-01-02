@@ -11,6 +11,9 @@ import (
 )
 
 func TestSearchComponent(t *testing.T) {
+	t.Cleanup(func() {
+		componentSearchFlags = cmdComponentSearchFlags{Page: 1, PageSize: 10}
+	})
 
 	mesheryctlflags.InitValidators(ComponentCmd)
 	// get current directory
@@ -43,9 +46,35 @@ func TestSearchComponent(t *testing.T) {
 			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("%v\n%v", errInvalidArg, searchUsageMsg)),
 		},
 		{
+			Name:             "given whitespace argument provided when component search then throw error",
+			Args:             []string{"search", "   "},
+			URL:              "",
+			Fixture:          "components.api.response.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrInvalidArgument(fmt.Errorf("%v\n%v", errBlankQuery, searchUsageMsg)),
+		},
+		{
 			Name:             "given valid name provided when component search then display matching results",
 			Args:             []string{"search", "Test"},
 			URL:              fmt.Sprintf("/%s?search=Test&page=0&pagesize=10", componentApiPath),
+			Fixture:          "components.api.response.golden",
+			ExpectedResponse: "components.search.success.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name:             "given padded valid name provided when component search then display matching results",
+			Args:             []string{"search", "  Test  "},
+			URL:              fmt.Sprintf("/%s?search=Test&page=0&pagesize=10", componentApiPath),
+			Fixture:          "components.api.response.golden",
+			ExpectedResponse: "components.search.success.output.golden",
+			ExpectError:      false,
+		},
+		{
+			Name:             "given padded multi-word query provided when component search then display matching results",
+			Args:             []string{"search", "  model test  "},
+			URL:              fmt.Sprintf("/%s?search=model+test&page=0&pagesize=10", componentApiPath),
 			Fixture:          "components.api.response.golden",
 			ExpectedResponse: "components.search.success.output.golden",
 			ExpectError:      false,
@@ -57,6 +86,43 @@ func TestSearchComponent(t *testing.T) {
 			Fixture:          "components.api.response.golden",
 			ExpectedResponse: "components.search.output.golden",
 			ExpectError:      false,
+		},
+		{
+			Name:             "search registered components with --page 0",
+			Args:             []string{"search", "Test", "--page", "0"},
+			Fixture:          "components.api.response.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --page '0'")),
+		},
+		{
+			Name:             "search registered components with a negative --page",
+			Args:             []string{"search", "Test", "--page", "-1"},
+			Fixture:          "components.api.response.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --page '-1'")),
+		},
+		{
+			Name:             "search registered components with --pagesize 0",
+			Args:             []string{"search", "Test", "--pagesize", "0"},
+			Fixture:          "components.api.response.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --pagesize '0'")),
+		},
+		{
+			Name:             "given invalid pagesize flag when component search then report actual flag name",
+			Args:             []string{"search", "Test", "--pagesize", "-1"},
+			URL:              "",
+			Fixture:          "components.api.response.golden",
+			ExpectedResponse: "",
+			ExpectError:      true,
+			IsOutputGolden:   false,
+			ExpectedError:    utils.ErrFlagsInvalid(fmt.Errorf("Invalid value for --pagesize '-1'")),
 		},
 	}
 

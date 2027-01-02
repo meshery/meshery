@@ -1,0 +1,5 @@
+{
+  "maxChunkBytes": 16650000,
+  "maxTotalBytes": 26700000,
+  "maxTotalGrowthPercent": 5
+}

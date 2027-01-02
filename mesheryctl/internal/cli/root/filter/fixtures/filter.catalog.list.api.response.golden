@@ -1,0 +1,17 @@
+{
+  "page": 0,
+  "pageSize": 10000,
+  "totalCount": 1,
+  "filters": [
+    {
+      "id": "7d3f4b60-9e5c-4a0d-9b32-4c8d0e6f3a03",
+      "name": "Catalog WASM Filter",
+      "owner": "user1234-5678-90ab-cdef-1234567890ab",
+      "filterFile": "base64encodedcontent",
+      "visibility": "public",
+      "createdAt": "2025-01-01T00:00:00Z",
+      "updatedAt": "2025-01-01T00:00:00Z",
+      "userId": "a1b2c3d4-0000-4000-8000-000000000003"
+    }
+  ]
+}
