@@ -434,8 +434,30 @@ func TestSessionPreferencePersisterWritePreservingIdenticalBytes(t *testing.T) {
 	if err := persister.writePreservingUpdatedAt(userID, pref); err != nil {
 		t.Fatalf("first writePreservingUpdatedAt failed: %v", err)
 	}
+
+	const cbName = "test:zero_rows_for_identical_preference_update"
+	zeroedRows := false
+	if err := persister.DB.Callback().Update().After("gorm:update").Register(cbName, func(tx *gorm.DB) {
+		if tx.Statement.Table != "user_preferences" {
+			return
+		}
+		tx.RowsAffected = 0
+		zeroedRows = true
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = persister.DB.Callback().Update().Remove(cbName)
+	})
+
 	if err := persister.writePreservingUpdatedAt(userID, pref); err != nil {
 		t.Fatalf("second identical writePreservingUpdatedAt failed: %v", err)
+	}
+	if !zeroedRows {
+		t.Fatal("expected identical update to report zero rows affected")
+	}
+	if !pref.UpdatedAt.Equal(fixedTS) {
+		t.Fatalf("writePreservingUpdatedAt mutated caller UpdatedAt = %v, want %v", pref.UpdatedAt, fixedTS)
 	}
 
 	got, err := persister.ReadFromPersister(userID)

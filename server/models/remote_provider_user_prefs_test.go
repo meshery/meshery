@@ -266,6 +266,85 @@ func TestGetUserDetails_FirstRecordPreferencesKeepsNewerLocalPreferences(t *test
 	}
 }
 
+func TestRecordPreferencesQueuesPersistedUpdatedAt(t *testing.T) {
+	userID := uuid.Must(uuid.NewV4()).String()
+
+	type syncResult struct {
+		pref Preference
+		err  error
+	}
+	synced := make(chan syncResult, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/preferences" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var pref Preference
+		err := json.NewDecoder(r.Body).Decode(&pref)
+		synced <- syncResult{pref: pref, err: err}
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+
+	provider := newTestRemoteProvider(t, server.URL)
+	provider.Capabilities = Capabilities{
+		{Feature: SyncPrefs, Endpoint: "/preferences"},
+	}
+	provider.SessionPreferencePersister = newTestSessionPreferencePersister(t)
+	t.Cleanup(provider.StopSyncPreferences)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/user/prefs", nil)
+	req.AddCookie(&http.Cookie{Name: TokenCookieName, Value: "test-token"})
+
+	awaitSync := func() Preference {
+		t.Helper()
+		select {
+		case result := <-synced:
+			if result.err != nil {
+				t.Fatalf("decode queued preference: %v", result.err)
+			}
+			return result.pref
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for preference sync")
+			return Preference{}
+		}
+	}
+
+	initialTS := time.Date(2025, 2, 3, 4, 5, 6, 0, time.UTC)
+	initial := NewDefaultPreference()
+	initial.UpdatedAt = initialTS
+	if err := provider.RecordPreferences(req, userID, initial); err != nil {
+		t.Fatalf("initial RecordPreferences: %v", err)
+	}
+	_ = awaitSync()
+	if !initial.UpdatedAt.Equal(initialTS) {
+		t.Fatalf("initial RecordPreferences mutated caller UpdatedAt = %v, want %v", initial.UpdatedAt, initialTS)
+	}
+
+	edited := NewDefaultPreference()
+	edited.SelectedOrganizationID = "org-edited"
+	edited.UpdatedAt = initialTS
+	if err := provider.RecordPreferences(req, userID, edited); err != nil {
+		t.Fatalf("update RecordPreferences: %v", err)
+	}
+	queued := awaitSync()
+
+	persisted, err := provider.ReadFromPersister(userID)
+	if err != nil {
+		t.Fatalf("read persisted preferences: %v", err)
+	}
+	if !queued.UpdatedAt.Equal(persisted.UpdatedAt) {
+		t.Fatalf("queued UpdatedAt = %v, persisted UpdatedAt = %v", queued.UpdatedAt, persisted.UpdatedAt)
+	}
+	if !edited.UpdatedAt.Equal(initialTS) {
+		t.Fatalf("RecordPreferences mutated caller UpdatedAt = %v, want %v", edited.UpdatedAt, initialTS)
+	}
+}
+
 func TestGetUserDetails_TransientReadErrorKeepsLocalPreferences(t *testing.T) {
 	userID := uuid.Must(uuid.NewV4()).String()
 
