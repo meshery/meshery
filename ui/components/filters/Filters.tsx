@@ -14,6 +14,7 @@ import { modifyRJSFSchema } from '../../utils/utils';
 import { getMeshModels } from '../../api/meshmodel';
 import _ from 'lodash';
 import { useNotification } from '../../utils/hooks/useNotification';
+import { EVENT_TYPES } from '../../lib/event-types';
 import {
   CustomColumnVisibilityControl,
   ResponsiveDataTable,
@@ -342,13 +343,16 @@ function MesheryFilters() {
       next: (result) => {
         catalogContentRef.current = result?.catalogFilters;
       },
-      error: (err) => console.log('There was an error fetching Catalog Filter: ', err),
+      error: (err) => {
+        console.error('There was an error fetching Catalog Filter: ', err);
+        notify({ message: 'Failed to fetch catalog filters', event_type: EVENT_TYPES.ERROR });
+      },
     });
 
     return () => {
       fetchCatalogFilters.unsubscribe();
     };
-  }, []);
+  }, [notify]);
 
   const columns = buildFiltersColumns({
     filters,
