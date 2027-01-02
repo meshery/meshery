@@ -93,21 +93,6 @@ describe('useDeletePattern', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it('surfaces generic deletion errors with default fallback via notifyApiError', async () => {
-    const error = {};
-    deletePatternByIdMock.mockReturnValue(reject(error));
-
-    const { result } = renderHook(() => useDeletePattern());
-
-    await act(async () => {
-      await result.current.deletePattern({ id: 'p-1', name: 'pat' });
-    });
-
-    expect(notifyApiError).toHaveBeenCalledTimes(1);
-    expect(notifyApiError).toHaveBeenCalledWith(error, 'Error deleting design');
-    expect(notify).not.toHaveBeenCalled();
-  });
-
   it.each([
     ['data.message', { status: 500, data: { message: 'database unavailable' } }],
     ['data.error', { status: 403, data: { error: 'forbidden' } }],
@@ -124,6 +109,7 @@ describe('useDeletePattern', () => {
     ],
     ['standard Error', new Error('network down')],
     ['string rejection', 'Server Error'],
+    ['empty object', {}],
     ['null', null],
   ])('forwards %s errors to notifyApiError for delete and unassign', async (_label, error) => {
     deletePatternByIdMock.mockReturnValue(reject(error));
