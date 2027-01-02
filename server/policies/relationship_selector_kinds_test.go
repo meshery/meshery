@@ -1,12 +1,21 @@
 package policies
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/gofrs/uuid"
+	"github.com/meshery/meshkit/logger"
+	"github.com/meshery/schemas/models/v1beta1/component"
+	modelv1beta1 "github.com/meshery/schemas/models/v1beta1/model"
+	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
 // knownUnmodelledSelectorKinds pins selectors, keyed `<model>/<kind>`, whose
@@ -20,11 +29,10 @@ import (
 // a selector spells that name exactly or matches it through matchName.
 var knownUnmodelledSelectorKinds = map[string]bool{
 	// Kinds the model sync writes under a spelling the model does not register
-	// ("Taskdefination" for TaskDefinition, "Api" for API, "NamespaceTopic" for
+	// ("Taskdefination" for TaskDefinition, "NamespaceTopic" for
 	// NamespacesTopic), pending the Integrations-sheet correction tracked in
 	// meshery/meshery#25107. Unlike the entries below, the model does register
 	// the kind under a different spelling.
-	"aws-apigatewayv2-controller/Api":                true,
 	"aws-apigatewayv2-controller/ApiMapping":         true,
 	"aws-ec2-controller/TransitGatewayVpcAttachment": true,
 	"aws-ecs-controller/Taskdefination":              true,
@@ -189,6 +197,177 @@ func TestRelationshipSelectorKindsExistInTheirModel(t *testing.T) {
 				t.Errorf("%s is pinned in knownUnmodelledSelectorKinds but %s now models %s; remove the pin", key, model, kind)
 				break
 			}
+		}
+	}
+}
+
+func TestAPIGatewaySelectorsUseExactAPIKindAndRouteInventoryDirection(t *testing.T) {
+	root := repoRoot(t)
+	versions := []string{"v1.9.0", "v1.10.0"}
+	editedFiles := []string{
+		"edge-binding-reference-uryus.json",
+		"edge-non-binding-reference-zvnap.json",
+		"hierarchical-parent-inventory-figxk.json",
+		"hierarchical-parent-inventory-khlfj.json",
+	}
+
+	for _, version := range versions {
+		for _, fileName := range editedFiles {
+			path := filepath.Join(
+				root,
+				"models",
+				"aws-apigatewayv2-controller",
+				version,
+				"v1.0.0",
+				"relationships",
+				fileName,
+			)
+			definition, err := loadRelationshipDefinition(path)
+			if err != nil {
+				t.Fatalf("%s/%s: %v", version, fileName, err)
+			}
+
+			checkedAPI := 0
+			for _, item := range allSelectorItems(definition) {
+				kind := selectorItemKind(item)
+				if strings.EqualFold(kind, "api") || kind == "^API$" {
+					checkedAPI++
+					if kind != "^API$" {
+						t.Errorf("%s/%s: API selector kind = %q, want %q", version, fileName, kind, "^API$")
+					}
+					if !matchName("API", kind) {
+						t.Errorf("%s/%s: selector %q should match API", version, fileName, kind)
+					}
+					if matchName("APIMapping", kind) {
+						t.Errorf("%s/%s: selector %q must not match APIMapping", version, fileName, kind)
+					}
+				}
+				if item.Match != nil {
+					for _, ms := range []*[]relationship.MatchSelectorItem{item.Match.From, item.Match.To} {
+						if ms == nil {
+							continue
+						}
+						for _, mItem := range *ms {
+							if strings.EqualFold(mItem.Kind, "api") || mItem.Kind == "^API$" {
+								checkedAPI++
+								if mItem.Kind != "^API$" {
+									t.Errorf("%s/%s: match selector kind = %q, want %q", version, fileName, mItem.Kind, "^API$")
+								}
+							}
+						}
+					}
+				}
+			}
+			if checkedAPI == 0 {
+				t.Errorf("%s/%s: expected at least one API selector to verify", version, fileName)
+			}
+		}
+
+		figxkPath := filepath.Join(
+			root,
+			"models",
+			"aws-apigatewayv2-controller",
+			version,
+			"v1.0.0",
+			"relationships",
+			"hierarchical-parent-inventory-figxk.json",
+		)
+		definition, err := loadRelationshipDefinition(figxkPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if definition.Selectors == nil || len(*definition.Selectors) != 1 {
+			t.Fatalf("%s: expected one selector set, got %v", version, definition.Selectors)
+		}
+
+		selector := (*definition.Selectors)[0]
+		if len(selector.Allow.From) != 1 || len(selector.Allow.To) != 1 {
+			t.Fatalf("%s: expected one from and one to selector", version)
+		}
+
+		route := selector.Allow.From[0]
+		api := selector.Allow.To[0]
+
+		if got := selectorItemKind(route); got != "Route" {
+			t.Fatalf("%s: from selector kind = %q, want Route", version, got)
+		}
+		if got := selectorItemKind(api); got != "^API$" {
+			t.Fatalf("%s: to selector kind = %q, want %q", version, got, "^API$")
+		}
+
+		if route.RelationshipDefinitionSelectorsPatch == nil || route.RelationshipDefinitionSelectorsPatch.MutatedRef == nil {
+			t.Fatalf("%s: Route selector must have a mutatedRef", version)
+		}
+		if api.RelationshipDefinitionSelectorsPatch == nil || api.RelationshipDefinitionSelectorsPatch.MutatorRef == nil {
+			t.Fatalf("%s: API selector must have a mutatorRef", version)
+		}
+
+		wantAPIID := [][]string{{"configuration", "spec", "apiID"}}
+		wantDisplayName := [][]string{{"displayName"}}
+		if !reflect.DeepEqual(*route.RelationshipDefinitionSelectorsPatch.MutatedRef, wantAPIID) {
+			t.Errorf("%s: Route mutatedRef = %v, want %v", version, *route.RelationshipDefinitionSelectorsPatch.MutatedRef, wantAPIID)
+		}
+		if !reflect.DeepEqual(*api.RelationshipDefinitionSelectorsPatch.MutatorRef, wantDisplayName) {
+			t.Errorf("%s: API mutatorRef = %v, want %v", version, *api.RelationshipDefinitionSelectorsPatch.MutatorRef, wantDisplayName)
+		}
+
+		log, err := logger.New("test", logger.Options{Format: logger.SyslogLogFormat})
+		if err != nil {
+			t.Fatalf("create logger: %v", err)
+		}
+		engine := NewGoEngine(log)
+
+		// An API-only design must not synthesize a Route.
+		apiOnlyComp := &component.ComponentDefinition{
+			ID:             uuid.Must(uuid.NewV4()),
+			DisplayName:    "orders",
+			Component:      component.Component{Kind: "API"},
+			ModelReference: modelv1beta1.ModelReference{Name: "aws-apigatewayv2-controller"},
+		}
+		apiOnlyResp, err := engine.EvaluateDesign(
+			context.Background(),
+			pattern.PatternFile{Components: []*component.ComponentDefinition{apiOnlyComp}},
+			[]*relationship.RelationshipDefinition{definition},
+		)
+		if err != nil {
+			t.Fatalf("%s: EvaluateDesign(API-only) failed: %v", version, err)
+		}
+		if len(apiOnlyResp.Design.Components) != 1 {
+			t.Errorf("%s: API-only design created unexpected components: got %d, want 1", version, len(apiOnlyResp.Design.Components))
+		}
+
+		// A Route referencing an API by spec.apiID must synthesize a concrete API parent (not Route or "^API$").
+		routeOnlyComp := &component.ComponentDefinition{
+			ID:             uuid.Must(uuid.NewV4()),
+			DisplayName:    "get-orders",
+			Component:      component.Component{Kind: "Route"},
+			ModelReference: modelv1beta1.ModelReference{Name: "aws-apigatewayv2-controller"},
+			Configuration: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"apiID": "orders",
+				},
+			},
+		}
+		routeOnlyResp, err := engine.EvaluateDesign(
+			context.Background(),
+			pattern.PatternFile{Components: []*component.ComponentDefinition{routeOnlyComp}},
+			[]*relationship.RelationshipDefinition{definition},
+		)
+		if err != nil {
+			t.Fatalf("%s: EvaluateDesign(Route-only) failed: %v", version, err)
+		}
+		if len(routeOnlyResp.Design.Components) != 2 {
+			t.Fatalf("%s: Route-only design component count = %d, want 2", version, len(routeOnlyResp.Design.Components))
+		}
+		var addedAPI *component.ComponentDefinition
+		for _, c := range routeOnlyResp.Design.Components {
+			if c.ID != routeOnlyComp.ID {
+				addedAPI = c
+				break
+			}
+		}
+		if addedAPI == nil || addedAPI.Component.Kind != "API" || string(addedAPI.DisplayName) != "orders" {
+			t.Errorf("%s: synthesized parent = %#v, want Kind=%q DisplayName=%q", version, addedAPI, "API", "orders")
 		}
 	}
 }

@@ -36,30 +36,40 @@ func TestDeletedIssuerEdgeKeepsRepointedIssuerRef(t *testing.T) {
 	}
 
 	tests := []struct {
-		name      string
-		issuerRef map[string]interface{}
-		want      map[string]interface{}
+		name          string
+		selectorIndex int
+		issuerKind    string
+		issuerRef     map[string]interface{}
+		want          map[string]interface{}
 	}{
 		{
-			name:      "points to another issuer",
-			issuerRef: map[string]interface{}{"kind": "ClusterIssuer", "name": "issuer-b"},
-			want:      map[string]interface{}{"kind": "ClusterIssuer", "name": "issuer-b"},
+			name:          "points to another issuer",
+			selectorIndex: 0,
+			issuerKind:    "ClusterIssuer",
+			issuerRef:     map[string]interface{}{"kind": "ClusterIssuer", "name": "issuer-b"},
+			want:          map[string]interface{}{"kind": "ClusterIssuer", "name": "issuer-b"},
 		},
 		{
-			name:      "still points to the deleted issuer",
-			issuerRef: map[string]interface{}{"kind": "ClusterIssuer", "name": "issuer-a"},
-			want:      map[string]interface{}{},
+			name:          "still points to the deleted issuer",
+			selectorIndex: 0,
+			issuerKind:    "ClusterIssuer",
+			issuerRef:     map[string]interface{}{"kind": "ClusterIssuer", "name": "issuer-a"},
+			want:          map[string]interface{}{},
 		},
 		{
-			name:      "only the name is set",
-			issuerRef: map[string]interface{}{"name": "issuer-a"},
-			want:      map[string]interface{}{},
+			// In cert-manager an omitted issuerRef.kind defaults to Issuer, so
+			// exercise the omitted-kind case with an Issuer selector.
+			name:          "only the name is set",
+			selectorIndex: 1,
+			issuerKind:    "Issuer",
+			issuerRef:     map[string]interface{}{"name": "issuer-a"},
+			want:          map[string]interface{}{},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			issuerA := repointTestComponent("ClusterIssuer", "issuer-a", 1, map[string]interface{}{})
-			issuerB := repointTestComponent("ClusterIssuer", "issuer-b", 2, map[string]interface{}{})
+			issuerA := repointTestComponent(tt.issuerKind, "issuer-a", 1, map[string]interface{}{})
+			issuerB := repointTestComponent(tt.issuerKind, "issuer-b", 2, map[string]interface{}{})
 			cert := repointTestComponent("Certificate", "web", 3, map[string]interface{}{
 				"spec": map[string]interface{}{"issuerRef": tt.issuerRef},
 			})
@@ -70,9 +80,9 @@ func TestDeletedIssuerEdgeKeepsRepointedIssuerRef(t *testing.T) {
 					t.Fatalf("parse relationship definition: %v", err)
 				}
 			}
-			selector := (*edge.Selectors)[0]
-			if *selector.Allow.From[0].Kind != "ClusterIssuer" {
-				t.Fatalf("first selector starts from %s, want ClusterIssuer", *selector.Allow.From[0].Kind)
+			selector := (*edge.Selectors)[tt.selectorIndex]
+			if *selector.Allow.From[0].Kind != tt.issuerKind {
+				t.Fatalf("selector %d starts from %s, want %s", tt.selectorIndex, *selector.Allow.From[0].Kind, tt.issuerKind)
 			}
 			selector.Allow.From[0].ID = &issuerA.ID
 			selector.Allow.To[0].ID = &cert.ID

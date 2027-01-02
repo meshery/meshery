@@ -3,6 +3,7 @@ package policies
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/gofrs/uuid"
@@ -256,6 +257,16 @@ func inventoryCandidateKey(candidate *component.ComponentDefinition) string {
 	return string(key)
 }
 
+func concreteSelectorKind(kind string) string {
+	if strings.HasPrefix(kind, "^") && strings.HasSuffix(kind, "$") && len(kind) > 2 {
+		inner := kind[1 : len(kind)-1]
+		if regexp.QuoteMeta(inner) == inner {
+			return inner
+		}
+	}
+	return kind
+}
+
 // buildInventoryParentCandidate constructs the new component that would be
 // added to the design.
 //
@@ -269,7 +280,7 @@ func buildInventoryParentCandidate(
 	mutatorRefs [][]string,
 	mutatedValues []interface{},
 ) *component.ComponentDefinition {
-	kind := selectorItemKind(mutatorSel)
+	kind := concreteSelectorKind(selectorItemKind(mutatorSel))
 	if kind == "" {
 		return nil
 	}

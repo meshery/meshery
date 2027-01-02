@@ -21,19 +21,19 @@ Each evaluation cycle visits every registered policy and applies it to the curre
 
 - **Identify** — propose new relationships from the policy's selectors and the matching component configuration. The hierarchical parent-child policy, for example, connects a Pod that declares `namespace: production` to the `Namespace/production` declaration in the same design.
   For hierarchical parent-child, wallet, and edge non-binding relationships, definitions in the Kubernetes model
-  do not link two components that set different `metadata.namespace` values. A Deployment, for example, is not linked to a PersistentVolumeClaim of the same name in another namespace. A component that sets no namespace can still be linked, and so can a cluster-scoped resource such as a `PersistentVolume`, `StorageClass`, or `PriorityClass`, whose `metadata.namespace` is ignored. This check does not apply to definitions that compare `metadata.namespace` themselves, or to definitions in other models.
+  do not link two components that set different `metadata.namespace` values. A Deployment, for example, is not linked to a PersistentVolumeClaim of the same name in another namespace. A component that sets no namespace can still be linked, and so can a cluster-scoped resource such as a `PersistentVolume`, `StorageClass`, or `PriorityClass`, whose `metadata.namespace` is ignored. This Kubernetes check does not apply to definitions that compare `metadata.namespace` themselves, or to definitions in other models.
   Edge binding relationships in the Kubernetes model apply this same rule independently to each pair (`from`–binding and binding–`to`): namespaced pairs such as `Role`–`RoleBinding` and `Pod`–`PersistentVolumeClaim` must share a namespace when both set `metadata.namespace`, while a selector side that compares `metadata.namespace` itself (such as `RoleBinding`–`ServiceAccount` subjects), components without `metadata.namespace`, and cluster-scoped resources remain allowed. Existing stored binding edges whose endpoints later diverge across namespaces are retired without modifying or clearing the binding's fields.
-  The cert-manager Issuer relationship to an Ingress follows the namespaced issuer
-  rule: it links only when both components have the same namespace. ClusterIssuer
-  relationships remain cross-namespace.
+  Plain selector kinds require exact kind matches (rather than substring matches) across models in selector feasibility checks, patch application, and `cert-manager` edge non-binding validation, while regex and wildcard patterns still use `matchName`. Deny selectors and inventory addition/deduplication still match selector kinds with unanchored `matchName` regex matching, so definitions that must avoid substring matches there need explicit anchors (such as `^API$`); when inventory auto-addition creates a parent component, it strips exact `^...$` anchors around a literal kind.
+  Definitions in the `cert-manager` model apply their own checks during **Identify** (and **Validate** for edge non-binding relationships, as well as **Apply side effects**): namespaced components (`Issuer`, `Certificate`, `Ingress`, or components with `metadata.isNamespaced: true`, excluding `ClusterIssuer`) must share the same `metadata.namespace` (defaulting omitted or empty values to `default` and rejecting non-string values), while `ClusterIssuer` relationships remain cross-namespace; and `Certificate` pairs with `Issuer` or `ClusterIssuer` must match `spec.issuerRef.group` (default `cert-manager.io`) and `spec.issuerRef.kind` (default `Issuer`), rejecting non-string values.
   When a relationship's selectors include `mutatorRef` and `mutatedRef` paths,
   identification uses the configured values at those paths and requires them to agree
   under the configured match strategy.
 - **Validate** — mark existing relationships deleted when their endpoints no
-  longer satisfy the policy (the from or to component was removed, or its kind /
-  labels no longer match).
+  longer satisfy the policy (the from or to component was removed, its kind /
+  labels no longer match, or an edge non-binding `cert-manager` relationship fails
+  the `cert-manager` checks above).
   Pending relationships remain pending until their components become available.
-- **Apply side effects** — patch component configuration when a relationship requires it. A binding relationship copies a value from its mutator endpoint into a field on the bound component, and reverses that patch on deletion.
+- **Apply side effects** — patch component configuration when a relationship requires it. A binding relationship copies a value from its mutator endpoint into a field on the bound component, and reverses that patch on deletion. For pending `cert-manager` relationships, forward patches allow an omitted or empty `spec.issuerRef.kind` on a `Certificate` to be populated from a connected `ClusterIssuer` when `spec.issuerRef.name` is also omitted or empty (while `Issuer` relationships default `spec.issuerRef.kind` to `Issuer`).
 
 **Built-in policies**
 

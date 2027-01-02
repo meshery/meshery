@@ -3,8 +3,8 @@ package policies
 import (
 	"strings"
 
-	"github.com/meshery/schemas/models/v1beta2/relationship"
 	"github.com/meshery/schemas/models/v1beta1/pattern"
+	"github.com/meshery/schemas/models/v1beta2/relationship"
 )
 
 // EdgeNonBindingPolicy handles edge non-binding (network) relationships.
@@ -20,7 +20,7 @@ func (p *EdgeNonBindingPolicy) IsImplicatedBy(rel *relationship.RelationshipDefi
 }
 
 func (p *EdgeNonBindingPolicy) IsInvalid(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {
-	return fromOrToComponentsDontExist(rel, design)
+	return fromOrToComponentsDontExist(rel, design) || !certManagerRelationshipMatches(rel, design)
 }
 
 func (p *EdgeNonBindingPolicy) AlreadyExists(rel *relationship.RelationshipDefinition, design *pattern.PatternFile) bool {

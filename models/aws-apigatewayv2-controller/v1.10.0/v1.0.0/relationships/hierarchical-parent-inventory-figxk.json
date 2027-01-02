@@ -30,7 +30,7 @@
         "from": [
           {
             "id": null,
-            "kind": "Api",
+            "kind": "Route",
             "match": {},
             "match_strategy_matrix": null,
             "model": {
@@ -48,7 +48,9 @@
             "patch": {
               "mutatedRef": [
                 [
-                  "displayName"
+                  "configuration",
+                  "spec",
+                  "apiID"
                 ]
               ],
               "patchStrategy": "replace"
@@ -58,7 +60,7 @@
         "to": [
           {
             "id": null,
-            "kind": "Route",
+            "kind": "^API$",
             "match": {},
             "match_strategy_matrix": null,
             "model": {
@@ -76,9 +78,7 @@
             "patch": {
               "mutatorRef": [
                 [
-                  "configuration",
-                  "spec",
-                  "apiID"
+                  "displayName"
                 ]
               ],
               "patchStrategy": "replace"

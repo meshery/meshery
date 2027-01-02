@@ -373,8 +373,28 @@ func (x *explainer) pairReason(from, to *component.ComponentDefinition, fromSel,
 		return deniedReason
 	case namespaceMismatch:
 		return namespaceReason
+	case invalidNamespaceMismatch:
+		var invalid []string
+		for _, comp := range []*component.ComponentDefinition{from, to} {
+			if _, ok := stringConfigOrDefault([]string{"configuration", "metadata", "namespace"}, comp, x.design, "default"); !ok {
+				invalid = append(invalid, x.label(comp))
+			}
+		}
+		return fmt.Sprintf("configuration.metadata.namespace on %s must be a string", strings.Join(invalid, " and "))
+	case issuerRefGroupMismatch:
+		_, certComp := certManagerIssuerCertificatePair(from, to)
+		if _, ok := stringConfigOrDefault([]string{"configuration", "spec", "issuerRef", "group"}, certComp, x.design, "cert-manager.io"); !ok {
+			return fmt.Sprintf("configuration.spec.issuerRef.group on %s must be a string", x.label(certComp))
+		}
+		return fmt.Sprintf("configuration.spec.issuerRef.group on %s must be %q", x.label(certComp), "cert-manager.io")
+	case issuerRefKindMismatch:
+		issuerComp, certComp := certManagerIssuerCertificatePair(from, to)
+		if _, ok := stringConfigOrDefault([]string{"configuration", "spec", "issuerRef", "kind"}, certComp, x.design, ""); !ok {
+			return fmt.Sprintf("configuration.spec.issuerRef.kind on %s must be a string", x.label(certComp))
+		}
+		return fmt.Sprintf("configuration.spec.issuerRef.kind on %s must be %q", x.label(certComp), issuerComp.Component.Kind)
 	case valueMismatch:
-		index, _ := matchingMutators(from, to, fromSel, toSel, x.design)
+		index, _ := matchingMutators(from, to, fromSel, toSel, relDef, x.design)
 		mutatorRefs, mutatedRefs, mutator, mutated := resolveMutatorMutatedRefs(
 			fromSel.RelationshipDefinitionSelectorsPatch, toSel.RelationshipDefinitionSelectorsPatch, from, to)
 		return x.valueReason(mutator, mutated, mutatorRefs[index:index+1], mutatedRefs[index:index+1])
