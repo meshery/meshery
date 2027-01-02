@@ -113,21 +113,22 @@ export const useGetCredentialsQuery = (queryArg?: undefined, options?: object) =
   useSchemasGetUserCredentialsQuery(queryArg, options);
 
 // Backed by the schemas-generated `updateConnection` (PUT
-// /api/integrations/connections/{connectionId}). The body is still narrowed to
-// status + metadata: those are the only fields the server honours here, and
-// forwarding a caller's whole object would start sending the rest.
+// /api/integrations/connections/{connectionId}). The body is narrowed to status,
+// metadata and name, the fields the UI changes here; the server treats the PUT as
+// a partial update, so an omitted name keeps the stored one.
 export const useUpdateConnectionByIdMutation = () => {
   const [trigger, result] = useSchemasUpdateConnectionMutation();
 
   const wrappedTrigger = (queryArg: {
     connectionId: string;
-    body?: { status?: unknown; metadata?: unknown };
+    body?: { status?: unknown; metadata?: unknown; name?: string };
   }) =>
     trigger({
       connectionId: queryArg.connectionId,
       body: {
         status: queryArg.body?.status,
         metadata: queryArg.body?.metadata,
+        ...(queryArg.body?.name !== undefined && { name: queryArg.body.name }),
       },
     });
 

@@ -526,6 +526,37 @@ describe('createHandlePublish', () => {
       expect.objectContaining({ message: expect.stringContaining('Maintainers notified') }),
     );
   });
+
+  it('treats missing, null, or non-array roleNames as non-admin without throwing', async () => {
+    for (const user of [
+      { id: 'u-1' },
+      { id: 'u-1', roleNames: null },
+      { id: 'u-1', roleNames: 'admin' },
+      null,
+    ]) {
+      const publishFilter = vi.fn(() => wrap());
+      const notify = vi.fn();
+      const handleError = vi.fn(() => vi.fn());
+      const handler = createHandlePublish({
+        meshModels: [],
+        publishModal: { filter: { id: 'f', name: 'n' } } as any,
+        user: user as any,
+        publishFilter,
+        notify,
+        handleError,
+      });
+
+      handler({});
+      await flush();
+
+      expect(notify).toHaveBeenCalledWith({
+        message:
+          'filters queued for publishing into Meshery Catalog. Maintainers notified for review',
+        event_type: 'SUCCESS',
+      });
+      expect(handleError).not.toHaveBeenCalled();
+    }
+  });
 });
 
 describe('createHandleClone', () => {

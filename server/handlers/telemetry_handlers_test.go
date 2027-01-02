@@ -106,7 +106,7 @@ func TestPrometheusTelemetryHandlers_RejectsInvalidConnectionID(t *testing.T) {
 				{"Labels", "/labels", func(w http.ResponseWriter, req *http.Request) {
 					h.PrometheusTelemetryLabelsHandler(w, req, nil, &models.User{}, provider)
 				}},
-				{"LabelValues", "/label_values", func(w http.ResponseWriter, req *http.Request) {
+				{"LabelValues", "/label_values?label=test-label", func(w http.ResponseWriter, req *http.Request) {
 					h.PrometheusTelemetryLabelValuesHandler(w, req, nil, &models.User{}, provider)
 				}},
 				{"Metadata", "/metadata", func(w http.ResponseWriter, req *http.Request) {
@@ -200,7 +200,7 @@ func TestGrafanaTelemetryHandlers_RejectsInvalidConnectionID(t *testing.T) {
 				{"Datasources", "/datasources", nil, func(w http.ResponseWriter, req *http.Request) {
 					h.GrafanaTelemetryDatasourcesHandler(w, req, nil, &models.User{}, provider)
 				}},
-				{"QueryRange", "/query_range", nil, func(w http.ResponseWriter, req *http.Request) {
+				{"QueryRange", "/query_range?ds=test-ds", nil, func(w http.ResponseWriter, req *http.Request) {
 					h.GrafanaTelemetryQueryRangeHandler(w, req, nil, &models.User{}, provider)
 				}},
 				{"PinnedBoards", "/pinned", nil, func(w http.ResponseWriter, req *http.Request) {
@@ -484,7 +484,7 @@ func TestTelemetryHandlers_NilProvider_ReturnsServerError(t *testing.T) {
 		{"Datasources", "/datasources", nil, func(w http.ResponseWriter, req *http.Request) {
 			h.GrafanaTelemetryDatasourcesHandler(w, req, nil, user, nil)
 		}},
-		{"QueryRange", "/query_range", nil, func(w http.ResponseWriter, req *http.Request) {
+		{"QueryRange", "/query_range?ds=test-ds", nil, func(w http.ResponseWriter, req *http.Request) {
 			h.GrafanaTelemetryQueryRangeHandler(w, req, nil, user, nil)
 		}},
 		{"PinnedBoards", "/pinned", nil, func(w http.ResponseWriter, req *http.Request) {
@@ -523,7 +523,7 @@ func TestTelemetryHandlers_NilProvider_ReturnsServerError(t *testing.T) {
 		{"Labels", "/labels", func(w http.ResponseWriter, req *http.Request) {
 			h.PrometheusTelemetryLabelsHandler(w, req, nil, user, nil)
 		}},
-		{"LabelValues", "/label_values", func(w http.ResponseWriter, req *http.Request) {
+		{"LabelValues", "/label_values?label=test-label", func(w http.ResponseWriter, req *http.Request) {
 			h.PrometheusTelemetryLabelValuesHandler(w, req, nil, user, nil)
 		}},
 		{"Metadata", "/metadata", func(w http.ResponseWriter, req *http.Request) {
@@ -602,7 +602,7 @@ func TestTelemetryHandlers_NilConnection_ReturnsNotFound(t *testing.T) {
 		{"Datasources", "/datasources", nil, func(w http.ResponseWriter, req *http.Request) {
 			h.GrafanaTelemetryDatasourcesHandler(w, req, nil, user, provider)
 		}},
-		{"QueryRange", "/query_range", nil, func(w http.ResponseWriter, req *http.Request) {
+		{"QueryRange", "/query_range?ds=test-ds", nil, func(w http.ResponseWriter, req *http.Request) {
 			h.GrafanaTelemetryQueryRangeHandler(w, req, nil, user, provider)
 		}},
 		{"PinnedBoards", "/pinned", nil, func(w http.ResponseWriter, req *http.Request) {
@@ -641,7 +641,7 @@ func TestTelemetryHandlers_NilConnection_ReturnsNotFound(t *testing.T) {
 		{"Labels", "/labels", func(w http.ResponseWriter, req *http.Request) {
 			h.PrometheusTelemetryLabelsHandler(w, req, nil, user, provider)
 		}},
-		{"LabelValues", "/label_values", func(w http.ResponseWriter, req *http.Request) {
+		{"LabelValues", "/label_values?label=test-label", func(w http.ResponseWriter, req *http.Request) {
 			h.PrometheusTelemetryLabelValuesHandler(w, req, nil, user, provider)
 		}},
 		{"Metadata", "/metadata", func(w http.ResponseWriter, req *http.Request) {
@@ -786,4 +786,179 @@ func TestGrafanaTelemetryQueryRange_SurfacesResolvedDatasourceRetryError(t *test
 			}
 		})
 	}
+}
+
+// TestTelemetryHandlers_RejectsBlankRequiredParams ensures missing or
+// whitespace-only required query/path parameters fail fast with 400 Bad Request
+// before connection lookup, and padded values are trimmed before forwarding.
+func TestTelemetryHandlers_RejectsBlankRequiredParams(t *testing.T) {
+	connID := uuid.Must(uuid.NewV4())
+	connUUID := core.Uuid(connID)
+	newProvider := func(kind string) *telemetrySpyProvider {
+		p := newTelemetrySpyProvider()
+		p.getConnectionFn = func(_ string, _ core.Uuid) (*connections.Connection, int, error) {
+			return &connections.Connection{
+				ID:       connUUID,
+				Name:     "test-" + kind,
+				Kind:     kind,
+				Status:   connections.CONNECTED,
+				Metadata: map[string]interface{}{"url": "http://127.0.0.1:1"},
+			}, http.StatusOK, nil
+		}
+		return p
+	}
+	h := &Handler{log: newTestLogger(t)}
+
+	assertBadParam := func(t *testing.T, rec *httptest.ResponseRecorder, wantCode, wantParam string) {
+		t.Helper()
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want %d (body=%s)", rec.Code, http.StatusBadRequest, rec.Body.String())
+		}
+		decoded := decodeErrorBody(t, rec.Body.Bytes())
+		if decoded.Code != wantCode {
+			t.Errorf("error code = %q, want %q (body=%s)", decoded.Code, wantCode, rec.Body.String())
+		}
+		if !strings.Contains(decoded.Error, wantParam) {
+			t.Errorf("error message = %q, want it to contain %q", decoded.Error, wantParam)
+		}
+		if strings.Contains(strings.ToLower(decoded.Error), "request body") {
+			t.Errorf("error message = %q, must not refer to request body", decoded.Error)
+		}
+	}
+
+	t.Run("prometheus label_values missing label", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/prometheus/"+connID.String()+"/label_values", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec := httptest.NewRecorder()
+		h.PrometheusTelemetryLabelValuesHandler(rec, req, nil, nil, newProvider("prometheus"))
+		assertBadParam(t, rec, ErrQueryGetCode, "label")
+	})
+
+	t.Run("prometheus label_values whitespace label", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/prometheus/"+connID.String()+"/label_values?label=%20%20%20", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec := httptest.NewRecorder()
+		h.PrometheusTelemetryLabelValuesHandler(rec, req, nil, nil, newProvider("prometheus"))
+		assertBadParam(t, rec, ErrQueryGetCode, "label")
+	})
+
+	t.Run("grafana board missing uid", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/grafana/"+connID.String()+"/boards/", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec := httptest.NewRecorder()
+		h.GrafanaTelemetryBoardHandler(rec, req, nil, nil, newProvider("grafana"))
+		assertBadParam(t, rec, ErrMissingRouteVariableCode, "uid")
+	})
+
+	t.Run("grafana board whitespace uid", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/grafana/"+connID.String()+"/boards/%20%20", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String(), "uid": "   "})
+		rec := httptest.NewRecorder()
+		h.GrafanaTelemetryBoardHandler(rec, req, nil, nil, newProvider("grafana"))
+		assertBadParam(t, rec, ErrMissingRouteVariableCode, "uid")
+	})
+
+	t.Run("grafana query_range missing ds", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/grafana/"+connID.String()+"/query_range?query=up", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec := httptest.NewRecorder()
+		h.GrafanaTelemetryQueryRangeHandler(rec, req, nil, nil, newProvider("grafana"))
+		assertBadParam(t, rec, ErrQueryGetCode, "ds")
+	})
+
+	t.Run("grafana query_range whitespace ds", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/grafana/"+connID.String()+"/query_range?ds=%20%20&query=up", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec := httptest.NewRecorder()
+		h.GrafanaTelemetryQueryRangeHandler(rec, req, nil, nil, newProvider("grafana"))
+		assertBadParam(t, rec, ErrQueryGetCode, "ds")
+	})
+
+	t.Run("blank params fail fast before connection lookup", func(t *testing.T) {
+		failingProvider := newTelemetrySpyProvider()
+		failingProvider.getConnectionFn = func(_ string, _ core.Uuid) (*connections.Connection, int, error) {
+			t.Fatal("provider should not be called when required parameter is blank")
+			return nil, http.StatusInternalServerError, nil
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/prometheus/"+connID.String()+"/label_values", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec := httptest.NewRecorder()
+		h.PrometheusTelemetryLabelValuesHandler(rec, req, nil, nil, failingProvider)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("prometheus status = %d, want %d", rec.Code, http.StatusBadRequest)
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/telemetry/grafana/"+connID.String()+"/boards/", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec = httptest.NewRecorder()
+		h.GrafanaTelemetryBoardHandler(rec, req, nil, nil, failingProvider)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("grafana board status = %d, want %d", rec.Code, http.StatusBadRequest)
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/telemetry/grafana/"+connID.String()+"/query_range?query=up", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec = httptest.NewRecorder()
+		h.GrafanaTelemetryQueryRangeHandler(rec, req, nil, nil, failingProvider)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("grafana query_range status = %d, want %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("padded params are trimmed before forwarding", func(t *testing.T) {
+		var gotPromPath, gotBoardPath, gotQueryPath string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.HasPrefix(r.URL.Path, "/api/v1/label/"):
+				gotPromPath = r.URL.Path
+				_, _ = w.Write([]byte(`{"status":"success","data":[]}`))
+			case strings.HasPrefix(r.URL.Path, "/api/dashboards/uid/"):
+				gotBoardPath = r.URL.Path
+				_, _ = w.Write([]byte(`{"dashboard":{"uid":"dash-1","panels":[]}}`))
+			case strings.HasPrefix(r.URL.Path, "/api/datasources/proxy/uid/"):
+				gotQueryPath = r.URL.Path
+				_, _ = w.Write([]byte(`{"status":"success","data":{"result":[]}}`))
+			}
+		}))
+		defer srv.Close()
+
+		srvProvider := func(kind string) *telemetrySpyProvider {
+			p := newTelemetrySpyProvider()
+			p.getConnectionFn = func(_ string, _ core.Uuid) (*connections.Connection, int, error) {
+				return &connections.Connection{
+					ID:       connUUID,
+					Name:     "test-" + kind,
+					Kind:     kind,
+					Status:   connections.CONNECTED,
+					Metadata: map[string]interface{}{"url": srv.URL},
+				}, http.StatusOK, nil
+			}
+			return p
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/api/telemetry/prometheus/"+connID.String()+"/label_values?label=%20up%20", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec := httptest.NewRecorder()
+		h.PrometheusTelemetryLabelValuesHandler(rec, req, nil, nil, srvProvider("prometheus"))
+		if rec.Code != http.StatusOK || gotPromPath != "/api/v1/label/up/values" {
+			t.Fatalf("prometheus padded: status=%d path=%q", rec.Code, gotPromPath)
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/telemetry/grafana/"+connID.String()+"/boards/%20dash-1%20", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String(), "uid": " dash-1 "})
+		rec = httptest.NewRecorder()
+		h.GrafanaTelemetryBoardHandler(rec, req, nil, nil, srvProvider("grafana"))
+		if rec.Code != http.StatusOK || gotBoardPath != "/api/dashboards/uid/dash-1" {
+			t.Fatalf("grafana board padded: status=%d path=%q", rec.Code, gotBoardPath)
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/telemetry/grafana/"+connID.String()+"/query_range?ds=%20ds-1%20&query=up", nil)
+		req = mux.SetURLVars(req, map[string]string{"connectionID": connID.String()})
+		rec = httptest.NewRecorder()
+		h.GrafanaTelemetryQueryRangeHandler(rec, req, nil, nil, srvProvider("grafana"))
+		if rec.Code != http.StatusOK || gotQueryPath != "/api/datasources/proxy/uid/ds-1/api/v1/query_range" {
+			t.Fatalf("grafana query_range padded: status=%d path=%q", rec.Code, gotQueryPath)
+		}
+	})
 }

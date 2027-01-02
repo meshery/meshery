@@ -152,6 +152,7 @@ const createBaseProps = (
   openValidationModal: vi.fn(),
   openUndeployModal: vi.fn(),
   openDryRunModal: vi.fn(),
+  designEdits: { edits: {}, updateEdit: vi.fn(), nextNumber: vi.fn(() => 1) },
   ...overrides,
 });
 

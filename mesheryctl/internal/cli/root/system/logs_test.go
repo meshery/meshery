@@ -15,6 +15,7 @@
 package system
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,8 @@ import (
 
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkiterrors "github.com/meshery/meshkit/errors"
+	"github.com/meshery/meshkit/logger"
+	"github.com/sirupsen/logrus"
 	apiCorev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -234,13 +237,27 @@ func TestStreamPodLogsCancelPropagates(t *testing.T) {
 }
 
 // The --tail and --since limits reach the server for every container.
+// captureLogs sends everything that the command logs, errors included, to the returned buffer.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	buf := &bytes.Buffer{}
+	log, err := logger.New("mesheryctl", logger.Options{Format: logger.TerminalLogFormat, LogLevel: int(logrus.InfoLevel), Output: buf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := utils.Log
+	utils.Log = log
+	t.Cleanup(func() { utils.Log = old })
+	return buf
+}
+
 func TestPrintPodLogsLimits(t *testing.T) {
 	var got []string
 	client := newLogsTestClient(t, func(_ http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		got = append(got, fmt.Sprintf("%s tail=%s since=%s", q.Get("container"), q.Get("tailLines"), q.Get("sinceSeconds")))
 	})
-	utils.SetupMeshkitLoggerTesting(t, false)
+	captureLogs(t)
 	pod := apiCorev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "server"},
 		Spec:       apiCorev1.PodSpec{Containers: []apiCorev1.Container{{Name: "first"}, {Name: "second"}}},
@@ -279,40 +296,39 @@ func TestPrintPodLogs(t *testing.T) {
 		name    string
 		pods    []apiCorev1.Pod
 		want    []string
-		wantErr []string
+		wantErr string
 	}{
 		{
-			name: "a waiting pod does not hide the pods after it",
-			pods: []apiCorev1.Pod{logsPod("broker", "nats"), logsPod("adapter", "waiting-adapter"), logsPod("server", "meshery")},
-			want: []string{"broker/nats\t|\thello from nats", "server/meshery\t|\thello from meshery", `Skipped logs: adapter/waiting-adapter: container "waiting-adapter" is waiting to start`},
+			name:    "a waiting pod does not hide the pods after it",
+			pods:    []apiCorev1.Pod{logsPod("broker", "nats"), logsPod("adapter", "waiting-adapter"), logsPod("server", "meshery")},
+			want:    []string{"broker/nats\t|\thello from nats", "server/meshery\t|\thello from meshery", `adapter/waiting-adapter: container "waiting-adapter" is waiting to start`},
+			wantErr: "adapter/waiting-adapter",
 		},
 		{
-			name: "a waiting container does not hide the others in its pod",
-			pods: []apiCorev1.Pod{logsPod("server", "waiting-sidecar", "meshery")},
-			want: []string{"server/meshery\t|\thello from meshery", `Skipped logs: server/waiting-sidecar: container "waiting-sidecar" is waiting to start`},
+			name:    "a waiting container does not hide the others in its pod",
+			pods:    []apiCorev1.Pod{logsPod("server", "waiting-sidecar", "meshery")},
+			want:    []string{"server/meshery\t|\thello from meshery", `server/waiting-sidecar: container "waiting-sidecar" is waiting to start`},
+			wantErr: "server/waiting-sidecar",
 		},
 		{
-			name:    "it fails when no logs can be read",
+			name:    "every container that cannot be read is named",
 			pods:    []apiCorev1.Pod{logsPod("server", "waiting-a", "waiting-b")},
-			wantErr: []string{`server/waiting-a: container "waiting-a" is waiting to start`, `server/waiting-b: container "waiting-b" is waiting to start`},
+			want:    []string{`server/waiting-a: container "waiting-a" is waiting to start`, `server/waiting-b: container "waiting-b" is waiting to start`},
+			wantErr: "server/waiting-a",
 		},
+		{name: "all logs can be read", pods: []apiCorev1.Pod{logsPod("server", "meshery")}, want: []string{"server/meshery\t|\thello from meshery"}},
 		{name: "no pods"},
 	}
 	for _, tt := range tests {
 		for _, follow := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, follow=%t", tt.name, follow), func(t *testing.T) {
-				buf := utils.SetupMeshkitLoggerTesting(t, false)
+				buf := captureLogs(t)
 				err := printPodLogs(context.Background(), client, tt.pods, cmdSystemLogsFlags{Follow: follow, Tail: allLogLines})
-				if (err != nil) != (len(tt.wantErr) > 0) {
-					t.Fatalf("printPodLogs() error = %v, want error containing %q", err, tt.wantErr)
+				if (err != nil) != (tt.wantErr != "") {
+					t.Fatalf("printPodLogs() error = %v, want an error about %q", err, tt.wantErr)
 				}
-				if err != nil && meshkiterrors.GetCode(err) != ErrOpenPodLogsCode {
-					t.Errorf("error code = %q, want %q", meshkiterrors.GetCode(err), ErrOpenPodLogsCode)
-				}
-				for _, want := range tt.wantErr {
-					if !strings.Contains(err.Error(), want) {
-						t.Errorf("error = %v, want it to contain %q", err, want)
-					}
+				if err != nil && (meshkiterrors.GetCode(err) != ErrLogStreamOpenSummaryCode || !strings.Contains(errors.Unwrap(err).Error(), tt.wantErr)) {
+					t.Errorf("error = %v with code %q, want code %q about %q", err, meshkiterrors.GetCode(err), ErrLogStreamOpenSummaryCode, tt.wantErr)
 				}
 				for _, want := range tt.want {
 					if !strings.Contains(buf.String(), want) {
@@ -324,9 +340,9 @@ func TestPrintPodLogs(t *testing.T) {
 	}
 }
 
-// A read error ends the command, but the containers skipped before it are still reported.
+// A read error ends the command, but the containers that failed to open before it are still reported.
 func TestPrintPodLogsReadError(t *testing.T) {
-	buf := utils.SetupMeshkitLoggerTesting(t, false)
+	buf := captureLogs(t)
 	client := newLogsTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("container") == "refused" {
 			w.WriteHeader(http.StatusForbidden)
@@ -343,19 +359,21 @@ func TestPrintPodLogsReadError(t *testing.T) {
 	}
 	if err := printPodLogs(context.Background(), client, []apiCorev1.Pod{pod}, cmdSystemLogsFlags{Tail: allLogLines}); err == nil {
 		t.Fatal("printPodLogs() error = nil, want a read error")
+	} else if code := meshkiterrors.GetCode(err); code != ErrLogStreamReadCode {
+		t.Errorf("error code = %q, want %q", code, ErrLogStreamReadCode)
 	}
-	if !strings.Contains(buf.String(), "Skipped logs: server/refused: ") {
-		t.Errorf("output = %q, want it to report the skipped container", buf.String())
+	if !strings.Contains(buf.String(), "server/refused: ") {
+		t.Errorf("output = %q, want it to report the refused container", buf.String())
 	}
 }
 
 // Cancelling the command while the pods are being opened ends it, even when some
-// logs were already printed; the remaining pods are not reported as skipped, and
+// logs were already printed; the remaining pods are not reported as failed, and
 // streams that are already followed are closed first.
 func TestPrintPodLogsCancelledContext(t *testing.T) {
 	for _, follow := range []bool{false, true} {
 		t.Run(fmt.Sprintf("follow=%t", follow), func(t *testing.T) {
-			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			buf := captureLogs(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			// Closing the first stream is slow, so returning without waiting for it shows.
@@ -381,14 +399,14 @@ func TestPrintPodLogsCancelledContext(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "server"},
 				Spec:       apiCorev1.PodSpec{Containers: []apiCorev1.Container{{Name: "first"}, {Name: "second"}}},
 			}
-			if err := printPodLogs(ctx, client, []apiCorev1.Pod{pod}, cmdSystemLogsFlags{Follow: follow, Tail: allLogLines}); !errors.Is(err, context.Canceled) {
-				t.Fatalf("printPodLogs() error = %v, want context.Canceled", err)
+			if err := printPodLogs(ctx, client, []apiCorev1.Pod{pod}, cmdSystemLogsFlags{Follow: follow, Tail: allLogLines}); err != nil {
+				t.Fatalf("printPodLogs() error = %v, want nil for a cancelled command", err)
 			}
 			if !firstClosed.Load() {
 				t.Error("printPodLogs() returned before the first container's stream was closed")
 			}
-			if strings.Contains(buf.String(), "Skipped logs") {
-				t.Errorf("a cancelled command reported skipped logs: %q", buf.String())
+			if strings.Contains(buf.String(), "server/second") {
+				t.Errorf("a cancelled command reported a container: %q", buf.String())
 			}
 		})
 	}

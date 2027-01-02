@@ -43,6 +43,10 @@ function preReleaseComparatorFn(a: string, b: string): number {
 export default function getMostRecentVersion(versionList: unknown): string | undefined {
   if (!Array.isArray(versionList) || versionList.length === 0) return undefined;
 
+  return rankApiVersions(versionList).selected;
+}
+
+function rankApiVersions(versionList: unknown[]) {
   const stableList: string[] = [];
   const alphaList: string[] = [];
   const betaList: string[] = [];
@@ -68,7 +72,49 @@ export default function getMostRecentVersion(versionList: unknown): string | und
 
   // priority order: stable > beta > alpha
   const fallback = versionList.find((v): v is string => typeof v === 'string' && v.length > 0);
-  return stableList?.[0] || betaList?.[0] || alphaList?.[0] || fallback;
+  const preferred = stableList[0] || betaList[0] || alphaList[0];
+  return { selected: preferred || fallback, preferred, stableList, betaList, alphaList };
+}
+
+function stability(version: string) {
+  const match = KUBE_VERSION.exec(versionWithoutGroup(version));
+  if (!match) return 'Unclassified';
+  if (!match[2]) return 'Stable';
+  return match[2] === 'beta' ? 'Beta' : 'Alpha';
+}
+
+export function describeApiVersions(
+  selected: string,
+  versions: readonly string[],
+  wildcard: boolean,
+) {
+  const unique = [...new Set(versions.filter((v) => typeof v === 'string' && v.trim()))];
+  const { selected: winner, preferred, stableList, betaList, alphaList } = rankApiVersions(unique);
+  const inScope = unique.includes(selected);
+  const ordered = new Set(inScope ? [selected] : []);
+  for (const version of [...stableList, ...betaList, ...alphaList, ...unique]) ordered.add(version);
+  const options = Array.from(ordered, (version) => ({ version, stability: stability(version) }));
+
+  const comparison = unique.length > 1 || !inScope;
+  let reason = comparison
+    ? 'Meshery selected this version, but the available registry data does not show why.'
+    : '';
+  if (comparison && inScope && (wildcard ? unique[0] : winner) === selected) {
+    if (wildcard) {
+      reason = 'In All Versions, Meshery uses the first definition returned for this kind.';
+    } else if (!preferred) {
+      reason = 'Meshery used the first returned version as a fallback.';
+    } else if (options.every((option) => option.stability !== 'Unclassified')) {
+      if (stableList.length > 1) reason = 'Meshery chose the highest stable version shown.';
+      else if (stableList.length)
+        reason = 'Meshery prefers stable versions over beta and alpha versions.';
+      else if (betaList.length)
+        reason = 'With no stable version shown, Meshery chose the highest beta version.';
+      else
+        reason = 'With no stable or beta version shown, Meshery chose the highest alpha version.';
+    }
+  }
+  return { options, reason, selectedStability: stability(selected) };
 }
 
 // Pure decimal-digit segment (excludes scientific notation like "1e2", hex like "0x10", and "").

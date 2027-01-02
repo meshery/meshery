@@ -73,6 +73,11 @@ func TestContextViewCmd(t *testing.T) {
 			ExpectedResponse: "view.golden",
 		},
 		{
+			Name:             "view with current context named through context flag",
+			Args:             []string{"context", "view", "--context", "local"},
+			ExpectedResponse: "view.golden",
+		},
+		{
 			Name:             "view with all flag set",
 			Args:             []string{"context", "view", "--all"},
 			ExpectedResponse: "viewAllExpected.golden",
@@ -357,6 +362,7 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 		wantErr       string
 		wantCurrent   string
 		wantRemaining []string
+		wantLog       string
 	}{
 		{
 			name:          "--yes on current context switches to the only other context",
@@ -391,6 +397,7 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			name:          "--set on a non-current context keeps the current context",
 			args:          []string{"context", "delete", "local2", "--set", "local3", "-y"},
 			extraContext:  true,
+			wantLog:       "--set local3 was ignored: it only applies when deleting the current context",
 			wantCurrent:   "local",
 			wantRemaining: []string{"local", "local3"},
 		},
@@ -451,6 +458,11 @@ func TestContextDeleteCmdNonInteractive(t *testing.T) {
 			saved.SetConfigFile(cfgPath)
 			if err := saved.ReadInConfig(); err != nil {
 				t.Fatal(err)
+			}
+			if tt.wantLog != "" {
+				assert.Contains(t, buf.String(), tt.wantLog)
+			} else {
+				assert.NotContains(t, buf.String(), "was ignored")
 			}
 			assert.Equal(t, tt.wantCurrent, saved.GetString("current-context"))
 			for _, name := range tt.wantRemaining {
@@ -1052,6 +1064,36 @@ func TestContextSwitchCmdArgs(t *testing.T) {
 				assert.Contains(t, err.Error(), contextSwitchUsageMsg)
 			} else {
 				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestContextCreateTokenWarning(t *testing.T) {
+	for _, tc := range []struct {
+		token    string
+		wantWarn bool
+	}{
+		{token: "mine", wantWarn: true},
+		{token: "default", wantWarn: false},
+	} {
+		t.Run(tc.token, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			cfg := fmt.Sprintf("contexts: {}\ncurrent-context: \"\"\ntokens:\n  - name: %s\n    location: auth.json\n", tc.token)
+			require.NoError(t, os.WriteFile(path, []byte(cfg), 0o600))
+			utils.SetupCustomContextEnv(t, path)
+			resetVariables()
+			mesheryctlflags.InitValidators(SystemCmd)
+
+			contextCreateFlags = cmdContextCreateFlags{}
+			buf := utils.SetupMeshkitLoggerTesting(t, false)
+			SystemCmd.SetArgs([]string{"context", "create", "staging"})
+			require.NoError(t, SystemCmd.Execute())
+
+			if tc.wantWarn {
+				assert.Contains(t, buf.String(), "is not listed under tokens")
+			} else {
+				assert.NotContains(t, buf.String(), "is not listed under tokens")
 			}
 		})
 	}

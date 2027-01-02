@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/api/sheets/v4"
 
+	relpkg "github.com/meshery/meshery/mesheryctl/internal/cli/pkg/relationships"
 	"github.com/meshery/meshery/mesheryctl/pkg/utils"
 	meshkitRegistryUtils "github.com/meshery/meshkit/registry"
 	meshkitUtils "github.com/meshery/meshkit/utils"
@@ -42,6 +43,7 @@ var (
 	outputFormat          string
 	publishDryRun         bool
 	publishPrune          bool
+	publishModelsDir      string
 )
 
 // Example publishing to meshery docs
@@ -113,7 +115,6 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 
 		modelCSVHelper := &meshkitRegistryUtils.ModelCSVHelper{}
 		componentCSVHelper := &meshkitRegistryUtils.ComponentCSVHelper{}
-		relationshipCSVHelper := &meshkitRegistryUtils.RelationshipCSVHelper{}
 		url := GoogleSpreadSheetURL + sheetID
 		parsedModelsSheet := false
 
@@ -161,24 +162,23 @@ mesheryctl registry publish website "$CRED" 1DZHnzxYWOlJ69Oguz4LkRVTFM79kC2tuvdw
 				if err != nil {
 					return ErrPublish(err, system)
 				}
-			case "Relationships":
-				if publishDryRun {
-					continue
-				}
-				relationshipCSVHelper, err = meshkitRegistryUtils.NewRelationshipCSVHelper(url, v.Properties.Title, v.Properties.SheetId, relationshipCSVFilePath)
-				if err != nil {
-					return ErrPublish(err, system)
-				}
-				err = relationshipCSVHelper.ParseRelationshipsSheet(modelName)
-				if err != nil {
-					return ErrPublish(err, system)
-				}
 			}
 		}
 
 		models = modelCSVHelper.Models
 		components = componentCSVHelper.Components
-		relationships = relationshipCSVHelper.Relationships
+		if !publishDryRun && publishUsesRelationships(system, outputFormat) {
+			modelsDir := publishModelsDir
+			if !cmd.Flags().Changed("models-dir") {
+				modelsDir = defaultModelsLocation()
+			}
+			relationships, err = loadPublishRelationships(modelsDir, modelName)
+			if err != nil {
+				return ErrPublish(err, system)
+			}
+		} else {
+			relationships = nil
+		}
 
 		if publishPrune && !parsedModelsSheet {
 			return ErrPublish(fmt.Errorf("refusing to prune: spreadsheet has no %q sheet", "Models"), system)
@@ -231,6 +231,35 @@ func spreadsheetRequestError(resp *sheets.Spreadsheet, err error) string {
 	return fmt.Sprintf("Request to Google Spreadsheet did not succeed.\n\nReturned error: %s", err.Error())
 }
 
+// publishUsesRelationships reports whether the target system and output format
+// consume repository relationships during publish.
+func publishUsesRelationships(targetSystem, format string) bool {
+	return targetSystem == "website" && (format == "md" || format == "js")
+}
+
+// loadPublishRelationships loads publishable relationships from the newest
+// version of each model in modelsDir so website/docs publishing reads from the
+// repository rather than the spreadsheet Relationships tab.
+func loadPublishRelationships(modelsDir, modelFilter string) ([]meshkitRegistryUtils.RelationshipCSV, error) {
+	if !isDirectory(modelsDir) {
+		return nil, fmt.Errorf("models directory %q does not exist or is not a directory; specify the repository models directory with --models-dir", modelsDir)
+	}
+
+	records, err := relpkg.LoadLatestCommittedRelationships(modelsDir, modelFilter)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]meshkitRegistryUtils.RelationshipCSV, 0, len(records))
+	for _, rec := range records {
+		if strings.EqualFold(strings.TrimSpace(rec.PublishToRegistry), "false") {
+			continue
+		}
+		out = append(out, rec.ToRelationshipCSV())
+	}
+	return out, nil
+}
+
 // mesherySystem handles publishing to the meshery system target.
 // Publishing directly to meshery server via registry publish is currently unsupported.
 func mesherySystem() error {
@@ -279,7 +308,7 @@ func remoteProviderSystem() error {
 		err := utils.GenerateIcons(model, comps, imgsOutputPath)
 		if err != nil {
 			utils.Log.Debug(utils.ErrGeneratingIcons(err, imgsOutputPath))
-			utils.Log.Fatalf("Error generating icons for model %s: %v", model.Model, err.Error())
+			return fmt.Errorf("error generating icons for model %s: %w", model.Model, err)
 		}
 
 		_, _, err = WriteModelDefToFileSystem(&model, "", modelDir)
@@ -331,17 +360,17 @@ func websiteSystem() error {
 		case "mdx":
 			err := utils.GenerateMDXStyleDocs(model, comps, modelsOutputPath, imgsOutputPath) // creates mdx file
 			if err != nil {
-				utils.Log.Fatalf("Error generating remote provider docs for model %s: %v", model.Model, err.Error())
+				return fmt.Errorf("error generating remote provider docs for model %s: %w", model.Model, err)
 			}
 		case "md":
 			err := utils.GenerateMDStyleDocs(model, comps, relnships, modelsOutputPath, imgsOutputPath) // creates md file
 			if err != nil {
-				utils.Log.Fatalf("Error generating meshery docs for model %s: %v\n", model.Model, err.Error())
+				return fmt.Errorf("error generating meshery docs for model %s: %w", model.Model, err)
 			}
 		case "js":
 			docsJSON, err = utils.GenerateJSStyleDocs(model, docsJSON, comps, relnships, modelsOutputPath, imgsOutputPath) // json file
 			if err != nil {
-				utils.Log.Fatalf("Error generating mesheryio docs for model %s: %v\n", model.Model, err.Error())
+				return fmt.Errorf("error generating mesheryio docs for model %s: %w", model.Model, err)
 			}
 		}
 
@@ -350,7 +379,10 @@ func websiteSystem() error {
 	if outputFormat == "js" {
 		docsJSON = strings.TrimSuffix(docsJSON, ",")
 		docsJSON += "]; export default data"
-		mOut, _ := filepath.Abs(filepath.Join(modelsOutputPath, "data.js"))
+		mOut, err := filepath.Abs(filepath.Join(modelsOutputPath, "data.js"))
+		if err != nil {
+			return err
+		}
 		if err := meshkitUtils.WriteToFile(mOut, docsJSON); err != nil {
 			return err
 		}
@@ -371,6 +403,7 @@ func init() {
 	publishCmd.Flags().StringVarP(&outputFormat, "output-format", "o", "", "output format [md | mdx | js]")
 	publishCmd.Flags().BoolVar(&publishDryRun, "dry-run", false, "preview models to add, update, and remove without writing or deleting files")
 	publishCmd.Flags().BoolVar(&publishPrune, "prune", false, "delete previously published model pages and icons that are no longer in the source data")
+	publishCmd.Flags().StringVar(&publishModelsDir, "models-dir", "", "path to the repository models directory used to load relationships (default: auto-detected repo models directory)")
 
 	// publishCmd.MarkFlagRequired("system")
 	// publishCmd.MarkFlagRequired("google-sheet-credential")

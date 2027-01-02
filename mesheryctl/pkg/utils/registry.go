@@ -51,56 +51,67 @@ func GenerateMDXStyleDocs(model meshkitRegistryUtils.ModelCSV, components []mesh
 	// ../src/collections/integrations ../src/collections/integrations
 	modelName := utils.FormatName(model.Model)
 	// create dir for model
-	modelDir, _ := filepath.Abs(filepath.Join("../", modelPath, modelName))
-	err := os.MkdirAll(modelDir, 0777)
+	modelRelDir := filepath.Join("../", modelPath, modelName)
+	modelDir, err := filepath.Abs(modelRelDir)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("resolving model output path", modelRelDir, err)
+	}
+	err = os.MkdirAll(modelDir, 0o755)
+	if err != nil {
+		return ErrGenerateModelDocs("creating model directory", modelDir, err)
 	}
 
 	// create img for model
-	imgsOutputPath, _ := filepath.Abs(filepath.Join("../", imgPath))
-	imgDir := filepath.Join(imgsOutputPath, modelName)
-	err = os.MkdirAll(imgDir, 0777)
+	imgRelBase := filepath.Join("../", imgPath)
+	imgsOutputPath, err := filepath.Abs(imgRelBase)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("resolving icons output path", imgRelBase, err)
+	}
+	imgDir := filepath.Join(imgsOutputPath, modelName)
+	err = os.MkdirAll(imgDir, 0o755)
+	if err != nil {
+		return ErrGenerateModelDocs("creating icons directory", imgDir, err)
 	}
 
 	// create dir for color model icons
 	iconsDir := filepath.Join(imgDir, "icons", "color")
-	err = os.MkdirAll(iconsDir, 0777)
+	err = os.MkdirAll(iconsDir, 0o755)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("creating color icons directory", iconsDir, err)
 	}
 
-	err = utils.WriteToFile(filepath.Join(iconsDir, modelName+"-color.svg"), model.SVGColor)
+	colorIconPath := filepath.Join(iconsDir, modelName+"-color.svg")
+	err = utils.WriteToFile(colorIconPath, model.SVGColor)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("writing color icon", colorIconPath, err)
 	}
 
-	// create dir for white model icons
-	iconsDir = filepath.Join(modelDir, "icons", "white")
-	err = os.MkdirAll(iconsDir, 0777)
+	// create dir for white model icons alongside color icons under imgDir
+	iconsDir = filepath.Join(imgDir, "icons", "white")
+	err = os.MkdirAll(iconsDir, 0o755)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("creating white icons directory", iconsDir, err)
 	}
 
-	err = utils.WriteToFile(filepath.Join(iconsDir, modelName+"-white.svg"), model.SVGWhite)
+	whiteIconPath := filepath.Join(iconsDir, modelName+"-white.svg")
+	err = utils.WriteToFile(whiteIconPath, model.SVGWhite)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("writing white icon", whiteIconPath, err)
 	}
 
 	// generate components metadata and create svg files
 	compIconsSubDir := filepath.Join("icons", "components")
 	componentMetadata, err := meshkitRegistryUtils.CreateComponentsMetadataAndCreateSVGsForMDXStyle(model, components, modelDir, compIconsSubDir)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("creating component metadata and SVGs", modelDir, err)
 	}
 
 	// generate markdown file
 	md := model.CreateMarkDownForMDXStyle(componentMetadata)
-	err = utils.WriteToFile(filepath.Join(modelDir, "index.mdx"), md)
+	mdxPath := filepath.Join(modelDir, "index.mdx")
+	err = utils.WriteToFile(mdxPath, md)
 	if err != nil {
-		return err
+		return ErrGenerateModelDocs("writing markdown file", mdxPath, err)
 	}
 
 	return nil
@@ -130,7 +141,7 @@ func ResolveMesheryIOPagesRoot(modelsOut string) (string, error) {
 	return "", fmt.Errorf("website output format %q requires models output path %q to contain a %q path segment", "js", modelsOut, "meshery.io")
 }
 
-func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, components []meshkitRegistryUtils.ComponentCSV, relationships []meshkitRegistryUtils.RelationshipCSV, modelPath, imgPath string) (string, error) {
+func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, components []meshkitRegistryUtils.ComponentCSV, relationships []meshkitRegistryUtils.RelationshipCSV, modelPath, imgPath string) (result string, err error) {
 	// ../../meshery.io/integrations ../meshery.io/assets/images/integration
 	modelName := utils.FormatName(model.Model)
 	pagesRoot, err := ResolveMesheryIOPagesRoot(modelPath)
@@ -199,7 +210,11 @@ func GenerateJSStyleDocs(model meshkitRegistryUtils.ModelCSV, docsJSON string, c
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = file.Close() }()
+	defer func() {
+		if cerr := file.Close(); cerr != nil && err == nil {
+			result, err = "", cerr
+		}
+	}()
 
 	_, err = io.WriteString(file, md)
 	if err != nil {

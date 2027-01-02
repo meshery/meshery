@@ -35,6 +35,7 @@ jobs:
     # Do not run in forks
     if: github.repository == 'meshery/meshery'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout master
         uses: actions/checkout@v6

@@ -27,6 +27,9 @@ import (
 // https://docs.meshery.io/project/contributing/contributing-error
 // https://github.com/meshery/meshkit/blob/master/errors/errors.go
 const (
+	ErrLogStreamOpenCode                  = "mesheryctl-1308"
+	ErrLogStreamOpenSummaryCode           = "mesheryctl-1309"
+	ErrLogStreamReadCode                  = "mesheryctl-1310"
 	ErrHealthCheckFailedCode              = "mesheryctl-1060"
 	ErrStopMesheryCode                    = "mesheryctl-1062"
 	ErrResetMeshconfigCode                = "mesheryctl-1063"
@@ -94,7 +97,7 @@ const (
 	ErrOperatorPodsUnreadyCode            = "mesheryctl-1281"
 	ErrMesheryEndpointUnreachableCode     = "mesheryctl-1291"
 	ErrLoginEndpointCode                  = "mesheryctl-1303"
-	ErrOpenPodLogsCode                    = "mesheryctl-1308"
+	ErrMesheryContainerStoppedCode        = "mesheryctl-1311"
 )
 
 var (
@@ -597,6 +600,18 @@ func ErrMesheryEndpointNotAccessible() error {
 		[]string{"Check the status later with `mesheryctl system status`"})
 }
 
+func ErrMesheryContainerStopped(exitCode int) error {
+	e := errors.New(
+		ErrMesheryContainerStoppedCode,
+		errors.Alert,
+		[]string{"Meshery failed to start"},
+		[]string{"The Meshery container stopped while starting"},
+		[]string{"Meshery Server exited, for example because of an invalid provider or environment variable in the current context"},
+		[]string{"Check the Meshery logs for the reason. Review the current context with `mesheryctl system context view`, correct it, and run `mesheryctl system start` again"})
+	e.LongDescription = append(e.LongDescription, fmt.Sprintf(" Exit code: %d", exitCode))
+	return e
+}
+
 // wrappedMeshkitError pairs a MeshKit error with one or more underlying causes
 // so callers can inspect causes with errors.Is/As while MeshKit utilities
 // (errors.GetCode, utils.Log.Error) still read the MeshKit metadata via Unwrap.
@@ -820,16 +835,6 @@ func ErrMesheryEndpointUnreachable(detail string) error {
 	return e
 }
 
-// ErrOpenPodLogs reports that no container's logs could be opened. err names
-// each container with the reason that the Kubernetes API gave.
-func ErrOpenPodLogs(err error) error {
-	return errors.New(ErrOpenPodLogsCode, errors.Alert,
-		[]string{"Unable to open the logs of any Meshery container"},
-		[]string{err.Error()},
-		[]string{"The containers have not started yet, or your Kubernetes user is not allowed to read their logs"},
-		[]string{"Run `mesheryctl system status` to see the state of the pods, and try again when a container has started"})
-}
-
 // redactEndpoint hides a password embedded in the endpoint URL, so it does not
 // appear in terminal output or logs.
 func redactEndpoint(endpoint string) string {
@@ -838,4 +843,26 @@ func redactEndpoint(endpoint string) string {
 		return "<invalid endpoint>"
 	}
 	return u.Redacted()
+}
+
+func errLogStreamOpen(cause error) error {
+	return errors.New(ErrLogStreamOpenCode, errors.Alert,
+		[]string{"Failed to open Kubernetes container logs"}, []string{cause.Error()},
+		[]string{"The container log request could not be completed"},
+		[]string{"Check the named pod and container status and verify access to pods/log in the Meshery namespace."},
+	).WithCause(cause)
+}
+
+func errLogStreamOpenSummary(cause error) error {
+	return errors.New(ErrLogStreamOpenSummaryCode, errors.Alert, []string{},
+		[]string{"Failed to open one or more Kubernetes log streams"}, []string{}, []string{},
+	).WithCause(cause)
+}
+
+func errLogStreamRead(cause error) error {
+	return errors.New(ErrLogStreamReadCode, errors.Alert,
+		[]string{"Failed to read Kubernetes container logs"}, []string{cause.Error()},
+		[]string{"The Kubernetes API log stream failed while reading container logs."},
+		[]string{"Check connectivity to the Kubernetes API server and retry logs for the named pod and container."},
+	).WithCause(cause)
 }

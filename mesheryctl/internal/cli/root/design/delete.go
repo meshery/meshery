@@ -129,9 +129,9 @@ mesheryctl design delete -f [file | URL]
 		var patternFileByt []byte
 		// If file path not a valid URL, treat it like a local file path
 		if !utils.IsValidUrl(targetFile) {
-			content, err := os.ReadFile(targetFile)
+			content, err := readDesignFile(targetFile)
 			if err != nil {
-				return utils.ErrFileRead(fmt.Errorf(errInvalidPathMsg, targetFile))
+				return err
 			}
 
 			patternFileByt = content
@@ -160,7 +160,7 @@ mesheryctl design delete -f [file | URL]
 
 		res, err := utils.MakeRequest(req)
 		if err != nil {
-			return utils.ErrRequestResponse(err)
+			return err
 		}
 
 		defer func() { _ = res.Body.Close() }()

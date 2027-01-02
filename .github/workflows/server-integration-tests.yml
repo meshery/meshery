@@ -80,6 +80,7 @@ jobs:
           name: meshery-integration-test-meshsync-mesherydb-file
           path: meshery-integration-test-meshsync-mesherydb.sql
           if-no-files-found: warn
+          retention-days: 7
 
       - name: Integration tests clean up
         run: make server-integration-tests-meshsync-cleanup

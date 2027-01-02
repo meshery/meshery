@@ -17,6 +17,7 @@ package system
 import (
 	"bufio"
 	"context"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"math"
@@ -33,7 +34,6 @@ import (
 
 	meshkitkube "github.com/meshery/meshkit/utils/kubernetes"
 	apiCorev1 "k8s.io/api/core/v1"
-	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/spf13/cobra"
@@ -83,67 +83,68 @@ func streamPodLogs(ctx context.Context, client kubernetes.Interface, namespace, 
 }
 
 // printPodLogs prints the logs of every container in pods. A container whose
-// logs cannot be opened, such as one that is still waiting to start, is skipped
-// with a warning so that it does not hide the logs of the others. It returns an
-// error only when no container's logs could be opened, when ctx is cancelled,
-// or when reading a stream fails without follow.
+// logs cannot be opened, such as one that is still waiting to start, is reported
+// at once and does not hide the logs of the others; the returned error then says
+// that the output is incomplete. Without --follow the first read error ends the
+// command. Cancelling ctx is not a failure.
 func printPodLogs(ctx context.Context, client kubernetes.Interface, pods []apiCorev1.Pod, flags cmdSystemLogsFlags) error {
 	var wg sync.WaitGroup
-	var openErrs []error
-	opened := false
-	warnSkipped := func() {
-		for _, err := range openErrs {
-			utils.Log.Warnf("Skipped logs: %v", err)
-		}
-	}
+	var readMu sync.Mutex
+	var readErrors []error
+	var openErr error
 
+pods:
 	for _, pod := range pods {
 		// If a pod has multiple containers, get the logs from all the containers
 		for _, container := range pod.Spec.Containers {
 			source := formatLogSource(pod.GetName(), container.Name)
 			logs, err := streamPodLogs(ctx, client, utils.MesheryNamespace, pod.GetName(), podLogOptions(container.Name, flags))
 			if err != nil {
-				// A cancelled command is not a container to skip.
-				if ctx.Err() != nil {
-					// Followed streams end with ctx; let them finish printing.
-					wg.Wait()
-					return err
+				if isLogStreamCancellation(ctx, err) {
+					break pods
 				}
-				openErrs = append(openErrs, fmt.Errorf("%s: %w", source, err))
+				sourceErr := fmt.Errorf("%s: %w", source, err)
+				utils.Log.Error(errLogStreamOpen(sourceErr))
+				if openErr == nil {
+					openErr = sourceErr
+				}
 				continue
 			}
-			opened = true
-
 			if !flags.Follow {
 				err := printLogStream(logs, source)
 				_ = logs.Close()
 				if err != nil {
-					if ctx.Err() == nil {
-						warnSkipped()
-					}
-					return utils.ErrReadResponseBody(err)
+					return errLogStreamRead(fmt.Errorf("%s: %w", source, err))
 				}
 				continue
 			}
 
 			wg.Add(1)
-			go func() {
+			go func(stream io.ReadCloser, source string) {
 				defer wg.Done()
-				defer func() { _ = logs.Close() }()
+				defer func() { _ = stream.Close() }()
 				// A cancelled command context ends the stream; it is not a failure.
-				if err := printLogStream(logs, source); err != nil && !errors.Is(err, context.Canceled) {
-					utils.Log.Errorf("error occurred while processing logs %v", err)
+				if err := printLogStream(stream, source); err != nil && !isLogStreamCancellation(ctx, err) {
+					sourceErr := fmt.Errorf("%s: %w", source, err)
+					readMu.Lock()
+					readErrors = append(readErrors, sourceErr)
+					readMu.Unlock()
 				}
-			}()
+			}(logs, source)
 		}
 	}
-
-	if len(openErrs) > 0 && !opened {
-		return ErrOpenPodLogs(utilerrors.NewAggregate(openErrs))
-	}
-	warnSkipped()
 	wg.Wait()
+	if readErr := stderrors.Join(readErrors...); readErr != nil {
+		return errLogStreamRead(readErr)
+	}
+	if openErr != nil {
+		return errLogStreamOpenSummary(openErr)
+	}
 	return nil
+}
+
+func isLogStreamCancellation(ctx context.Context, err error) bool {
+	return errors.Is(err, ctx.Err()) || errors.Is(err, context.Cause(ctx))
 }
 
 func formatLogSource(podName, containerName string) string {
@@ -222,6 +223,13 @@ var logsCmd = &cobra.Command{
 
 Pass a component name to print only that component's logs.
 If a component name matches multiple Kubernetes pods, use the full pod name.
+
+On Kubernetes, a container whose logs cannot be opened, such as one that is still waiting to start, does not hide the logs of the others.
+With --follow on Kubernetes, healthy streams continue after another stream fails to open or read.
+When active streams end, the command reports all read errors with their pod/container names.
+Open errors are reported as they occur. If only opens failed, the command exits with a summary.
+Press Ctrl-C to cancel log requests while they are opening or streaming. The command exits successfully after a clean end or request cancellation if no stream failed.
+Kubernetes credential helpers run outside request cancellation. If a helper fails during an interrupt, the command reports the open error.
 
 Use --tail to limit the number of existing lines and --since to print only recent logs.
 The --tail limit applies to each container, not to the whole output.
@@ -371,6 +379,12 @@ mesheryctl system logs --tail 20 --follow meshery
 			}
 
 			utils.Log.Info("Starting Meshery logging...")
+			streamCtx := cmd.Context()
+			if systemLogsFlags.Follow {
+				var stop context.CancelFunc
+				streamCtx, stop = interruptibleContext(streamCtx)
+				defer stop()
+			}
 
 			// List all the pods similar to kubectl get pods -n MesheryNamespace
 			var pods []apiCorev1.Pod
@@ -384,7 +398,7 @@ mesheryctl system logs --tail 20 --follow meshery
 				pods = append(pods, pod)
 			}
 
-			return printPodLogs(cmd.Context(), client.KubeClient, pods, systemLogsFlags)
+			return printPodLogs(streamCtx, client.KubeClient, pods, systemLogsFlags)
 		}
 		return nil
 	},
