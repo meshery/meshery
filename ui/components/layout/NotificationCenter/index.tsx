@@ -390,7 +390,11 @@ const NotificationCenterDrawer = () => {
                 <Divider light />
                 <Container>
                   <Filter handleFilter={handleFilter}></Filter>
-                  <BulkActions deleteAllRun={deleteAllRun} />
+                  <BulkActions
+                    deleteAllRun={deleteAllRun}
+                    isFilterLoading={isLoadingFilters}
+                    onMarkedAllRead={() => handleFilter(requestedFilters.current)}
+                  />
 
                   {isLoadingFilters ? (
                     <Loading />

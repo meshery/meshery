@@ -14,7 +14,10 @@ const { eventActions } = vi.hoisted(() => {
     },
   };
 });
-vi.mock('../../store/slices/events', () => eventActions);
+vi.mock('../../store/slices/events', () => ({
+  ...eventActions,
+  default: (state = {}) => state,
+}));
 vi.mock('../store/slices/events', () => eventActions);
 
 import { notificationCenterApi, PROVIDER_TAGS } from '../notificationCenter';
@@ -41,6 +44,7 @@ describe('notificationCenter – module surface', () => {
     const mod = await import('../notificationCenter');
     expect(typeof mod.useGetEventsSummaryQuery).toBe('function');
     expect(typeof mod.useUpdateStatusMutation).toBe('function');
+    expect(typeof mod.useMarkAllEventsReadMutation).toBe('function');
     expect(typeof mod.useDeleteEventMutation).toBe('function');
     expect(typeof mod.useLazyGetEventsQuery).toBe('function');
     expect(typeof mod.useGetEventFiltersQuery).toBe('function');
