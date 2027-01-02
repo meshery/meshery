@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/meshery/meshkit/errors"
 )
 
 func TestIsLoopbackURL(t *testing.T) {
@@ -265,10 +267,143 @@ func TestMakeRequestRefusesHTTPSDowngradeRedirect(t *testing.T) {
 		SafeClose(resp.Body)
 		t.Errorf("got response %d, want nil", resp.StatusCode)
 	}
-	if err == nil || !strings.Contains(err.Error(), "refusing redirect downgrade from https to http") {
-		t.Fatalf("err = %v, want redirect downgrade rejection", err)
+	if err == nil {
+		t.Fatal("err = nil, want redirect downgrade refusal")
+	}
+	if got := errors.GetCode(err); got != ErrHTTPSDowngradeRedirectCode {
+		t.Errorf("error code = %q (err: %v), want %q", got, err, ErrHTTPSDowngradeRedirectCode)
+	}
+	if !strings.Contains(err.Error(), "redirect downgrade") {
+		t.Errorf("err = %v, want redirect downgrade refusal", err)
 	}
 	if got := plainHits.Load(); got != 0 {
 		t.Errorf("plaintext target received %d request(s), want 0", got)
+	}
+}
+
+// rewriteHostTransport sends requests for any host to the given local address,
+// so a test can exercise a redirect to a non-loopback hostname without network.
+type rewriteHostTransport struct {
+	base http.RoundTripper
+	host string
+}
+
+func (t *rewriteHostTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.URL.Host = t.host
+	clone.Host = t.host
+	return t.base.RoundTrip(clone)
+}
+
+func TestMakeRequestWarnsOnRedirectToNonLoopbackHTTP(t *testing.T) {
+	_ = SetupMeshkitLoggerTesting(t, false)
+	previousTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(fmt.Sprintf("%d", status), func(t *testing.T) {
+			var targetHits atomic.Int32
+			bodies := make(chan string, 1)
+			var server *httptest.Server
+			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/start" {
+					u, err := url.Parse(server.URL)
+					if err != nil {
+						t.Errorf("parse test server URL: %v", err)
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					http.Redirect(w, r, "http://meshery.example.com:"+u.Port()+"/target", status)
+					return
+				}
+				targetHits.Add(1)
+				body, _ := io.ReadAll(r.Body)
+				bodies <- string(body)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, `{"ok":true}`)
+			}))
+			t.Cleanup(server.Close)
+
+			serverURL, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			http.DefaultTransport = &rewriteHostTransport{base: previousTransport, host: serverURL.Host}
+
+			req, err := http.NewRequest(http.MethodPost, server.URL+"/start", strings.NewReader(`{"design":"secret"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var stderr bytes.Buffer
+			read, write, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			origStderr := os.Stderr
+			os.Stderr = write
+			resp, err := MakeRequest(req)
+			os.Stderr = origStderr
+			_ = write.Close()
+			_, _ = io.Copy(&stderr, read)
+			_ = read.Close()
+
+			if err != nil {
+				t.Fatalf("MakeRequest: %v", err)
+			}
+			SafeClose(resp.Body)
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+			}
+			if got := targetHits.Load(); got != 1 {
+				t.Fatalf("redirect target received %d request(s), want 1", got)
+			}
+			if got := <-bodies; got != `{"design":"secret"}` {
+				t.Errorf("redirect target body = %q, want the original request body", got)
+			}
+			warning := stderr.String()
+			if !strings.Contains(warning, "plaintext http://") || !strings.Contains(warning, "meshery.example.com") {
+				t.Errorf("stderr = %q, want plaintext warning naming meshery.example.com", warning)
+			}
+		})
+	}
+}
+
+func TestMakeRequestDoesNotWarnOnLoopbackRedirect(t *testing.T) {
+	_ = SetupMeshkitLoggerTesting(t, false)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/target", http.StatusTemporaryRedirect)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"ok":true}`)
+	}))
+	t.Cleanup(server.Close)
+
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/start", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var stderr bytes.Buffer
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origStderr := os.Stderr
+	os.Stderr = write
+	resp, err := MakeRequest(req)
+	os.Stderr = origStderr
+	_ = write.Close()
+	_, _ = io.Copy(&stderr, read)
+	_ = read.Close()
+
+	if err != nil {
+		t.Fatalf("MakeRequest: %v", err)
+	}
+	SafeClose(resp.Body)
+	if got := stderr.String(); strings.Contains(got, "plaintext http://") {
+		t.Errorf("stderr = %q, want no plaintext warning for loopback redirect", got)
 	}
 }

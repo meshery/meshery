@@ -4971,6 +4971,23 @@
       "suggestedRemediation": [
         "Check the Meshery logs for the reason. Review the current context with `mesheryctl system context view`, correct it, and run `mesheryctl system start` again"
       ]
+    },
+    {
+      "code": "mesheryctl-1312",
+      "moniker": "ErrHTTPSDowngradeRedirectCode",
+      "component": {
+        "name": "mesheryctl",
+        "type": "client"
+      },
+      "numericCode": "1312",
+      "severity": "alert",
+      "shortDescription": "Refused redirect downgrade from HTTPS to HTTP",
+      "probableCause": [
+        "The Meshery Server endpoint in the current mesheryctl context redirects from https:// to http://"
+      ],
+      "suggestedRemediation": [
+        "Use an https:// endpoint that does not redirect to http://; check the current context with `mesheryctl system context view`"
+      ]
     }
   ],
   "schemaVersion": 2

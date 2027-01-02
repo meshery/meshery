@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	stdErrors "errors"
 	"fmt"
 	"io"
 	"net"
@@ -76,6 +77,17 @@ func plaintextHTTPWarning(u *url.URL) string {
 	return fmt.Sprintf("Warning: sending request and auth credentials over plaintext http:// to non-loopback host %q", u.Host)
 }
 
+// redirectDowngradeError is returned by refuseHTTPSDowngrade so MakeRequest
+// can tell an insecure redirect refusal apart from a connection failure.
+type redirectDowngradeError struct {
+	from string
+	to   string
+}
+
+func (e *redirectDowngradeError) Error() string {
+	return fmt.Sprintf("refusing redirect downgrade from https (%s) to %s", e.from, e.to)
+}
+
 // refuseHTTPSDowngrade rejects redirects from https to any other scheme,
 // preventing credentials and request bodies from falling back to plaintext.
 // It compares against the previous hop so a chain such as http -> https -> http
@@ -89,9 +101,28 @@ func refuseHTTPSDowngrade(next *http.Request, via []*http.Request) error {
 		return nil
 	}
 	if strings.EqualFold(prev.URL.Scheme, "https") && !strings.EqualFold(next.URL.Scheme, "https") {
-		return fmt.Errorf("refusing redirect downgrade from https to %s (%s)", next.URL.Scheme, next.URL.Redacted())
+		return &redirectDowngradeError{from: prev.URL.Redacted(), to: next.URL.Redacted()}
 	}
 	return nil
+}
+
+// warnPlaintextHTTPRedirect warns when a followed redirect targets a
+// non-loopback http:// URL, so a loopback http:// start cannot silently
+// forward the request body to a plaintext remote host. It stays quiet when the
+// previous hop was already non-loopback http:// because the initial request
+// already warned about that host.
+func warnPlaintextHTTPRedirect(next *http.Request, via []*http.Request) {
+	if next == nil || next.URL == nil {
+		return
+	}
+	if len(via) > 0 {
+		if prev := via[len(via)-1]; prev != nil && plaintextHTTPWarning(prev.URL) != "" {
+			return
+		}
+	}
+	if warning := plaintextHTTPWarning(next.URL); warning != "" {
+		fmt.Fprintln(os.Stderr, warning)
+	}
 }
 
 // NewRequest creates *http.Request and handles adding authentication for Meshery itself
@@ -155,6 +186,7 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 				refused = next
 				return http.ErrUseLastResponse
 			}
+			warnPlaintextHTTPRedirect(next, via)
 			return nil
 		},
 	}
@@ -165,6 +197,10 @@ func MakeRequest(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		if resp != nil && resp.Body != nil {
 			SafeClose(resp.Body)
+		}
+		var downgrade *redirectDowngradeError
+		if stdErrors.As(err, &downgrade) {
+			return nil, ErrHTTPSDowngradeRedirect(downgrade.from, downgrade.to)
 		}
 		return nil, ErrFailRequest(err)
 	}
@@ -348,11 +384,19 @@ func UpdateAuthDetails(filepath string) error {
 			if len(via) >= maxRedirects {
 				return fmt.Errorf("stopped after %d redirects", maxRedirects)
 			}
-			return refuseHTTPSDowngrade(next, via)
+			if err := refuseHTTPSDowngrade(next, via); err != nil {
+				return err
+			}
+			warnPlaintextHTTPRedirect(next, via)
+			return nil
 		},
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		var downgrade *redirectDowngradeError
+		if stdErrors.As(err, &downgrade) {
+			return ErrHTTPSDowngradeRedirect(downgrade.from, downgrade.to)
+		}
 		err = errors.Wrap(err, "error dispatching the request: ")
 		return err
 	}
