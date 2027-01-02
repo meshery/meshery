@@ -13,6 +13,11 @@ on:
       - "**.go"
       - ".github/workflows/error-codes-updater.yaml"
 
+# Serialize publishers sharing a branch without grouping independent PR checks.
+concurrency:
+  group: error-codes-${{ github.event_name == 'push' && 'publish' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   Update-error-codes:
     name: Error codes utility
@@ -68,17 +73,32 @@ jobs:
             jq . ./helpers/errorutil_errors_index.json > ../docs/data/errorindex/mesheryctl_errors_index.json
           fi
 
-      - name: Pull changes from remote
-        if: ${{ github.event_name != 'pull_request' }}  # Skip for pull requests
-        run: git pull origin master
-
-      - name: Commit changes
-        if: ${{ github.event_name != 'pull_request' }} # Skip for pull requests
-        uses: stefanzweifel/git-auto-commit-action@v7
+      - name: Open or update the generated error codes pull request
+        if: github.event_name == 'push'
+        uses: peter-evans/create-pull-request@v8
         with:
-          file_pattern: mesheryctl/helpers server/helpers/ **.go docs/
-          commit_user_name: l5io
-          commit_user_email: ci@meshery.io
-          commit_author: ${{ github.actor }} <${{ github.actor }}@users.noreply.github.com>
-          commit_options: "--signoff"
-          commit_message: "[Error Codes]: Update Meshery server and mehseryctl error codes and reference"
+          token: ${{ secrets.GH_ACCESS_TOKEN }}
+          base: master
+          branch: automation/errorcodes
+          delete-branch: true
+          author: l5io <ci@meshery.io>
+          committer: l5io <ci@meshery.io>
+          signoff: true
+          add-paths: |
+            mesheryctl/helpers
+            server/helpers
+            *.go
+            docs/data/errorref
+            docs/data/errorindex
+          commit-message: "[Error Codes] Update server and mesheryctl error references"
+          title: "[Error Codes] Update server and mesheryctl error references"
+          labels: |
+            area/docs
+            component/server
+            component/mesheryctl
+          body: |
+            [Error Codes] Update server and mesheryctl error references from the latest successful generation on master.
+
+            Please review and merge promptly (especially before cutting a release): placeholder error codes remain on `master` until this PR merges, and subsequent push-triggered runs regenerate and reset `automation/errorcodes`, which can shift assigned code numbers.
+
+            Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
