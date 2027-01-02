@@ -8,6 +8,7 @@ import (
 
 	"github.com/meshery/meshkit/database"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SessionPreferencePersister assists with persisting session in store.
@@ -52,8 +53,8 @@ func (s *SessionPreferencePersister) WriteToPersister(userID string, data *Prefe
 }
 
 // writePreservingUpdatedAt persists data as given, without stamping UpdatedAt.
-// It is for remote-originated writes rather than local edits, so neither an
-// adopted remote timestamp nor a local version is overwritten with time.Now().
+// It is for writes whose UpdatedAt already represents the version to persist,
+// so that version is not overwritten with time.Now().
 func (s *SessionPreferencePersister) writePreservingUpdatedAt(userID string, data *Preference) error {
 	return s.writePreferences(userID, data, false)
 }
@@ -71,40 +72,64 @@ func (s *SessionPreferencePersister) writePreferences(userID string, data *Prefe
 		return ErrNilConfigData
 	}
 
-	var u UserPreference
-	err := s.DB.Model(&UserPreference{}).Where("id = ?", userID).First(&u).Error
-	if err == nil {
-		if stampUpdatedAt {
-			data.UpdatedAt = time.Now()
-		}
-		p, err := json.Marshal(data)
-		if err != nil {
-			return ErrMarshal(err, "User Config Data")
-		}
-		if err := s.DB.Model(&UserPreference{}).Where("id = ?", userID).Update("preference_bytes", p).Error; err != nil {
-			return ErrDBPut(err)
-		}
-		return nil
-	}
-
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return ErrDBRead(err)
-	}
-
-	dataB, err := json.Marshal(data)
+	insertBytes, err := json.Marshal(data)
 	if err != nil {
 		return ErrMarshal(err, "User Config Data")
 	}
 
-	var p = UserPreference{
-		PreferenceBytes: dataB,
-		ID:              userID,
-	}
+	return withSerializedWriteTransaction(s.DB, func(tx *gorm.DB) error {
+		const maxAttempts = 2
+		for attempt := 0; attempt < maxAttempts; attempt++ {
+			p := UserPreference{
+				ID:              userID,
+				PreferenceBytes: insertBytes,
+			}
+			res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&p)
+			if res.Error != nil {
+				return ErrDBCreate(res.Error)
+			}
+			if res.RowsAffected > 0 {
+				return nil
+			}
 
-	if err := s.DB.Model(&UserPreference{}).Create(&p).Error; err != nil {
-		return ErrDBCreate(err)
-	}
-	return nil
+			updateBytes := insertBytes
+			if stampUpdatedAt {
+				// Stamp a shallow copy so the caller's Preference stays unchanged
+				// and cannot diverge from insertBytes on a retry-after-delete.
+				updated := *data
+				updated.UpdatedAt = time.Now()
+				var marshalErr error
+				updateBytes, marshalErr = json.Marshal(&updated)
+				if marshalErr != nil {
+					return ErrMarshal(marshalErr, "User Config Data")
+				}
+			}
+
+			updateRes := tx.Model(&UserPreference{}).
+				Where("id = ?", userID).
+				Update("preference_bytes", updateBytes)
+			if updateRes.Error != nil {
+				return ErrDBPut(updateRes.Error)
+			}
+			if updateRes.RowsAffected > 0 {
+				return nil
+			}
+
+			// SQLite and PostgreSQL report matched rows for UPDATE, so RowsAffected == 0
+			// means the row was deleted concurrently. On drivers without found-rows
+			// semantics (e.g. MySQL), writing identical bytes can also report 0, so
+			// check existence before retrying.
+			var exists int64
+			if err := tx.Model(&UserPreference{}).Where("id = ?", userID).Limit(1).Count(&exists).Error; err != nil {
+				return ErrDBRead(err)
+			}
+			if exists > 0 {
+				return nil
+			}
+		}
+
+		return ErrDBPut(fmt.Errorf("user preference for user %s was deleted concurrently during update", userID))
+	})
 }
 
 // DeleteFromPersister removes the session for the user

@@ -5128,10 +5128,13 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 		l.Log.Error(ErrOperationNotAvailable)
 		return ErrInvalidCapability("SyncPrefs", l.Name())
 	}
+	toPersist := data
 	if data != nil {
-		data.UpdatedAt = time.Now()
+		updated := *data
+		updated.UpdatedAt = time.Now()
+		toPersist = &updated
 	}
-	if err := l.WriteToPersister(userID, data); err != nil {
+	if err := l.writePreservingUpdatedAt(userID, toPersist); err != nil {
 		return err
 	}
 
@@ -5142,7 +5145,7 @@ func (l *RemoteProvider) RecordPreferences(req *http.Request, userID string, dat
 
 	session := &userSession{
 		token:   tokenVal,
-		session: data,
+		session: toPersist,
 	}
 
 	for {
